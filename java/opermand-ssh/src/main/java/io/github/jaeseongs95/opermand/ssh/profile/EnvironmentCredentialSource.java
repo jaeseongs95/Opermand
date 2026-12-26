@@ -210,7 +210,7 @@ public final class EnvironmentCredentialSource implements SshCredentialSource {
         return namedKey(profile, prefix)
             .map(named -> combineWithFallbackPassword(privateKeyAt(named, alias, prefix), prefix))
             .or(() -> ownOrGlobalPassword(prefix).map(password -> new CredentialLookup.Resolved(new SshCredential.Password(password))))
-            .or(() -> text(AGENT_SOCKET).map(socket -> new CredentialLookup.Resolved(new SshCredential.Agent())))
+            .or(() -> text(AGENT_SOCKET).map(_ -> new CredentialLookup.Resolved(new SshCredential.Agent())))
             .orElseGet(() -> {
                 List<CredentialMiss> misses = new ArrayList<>(keyMisses(prefix));
                 misses.addAll(passwordMisses(prefix));

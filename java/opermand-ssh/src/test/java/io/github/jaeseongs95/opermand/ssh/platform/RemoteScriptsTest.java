@@ -472,25 +472,6 @@ class RemoteScriptsTest {
         }
     }
 
-    private TestFiles.HelperProcessStreams runStub(String psExe, String errReport, String packed) throws IOException, InterruptedException {
-        String stub = scripts.fill(RemoteScript.WINDOWS_RECEIVER_STUB, Map.of("PACKED", packed, "ERROR_REPORT", errReport));
-        String encoded = Base64.getEncoder().encodeToString(stub.getBytes(StandardCharsets.UTF_16LE));
-        return TestFiles.runHelperProcessSeparateStreams(
-            new ProcessBuilder(psExe, "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded),
-            new byte[0],
-            15
-        );
-    }
-
-    private TestFiles.HelperProcessStreams runBootstrap(String psExe, String packed) throws IOException, InterruptedException {
-        String bootstrap = scripts.fill(RemoteScript.WINDOWS_SOURCE_BOOTSTRAP, Map.of("PACKED", packed));
-        return TestFiles.runHelperProcessSeparateStreams(
-            new ProcessBuilder(psExe, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", bootstrap),
-            new byte[0],
-            15
-        );
-    }
-
     private TestFiles.HelperProcessStreams runCommandReceiver(String psExe, String errReport, byte[] stdinBytes) throws IOException, InterruptedException {
         String receiver = scripts.fill(RemoteScript.WINDOWS_COMMAND_RECEIVER, Map.of(
             "STDIN_READER", scripts.line(RemoteScript.WINDOWS_STDIN_READER),

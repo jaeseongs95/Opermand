@@ -577,6 +577,7 @@ export async function renderBridgeView(
 
       async function performRestart() {
         try {
+          /** @type {{ restartRequested?: boolean, message?: string }} */
           const res = await apiRequest('/api/environment/restart', {
             method: 'POST',
             body: { expectedRevision: state.revision, acknowledged: ack.checked },

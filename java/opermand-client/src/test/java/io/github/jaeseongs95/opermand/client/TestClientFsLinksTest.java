@@ -49,9 +49,9 @@ class TestClientFsLinksTest {
             "C:\\tmp\\a\u2029b",
             "C:\\tmp\\a\uD834\uDD73b",
             "-flag",
-            "\u2013flag",
-            "\u2014flag",
-            "\u2015flag",
+            (char) 0x2013 + "flag",
+            (char) 0x2014 + "flag",
+            (char) 0x2015 + "flag",
             "   "
         );
         for (String bad : disallowed) {
@@ -61,6 +61,9 @@ class TestClientFsLinksTest {
         }
         assertThatThrownBy(() -> TestClientFsLinks.validateJunctionPath(null, "link"))
             .isInstanceOf(IllegalArgumentException.class);
+        Path validPath = java.nio.file.Path.of("dir-ok");
+        assertThat(TestClientFsLinks.validateJunctionPath(validPath, "link"))
+            .isEqualTo(validPath.toAbsolutePath().normalize().toString());
     }
 
     @VeridgerCase("SSH_PORTAL-TC-SEC-0379")

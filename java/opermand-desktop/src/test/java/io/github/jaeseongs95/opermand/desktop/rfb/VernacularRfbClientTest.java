@@ -208,20 +208,20 @@ class VernacularRfbClientTest {
         assertOpenFails(factory, "127.0.0.1", 65536, RfbSessionOptions.defaults(true), new CancelSource(),
             DesktopErrorCode.DESKTOP_INVALID_CONFIG);
 
-        VernacularRfbClientFactory timeoutFactory = new VernacularRfbClientFactory(classifier, (h, p, t) -> {
+        VernacularRfbClientFactory timeoutFactory = new VernacularRfbClientFactory(classifier, (_, _, _) -> {
             throw new SocketTimeoutException("connect timed out");
         });
         assertOpenFails(timeoutFactory, "127.0.0.1", 5900, RfbSessionOptions.defaults(true), new CancelSource(),
             DesktopErrorCode.DESKTOP_START_TIMEOUT);
 
-        VernacularRfbClientFactory ioFailFactory = new VernacularRfbClientFactory(classifier, (h, p, t) -> {
+        VernacularRfbClientFactory ioFailFactory = new VernacularRfbClientFactory(classifier, (_, _, _) -> {
             throw new IOException("connection refused");
         });
         assertOpenFails(ioFailFactory, "127.0.0.1", 5900, RfbSessionOptions.defaults(true), new CancelSource(),
             DesktopErrorCode.DESKTOP_TRANSPORT_FAILED);
 
         CancelSource midCancel = new CancelSource();
-        VernacularRfbClientFactory midCancelFactory = new VernacularRfbClientFactory(classifier, (h, p, t) -> {
+        VernacularRfbClientFactory midCancelFactory = new VernacularRfbClientFactory(classifier, (_, _, _) -> {
             midCancel.cancel();
             return new Socket();
         });
@@ -355,7 +355,7 @@ class VernacularRfbClientTest {
                 throw new IOException("socket close failed");
             }
         };
-        VernacularRfbClientFactory midCancelCloseFailFactory = new VernacularRfbClientFactory(classifier, (h, p, t) -> {
+        VernacularRfbClientFactory midCancelCloseFailFactory = new VernacularRfbClientFactory(classifier, (_, _, _) -> {
             midCancel.cancel();
             return throwingCloseSocket;
         });
@@ -586,7 +586,7 @@ class VernacularRfbClientTest {
                 closedOk.set(true);
             }
         };
-        VernacularRfbClientFactory streamFailFactory = new VernacularRfbClientFactory(classifier, (h, p, t) -> failingStreamSocket);
+        VernacularRfbClientFactory streamFailFactory = new VernacularRfbClientFactory(classifier, (_, _, _) -> failingStreamSocket);
         assertOpenFails(streamFailFactory, "127.0.0.1", 5900, RfbSessionOptions.defaults(true), new CancelSource(),
             DesktopErrorCode.DESKTOP_TRANSPORT_FAILED);
         assertThat(closedOk.get()).isTrue();
@@ -645,23 +645,7 @@ class VernacularRfbClientTest {
             });
 
         // 3. GuardedRfbSocket construction IOException path: connectedSocket.close() throws RuntimeException -> suppressed attached
-        Socket streamInitFailureSocket = new Socket() {
-            @Override
-            public InputStream getInputStream() throws IOException {
-                throw new IOException("stream init failure");
-            }
-
-            @Override
-            public OutputStream getOutputStream() {
-                return new ByteArrayOutputStream();
-            }
-
-            @Override
-            public synchronized void close() {
-                throw new IllegalStateException("stream init cleanup close failure");
-            }
-        };
-        VernacularRfbClientFactory streamInitFactory = new VernacularRfbClientFactory(classifier, (h, p, t) -> streamInitFailureSocket);
+        VernacularRfbClientFactory streamInitFactory = createStreamInitFailureFactory(classifier);
         assertThatThrownBy(() -> {
             try (RfbClientPort client = streamInitFactory.open("127.0.0.1", 5900, RfbSessionOptions.defaults(true), new CancelSource())) {
                 throw new AssertionError("Expected connect failure, got " + client);
@@ -693,7 +677,7 @@ class VernacularRfbClientTest {
                 return new ByteArrayOutputStream();
             }
         };
-        VernacularRfbClientFactory timeoutFactory = new VernacularRfbClientFactory(classifier, (h, p, t) -> timeoutSocket);
+        VernacularRfbClientFactory timeoutFactory = new VernacularRfbClientFactory(classifier, (_, _, _) -> timeoutSocket);
         assertOpenFails(timeoutFactory, "127.0.0.1", 5900, RfbSessionOptions.defaults(true), new CancelSource(),
             DesktopErrorCode.DESKTOP_START_TIMEOUT);
 
@@ -754,7 +738,7 @@ class VernacularRfbClientTest {
         // 8. Non-fatal IOException on socket.close() during client.close() is logged at debug without throwing
         try (EmbeddedRfbServer ioCloseServer = new EmbeddedRfbServer(4, 3, false, false, false, false)) {
             ioCloseServer.start();
-            VernacularRfbClientFactory ioCloseFactory = new VernacularRfbClientFactory(classifier, (h, p, t) -> {
+            VernacularRfbClientFactory ioCloseFactory = new VernacularRfbClientFactory(classifier, (h, p, _) -> {
                 Socket real = new Socket(h, p);
                 return new Socket() {
                     @Override public InputStream getInputStream() throws IOException { return real.getInputStream(); }
@@ -832,7 +816,7 @@ class VernacularRfbClientTest {
             AtomicReference<IOException> keyWriteFault = new AtomicReference<>();
             VernacularRfbClientFactory faultFactory = new VernacularRfbClientFactory(
                 classifier,
-                (h, p, t) -> new KeyEventFaultSocket(new Socket(h, p), keyWriteFault)
+                (h, p, _) -> new KeyEventFaultSocket(new Socket(h, p), keyWriteFault)
             );
             try (RfbClientPort client = faultFactory.open("127.0.0.1", faultServer.port(), RfbSessionOptions.defaults(true), new CancelSource())) {
                 assertThat(client.observe(Duration.ofSeconds(5)).width()).isEqualTo(8);
@@ -1161,7 +1145,7 @@ class VernacularRfbClientTest {
                 throw new IOException("close boom");
             }
         };
-        return new VernacularRfbClientFactory(classifier, (h, p, t) -> timeoutOnSetSo);
+        return new VernacularRfbClientFactory(classifier, (_, _, _) -> timeoutOnSetSo);
     }
 
     private VernacularRfbClientFactory createFailingSetSoFactory(AtomicBoolean closeAttempted) {
@@ -1192,7 +1176,7 @@ class VernacularRfbClientTest {
                 throw new IOException("close failed after setSoTimeout");
             }
         };
-        return new VernacularRfbClientFactory(classifier, (h, p, t) -> failingSetSoSocket);
+        return new VernacularRfbClientFactory(classifier, (_, _, _) -> failingSetSoSocket);
     }
 
     private VernacularRfbClientFactory createRuntimeFailFactory() {
@@ -1222,7 +1206,7 @@ class VernacularRfbClientTest {
                 throw new IllegalArgumentException("factory cleanup close failure");
             }
         };
-        return new VernacularRfbClientFactory(classifier, (h, p, t) -> runtimePrimaryRuntimeCleanupSocket);
+        return new VernacularRfbClientFactory(classifier, (_, _, _) -> runtimePrimaryRuntimeCleanupSocket);
     }
 
     private static CancelToken cancelOnThirdCheck() {
@@ -1252,7 +1236,7 @@ class VernacularRfbClientTest {
                 throw new IOException("close failure");
             }
         };
-        return new VernacularRfbClientFactory(classifier, (h, p, t) -> failingStreamAndCloseSocket);
+        return new VernacularRfbClientFactory(classifier, (_, _, _) -> failingStreamAndCloseSocket);
     }
 
     private VernacularRfbClientFactory createIoFailFactory() {
@@ -1282,7 +1266,7 @@ class VernacularRfbClientTest {
                 throw new IllegalStateException("cleanup close runtime failure");
             }
         };
-        return new VernacularRfbClientFactory(classifier, (h, p, t) -> ioPrimaryRuntimeCleanupSocket);
+        return new VernacularRfbClientFactory(classifier, (_, _, _) -> ioPrimaryRuntimeCleanupSocket);
     }
 
     private record FrameDirective(
@@ -1924,5 +1908,25 @@ class VernacularRfbClientTest {
                 Thread.currentThread().interrupt();
             }
         }
+    }
+
+    private static VernacularRfbClientFactory createStreamInitFailureFactory(DesktopFailureClassifier classifier) {
+        Socket streamInitFailureSocket = new Socket() {
+            @Override
+            public InputStream getInputStream() throws IOException {
+                throw new IOException("stream init failure");
+            }
+
+            @Override
+            public OutputStream getOutputStream() {
+                return new ByteArrayOutputStream();
+            }
+
+            @Override
+            public synchronized void close() {
+                throw new IllegalStateException("stream init cleanup close failure");
+            }
+        };
+        return new VernacularRfbClientFactory(classifier, (h, p, t) -> streamInitFailureSocket);
     }
 }

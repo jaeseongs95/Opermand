@@ -15,6 +15,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.UnaryOperator;
 import org.apache.sshd.client.session.ClientSession;
 import org.apache.sshd.sftp.client.SftpClient;
+import org.apache.sshd.sftp.common.SftpConstants;
 import org.apache.sshd.sftp.client.extensions.openssh.OpenSSHFsyncExtension;
 import org.apache.sshd.sftp.common.SftpException;
 import org.apache.sshd.sftp.common.extensions.openssh.FsyncExtensionParser;
@@ -46,14 +47,14 @@ final class SftpDoubles {
         Object handle(Method method, Object[] arguments) throws Throwable;
     }
 
-    /** A client that gives back the file as it is, except for its first byte (what a server with a bad disk would do), when the path ends with the suffix. */
-    SftpClient tamperingWhenReading(SftpClient real, String pathSuffix) {
+    /** A client that gives back the file as it is, except for its first byte (what a server with a bad disk would do), when the path ends with {@code .part}. */
+    SftpClient tamperingWhenReadingPart(SftpClient real) {
         return proxy((method, arguments) -> {
-            if ("read".equals(method.getName()) && arguments != null && arguments.length == 1 && arguments[0] instanceof String path && path.endsWith(pathSuffix)) {
+            if ("read".equals(method.getName()) && arguments != null && arguments.length == 1 && arguments[0] instanceof String path && path.endsWith(".part")) {
                 return new FlippedFirstByte(real.read(path));
             }
             if ("read".equals(method.getName()) && arguments != null && arguments.length == 5
-                && arguments[0] instanceof SftpClient.Handle handle && handle.getPath().endsWith(pathSuffix)
+                && arguments[0] instanceof SftpClient.Handle handle && handle.getPath().endsWith(".part")
                 && arguments[1] instanceof Long fileOffset && arguments[2] instanceof byte[] dst && arguments[3] instanceof Integer dstOffset) {
                 Object result = passThrough(real, method, arguments);
                 if (result instanceof Integer count && count > 0 && fileOffset == 0L) {
@@ -69,12 +70,12 @@ final class SftpDoubles {
      * A client that hands out the file's bytes as they are, but whose read stream or handle throws an {@link IOException} from {@code close()} (the real resource is
      * closed first) while the channel stays alive: a close that fails by itself, after the last block. Only a read of a path that ends with the suffix is changed.
      */
-    SftpClient failingToCloseWhenReading(SftpClient real, String pathSuffix) {
+    SftpClient failingToCloseWhenReadingBin(SftpClient real) {
         return proxy((method, arguments) -> {
-            if ("read".equals(method.getName()) && arguments != null && arguments.length == 1 && arguments[0] instanceof String path && path.endsWith(pathSuffix)) {
+            if ("read".equals(method.getName()) && arguments != null && arguments.length == 1 && arguments[0] instanceof String path && path.endsWith(".bin")) {
                 return new ClosedStream(real.read(path), true, new AtomicBoolean());
             }
-            if ("open".equals(method.getName()) && arguments != null && arguments.length == 2 && arguments[0] instanceof String path && path.endsWith(pathSuffix)
+            if ("open".equals(method.getName()) && arguments != null && arguments.length == 2 && arguments[0] instanceof String path && path.endsWith(".bin")
                 && arguments[1] instanceof java.util.Collection<?> modes && modes.equals(java.util.Set.of(SftpClient.OpenMode.Read))) {
                 return new ClosingFails((SftpClient.CloseableHandle) passThrough(real, method, arguments), true, new AtomicBoolean());
             }
@@ -87,13 +88,13 @@ final class SftpDoubles {
      * read) runs {@code atTheLook} and then fails with a {@link ClosedChannelException}, what a client that was closed from outside answers. The bytes of the read are the
      * real ones; with {@code closeFails} the {@code close()} fails as well (the real resource is closed first), which is the close failure and the channel end together.
      */
-    SftpClient channelEndingAfterTheRead(SftpClient real, String pathSuffix, boolean closeFails, Runnable atTheLook) {
+    SftpClient channelEndingAfterTheReadBin(SftpClient real, boolean closeFails, Runnable atTheLook) {
         AtomicBoolean readClosed = new AtomicBoolean();
         return proxy((method, arguments) -> {
-            if ("read".equals(method.getName()) && arguments != null && arguments.length == 1 && arguments[0] instanceof String path && path.endsWith(pathSuffix)) {
+            if ("read".equals(method.getName()) && arguments != null && arguments.length == 1 && arguments[0] instanceof String path && path.endsWith(".bin")) {
                 return new ClosedStream(real.read(path), closeFails, readClosed);
             }
-            if ("open".equals(method.getName()) && arguments != null && arguments.length == 2 && arguments[0] instanceof String path && path.endsWith(pathSuffix)
+            if ("open".equals(method.getName()) && arguments != null && arguments.length == 2 && arguments[0] instanceof String path && path.endsWith(".bin")
                 && arguments[1] instanceof java.util.Collection<?> modes && modes.equals(java.util.Set.of(SftpClient.OpenMode.Read))) {
                 return new ClosingFails((SftpClient.CloseableHandle) passThrough(real, method, arguments), closeFails, readClosed);
             }
@@ -139,10 +140,10 @@ final class SftpDoubles {
      * A client whose {@code stat} of a path that ends with the suffix is answered with the SFTP status: a server that refuses to say whether a file is there. Every other
      * call goes to the real client.
      */
-    SftpClient refusingToStat(SftpClient real, String pathSuffix, int status) {
+    SftpClient refusingToStatSftpServer(SftpClient real) {
         return proxy((method, arguments) -> {
-            if ("stat".equals(method.getName()) && arguments != null && arguments.length == 1 && arguments[0] instanceof String path && path.endsWith(pathSuffix)) {
-                throw new SftpException(status, "injected: the status of " + path + " is refused");
+            if ("stat".equals(method.getName()) && arguments != null && arguments.length == 1 && arguments[0] instanceof String path && path.endsWith("sftp-server")) {
+                throw new SftpException(SftpConstants.SSH_FX_PERMISSION_DENIED, "injected: the status of " + path + " is refused");
             }
             return passThrough(real, method, arguments);
         });
@@ -197,9 +198,9 @@ final class SftpDoubles {
      * A client whose handle for reading a path that ends with the suffix (the look that reads a replaced file back) fails in {@code close()} after the real handle was
      * closed: a close that fails by itself after the file was read and confirmed. Every other call goes to the real client.
      */
-    SftpClient failingToCloseTheReadHandle(SftpClient real, String pathSuffix) {
+    SftpClient failingToCloseOutBinReadHandle(SftpClient real) {
         return proxy((method, arguments) -> {
-            if ("open".equals(method.getName()) && arguments != null && arguments.length == 2 && arguments[0] instanceof String path && path.endsWith(pathSuffix)
+            if ("open".equals(method.getName()) && arguments != null && arguments.length == 2 && arguments[0] instanceof String path && path.endsWith("/out.bin")
                 && arguments[1] instanceof java.util.Collection<?> modes && modes.equals(java.util.Set.of(SftpClient.OpenMode.Read))) {
                 return new ClosingFails((SftpClient.CloseableHandle) passThrough(real, method, arguments));
             }
@@ -211,10 +212,10 @@ final class SftpDoubles {
      * A client that runs {@code beforeOpen} immediately before opening a path ending with {@code pathSuffix} for reading (simulating a TOCTOU file or symlink swap
      * between {@code lstat} and {@code open}). Every other call goes to the real client.
      */
-    SftpClient runningBeforeReadOpen(SftpClient real, String pathSuffix, Runnable beforeOpen) {
+    SftpClient runningBeforeTargetBinReadOpen(SftpClient real, Runnable beforeOpen) {
         AtomicBoolean ran = new AtomicBoolean();
         return proxy((method, arguments) -> {
-            if ("open".equals(method.getName()) && arguments != null && arguments.length == 2 && arguments[0] instanceof String path && path.endsWith(pathSuffix)
+            if ("open".equals(method.getName()) && arguments != null && arguments.length == 2 && arguments[0] instanceof String path && path.endsWith("/target.bin")
                 && arguments[1] instanceof java.util.Collection<?> modes && modes.equals(java.util.Set.of(SftpClient.OpenMode.Read))
                 && ran.compareAndSet(false, true)) {
                 beforeOpen.run();
@@ -227,9 +228,9 @@ final class SftpDoubles {
      * A client that throws {@link AssertionError} if any path-based {@code setStat(String, ...)}, {@code write(String, ...)}, or {@code read(String)} is invoked on a
      * path ending with {@code pathSuffix}, verifying that all temporary-file staging runs exclusively over the pinned handle.
      */
-    SftpClient forbiddingPathOperationsOn(SftpClient real, String pathSuffix) {
+    SftpClient forbiddingPathOperationsOnPart(SftpClient real) {
         return proxy((method, arguments) -> {
-            if (arguments != null && arguments.length >= 1 && arguments[0] instanceof String path && path.endsWith(pathSuffix)) {
+            if (arguments != null && arguments.length >= 1 && arguments[0] instanceof String path && path.endsWith(".part")) {
                 String name = method.getName();
                 if ("setStat".equals(name) || "write".equals(name) || "read".equals(name)) {
                     throw new AssertionError("Unexpected path-based SFTP " + name + " on " + path);
@@ -337,7 +338,7 @@ final class SftpDoubles {
 
     private SftpClient proxy(Interception interception) {
         return (SftpClient) Proxy.newProxyInstance(SftpClient.class.getClassLoader(), new Class<?>[] {SftpClient.class},
-            (proxy, method, arguments) -> interception.handle(method, arguments));
+            (_, method, arguments) -> interception.handle(method, arguments));
     }
 
     private Object passThrough(SftpClient real, Method method, Object[] arguments) throws Throwable {

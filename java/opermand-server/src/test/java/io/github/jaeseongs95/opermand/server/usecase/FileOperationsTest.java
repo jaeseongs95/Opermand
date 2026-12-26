@@ -235,7 +235,7 @@ class FileOperationsTest {
     @Test
     @DisplayName("a download whose adapter throws a runtime exception after the guard settles as FAILED and NOT_DISPATCHED, with nothing to reconcile and never UNKNOWN")
     void aDownloadWhoseAdapterThrowsARuntimeExceptionSettlesAsFailed() throws Exception {
-        transfer.onDownload((request, sink) -> {
+        transfer.onDownload((_, _) -> {
             throw new IllegalStateException("injected: an unexpected error inside the adapter");
         });
 
@@ -368,7 +368,7 @@ class FileOperationsTest {
         CountDownLatch probeStarted = new CountDownLatch(1);
         CountDownLatch cancelDone = new CountDownLatch(1);
         AtomicReference<Throwable> secondGuardFailure = new AtomicReference<>();
-        executor.when(ScriptedTransfer.WINDOWS_REPARSE_PROBE, (request, sink, control) -> {
+        executor.when(ScriptedTransfer.WINDOWS_REPARSE_PROBE, (_, _, control) -> {
             control.guard().beforeDispatch();
             probeStarted.countDown();
             try {
@@ -381,7 +381,7 @@ class FileOperationsTest {
             }
             return new ExecutionReport(ExecutionOutcome.exited(0, List.of()), ExecutionTimeline.empty());
         });
-        executor.when(TestPlatform.WINDOWS_ADMIN_PROBE, (request, sink, control) -> {
+        executor.when(TestPlatform.WINDOWS_ADMIN_PROBE, (_, _, control) -> {
             try {
                 control.guard().beforeDispatch();
             } catch (Throwable t) {

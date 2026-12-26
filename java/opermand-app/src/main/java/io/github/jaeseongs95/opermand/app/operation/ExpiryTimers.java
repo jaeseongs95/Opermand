@@ -65,7 +65,7 @@ public class ExpiryTimers implements DisposableBean {
     }
 
     private void onDeadline(OperationId id, long generation) {
-        timers.computeIfPresent(id, (key, current) -> current.generation() == generation ? null : current);
+        timers.computeIfPresent(id, (_, current) -> current.generation() == generation ? null : current);
         expiry.expireIfDue(id);
     }
 

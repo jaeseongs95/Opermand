@@ -254,7 +254,7 @@ public class AdminRequestPolicy {
     public static byte[] readBoundedBytes(InputStream in, long maxBytes) throws IOException {
         Objects.requireNonNull(in, "in");
         validateMaxBytes(maxBytes);
-        int bufSize = (int) Math.max(512L, Math.min(maxBytes, MAX_BODY_BUFFER_BYTES));
+        int bufSize = (int) Math.clamp(maxBytes, 512L, MAX_BODY_BUFFER_BYTES);
         ByteArrayOutputStream out = new ByteArrayOutputStream((int) Math.min(maxBytes, 4096L));
         byte[] buf = new byte[bufSize];
         long total = 0L;

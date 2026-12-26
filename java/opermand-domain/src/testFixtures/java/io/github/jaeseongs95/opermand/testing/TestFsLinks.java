@@ -70,8 +70,8 @@ public final class TestFsLinks {
                 process.destroyForcibly();
                 awaitProcessExitQuietly(process);
             }
-            joinQuietly(stdoutDrainer, 2_000L);
-            joinQuietly(stderrDrainer, 2_000L);
+            joinQuietly(stdoutDrainer);
+            joinQuietly(stderrDrainer);
             String out = outRef.get();
             String err = errRef.get();
             if (!finished) {
@@ -107,8 +107,8 @@ public final class TestFsLinks {
                 closeQuietly(process.getErrorStream());
                 stdoutDrainer.interrupt();
                 stderrDrainer.interrupt();
-                wasInterrupted |= joinQuietlyFlag(stdoutDrainer, 2_000L);
-                wasInterrupted |= joinQuietlyFlag(stderrDrainer, 2_000L);
+                wasInterrupted |= joinQuietlyFlag(stdoutDrainer);
+                wasInterrupted |= joinQuietlyFlag(stderrDrainer);
             } finally {
                 if (wasInterrupted) {
                     Thread.currentThread().interrupt();
@@ -267,7 +267,7 @@ public final class TestFsLinks {
             throw new IllegalArgumentException("Junction " + label + " path must not be blank");
         }
         int firstCp = value.codePointAt(0);
-        if (firstCp == '-' || (firstCp >= '\u2013' && firstCp <= '\u2015')) {
+        if (firstCp == '-' || (firstCp >= 0x2013 && firstCp <= 0x2015)) {
             throw new IllegalArgumentException("Junction " + label + " path must not start with a dash");
         }
         value.codePoints().forEach(cp -> {
@@ -338,17 +338,17 @@ public final class TestFsLinks {
         }
     }
 
-    private static void joinQuietly(Thread thread, long timeoutMs) {
+    private static void joinQuietly(Thread thread) {
         try {
-            thread.join(timeoutMs);
+            thread.join(2_000L);
         } catch (InterruptedException ignored) {
             Thread.currentThread().interrupt();
         }
     }
 
-    private static boolean joinQuietlyFlag(Thread thread, long timeoutMs) {
+    private static boolean joinQuietlyFlag(Thread thread) {
         try {
-            thread.join(timeoutMs);
+            thread.join(2_000L);
             return false;
         } catch (InterruptedException ignored) {
             return true;

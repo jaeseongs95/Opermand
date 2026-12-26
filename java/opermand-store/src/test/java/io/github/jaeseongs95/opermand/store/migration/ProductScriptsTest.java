@@ -200,13 +200,13 @@ class ProductScriptsTest {
         JdbcTemplate jdbc = new JdbcTemplate(database);
         List<String> lobColumns = jdbc.query("SELECT LOWER(TABLE_NAME) || '.' || LOWER(COLUMN_NAME), DATA_TYPE FROM INFORMATION_SCHEMA.COLUMNS "
             + "WHERE TABLE_SCHEMA = 'PUBLIC' ORDER BY 1",
-            (rows, number) -> rows.getString(2).contains("LARGE OBJECT") || rows.getString(2).contains("BINARY") ? rows.getString(1) + ":" + rows.getString(2) : null)
+            (rows, _) -> rows.getString(2).contains("LARGE OBJECT") || rows.getString(2).contains("BINARY") ? rows.getString(1) + ":" + rows.getString(2) : null)
             .stream().filter(java.util.Objects::nonNull).toList();
         assertThat(lobColumns).as("no CLOB/BLOB/BINARY columns in schema").isEmpty();
 
         List<String> oversizedCharColumns = jdbc.query("SELECT LOWER(TABLE_NAME) || '.' || LOWER(COLUMN_NAME), CHARACTER_MAXIMUM_LENGTH FROM INFORMATION_SCHEMA.COLUMNS "
             + "WHERE TABLE_SCHEMA = 'PUBLIC' AND CHARACTER_MAXIMUM_LENGTH IS NOT NULL ORDER BY 1",
-            (rows, number) -> rows.getLong(2) > 4096L ? rows.getString(1) + "(" + rows.getLong(2) + ")" : null)
+            (rows, _) -> rows.getLong(2) > 4096L ? rows.getString(1) + "(" + rows.getLong(2) + ")" : null)
             .stream().filter(java.util.Objects::nonNull).toList();
         assertThat(oversizedCharColumns).as("every string column in V1..V8 is bounded to <= 4096 characters").isEmpty();
     }

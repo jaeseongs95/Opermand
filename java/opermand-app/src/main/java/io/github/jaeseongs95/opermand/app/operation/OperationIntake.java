@@ -187,7 +187,7 @@ public class OperationIntake {
 
     private Operation accept(NewOperation spec, Supplier<OperationId> newId) {
         ResolvedTarget target = targets.requireAt(spec.targetId(), spec.targetRevision());
-        Optional<Operation> known = Objects.requireNonNull(readTx.execute(status -> journal.fetchByRequestKey(spec.requestKey())), "known").get();
+        Optional<Operation> known = Objects.requireNonNull(readTx.execute(_ -> journal.fetchByRequestKey(spec.requestKey())), "known").get();
         if (known.isPresent()) {
             if (!known.orElseThrow().hasContract(spec.contractDigest())) {
                 throw new RequestRefusedException(RequestErrorCode.OPERATION_KEY_CONFLICT);
@@ -195,11 +195,11 @@ public class OperationIntake {
             return known.orElseThrow();
         }
         rateLimiter.acquire();
-        readTx.executeWithoutResult(status -> gate.require(approvalPolicy.admit(maintenance.state(), queueView.counts())));
+        readTx.executeWithoutResult(_ -> gate.require(approvalPolicy.admit(maintenance.state(), queueView.counts())));
         Admission admission = judge.judge(spec, target);
         Runnable room = admission instanceof Admission.Queue ? () -> requireRoomInQueue(spec.targetId()) : () -> { };
         if (admission instanceof Admission.Queue) {
-            readTx.executeWithoutResult(status -> room.run());
+            readTx.executeWithoutResult(_ -> room.run());
         }
         OperationId id = newId.get();
         Instant at = clock.instant();
@@ -213,11 +213,11 @@ public class OperationIntake {
         }
         JournalInsert inserted;
         try {
-            inserted = Objects.requireNonNull(writeTx.execute(status -> journal.acceptDeferred(spec, admission, id, at, prepared, room)), "insert").get();
+            inserted = Objects.requireNonNull(writeTx.execute(_ -> journal.acceptDeferred(spec, admission, id, at, prepared, room)), "insert").get();
         } catch (DuplicateKeyException e) {
             attachments.discard(prepared);
             // The write transaction rolled back cleanly (PostgreSQL-safe, no 25P02): check whether a peer won the request_key or ready_sequence in a fresh read-only transaction.
-            Optional<Operation> winner = Objects.requireNonNull(readTx.execute(status -> journal.fetchByRequestKey(spec.requestKey())), "winner").get();
+            Optional<Operation> winner = Objects.requireNonNull(readTx.execute(_ -> journal.fetchByRequestKey(spec.requestKey())), "winner").get();
             if (winner.isEmpty()) {
                 RequestRefusedException conflict = new RequestRefusedException(OperationErrorCode.OPERATION_VERSION_CONFLICT, true, ExecutionAttempt.NOT_ATTEMPTED, e);
                 endAuditLines(DispatchStage.DECISION_AUDIT, id, conflict);
@@ -309,7 +309,7 @@ public class OperationIntake {
         StartAuthority authority = new StartAuthority.Owner();
         record ApproveSnapshot(Supplier<Optional<Operation>> fetchedOperation, MaintenanceState maintenance) {
         }
-        ApproveSnapshot snapshot = Objects.requireNonNull(readTx.execute(status -> new ApproveSnapshot(journal.fetch(id), maintenance.state())), "snapshot");
+        ApproveSnapshot snapshot = Objects.requireNonNull(readTx.execute(_ -> new ApproveSnapshot(journal.fetch(id), maintenance.state())), "snapshot");
         Operation operation = snapshot.fetchedOperation().get().orElseThrow(() -> new RequestRefusedException(RequestErrorCode.OPERATION_NOT_FOUND));
         ResolvedTarget target = targets.requireAt(operation.targetId(), operation.targetRevision());
         Instant now = clock.instant();
@@ -317,11 +317,11 @@ public class OperationIntake {
             throw new DispatchRefusedException(failure);
         }
         judge.checkBeforeOwnerApprove(operation, target);
-        readTx.executeWithoutResult(status -> requireRoomInQueue(operation.targetId()));
+        readTx.executeWithoutResult(_ -> requireRoomInQueue(operation.targetId()));
         audit.appendBefore(DispatchStage.START_AUDIT, new AuditEvent(AuditAction.EXECUTION_QUEUED, id, "authority " + authority.mode().wire()));
         Operation stored;
         try {
-            stored = Objects.requireNonNull(writeTx.execute(status -> journal.save(operation.enqueue(authority, now), operation.version(),
+            stored = Objects.requireNonNull(writeTx.execute(_ -> journal.save(operation.enqueue(authority, now), operation.version(),
                 () -> requireRoomInQueue(operation.targetId()))), "stored");
         } catch (RuntimeException e) {
             endAuditLines(DispatchStage.START_AUDIT, id, e);
@@ -333,7 +333,7 @@ public class OperationIntake {
 
     /** The owner refuses a pending operation; nothing ran. Any other state is refused at {@code REQUEST_STATE}: a queued operation is canceled, not denied. */
     public Operation deny(OperationId id) {
-        Operation operation = Objects.requireNonNull(readTx.execute(status -> journal.fetch(id)), "fetched").get()
+        Operation operation = Objects.requireNonNull(readTx.execute(_ -> journal.fetch(id)), "fetched").get()
             .orElseThrow(() -> new RequestRefusedException(RequestErrorCode.OPERATION_NOT_FOUND));
         if (operation.state() != OperationState.PENDING) {
             throw new DispatchRefusedException(DispatchFailure.refused(DispatchReason.REQUEST_STATE, DispatchStage.REQUEST_STATE));

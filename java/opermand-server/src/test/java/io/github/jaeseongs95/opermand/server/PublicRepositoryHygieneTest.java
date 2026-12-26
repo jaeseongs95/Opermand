@@ -15,6 +15,7 @@ import java.util.TreeSet;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
+import org.jspecify.annotations.NonNull;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import io.github.jaeseongs95.opermand.testing.VeridgerCase;
@@ -60,19 +61,19 @@ class PublicRepositoryHygieneTest {
     private static final Pattern VERIDGER_CASE_ANNOTATION_JAVA = Pattern.compile(
         "@VeridgerCase\\s*\\(\\s*(?:value\\s*=\\s*)?(?:\\{\\s*\""
             + "SSH_" + "PORTAL-TC-[A-Z][A-Z0-9_]{0,31}-\\d{4,}\""
-            + "(?:\\s*,\\s*\"SSH_" + "PORTAL-TC-[A-Z][A-Z0-9_]{0,31}-\\d{4,}\")*\\s*\\}|"
+            + "(?:\\s*,\\s*\"SSH_" + "PORTAL-TC-[A-Z][A-Z0-9_]{0,31}-\\d{4,}\")*\\s*}|"
             + "\"SSH_" + "PORTAL-TC-[A-Z][A-Z0-9_]{0,31}-\\d{4,}\")\\s*\\)"
     );
     private static final Pattern VERIDGER_CASE_CALL_JS = Pattern.compile(
         "\\bveridgerCase\\s*\\(\\s*(?:\\[\\s*['\"]"
             + "SSH_" + "PORTAL-TC-[A-Z][A-Z0-9_]{0,31}-\\d{4,}['\"]"
-            + "(?:\\s*,\\s*['\"]SSH_" + "PORTAL-TC-[A-Z][A-Z0-9_]{0,31}-\\d{4,}['\"])*\\s*\\]|"
+            + "(?:\\s*,\\s*['\"]SSH_" + "PORTAL-TC-[A-Z][A-Z0-9_]{0,31}-\\d{4,}['\"])*\\s*]|"
             + "['\"]SSH_" + "PORTAL-TC-[A-Z][A-Z0-9_]{0,31}-\\d{4,}['\"])\\s*,"
     );
     private static final Pattern VERIDGER_CASE_DECORATOR_PY = Pattern.compile(
-        "@veridger_case\\s*\\(\\s*(?:['\"]"
+        "@veridger_case\\s*\\(\\s*['\"]"
             + "SSH_" + "PORTAL-TC-[A-Z][A-Z0-9_]{0,31}-\\d{4,}['\"]"
-            + "(?:\\s*,\\s*['\"]SSH_" + "PORTAL-TC-[A-Z][A-Z0-9_]{0,31}-\\d{4,}['\"])*)\\s*\\)"
+            + "(?:\\s*,\\s*['\"]SSH_" + "PORTAL-TC-[A-Z][A-Z0-9_]{0,31}-\\d{4,}['\"])*\\s*\\)"
     );
     private static final Pattern ISO_DATE_PATTERN = Pattern.compile("\\b20\\d{2}-\\d{2}-\\d{2}\\b");
     private static final List<String> ROOT_MARKDOWN_FILES = List.of(
@@ -147,7 +148,7 @@ class PublicRepositoryHygieneTest {
             }
             Files.walkFileTree(root, new SimpleFileVisitor<>() {
                 @Override
-                public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
+                public @NonNull FileVisitResult preVisitDirectory(@NonNull Path dir, @NonNull BasicFileAttributes attrs) {
                     Path name = dir.getFileName();
                     if (!dir.equals(root) && name != null && skippedDirs.contains(name.toString())) {
                         return FileVisitResult.SKIP_SUBTREE;
@@ -156,7 +157,7 @@ class PublicRepositoryHygieneTest {
                 }
 
                 @Override
-                public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) throws IOException {
+                public @NonNull FileVisitResult visitFile(@NonNull Path file, @NonNull BasicFileAttributes attrs) throws IOException {
                     if (attrs.isRegularFile()
                         && !file.getFileName().toString().equals("PublicRepositoryHygieneTest.java")
                         && isTextFile(file)) {

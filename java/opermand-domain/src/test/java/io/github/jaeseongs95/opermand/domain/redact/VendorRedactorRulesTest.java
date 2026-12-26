@@ -112,7 +112,7 @@ class VendorRedactorRulesTest {
     @Test
     @DisplayName("RK-06 (RD-07): the case folding of the api key pattern is ASCII only: the Kelvin sign is not a k")
     void caseFoldingIsAsciiOnly() {
-        String kelvin = "api_\u212Aey=\"abcdefghij1234567890\"";
+        String kelvin = "api_" + (char) 0x212A + "ey=\"abcdefghij1234567890\"";
 
         assertThat(withoutEntropy.redact(kelvin).value()).isEqualTo(kelvin);
         assertThat(withoutEntropy.redact("API_KEY=\"abcdefghij1234567890\"").value()).isEqualTo("[REDACTED:generic-api-key:30]");
@@ -185,17 +185,17 @@ class VendorRedactorRulesTest {
         EntropyRule rule = new EntropyRule(VendorOutputRedactor.DEFAULT_ENTROPY_THRESHOLD);
 
         // Two distinct BMP non-ASCII characters repeated equally -> 1.0 bit per character.
-        assertThat(rule.shannonEntropy("\u00E9\u00F6".repeat(10))).isCloseTo(1.0, within(1e-12));
+        assertThat(rule.shannonEntropy(new String(new char[]{0x00E9, 0x00F6}).repeat(10))).isCloseTo(1.0, within(1e-12));
 
         // Twenty distinct BMP non-ASCII Greek lowercase letters -> log2(20).
         StringBuilder twentyGreek = new StringBuilder(20);
         for (int i = 0; i < 20; i++) {
-            twentyGreek.append((char) ('\u03B1' + i));
+            twentyGreek.append((char) (0x03B1 + i));
         }
         assertThat(rule.shannonEntropy(twentyGreek.toString())).isCloseTo(Math.log(20) / Math.log(2), within(1e-12));
 
         // Mixed ASCII prefix followed by non-ASCII character triggers Unicode fallback and preserves full-string counts.
-        String mixed = "abcdefghij" + "klmnopqrs\u00E9";
+        String mixed = "abcdefghij" + "klmnopqrs" + (char) 0x00E9;
         assertThat(rule.shannonEntropy(mixed)).isCloseTo(Math.log(20) / Math.log(2), within(1e-12));
 
         // Ten identical supplementary-plane emoji (10 code points, 1 unique symbol -> 0.0 bits);

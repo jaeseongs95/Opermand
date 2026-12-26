@@ -138,7 +138,7 @@ class ForwardTest {
      */
     private static CompletableFuture<Void> closedAndPermitBack(CompletableFuture<Channel> created) throws Exception {
         CompletableFuture<Void> closed = new CompletableFuture<>();
-        created.get(WAIT.toSeconds(), TimeUnit.SECONDS).addCloseFutureListener(future -> closed.complete(null));
+        created.get(WAIT.toSeconds(), TimeUnit.SECONDS).addCloseFutureListener(_ -> closed.complete(null));
         return closed;
     }
 

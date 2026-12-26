@@ -68,6 +68,10 @@ class DesktopLeaseServiceTest {
         boolean raceExpireOnClose;
         boolean failExpireCas;
 
+        void setRaceExpireOnClose(boolean value) {
+            raceExpireOnClose = value;
+        }
+
         @Override
         public Optional<DesktopLeaseRecord> findByOperationKey(RequestKey operationKey) {
             return Optional.ofNullable(byKey.get(operationKey));
@@ -204,10 +208,10 @@ class DesktopLeaseServiceTest {
         // Race-expire during close
         RequestKey key3 = new RequestKey("desk-lease-key-003");
         DesktopLeaseRecord lease3 = service.open(key3, TARGET, REV, DesktopLeaseBackend.XVNC);
-        store.raceExpireOnClose = true;
+        store.setRaceExpireOnClose(true);
         assertThatThrownBy(() -> service.close(lease3.sessionId(), 1L))
             .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(DesktopErrorCode.DESKTOP_EXPIRED));
-        store.raceExpireOnClose = false;
+        store.setRaceExpireOnClose(false);
 
         // expireAllOpenOnStartup
         RequestKey key4 = new RequestKey("desk-lease-key-004");

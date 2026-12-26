@@ -350,7 +350,10 @@ public final class ClientCommand {
                 case "status" -> runStatus(parsed);
                 case "record" -> runRecord(parsed);
                 case "watch" -> runWatch(parsed);
-                case "ack" -> runAck(parsed);
+                case "ack" -> {
+                    runAck(parsed);
+                    yield 0;
+                }
                 case "autostart" -> runAutostart(parsed);
                 case "daemon" -> runDaemon(parsed);
                 case "relay" -> runRelay(parsed);
@@ -1744,7 +1747,7 @@ public final class ClientCommand {
         return 0;
     }
 
-    private int runAck(ParsedArgs parsed) {
+    private void runAck(ParsedArgs parsed) {
         CompletionInbox inbox = openInbox(parsed.inbox);
         String host = validateHost(requireOption(parsed.host, "--host")).wireValue();
         String sessionId = requireOption(parsed.sessionId, "--session");
@@ -1772,7 +1775,7 @@ public final class ClientCommand {
             body.put("receipt", ackNode.path("receipt").asString(receipt));
             body.put("ackedAt", ackNode.path("ackedAt").asString(""));
             out.println(writeJson(body));
-            return 0;
+            return;
         }
 
         CompletionNotice acked = inbox.ack(host, sessionId, receipt, claim);
@@ -1781,7 +1784,6 @@ public final class ClientCommand {
         body.put("receipt", acked.receipt());
         body.put("ackedAt", acked.ackedAt());
         out.println(writeJson(body));
-        return 0;
     }
 
     private int runAutostart(ParsedArgs parsed) {

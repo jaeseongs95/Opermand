@@ -433,8 +433,10 @@ class McpAndAdminEdgeIntegrationTest {
             assertThatThrownBy(() -> directTransfer.finishUpload(art1.id(), new OwnerId("owner")))
                 .isInstanceOf(RequestRefusedException.class)
                 .extracting(e -> ((RequestRefusedException) e).code()).isEqualTo(ArtifactErrorCode.ARTIFACT_INCOMPLETE);
-            directTransfer.appendChunk(art1.id(), 0, dBytes, dSha, UploadProtocol.MCP_JSON_V1);
-            directTransfer.appendChunk(art1.id(), 0, dBytes, dSha, UploadProtocol.MCP_JSON_V1);
+            var firstChunk = directTransfer.appendChunk(art1.id(), 0, dBytes, dSha, UploadProtocol.MCP_JSON_V1);
+            var secondChunk = directTransfer.appendChunk(art1.id(), 0, dBytes, dSha, UploadProtocol.MCP_JSON_V1);
+            assertThat(firstChunk.id()).isEqualTo(art1.id());
+            assertThat(secondChunk.id()).isEqualTo(art1.id());
             assertThatThrownBy(() -> directTransfer.appendChunk(art1.id(), 0, "different-bytes!!".getBytes(StandardCharsets.UTF_8), null, UploadProtocol.MCP_JSON_V1))
                 .isInstanceOf(RequestRefusedException.class)
                 .extracting(e -> ((RequestRefusedException) e).code()).isEqualTo(ArtifactErrorCode.ARTIFACT_CHUNK_CONFLICT);
@@ -960,7 +962,7 @@ class McpAndAdminEdgeIntegrationTest {
         Reply badCompare = adminHttp.post().uri("/api/maintenance/release")
             .header(HttpHeaders.AUTHORIZATION, ownerAuth)
             .header("X-Maintenance-Compare-Required", "2")
-            .exchange((req, res) -> new Reply(res.getStatusCode().value(), new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)), true);
+            .exchange((_, res) -> new Reply(res.getStatusCode().value(), new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)), true);
         assertThat(badCompare.status()).isEqualTo(400);
 
         // History edge filters: invalid target, overlong q, negative/non-numeric from, future from, past to, valid cursor, state, q match variants
@@ -1060,7 +1062,7 @@ class McpAndAdminEdgeIntegrationTest {
             new ConflictKey.None(), new Deadline.None()
         ));
         Instant now = clock.instant();
-        Operation settled = writeTx.execute(tx -> {
+        Operation settled = writeTx.execute(_ -> {
             Operation s1 = journal.save(op.enqueue(new StartAuthority.Owner(), now), op.version());
             Operation s2 = ((ClaimResult.Claimed) claimStore.claim(s1.id(), s1.version(), limits, now)).operation();
             Operation s3 = journal.save(s2.markRunning(now), s2.version());
@@ -1069,11 +1071,11 @@ class McpAndAdminEdgeIntegrationTest {
         byte[] textBytes = outputText.getBytes(StandardCharsets.UTF_8);
         byte[] jsonBytes = ("{\"text\":\"" + outputText.replace("\n", "\\n") + "\"}").getBytes(StandardCharsets.UTF_8);
         OutputBinding binding = new OutputBinding(settled.id(), new OutputTarget.Bound(resolved.target().id(), resolved.revision()));
-        OutputReservation.Reserved res = (OutputReservation.Reserved) writeTx.execute(tx ->
+        OutputReservation.Reserved res = (OutputReservation.Reserved) writeTx.execute(_ ->
             manifests.reserve(binding, textBytes.length + jsonBytes.length, now, payloads.usable())
         );
         OutputFormats formats = payloads.finish(res.id(), jsonBytes, textBytes);
-        writeTx.executeWithoutResult(tx -> manifests.markReady(res.id(), formats, textBytes.length + jsonBytes.length));
+        writeTx.executeWithoutResult(_ -> manifests.markReady(res.id(), formats, textBytes.length + jsonBytes.length));
         return settled;
     }
 
@@ -1112,7 +1114,7 @@ class McpAndAdminEdgeIntegrationTest {
         );
         record Seeded(Operation operation, ArtifactReservation.Reserved reserved) {
         }
-        Seeded seeded = writeTx.execute(tx -> {
+        Seeded seeded = writeTx.execute(_ -> {
             Operation s1 = journal.save(op.enqueue(new StartAuthority.Owner(), now), op.version());
             Operation s2 = ((ClaimResult.Claimed) claimStore.claim(s1.id(), s1.version(), limits, now)).operation();
             Operation s3 = journal.save(s2.markRunning(now), s2.version());
@@ -1121,7 +1123,7 @@ class McpAndAdminEdgeIntegrationTest {
             return new Seeded(settled, res);
         });
         payloadStore.append(seeded.reserved().id(), 0L, bytes);
-        writeTx.executeWithoutResult(tx -> {
+        writeTx.executeWithoutResult(_ -> {
             registry.append(seeded.reserved().id(), 0, new ChunkDigest(bytes.length, sha256));
             registry.completeDownload(seeded.reserved().id(), sha256);
             registry.attachDownload(seeded.reserved().id(), seeded.operation().id());
@@ -1140,7 +1142,7 @@ class McpAndAdminEdgeIntegrationTest {
                 .contentType(MediaType.APPLICATION_JSON)
                 .accept(MediaType.APPLICATION_JSON, MediaType.TEXT_EVENT_STREAM)
                 .body(JSON.writeValueAsString(body))
-                .exchange((req, res) -> res.getHeaders().getFirst("Mcp-Session-Id"), true),
+                .exchange((_, res) -> res.getHeaders().getFirst("Mcp-Session-Id"), true),
             "Mcp-Session-Id"
         );
         mcpHttp.post().uri("/mcp")
@@ -1149,7 +1151,7 @@ class McpAndAdminEdgeIntegrationTest {
             .contentType(MediaType.APPLICATION_JSON)
             .accept(MediaType.APPLICATION_JSON, MediaType.TEXT_EVENT_STREAM)
             .body("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}")
-            .exchange((req, res) -> res.getStatusCode().value(), true);
+            .exchange((_, res) -> res.getStatusCode().value(), true);
         return sessionId;
     }
 
@@ -1174,7 +1176,7 @@ class McpAndAdminEdgeIntegrationTest {
             .contentType(MediaType.APPLICATION_JSON)
             .accept(MediaType.APPLICATION_JSON, MediaType.TEXT_EVENT_STREAM)
             .body(JSON.writeValueAsString(body))
-            .exchange((req, res) -> new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8), true);
+            .exchange((_, res) -> new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8), true);
         String payload = raw;
         for (String line : raw.split("\n")) {
             if (line.startsWith("data:")) {
@@ -1188,7 +1190,7 @@ class McpAndAdminEdgeIntegrationTest {
     private static Reply adminGet(RestClient client, String path, String auth) {
         return client.get().uri(path)
             .header(HttpHeaders.AUTHORIZATION, auth)
-            .exchange((req, res) -> new Reply(res.getStatusCode().value(), new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)), true);
+            .exchange((_, res) -> new Reply(res.getStatusCode().value(), new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)), true);
     }
 
     private static Reply adminPost(RestClient client, String path, String auth, String body) {
@@ -1196,7 +1198,7 @@ class McpAndAdminEdgeIntegrationTest {
             .header(HttpHeaders.AUTHORIZATION, auth)
             .contentType(MediaType.APPLICATION_JSON)
             .body(body)
-            .exchange((req, res) -> new Reply(res.getStatusCode().value(), new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)), true);
+            .exchange((_, res) -> new Reply(res.getStatusCode().value(), new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)), true);
     }
 
     @VeridgerCase("SSH_PORTAL-TC-INT-1012")
@@ -1458,7 +1460,7 @@ class McpAndAdminEdgeIntegrationTest {
             OverwriteMode.REPLACE, Elevation.NONE, UploadProtocol.UNSPECIFIED,
             ArtifactRetention.RELEASABLE, StagingTimes.defaults().download()
         );
-        ArtifactReservation.Reserved res = writeTx.execute(tx -> {
+        ArtifactReservation.Reserved res = writeTx.execute(_ -> {
             Operation s1 = journal.save(op.enqueue(new StartAuthority.Owner(), now), op.version());
             Operation s2 = ((ClaimResult.Claimed) claimStore.claim(s1.id(), s1.version(), limits, now)).operation();
             Operation s3 = journal.save(s2.markRunning(now), s2.version());
@@ -1466,7 +1468,7 @@ class McpAndAdminEdgeIntegrationTest {
             return (ArtifactReservation.Reserved) registry.reserve(artSpec, now, DiskCheck.measure(payloadStore::usable));
         });
         payloadStore.append(res.id(), 0L, bytes);
-        writeTx.executeWithoutResult(tx -> {
+        writeTx.executeWithoutResult(_ -> {
             registry.append(res.id(), 0, new ChunkDigest(bytes.length, sha256));
             registry.completeDownload(res.id(), sha256);
             registry.attachDownload(res.id(), op.id());

@@ -74,7 +74,7 @@ public class ArtifactReaper {
         }
         int removed = 0;
         int failed = 0;
-        List<ArtifactRecord> due = Objects.requireNonNull(readTx.execute(status -> {
+        List<ArtifactRecord> due = Objects.requireNonNull(readTx.execute(_ -> {
             Map<ArtifactId, ArtifactRecord> unique = new LinkedHashMap<>();
             for (ArtifactRecord record : registry.deleting()) {
                 unique.putIfAbsent(record.id(), record);
@@ -108,17 +108,17 @@ public class ArtifactReaper {
     private void remove(ArtifactRecord due) {
         if (due.state() == ArtifactState.CONSUMING && due.consumption() instanceof ConsumeState.Consuming(ConsumeReason consumeReason)) {
             payloads.delete(due.id());
-            writeTx.executeWithoutResult(status -> registry.completeConsume(due.id(), consumeReason));
+            writeTx.executeWithoutResult(_ -> registry.completeConsume(due.id(), consumeReason));
             return;
         }
         ReleaseReason reason = due.state() == ArtifactState.DELETING ? ReleaseReason.ABANDONED : ReleaseReason.EXPIRED;
         if (due.state() != ArtifactState.CONSUMED) {
-            if (!Boolean.TRUE.equals(writeTx.execute(status -> registry.beginDeleteIfPresent(due.id())))) {
+            if (!Boolean.TRUE.equals(writeTx.execute(_ -> registry.beginDeleteIfPresent(due.id())))) {
                 LOG.debug("The artifact {} was removed by another use case before the reap took it", due.id().value());
                 return;
             }
             payloads.delete(due.id());
         }
-        writeTx.executeWithoutResult(status -> registry.release(due.id(), reason));
+        writeTx.executeWithoutResult(_ -> registry.release(due.id(), reason));
     }
 }

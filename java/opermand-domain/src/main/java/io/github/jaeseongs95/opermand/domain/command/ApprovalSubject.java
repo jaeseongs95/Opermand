@@ -13,17 +13,11 @@ public sealed interface ApprovalSubject permits ApprovalSubject.ShellCommand, Ap
     /** The command line that will run; for submitted source, the launcher command. */
     CommandText command();
 
-    /** What the target's grammar found in {@link #command()}. */
-    CommandLineAnalysis analysis();
-
     /** True when the rule denies what this request would run. */
     boolean deniedBy(TargetRule rule);
 
     /** What the rule decides about this kind of request without asking a model, or {@link Screening.Undecided} when only an evaluation can. */
     Screening screen(RuleLookup rule);
-
-    /** True when the evidence that would go to the evaluator exceeds the allowed size. Only submitted source carries evidence of that size. */
-    boolean evidenceTooLarge();
 
     /** A command line. It runs when the owner approved every name it uses, otherwise the model or the owner decides. */
     record ShellCommand(CommandText command, CommandLineAnalysis analysis) implements ApprovalSubject {
@@ -48,11 +42,6 @@ public sealed interface ApprovalSubject permits ApprovalSubject.ShellCommand, Ap
                 return new Screening.Decided(DecisionReason.COMMAND_SET);
             }
             return new Screening.Undecided();
-        }
-
-        @Override
-        public boolean evidenceTooLarge() {
-            return false;
         }
     }
 
@@ -89,11 +78,6 @@ public sealed interface ApprovalSubject permits ApprovalSubject.ShellCommand, Ap
                 return new Screening.Decided(DecisionReason.SOURCE_COMMAND_POLICY_REVIEW);
             }
             return new Screening.Undecided();
-        }
-
-        @Override
-        public boolean evidenceTooLarge() {
-            return evidence == EvidenceSize.TOO_LARGE;
         }
     }
 

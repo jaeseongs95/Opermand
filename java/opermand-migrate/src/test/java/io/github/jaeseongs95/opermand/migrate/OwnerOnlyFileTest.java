@@ -33,9 +33,9 @@ class OwnerOnlyFileTest {
 
     private static final byte[] CONTENT = "KEY=invented-value\n".getBytes(StandardCharsets.UTF_8);
 
-    private static void assertOnlyThese(Path folder, String... names) throws IOException {
+    private static void assertOnlySettingsEnv(Path folder) throws IOException {
         try (Stream<Path> files = Files.list(folder)) {
-            assertThat(files.map(path -> path.getFileName().toString())).containsExactlyInAnyOrder(names);
+            assertThat(files.map(path -> path.getFileName().toString())).containsExactlyInAnyOrder("settings.env");
         }
     }
 
@@ -48,7 +48,7 @@ class OwnerOnlyFileTest {
 
         assertThat(Files.readAllBytes(file)).isEqualTo(CONTENT);
         LegacyEnvFixture.assertOwnerOnly(file);
-        assertOnlyThese(root, "settings.env");
+        assertOnlySettingsEnv(root);
     }
 
     private static void assertOwnerOnlyFolder(Path folder) throws IOException {
@@ -96,7 +96,7 @@ class OwnerOnlyFileTest {
         assertThatThrownBy(() -> files.createNew(link, CONTENT)).isInstanceOf(FileAlreadyExistsException.class);
 
         assertThat(Files.isSymbolicLink(link)).isTrue();
-        assertOnlyThese(root, "settings.env");
+        assertOnlySettingsEnv(root);
     }
 
     @VeridgerCase("SSH_PORTAL-TC-SEC-0215")
@@ -108,7 +108,7 @@ class OwnerOnlyFileTest {
         assertThatThrownBy(() -> files.createNew(file, CONTENT)).isInstanceOf(FileAlreadyExistsException.class);
 
         assertThat(Files.readString(file)).isEqualTo("what the operator wrote\n");
-        assertOnlyThese(root, "settings.env");
+        assertOnlySettingsEnv(root);
     }
 
     @VeridgerCase("SSH_PORTAL-TC-SEC-0216")
@@ -119,7 +119,7 @@ class OwnerOnlyFileTest {
 
         assertThatThrownBy(() -> files.createNew(file, CONTENT)).isInstanceOf(IOException.class);
 
-        assertOnlyThese(root, "settings.env");
+        assertOnlySettingsEnv(root);
         assertThat(file).isDirectory();
     }
 

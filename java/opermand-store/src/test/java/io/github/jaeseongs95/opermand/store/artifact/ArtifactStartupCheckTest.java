@@ -107,7 +107,7 @@ class ArtifactStartupCheckTest {
         actions.deleteAll();
         chunks.deleteAll();
         artifacts.deleteAll();
-        tx.executeWithoutResult(status -> registry.reconcileBudget());
+        tx.executeWithoutResult(_ -> registry.reconcileBudget());
         try {
             FileSystemUtils.deleteRecursively(roots.artifacts());
         } catch (IOException e) {
@@ -198,7 +198,7 @@ class ArtifactStartupCheckTest {
         ArtifactId using = readyWithFile(fixtures.stagedFile(4), new byte[] {5, 5, 5, 5});
         registry.beginConsume(using, ConsumeReason.REMOVED);
         ArtifactPayloadStore locked = (ArtifactPayloadStore) java.lang.reflect.Proxy.newProxyInstance(ArtifactPayloadStore.class.getClassLoader(), new Class<?>[] {ArtifactPayloadStore.class},
-            (proxy, method, args) -> {
+            (_, method, args) -> {
                 if (method.getName().equals("delete")) {
                     throw new java.io.UncheckedIOException(new IOException("the file is locked"));
                 }

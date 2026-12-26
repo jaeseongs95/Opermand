@@ -239,7 +239,7 @@ class EnvironmentFileEditorTest {
             envFile,
             backupDir,
             guard,
-            reason -> new RestartOutcome.Refused(RestartRefusalReason.BUSY, List.of("maintenance"))
+            _ -> new RestartOutcome.Refused(RestartRefusalReason.BUSY, List.of("maintenance"))
         );
         String busyRev = busyEditor.get().revision();
         EnvironmentEditorPort.EnvironmentMutationView busy = busyEditor.restart("{\"expectedRevision\":\"" + busyRev + "\",\"acknowledged\":true}");
@@ -251,7 +251,7 @@ class EnvironmentFileEditorTest {
             envFile,
             backupDir,
             guard,
-            (src, dst) -> {
+            (_, _) -> {
                 throw new IOException("simulated disk failure during rename");
             }
         );
@@ -725,7 +725,7 @@ class EnvironmentFileEditorTest {
             envFile,
             backupDir,
             guard,
-            (src, dst) -> {
+            (src, _) -> {
                 Files.delete(src);
                 Files.createDirectories(src.resolve("keep-temp-dir-non-empty"));
                 throw new IOException("simulated replace failure");
@@ -836,7 +836,7 @@ class EnvironmentFileEditorTest {
     }
 
     private static EnvironmentFileEditor newEditor(Path envFile, Path backupDir, StartupFailureGuard guard) {
-        return newEditor(envFile, backupDir, guard, reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()));
+        return newEditor(envFile, backupDir, guard, _ -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()));
     }
 
     private static EnvironmentFileEditor newEditor(Path envFile, Path backupDir, StartupFailureGuard guard, RestartRequester requester) {
@@ -856,7 +856,7 @@ class EnvironmentFileEditorTest {
             new EnvironmentFileEditor.StorageLocations(envFile, backupDir, SettingsKeys.loadDefault(), PRIVATE_STORAGES),
             new EnvironmentFileEditor.LifecycleHooks(
                 guard,
-                reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
+                _ -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
                 CLOCK,
                 MESSAGES
             ),
@@ -874,7 +874,7 @@ class EnvironmentFileEditorTest {
             new EnvironmentFileEditor.StorageLocations(envFile, backupDir, SettingsKeys.loadDefault(), PRIVATE_STORAGES),
             new EnvironmentFileEditor.LifecycleHooks(
                 guard,
-                reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
+                _ -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
                 CLOCK,
                 MESSAGES
             ),
@@ -1085,7 +1085,7 @@ class EnvironmentFileEditorTest {
                 new EnvironmentFileEditor.StorageLocations(envFile, root.resolve("bak-" + i), customKeys, PRIVATE_STORAGES),
                 new EnvironmentFileEditor.LifecycleHooks(
                     new StartupFailureGuard(root.resolve("guard-" + i)),
-                    reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
+                    _ -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
                     CLOCK,
                     MESSAGES
                 )
@@ -1125,7 +1125,7 @@ class EnvironmentFileEditorTest {
             envFile1,
             backupDir1,
             guard1,
-            (src, dst) -> {
+            (_, _) -> {
                 throw new IOException("simulated atomic replace failure");
             }
         );
@@ -1170,7 +1170,7 @@ class EnvironmentFileEditorTest {
             new EnvironmentFileEditor.StorageLocations(envFile2, backupDir2, SettingsKeys.loadDefault(), partialFailStorages),
             new EnvironmentFileEditor.LifecycleHooks(
                 new StartupFailureGuard(root.resolve("partial-guard")),
-                reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
+                _ -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
                 CLOCK,
                 MESSAGES
             )

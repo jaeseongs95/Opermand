@@ -234,12 +234,6 @@ public class TransferOutcomes {
             ResultFlag.FAILED, List.of(text), new CompletionEvidence.NoEvidence());
     }
 
-    /** The target may or may not have been changed: the owner reconciles it and nothing is sent again by itself. */
-    public ExecutionOutcome unknownAfterEffect(String text) {
-        Objects.requireNonNull(text, "text");
-        return unknown(ExecutionReason.EXIT, List.of(text));
-    }
-
     /** The request never changed the target: the connection, the channel or the SFTP subsystem failed, the time ran out, the owner canceled, or a local file failed. */
     public ExecutionOutcome notDispatched(TransferFailureCause cause, Duration deadline) {
         return switch (cause) {

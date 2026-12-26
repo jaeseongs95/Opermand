@@ -302,7 +302,7 @@ class ServerConfigCoverageTest {
         EnvironmentEditorProperties envProps = new EnvironmentEditorProperties(null, tempDir.resolve("opermand.env"), null);
         PrivateStorages storages = new PrivateStorages(List.of(new PosixPrivateStorage(), new AclPrivateStorage()));
         StartupFailureGuard failureGuard = new StartupFailureGuard(tempDir);
-        RestartRequester requester = reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of());
+        RestartRequester requester = _ -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of());
         ObjectProvider<PortalMessages> emptyProvider = new ObjectProvider<>() {
             @Override
             public @NonNull PortalMessages getObject(@Nullable Object @NonNull ... args) {
@@ -387,7 +387,7 @@ class ServerConfigCoverageTest {
             new EnvironmentFileEditor.StorageLocations(envFile, backupDir, SettingsKeys.loadDefault(), storages),
             new EnvironmentFileEditor.LifecycleHooks(
                 new StartupFailureGuard(tempDir),
-                reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
+                _ -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
                 fixedClock,
                 new PortalMessages(PortalMessages.defaultMessageSource())
             )
@@ -465,7 +465,7 @@ class ServerConfigCoverageTest {
             new EnvironmentFileEditor.StorageLocations(dirEnv, backupDir, SettingsKeys.loadDefault(), storages),
             new EnvironmentFileEditor.LifecycleHooks(
                 new StartupFailureGuard(tempDir),
-                reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
+                _ -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
                 fixedClock,
                 new PortalMessages(PortalMessages.defaultMessageSource())
             )
@@ -479,7 +479,7 @@ class ServerConfigCoverageTest {
             new EnvironmentFileEditor.StorageLocations(tempDir.resolve("fresh.env"), blockedBackup, SettingsKeys.loadDefault(), storages),
             new EnvironmentFileEditor.LifecycleHooks(
                 new StartupFailureGuard(tempDir),
-                reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
+                _ -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
                 fixedClock,
                 new PortalMessages(PortalMessages.defaultMessageSource())
             )

@@ -103,7 +103,7 @@ final class ScriptedExecutor implements RemoteExecutor {
 
     /** The command guards and sends the request, and then runs until the test counts the latch down; it then exits with 0. */
     Behavior blocksUntil(CountDownLatch release) {
-        return (request, sink, control) -> {
+        return (request, _, control) -> {
             Instant start = Instant.now();
             control.guard().beforeDispatch();
             requestsSent.incrementAndGet();
@@ -115,7 +115,7 @@ final class ScriptedExecutor implements RemoteExecutor {
 
     /** The command guards and sends the request, and then runs until it is asked to stop; it ends as a canceled execution does: reason cancel, the process gone. */
     Behavior blocksUntilCancelled(CountDownLatch started) {
-        return (request, sink, control) -> {
+        return (request, _, control) -> {
             Instant start = Instant.now();
             control.guard().beforeDispatch();
             requestsSent.incrementAndGet();
@@ -133,7 +133,7 @@ final class ScriptedExecutor implements RemoteExecutor {
 
     /** The command guards, sends the request and then the adapter fails with an exception that no result describes (text of the transport in the message). */
     Behavior failsUnexpectedly() {
-        return (request, sink, control) -> {
+        return (request, _, control) -> {
             control.guard().beforeDispatch();
             requestsSent.incrementAndGet();
             sent.add(request.command().commandLine());

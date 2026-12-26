@@ -140,7 +140,7 @@ public class PgAbortedTransactionDataSource implements BeanPostProcessor {
         }
 
         private <T extends Statement> T proxyStatement(T statement, Class<T> iface) {
-            return iface.cast(Proxy.newProxyInstance(PgAbortedTransactionDataSource.class.getClassLoader(), new Class<?>[] {iface}, (proxy, method, args) -> {
+            return iface.cast(Proxy.newProxyInstance(PgAbortedTransactionDataSource.class.getClassLoader(), new Class<?>[] {iface}, (_, method, args) -> {
                 if (STATEMENT_EXECUTORS.contains(method.getName())) {
                     if (aborted) {
                         throw abortedException();

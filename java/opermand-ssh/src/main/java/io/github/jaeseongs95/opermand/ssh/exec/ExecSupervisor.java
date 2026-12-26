@@ -116,7 +116,7 @@ final class ExecSupervisor implements SupervisedExecChannel.Events {
         this.outcomes = outcomes;
         this.cleanupDone = new CompletableFuture<>();
         this.channel = new SupervisedExecChannel(request.command().commandLine(), this, lease.tty());
-        this.channel.addCloseFutureListener(future -> mainChannelClosed.complete(null));
+        this.channel.addCloseFutureListener(_ -> mainChannelClosed.complete(null));
     }
 
     /** Runs the command and returns when the execution is settled; the channel is closed (or its close started) before it returns. */

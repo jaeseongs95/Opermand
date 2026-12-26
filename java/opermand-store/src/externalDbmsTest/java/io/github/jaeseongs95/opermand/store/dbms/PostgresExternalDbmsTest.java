@@ -601,13 +601,7 @@ class PostgresExternalDbmsTest {
         )).isEqualTo("lone\uFFFDhigh");
 
         // 4. Genuine server-side PG18 22021 error (bypassing bound()) inside record() and closeOpen() must NOT poison outer tx (no 25P02).
-        org.springframework.jdbc.core.JdbcOperations rawNulOps = new JdbcTemplate(appDataSource) {
-            @Override
-            public <T> T execute(org.springframework.jdbc.core.@NonNull ConnectionCallback<T> action) {
-                return super.execute((org.springframework.jdbc.core.ConnectionCallback<T>) conn -> action.doInConnection(injectingRawNulConnection(conn)));
-            }
-        };
-        JdbcRefusalStreakLog failingPgStreaks = new JdbcRefusalStreakLog(appClient, rawNulOps, timestamps);
+        JdbcRefusalStreakLog failingPgStreaks = createRawNulFailingStreaks(appDataSource, appClient, timestamps);
         Long countAfterBadStreak = tx.execute(_ -> {
             failingPgStreaks.record(RefusalStreakKind.ADMIN_LOGIN_REFUSED, "10.0.0.58", "trigger-raw-nul", FIXED_NOW.plusSeconds(3));
             failingPgStreaks.closeOpen(RefusalStreakKind.ADMIN_LOGIN_REFUSED, "10.0.0.58", FIXED_NOW.plusSeconds(4));
@@ -617,6 +611,20 @@ class PostgresExternalDbmsTest {
             );
         });
         assertThat(countAfterBadStreak).isEqualTo(2L);
+    }
+
+    private static JdbcRefusalStreakLog createRawNulFailingStreaks(
+        DataSource appDataSource,
+        JdbcClient appClient,
+        UtcTimestamps timestamps
+    ) {
+        org.springframework.jdbc.core.JdbcOperations rawNulOps = new JdbcTemplate(appDataSource) {
+            @Override
+            public <T> T execute(org.springframework.jdbc.core.@NonNull ConnectionCallback<T> action) {
+                return super.execute((org.springframework.jdbc.core.ConnectionCallback<T>) conn -> action.doInConnection(injectingRawNulConnection(conn)));
+            }
+        };
+        return new JdbcRefusalStreakLog(appClient, rawNulOps, timestamps);
     }
 
     private static Connection injectingRawNulConnection(Connection delegate) {

@@ -99,9 +99,9 @@ final class OutputWorld {
         }
     }
 
-    /** Sets a charge directly, as an older version of the store would have left it, and reconciles the budget ledger to match. */
-    void forceCharge(OutputId id, long chargeBytes) {
-        aggregates.update(row(id).withChargeBytes(chargeBytes));
+    /** Sets a charge of 1024 directly, as an older version of the store would have left it, and reconciles the budget ledger to match. */
+    void forceOvercharge(OutputId id) {
+        aggregates.update(row(id).withChargeBytes(1024));
         manifests.reconcileBudget();
     }
 }

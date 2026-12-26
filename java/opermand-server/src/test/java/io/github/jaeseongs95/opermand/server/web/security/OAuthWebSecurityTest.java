@@ -13,7 +13,6 @@ import io.github.jaeseongs95.opermand.web.security.BearerTokenAuthenticationProv
 import io.github.jaeseongs95.opermand.web.security.LoginThrottle;
 import io.github.jaeseongs95.opermand.web.security.McpSecurityConfiguration;
 import io.github.jaeseongs95.opermand.web.security.OAuthBearerAuthenticator;
-import io.github.jaeseongs95.opermand.web.security.OAuthDcrRateLimiter;
 import io.github.jaeseongs95.opermand.web.security.SecurityRefusal;
 import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
 

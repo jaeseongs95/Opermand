@@ -6,6 +6,7 @@ import java.security.GeneralSecurityException;
 import java.security.Signature;
 import java.time.Instant;
 import java.util.Base64;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
@@ -14,6 +15,7 @@ import java.util.Set;
 import java.util.UUID;
 
 
+import org.jspecify.annotations.NonNull;
 import io.github.jaeseongs95.opermand.domain.id.OwnerId;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthClientId;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthFamilyId;
@@ -106,17 +108,25 @@ public final class OAuthAccessTokenCodec {
         }
     }
 
-    private static final class DecodedJwt {
-        final Map<String, Object> header;
-        final Map<String, Object> payload;
-        final String signingInput;
-        final byte[] signatureBytes;
+    private record DecodedJwt(Map<String, Object> header, Map<String, Object> payload, String signingInput, byte[] signatureBytes) {
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof DecodedJwt(var otherHeader, var otherPayload, var otherInput, var otherSig)
+                && Objects.equals(header, otherHeader)
+                && Objects.equals(payload, otherPayload)
+                && Objects.equals(signingInput, otherInput)
+                && Arrays.equals(signatureBytes, otherSig);
+        }
 
-        DecodedJwt(Map<String, Object> header, Map<String, Object> payload, String signingInput, byte[] signatureBytes) {
-            this.header = header;
-            this.payload = payload;
-            this.signingInput = signingInput;
-            this.signatureBytes = signatureBytes;
+        @Override
+        public int hashCode() {
+            int result = Objects.hash(header, payload, signingInput);
+            return 31 * result + Arrays.hashCode(signatureBytes);
+        }
+
+        @Override
+        public @NonNull String toString() {
+            return "DecodedJwt[redacted]";
         }
     }
 

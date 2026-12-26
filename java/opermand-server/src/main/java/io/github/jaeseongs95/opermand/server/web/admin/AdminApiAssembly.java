@@ -77,7 +77,7 @@ public class AdminApiAssembly {
     @Bean
     @ConditionalOnMissingBean(ReleaseCheckPort.class)
     public ReleaseCheckPort defaultReleaseCheckPort(Clock clock) {
-        return refresh -> new ReleaseCheckPort.ReleaseStatusView(
+        return _ -> new ReleaseCheckPort.ReleaseStatusView(
             ReleaseCheckPort.CURRENT_VERSION,
             null,
             false,

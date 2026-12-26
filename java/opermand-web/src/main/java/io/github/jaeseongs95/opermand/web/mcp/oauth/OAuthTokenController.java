@@ -34,7 +34,6 @@ import io.github.jaeseongs95.opermand.web.security.AdminRequestPolicy;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthClientAuthMethod;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthProtocolError;
 import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
-import io.github.jaeseongs95.opermand.web.security.AdminRequestPolicy;
 import io.github.jaeseongs95.opermand.web.security.LoginThrottle;
 import io.github.jaeseongs95.opermand.web.security.OAuthDcrRateLimiter;
 import io.github.jaeseongs95.opermand.web.security.SourceAddressKey;

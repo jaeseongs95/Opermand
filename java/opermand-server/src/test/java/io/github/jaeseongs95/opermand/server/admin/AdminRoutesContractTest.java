@@ -490,7 +490,7 @@ class AdminRoutesContractTest {
             if (authorization != null) {
                 req = req.header(HttpHeaders.AUTHORIZATION, authorization);
             }
-            return req.exchange((r, res) -> new Reply(res.getStatusCode().value(), res.getHeaders(), new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)), true);
+            return req.exchange((_, res) -> new Reply(res.getStatusCode().value(), res.getHeaders(), new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)), true);
         }
         if ("PUT".equals(method)) {
             var req = client.put().uri(path).contentType(putContentType);
@@ -498,14 +498,14 @@ class AdminRoutesContractTest {
                 req = req.header(HttpHeaders.AUTHORIZATION, authorization);
             }
             return req.body(body != null ? body.getBytes(StandardCharsets.UTF_8) : new byte[0])
-                .exchange((r, res) -> new Reply(res.getStatusCode().value(), res.getHeaders(), new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)), true);
+                .exchange((_, res) -> new Reply(res.getStatusCode().value(), res.getHeaders(), new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)), true);
         }
         var req = client.post().uri(path).contentType(MediaType.APPLICATION_JSON);
         if (authorization != null) {
             req = req.header(HttpHeaders.AUTHORIZATION, authorization);
         }
         return req.body(body != null ? body : "{}")
-            .exchange((r, res) -> new Reply(res.getStatusCode().value(), res.getHeaders(), new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)), true);
+            .exchange((_, res) -> new Reply(res.getStatusCode().value(), res.getHeaders(), new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)), true);
     }
 
     private static Map<String, String> loginBrowserSession(RestClient client) {
@@ -514,7 +514,7 @@ class AdminRoutesContractTest {
             .header(HttpHeaders.ORIGIN, ADMIN_ORIGIN)
             .header(HttpHeaders.USER_AGENT, BROWSER_USER_AGENT)
             .body("token=" + ADMIN_TOKEN)
-            .exchange((r, res) -> new Reply(res.getStatusCode().value(), res.getHeaders(), new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)), true);
+            .exchange((_, res) -> new Reply(res.getStatusCode().value(), res.getHeaders(), new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)), true);
         assertThat(login.status()).isEqualTo(302);
         Map<String, String> cookies = new LinkedHashMap<>();
         absorbCookies(cookies, login.headers());
@@ -542,7 +542,7 @@ class AdminRoutesContractTest {
             if (origin != null) {
                 req = req.header(HttpHeaders.ORIGIN, origin);
             }
-            reply = req.exchange((r, res) -> new Reply(res.getStatusCode().value(), res.getHeaders(), new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)), true);
+            reply = req.exchange((_, res) -> new Reply(res.getStatusCode().value(), res.getHeaders(), new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)), true);
         } else if ("PUT".equals(method)) {
             var req = client.put().uri(path)
                 .contentType(MediaType.APPLICATION_JSON)
@@ -555,7 +555,7 @@ class AdminRoutesContractTest {
                 req = req.header(AdminSessionCsrfTokenRepository.CSRF_HEADER_NAME, csrfToken);
             }
             reply = req.body(body != null ? body : "{}")
-                .exchange((r, res) -> new Reply(res.getStatusCode().value(), res.getHeaders(), new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)), true);
+                .exchange((_, res) -> new Reply(res.getStatusCode().value(), res.getHeaders(), new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)), true);
         } else {
             var req = client.post().uri(path)
                 .contentType(MediaType.APPLICATION_JSON)
@@ -568,7 +568,7 @@ class AdminRoutesContractTest {
                 req = req.header(AdminSessionCsrfTokenRepository.CSRF_HEADER_NAME, csrfToken);
             }
             reply = req.body(body != null ? body : "{}")
-                .exchange((r, res) -> new Reply(res.getStatusCode().value(), res.getHeaders(), new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)), true);
+                .exchange((_, res) -> new Reply(res.getStatusCode().value(), res.getHeaders(), new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)), true);
         }
         absorbCookies(cookies, reply.headers());
         return reply;

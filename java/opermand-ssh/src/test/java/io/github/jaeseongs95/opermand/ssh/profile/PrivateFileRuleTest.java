@@ -132,7 +132,7 @@ class PrivateFileRuleTest {
     void newPathsWithWideRightsAreRemoved() throws IOException {
         TestFiles.requireOrSkip("posix", Files.getFileStore(directory).supportsFileAttributeView("posix"),
             "the file store of the test folder has no posix view (it is an NTFS volume); the Linux CI requires it (-Pportal.test.require=posix) and fails instead of skipping");
-        PrivateFiles ignoringModes = new PrivateFiles(List.of(new PosixPrivateStorage(path -> PosixFilePermissions.fromString("rwxr-xr-x"))));
+        PrivateFiles ignoringModes = new PrivateFiles(List.of(new PosixPrivateStorage(_ -> PosixFilePermissions.fromString("rwxr-xr-x"))));
         Path file = directory.resolve("outer").resolve("known_hosts");
 
         assertThatThrownBy(() -> ignoringModes.createPrivateFile(file)).isInstanceOf(IOException.class).hasMessageContaining("ignored the mode");
@@ -231,7 +231,7 @@ class PrivateFileRuleTest {
         Path folder = Files.createDirectory(directory.resolve("parent"));
         Path file = folder.resolve("known_hosts");
         // The read-back is the test's value (wide rights); it also takes the write right of the folder away, so that the removal that follows fails (an account that is not root).
-        PosixPrivateStorage ignoringModes = new PosixPrivateStorage(path -> {
+        PosixPrivateStorage ignoringModes = new PosixPrivateStorage(_ -> {
             Files.setPosixFilePermissions(folder, PosixFilePermissions.fromString("r-x------"));
             return PosixFilePermissions.fromString("rw-rw-rw-");
         });

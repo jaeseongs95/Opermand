@@ -24,11 +24,11 @@ public class TestSavepoints {
 
     public void run(Runnable body) {
         Objects.requireNonNull(body, "body");
-        nested.executeWithoutResult(status -> body.run());
+        nested.executeWithoutResult(_ -> body.run());
     }
 
     public <T> T call(Supplier<T> body) {
         Objects.requireNonNull(body, "body");
-        return nested.execute(status -> body.get());
+        return nested.execute(_ -> body.get());
     }
 }

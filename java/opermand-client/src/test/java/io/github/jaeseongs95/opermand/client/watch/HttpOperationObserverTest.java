@@ -90,7 +90,7 @@ class HttpOperationObserverTest {
 
         // Extra headers provider returning restricted JDK header name or CRLF-injected secret is rejected without echoing values
         HttpOperationObserver restrictedHeaderObserver = new HttpOperationObserver(
-            client, JSON, origin -> Map.of("Connection", "close-secret-val")
+            client, JSON, _ -> Map.of("Connection", "close-secret-val")
         );
         assertThatThrownBy(() -> restrictedHeaderObserver.observeById(URI.create("https://portal.example.test"), "Bearer tok", OP_ID, 0L))
             .isInstanceOf(IllegalArgumentException.class)
@@ -98,7 +98,7 @@ class HttpOperationObserverTest {
             .hasMessageNotContaining("close-secret-val");
 
         HttpOperationObserver injectedHeaderObserver = new HttpOperationObserver(
-            client, JSON, origin -> Map.of("CF-Access-Client-Secret", "TOP_SECRET_CF_99\r\nX-Injected: 1")
+            client, JSON, _ -> Map.of("CF-Access-Client-Secret", "TOP_SECRET_CF_99\r\nX-Injected: 1")
         );
         assertThatThrownBy(() -> injectedHeaderObserver.observeById(URI.create("https://portal.example.test"), "Bearer tok", OP_ID, 0L))
             .isInstanceOf(IllegalArgumentException.class)
@@ -127,7 +127,7 @@ class HttpOperationObserverTest {
             int port = server.getAddress().getPort();
             URI originWithSlash = URI.create("http://127.0.0.1:" + port + "/");
             HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
-            HttpOperationObserver observer = new HttpOperationObserver(client, JSON, u -> Map.of("X-Custom", "hdr-1"));
+            HttpOperationObserver observer = new HttpOperationObserver(client, JSON, _ -> Map.of("X-Custom", "hdr-1"));
 
             // 1. Standard {ok:true, data:{...}} envelope with nested execution.exitCode
             bodyToReturn.set("""
@@ -234,7 +234,7 @@ class HttpOperationObserverTest {
         try {
             URI origin = URI.create("http://127.0.0.1:" + server.getAddress().getPort());
             HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
-            HttpOperationObserver observer = new HttpOperationObserver(client, JSON, u -> null);
+            HttpOperationObserver observer = new HttpOperationObserver(client, JSON, _ -> null);
 
             List<BatchWatchTarget> targets = List.of(
                 new BatchWatchTarget(OP_ID, null, -5L),
@@ -456,14 +456,14 @@ class HttpOperationObserverTest {
         }
 
         for (String reserved : List.of("Authorization", "Host")) {
-            HttpOperationObserver obsReserved = new HttpOperationObserver(client, JSON, u -> Map.of(reserved, "override-val"));
+            HttpOperationObserver obsReserved = new HttpOperationObserver(client, JSON, _ -> Map.of(reserved, "override-val"));
             assertThatThrownBy(() -> obsReserved.observeById(URI.create("https://portal.example.test"), "Bearer tok", OP_ID, 0L))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("Invalid HTTP header: " + reserved)
                 .hasMessageNotContaining("override-val");
 
             io.github.jaeseongs95.opermand.client.upload.HttpUploadTransport upReserved =
-                new io.github.jaeseongs95.opermand.client.upload.HttpUploadTransport(client, JSON, u -> Map.of(reserved, "override-val"));
+                new io.github.jaeseongs95.opermand.client.upload.HttpUploadTransport(client, JSON, _ -> Map.of(reserved, "override-val"));
             assertThatThrownBy(() -> upReserved.stat(
                 URI.create("https://portal.example.test"), "Bearer tok",
                 io.github.jaeseongs95.opermand.domain.id.ArtifactUuid.parse("11111111-2222-4333-8444-555555555555")
@@ -477,7 +477,7 @@ class HttpOperationObserverTest {
         Map<String, String> dupHeaders = new java.util.LinkedHashMap<>();
         dupHeaders.put("X-Dup", "v1");
         dupHeaders.put("x-dup", "v2");
-        HttpOperationObserver dupObs = new HttpOperationObserver(client, JSON, u -> dupHeaders);
+        HttpOperationObserver dupObs = new HttpOperationObserver(client, JSON, _ -> dupHeaders);
         assertThatThrownBy(() -> dupObs.observeById(URI.create("https://portal.example.test"), "Bearer tok", OP_ID, 0L))
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessageContaining("Duplicate HTTP header");

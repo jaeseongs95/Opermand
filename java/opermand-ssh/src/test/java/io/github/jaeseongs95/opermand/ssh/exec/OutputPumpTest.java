@@ -108,9 +108,9 @@ class OutputPumpTest {
     @Test
     @DisplayName("an executor that refuses to read a stream leaves a pump that is done and says that the stream was not read, not one that saw an empty stream")
     void aRefusedReaderIsNotAnEmptyStream() {
-        OutputPump pump = new OutputPump(StreamKind.STDERR, new ByteArrayInputStream(new byte[10]), frame -> new SinkResult.Accepted(), 1000);
+        OutputPump pump = new OutputPump(StreamKind.STDERR, new ByteArrayInputStream(new byte[10]), _ -> new SinkResult.Accepted(), 1000);
 
-        pump.start(task -> {
+        pump.start(_ -> {
             throw new java.util.concurrent.RejectedExecutionException("injected: the executor is full");
         });
 
@@ -152,7 +152,7 @@ class OutputPumpTest {
             // 1. Sink throws RuntimeException on the first chunk; subsequent chunks are drained without re-invoking sink
             AtomicInteger runtimeCalls = new AtomicInteger();
             byte[] stdoutBytes = "first-chunk-second-chunk".getBytes(StandardCharsets.UTF_8);
-            OutputPump throwingPump = new OutputPump(StreamKind.STDOUT, new ByteArrayInputStream(stdoutBytes), frame -> {
+            OutputPump throwingPump = new OutputPump(StreamKind.STDOUT, new ByteArrayInputStream(stdoutBytes), _ -> {
                 runtimeCalls.incrementAndGet();
                 throw new IllegalStateException("sink storage failure");
             }, 1_000_000);
@@ -167,7 +167,7 @@ class OutputPumpTest {
             // 2. Sink returns SinkResult.Failed(cause)
             byte[] stderrBytes = "err-payload".getBytes(StandardCharsets.UTF_8);
             OutputPump failedResultPump = new OutputPump(StreamKind.STDERR, new ByteArrayInputStream(stderrBytes),
-                frame -> new SinkResult.Failed(new IOException("sink disk full")), 1_000_000);
+                _ -> new SinkResult.Failed(new IOException("sink disk full")), 1_000_000);
             failedResultPump.start(Runnable::run);
 
             assertThat(failedResultPump.done()).isCompleted();

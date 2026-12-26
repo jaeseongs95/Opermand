@@ -147,7 +147,7 @@ class MigrationRunnerTest {
         assertThat(runner.run(Phase.EXPAND, List.of(tables, looking))).isEqualTo(1);
 
         List<String> seenDuringTheScript = jdbc.query("SELECT version, attempt, outcome FROM seen ORDER BY version, attempt",
-            (rows, number) -> rows.getLong("version") + "/" + rows.getInt("attempt") + "/" + rows.getString("outcome"));
+            (rows, _) -> rows.getLong("version") + "/" + rows.getInt("attempt") + "/" + rows.getString("outcome"));
         assertThat(seenDuringTheScript).as("while it ran, the own row (2, 2) was already there as FAILED, the others were as they were")
             .containsExactly("1/1/SUCCEEDED", "2/1/FAILED", "2/2/FAILED");
         assertThat(history(jdbc, Phase.EXPAND)).containsExactly("1/1/SUCCEEDED", "2/1/FAILED", "2/2/SUCCEEDED");

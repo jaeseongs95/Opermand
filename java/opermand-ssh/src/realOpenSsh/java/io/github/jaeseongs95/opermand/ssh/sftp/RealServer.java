@@ -139,7 +139,7 @@ public final class RealServer implements AutoCloseable {
 
     /** A session source that hands out this session; closing a lease leaves it open. */
     public SessionSource sessions() {
-        return (RemoteTarget target, CancelToken cancel) -> new SessionAcquisition.Acquired(new SessionLease() {
+        return (RemoteTarget _, CancelToken _) -> new SessionAcquisition.Acquired(new SessionLease() {
             @Override
             public ClientSession session() {
                 return session;
@@ -159,7 +159,7 @@ public final class RealServer implements AutoCloseable {
 
     /** An executor over this session that runs one command at a time and sends each once; enough to run the fixed commands of the tests. */
     public RemoteExecutor executor() {
-        return (request, sink, control) -> {
+        return (request, sink, _) -> {
             try {
                 Result result = exec(request.command().commandLine(), request.command().stdin().bytes());
                 if (!result.stdout().isEmpty()) {

@@ -89,7 +89,7 @@ final class SourceRules {
                 if (hasOsSniffing(text)) {
                     violations.add(new Violation(RuleIds.OS, file, "uses OS name/platform sniffing instead of capability detection (Principles 1.1)"));
                 }
-                if (mainTree && text.indexOf("lombok") >= 0 && LOMBOK_PATTERN.matcher(stripCommentsTrim(text)).find()) {
+                if (mainTree && text.contains("lombok") && LOMBOK_PATTERN.matcher(stripCommentsTrim(text)).find()) {
                     violations.add(new Violation(RuleIds.LOMBOK, file, "refers to lombok (Principles 8.2)"));
                 }
                 if (mainTree && hasSwallowedCatch(text)) {

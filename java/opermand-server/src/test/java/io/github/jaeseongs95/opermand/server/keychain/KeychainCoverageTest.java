@@ -41,25 +41,25 @@ class KeychainCoverageTest {
 
         // Blank D-Bus env
         MockEnvironment blankDbus = new MockEnvironment().withProperty("DBUS_SESSION_BUS_ADDRESS", "   ");
-        LinuxSecretToolKeychain blankKeychain = new LinuxSecretToolKeychain(blankDbus, true, (cmd, t) -> new LinuxSecretToolKeychain.CommandOutput(0, "ok", false));
+        LinuxSecretToolKeychain blankKeychain = new LinuxSecretToolKeychain(blankDbus, true, (_, _) -> new LinuxSecretToolKeychain.CommandOutput(0, "ok", false));
         assertThat(blankKeychain.lookup("svc", "acct")).isInstanceOf(KeychainLookupResult.Unavailable.class);
 
         // Non-zero exit code other than 1
-        LinuxSecretToolKeychain exit2 = new LinuxSecretToolKeychain(env, true, (cmd, t) -> new LinuxSecretToolKeychain.CommandOutput(2, "", false));
+        LinuxSecretToolKeychain exit2 = new LinuxSecretToolKeychain(env, true, (_, _) -> new LinuxSecretToolKeychain.CommandOutput(2, "", false));
         assertThat(exit2.lookup("svc", "acct")).isInstanceOf(KeychainLookupResult.Unavailable.class);
 
         // Newline-only stdout (both \r and \n) -> NotFound
-        LinuxSecretToolKeychain blankOut = new LinuxSecretToolKeychain(env, true, (cmd, t) -> new LinuxSecretToolKeychain.CommandOutput(0, "\r\n\n", false));
+        LinuxSecretToolKeychain blankOut = new LinuxSecretToolKeychain(env, true, (_, _) -> new LinuxSecretToolKeychain.CommandOutput(0, "\r\n\n", false));
         assertThat(blankOut.lookup("svc", "acct")).isInstanceOf(KeychainLookupResult.NotFound.class);
 
         // IOException from runner
-        LinuxSecretToolKeychain ioFail = new LinuxSecretToolKeychain(env, true, (cmd, t) -> {
+        LinuxSecretToolKeychain ioFail = new LinuxSecretToolKeychain(env, true, (_, _) -> {
             throw new IOException("spawn failed");
         });
         assertThat(ioFail.lookup("svc", "acct")).isInstanceOf(KeychainLookupResult.Unavailable.class);
 
         // InterruptedException from runner sets interrupt flag and returns Unavailable
-        LinuxSecretToolKeychain interrupted = new LinuxSecretToolKeychain(env, true, (cmd, t) -> {
+        LinuxSecretToolKeychain interrupted = new LinuxSecretToolKeychain(env, true, (_, _) -> {
             throw new InterruptedException("interrupted");
         });
         try {

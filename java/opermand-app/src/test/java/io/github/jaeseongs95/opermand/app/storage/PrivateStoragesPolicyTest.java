@@ -129,19 +129,19 @@ class PrivateStoragesPolicyTest {
     void enforcesOwnerOnlyPermissionsOnPosixAndAcl(@TempDir Path dir) throws IOException {
         Path key = Files.writeString(dir.resolve("id_key"), "key-material");
 
-        PosixPrivateStorage strict0600 = new PosixPrivateStorage(p -> Set.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE));
+        PosixPrivateStorage strict0600 = new PosixPrivateStorage(_ -> Set.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE));
         assertThatCode(() -> strict0600.verifyOwnerOnly(key)).doesNotThrowAnyException();
 
-        PosixPrivateStorage strict0400 = new PosixPrivateStorage(p -> Set.of(PosixFilePermission.OWNER_READ));
+        PosixPrivateStorage strict0400 = new PosixPrivateStorage(_ -> Set.of(PosixFilePermission.OWNER_READ));
         assertThatCode(() -> strict0400.verifyOwnerOnly(key)).doesNotThrowAnyException();
 
-        PosixPrivateStorage wideGroup = new PosixPrivateStorage(p -> Set.of(
+        PosixPrivateStorage wideGroup = new PosixPrivateStorage(_ -> Set.of(
             PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE, PosixFilePermission.GROUP_READ));
         assertThatThrownBy(() -> wideGroup.verifyOwnerOnly(key))
             .isInstanceOf(UnsafeStorageException.class)
             .hasMessageContaining("not restricted to owner");
 
-        PosixPrivateStorage executable = new PosixPrivateStorage(p -> Set.of(
+        PosixPrivateStorage executable = new PosixPrivateStorage(_ -> Set.of(
             PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_EXECUTE));
         assertThatThrownBy(() -> executable.verifyOwnerOnly(key))
             .isInstanceOf(UnsafeStorageException.class);
@@ -153,12 +153,12 @@ class PrivateStoragesPolicyTest {
         UserPrincipal owner = () -> "alice";
         UserPrincipal everyone = () -> "Everyone";
 
-        AclPrivateStorage ownerOnlyAcl = new AclPrivateStorage(p -> fakeAclView(owner, List.of(
+        AclPrivateStorage ownerOnlyAcl = new AclPrivateStorage(_ -> fakeAclView(owner, List.of(
             AclEntry.newBuilder().setType(AclEntryType.ALLOW).setPrincipal(owner)
                 .setPermissions(EnumSet.of(AclEntryPermission.READ_DATA)).build())), () -> "alice");
         assertThatCode(() -> ownerOnlyAcl.verifyOwnerOnly(key)).doesNotThrowAnyException();
 
-        AclPrivateStorage mismatchedOwnerAcl = new AclPrivateStorage(p -> fakeAclView(owner, List.of(
+        AclPrivateStorage mismatchedOwnerAcl = new AclPrivateStorage(_ -> fakeAclView(owner, List.of(
             AclEntry.newBuilder().setType(AclEntryType.ALLOW).setPrincipal(owner)
                 .setPermissions(EnumSet.of(AclEntryPermission.READ_DATA)).build())), () -> "bob");
         assertThatThrownBy(() -> mismatchedOwnerAcl.verifyOwnerOnly(key))
@@ -166,18 +166,18 @@ class PrivateStoragesPolicyTest {
             .hasMessageContaining("does not match current process user");
 
         PosixPrivateStorage mismatchedUidPosix = new PosixPrivateStorage(
-            p -> Set.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE),
-            p -> 999999,
-            p -> 1000
+            _ -> Set.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE),
+            _ -> 999999,
+            _ -> 1000
         );
         assertThatThrownBy(() -> mismatchedUidPosix.verifyOwnerOnly(key))
             .isInstanceOf(UnsafeStorageException.class)
             .hasMessageContaining("does not match current process uid");
 
         PosixPrivateStorage strict0700Dir = new PosixPrivateStorage(
-            p -> Set.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE, PosixFilePermission.OWNER_EXECUTE),
-            p -> 1000,
-            p -> 1000
+            _ -> Set.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE, PosixFilePermission.OWNER_EXECUTE),
+            _ -> 1000,
+            _ -> 1000
         );
         assertThatCode(() -> strict0700Dir.verifyOwnerOnlyDirectory(dir)).doesNotThrowAnyException();
         assertThatThrownBy(() -> strict0700Dir.verifyOwnerOnlyDirectory(key))
@@ -189,17 +189,17 @@ class PrivateStoragesPolicyTest {
             .hasMessageContaining("not a directory");
 
         PosixPrivateStorage nullProcUidPosix = new PosixPrivateStorage(
-            p -> Set.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE),
-            p -> 1000,
-            p -> null
+            _ -> Set.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE),
+            _ -> 1000,
+            _ -> null
         );
         assertThatCode(() -> nullProcUidPosix.verifyOwnerOnly(key)).doesNotThrowAnyException();
 
         PosixPrivateStorage posixMissingProcUser = new PosixPrivateStorage(
-            p -> Set.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE),
-            p -> 1000,
-            p -> null,
-            p -> "alice",
+            _ -> Set.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE),
+            _ -> 1000,
+            _ -> null,
+            _ -> "alice",
             () -> null
         );
         assertThatThrownBy(() -> posixMissingProcUser.verifyOwnerOnly(key))
@@ -207,10 +207,10 @@ class PrivateStoragesPolicyTest {
             .hasMessageContaining("cannot determine current process user");
 
         PosixPrivateStorage posixBlankProcUser = new PosixPrivateStorage(
-            p -> Set.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE),
-            p -> 1000,
-            p -> null,
-            p -> "alice",
+            _ -> Set.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE),
+            _ -> 1000,
+            _ -> null,
+            _ -> "alice",
             () -> "   "
         );
         assertThatThrownBy(() -> posixBlankProcUser.verifyOwnerOnly(key))
@@ -218,10 +218,10 @@ class PrivateStoragesPolicyTest {
             .hasMessageContaining("cannot determine current process user");
 
         PosixPrivateStorage posixMissingOwner = new PosixPrivateStorage(
-            p -> Set.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE),
-            p -> 1000,
-            p -> null,
-            p -> null,
+            _ -> Set.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE),
+            _ -> 1000,
+            _ -> null,
+            _ -> null,
             () -> "alice"
         );
         assertThatThrownBy(() -> posixMissingOwner.verifyOwnerOnly(key))
@@ -229,10 +229,10 @@ class PrivateStoragesPolicyTest {
             .hasMessageContaining("no owner principal");
 
         PosixPrivateStorage posixCrossDomainOwner = new PosixPrivateStorage(
-            p -> Set.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE),
-            p -> 1000,
-            p -> null,
-            p -> "EVIL\\alice",
+            _ -> Set.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE),
+            _ -> 1000,
+            _ -> null,
+            _ -> "EVIL\\alice",
             () -> "alice"
         );
         assertThatThrownBy(() -> posixCrossDomainOwner.verifyOwnerOnly(key))
@@ -240,10 +240,10 @@ class PrivateStoragesPolicyTest {
             .hasMessageContaining("does not match current process user");
 
         PosixPrivateStorage posixCaseMismatchOwner = new PosixPrivateStorage(
-            p -> Set.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE),
-            p -> 1000,
-            p -> null,
-            p -> "Alice",
+            _ -> Set.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE),
+            _ -> 1000,
+            _ -> null,
+            _ -> "Alice",
             () -> "alice"
         );
         assertThatThrownBy(() -> posixCaseMismatchOwner.verifyOwnerOnly(key))
@@ -251,10 +251,10 @@ class PrivateStoragesPolicyTest {
             .hasMessageContaining("does not match current process user");
 
         PosixPrivateStorage posixDomainCaseMismatchOwner = new PosixPrivateStorage(
-            p -> Set.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE),
-            p -> 1000,
-            p -> null,
-            p -> "DOMAIN\\alice",
+            _ -> Set.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE),
+            _ -> 1000,
+            _ -> null,
+            _ -> "DOMAIN\\alice",
             () -> "domain\\alice"
         );
         assertThatThrownBy(() -> posixDomainCaseMismatchOwner.verifyOwnerOnly(key))
@@ -262,19 +262,19 @@ class PrivateStoragesPolicyTest {
             .hasMessageContaining("does not match current process user");
 
         PosixPrivateStorage posixExactOwner = new PosixPrivateStorage(
-            p -> Set.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE),
-            p -> 1000,
-            p -> null,
-            p -> "alice",
+            _ -> Set.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE),
+            _ -> 1000,
+            _ -> null,
+            _ -> "alice",
             () -> "alice"
         );
         assertThatCode(() -> posixExactOwner.verifyOwnerOnly(key)).doesNotThrowAnyException();
 
         PosixPrivateStorage posixControlCharOwner = new PosixPrivateStorage(
-            p -> Set.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE),
-            p -> 1000,
-            p -> null,
-            p -> "alice\0",
+            _ -> Set.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE),
+            _ -> 1000,
+            _ -> null,
+            _ -> "alice\0",
             () -> "alice"
         );
         assertThatThrownBy(() -> posixControlCharOwner.verifyOwnerOnly(key))
@@ -300,20 +300,20 @@ class PrivateStoragesPolicyTest {
         assertThat(AclPrivateStorage.principalMatchesProcessUser("alice", null)).isFalse();
         assertThat(AclPrivateStorage.principalMatchesProcessUser("   ", "   ")).isFalse();
 
-        AclPrivateStorage inheritOnlyEmptyOwnerAllow = new AclPrivateStorage(p -> fakeAclView(owner, List.of(
+        AclPrivateStorage inheritOnlyEmptyOwnerAllow = new AclPrivateStorage(_ -> fakeAclView(owner, List.of(
             AclEntry.newBuilder().setType(AclEntryType.ALLOW).setPrincipal(owner)
                 .setFlags(AclEntryFlag.INHERIT_ONLY).build())), () -> "alice");
         assertThatThrownBy(() -> inheritOnlyEmptyOwnerAllow.verifyOwnerOnly(key))
             .isInstanceOf(UnsafeStorageException.class)
             .hasMessageContaining("no owner allow");
 
-        AclPrivateStorage emptyPermOwnerAllow = new AclPrivateStorage(p -> fakeAclView(owner, List.of(
+        AclPrivateStorage emptyPermOwnerAllow = new AclPrivateStorage(_ -> fakeAclView(owner, List.of(
             AclEntry.newBuilder().setType(AclEntryType.ALLOW).setPrincipal(owner).build())), () -> "alice");
         assertThatThrownBy(() -> emptyPermOwnerAllow.verifyOwnerOnly(key))
             .isInstanceOf(UnsafeStorageException.class)
             .hasMessageContaining("no owner allow");
 
-        AclPrivateStorage nullProcOwnerAcl = new AclPrivateStorage(p -> fakeAclView(owner, List.of(
+        AclPrivateStorage nullProcOwnerAcl = new AclPrivateStorage(_ -> fakeAclView(owner, List.of(
             AclEntry.newBuilder().setType(AclEntryType.ALLOW).setPrincipal(owner)
                 .setPermissions(EnumSet.of(AclEntryPermission.READ_DATA)).build())), () -> null);
         assertThatThrownBy(() -> nullProcOwnerAcl.verifyOwnerOnly(key))
@@ -323,7 +323,7 @@ class PrivateStoragesPolicyTest {
             .isInstanceOf(UnsafeStorageException.class)
             .hasMessageContaining("cannot determine current process user");
 
-        AclPrivateStorage blankProcOwnerAcl = new AclPrivateStorage(p -> fakeAclView(owner, List.of(
+        AclPrivateStorage blankProcOwnerAcl = new AclPrivateStorage(_ -> fakeAclView(owner, List.of(
             AclEntry.newBuilder().setType(AclEntryType.ALLOW).setPrincipal(owner)
                 .setPermissions(EnumSet.of(AclEntryPermission.READ_DATA)).build())), () -> "   ");
         assertThatThrownBy(() -> blankProcOwnerAcl.verifyOwnerOnly(key))
@@ -331,19 +331,19 @@ class PrivateStoragesPolicyTest {
             .hasMessageContaining("cannot determine current process user");
 
         UserPrincipal evilDomainOwner = () -> "EVIL\\alice";
-        AclPrivateStorage crossDomainAcl = new AclPrivateStorage(p -> fakeAclView(evilDomainOwner, List.of(
+        AclPrivateStorage crossDomainAcl = new AclPrivateStorage(_ -> fakeAclView(evilDomainOwner, List.of(
             AclEntry.newBuilder().setType(AclEntryType.ALLOW).setPrincipal(evilDomainOwner)
                 .setPermissions(EnumSet.of(AclEntryPermission.READ_DATA)).build())), () -> "alice");
         assertThatThrownBy(() -> crossDomainAcl.verifyOwnerOnly(key))
             .isInstanceOf(UnsafeStorageException.class)
             .hasMessageContaining("does not match current process user");
 
-        AclPrivateStorage missingOwnerPrincipalAcl = new AclPrivateStorage(p -> fakeAclView(null, List.of()), () -> "alice");
+        AclPrivateStorage missingOwnerPrincipalAcl = new AclPrivateStorage(_ -> fakeAclView(null, List.of()), () -> "alice");
         assertThatThrownBy(() -> missingOwnerPrincipalAcl.verifyOwnerOnly(key))
             .isInstanceOf(UnsafeStorageException.class)
             .hasMessageContaining("no owner principal");
 
-        AclPrivateStorage sharedAcl = new AclPrivateStorage(p -> fakeAclView(owner, List.of(
+        AclPrivateStorage sharedAcl = new AclPrivateStorage(_ -> fakeAclView(owner, List.of(
             AclEntry.newBuilder().setType(AclEntryType.ALLOW).setPrincipal(owner)
                 .setPermissions(EnumSet.of(AclEntryPermission.READ_DATA)).build(),
             AclEntry.newBuilder().setType(AclEntryType.ALLOW).setPrincipal(everyone)
@@ -352,24 +352,24 @@ class PrivateStoragesPolicyTest {
             .isInstanceOf(UnsafeStorageException.class)
             .hasMessageContaining("beyond its owner");
 
-        AclPrivateStorage emptyAcl = new AclPrivateStorage(p -> fakeAclView(owner, List.of()), () -> "alice");
+        AclPrivateStorage emptyAcl = new AclPrivateStorage(_ -> fakeAclView(owner, List.of()), () -> "alice");
         assertThatThrownBy(() -> emptyAcl.verifyOwnerOnly(key))
             .isInstanceOf(UnsafeStorageException.class)
             .hasMessageContaining("no access control list entries");
 
-        AclPrivateStorage noOwnerAllowAcl = new AclPrivateStorage(p -> fakeAclView(owner, List.of(
+        AclPrivateStorage noOwnerAllowAcl = new AclPrivateStorage(_ -> fakeAclView(owner, List.of(
             AclEntry.newBuilder().setType(AclEntryType.DENY).setPrincipal(everyone)
                 .setPermissions(EnumSet.of(AclEntryPermission.READ_DATA)).build())), () -> "alice");
         assertThatThrownBy(() -> noOwnerAllowAcl.verifyOwnerOnly(key))
             .isInstanceOf(UnsafeStorageException.class)
             .hasMessageContaining("no owner allow");
 
-        AclPrivateStorage missingView = new AclPrivateStorage(p -> null);
+        AclPrivateStorage missingView = new AclPrivateStorage(_ -> null);
         assertThatThrownBy(() -> missingView.verifyOwnerOnly(key))
             .isInstanceOf(UnsafeStorageException.class)
             .hasMessageContaining("no access control list view");
 
-        AclPrivateStorage nullAcl = new AclPrivateStorage(p -> fakeAclView(owner, null), () -> "alice");
+        AclPrivateStorage nullAcl = new AclPrivateStorage(_ -> fakeAclView(owner, null), () -> "alice");
         assertThatThrownBy(() -> nullAcl.verifyOwnerOnly(key))
             .isInstanceOf(UnsafeStorageException.class)
             .hasMessageContaining("no access control list entries");
@@ -377,7 +377,7 @@ class PrivateStoragesPolicyTest {
             .isInstanceOf(UnsafeStorageException.class)
             .hasMessageContaining("not a regular file");
 
-        PrivateStorages enforcedPosix = new PrivateStorages(List.of(wideGroup), p -> fakeStore("ext4", true));
+        PrivateStorages enforcedPosix = new PrivateStorages(List.of(wideGroup), _ -> fakeStore("ext4", true));
         assertThatThrownBy(() -> enforcedPosix.requireOwnerOnlyFile(key)).isInstanceOf(UnsafeStorageException.class);
 
         // Minimal PrivateStorage implementation must fail closed (UnsafeStorageException) if verify methods are not overridden

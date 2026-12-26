@@ -1777,7 +1777,7 @@ class OAuthServicesFlowTest {
         );
         String verifier = "v".repeat(48);
         String challenge = pkceChallenge(verifier);
-        List<String> hiddenTokens = List.of("\u200B", "\u202E", "\uFEFF", "\u3164", "\u034F", "\uFFA0", "\uDB40\uDC20", "\uD800");
+        List<String> hiddenTokens = List.of("\u200B", "\u202E", "\uFEFF", Character.toString(0x3164), "\u034F", Character.toString(0xFFA0), "\uDB40\uDC20", "\uD800");
 
         for (String token : hiddenTokens) {
             String badRedirect = "https://client.example/cb" + token;

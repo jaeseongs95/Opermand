@@ -155,7 +155,7 @@ class ExecutionDispatcherTest {
     @Test
     @DisplayName("S3-SS-09 a target that changed while the connection was made is refused by the guard before the request: failed with TARGET_CHANGED at TARGET_GUARD, nothing sent")
     void theGuardRefusesAChangedTarget() throws Exception {
-        executor.when("slow-connect", (request, sink, control) -> {
+        executor.when("slow-connect", (_, _, control) -> {
             targets.change("Web changed while connecting");
             control.guard().beforeDispatch();
             throw new AssertionError("The guard let a changed target through");
@@ -296,7 +296,7 @@ class ExecutionDispatcherTest {
         java.util.Arrays.fill(controls, (byte) 0x01);
         byte[] invalid = new byte[cap];
         java.util.Arrays.fill(invalid, (byte) 0xFF);
-        executor.when("worst-output", (request, sink, control) -> {
+        executor.when("worst-output", (_, sink, control) -> {
             control.guard().beforeDispatch();
             sendInFrames(sink, StreamKind.STDOUT, controls);
             sendInFrames(sink, StreamKind.STDERR, invalid);
@@ -320,7 +320,7 @@ class ExecutionDispatcherTest {
         int cap = (int) ExecutionLimits.defaults().outputPerStream().toBytes();
         byte[] controls = new byte[cap];
         java.util.Arrays.fill(controls, (byte) 0x01);
-        executor.when("control-output", (request, sink, control) -> {
+        executor.when("control-output", (_, sink, control) -> {
             control.guard().beforeDispatch();
             sendInFrames(sink, StreamKind.STDOUT, controls);
             sendInFrames(sink, StreamKind.STDERR, controls);

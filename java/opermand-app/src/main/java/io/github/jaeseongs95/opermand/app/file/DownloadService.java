@@ -120,7 +120,7 @@ public class DownloadService {
         try {
             DiskCheck disk = DiskCheck.measure(payloads::usable);
             ArtifactSpec spec = reservationOf(job);
-            reservation = Objects.requireNonNull(writeTx.execute(status -> registry.reserve(spec, clock.instant(), disk)), "reservation");
+            reservation = Objects.requireNonNull(writeTx.execute(_ -> registry.reserve(spec, clock.instant(), disk)), "reservation");
         } catch (RequestRefusedException e) {
             return new DownloadExecution.NotStored(outcomes.portalFailure(e));
         }
@@ -167,7 +167,7 @@ public class DownloadService {
             return new DownloadExecution.NotStored(outcomes.downloadNotStored("FILE_CHANGED", "The stored bytes are not what the target confirmed; nothing was delivered."));
         }
         try {
-            ArtifactRecord ready = Objects.requireNonNull(writeTx.execute(status -> {
+            ArtifactRecord ready = Objects.requireNonNull(writeTx.execute(_ -> {
                 ArtifactRecord completed = registry.completeDownload(id, actual);
                 return operationId != null ? registry.attachDownload(id, operationId) : completed;
             }), "ready");
@@ -207,9 +207,9 @@ public class DownloadService {
     /** Removes the bytes and the row, and so the charge. A failure here is logged. When it came after the row was set to {@code DELETING}, a later reap removes the row at once and the start-up check finishes it; when the row could not be set to {@code DELETING}, it stays and a reap removes it when it expires. */
     private void discard(ArtifactId id) {
         try {
-            writeTx.executeWithoutResult(status -> registry.beginDelete(id));
+            writeTx.executeWithoutResult(_ -> registry.beginDelete(id));
             payloads.delete(id);
-            writeTx.executeWithoutResult(status -> registry.release(id, ReleaseReason.REFUSED));
+            writeTx.executeWithoutResult(_ -> registry.release(id, ReleaseReason.REFUSED));
         } catch (RuntimeException e) {
             LOG.warn("The download artifact {} could not be discarded; a later reap or the start-up check removes it (at once when the removal had begun, otherwise at the expiry of the artifact)", id.value(), e);
         }

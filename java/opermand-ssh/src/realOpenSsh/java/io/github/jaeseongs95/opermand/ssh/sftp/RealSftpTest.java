@@ -89,7 +89,7 @@ class RealSftpTest {
         scheduler.setDaemon(true);
         scheduler.initialize();
         SftpFailureClassifier classifier = new SftpFailureClassifier();
-        RemotePathChecker checker = new RemotePathChecker((id, path) -> new PathPolicyDecision.NotApplicable(), classifier);
+        RemotePathChecker checker = new RemotePathChecker((_, _) -> new PathPolicyDecision.NotApplicable(), classifier);
         WindowsCommandWrapper windowsWrapper = new WindowsCommandWrapper(new RemoteScripts());
         AtomicReplacer replacer = new AtomicReplacer(checker, classifier, new SecureRandom(), Clock.systemUTC(),
             List.of(new WindowsMetadataPreservingReplacer(windowsWrapper, server.executor())));

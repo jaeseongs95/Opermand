@@ -52,7 +52,7 @@ class RequestAdmissionTest {
 
     private static ErrorCode refusedWith(CompletionStage<?> stage) {
         CompletableFuture<?> future = stage.toCompletableFuture();
-        future.handle((value, error) -> null).join();
+        future.handle((_, _) -> null).join();
         assertThat(future).isCompletedExceptionally();
         Throwable failure = future.exceptionNow();
         assertThat(failure).isInstanceOf(RequestRefusedException.class);
@@ -246,13 +246,13 @@ class RequestAdmissionTest {
         java.util.concurrent.atomic.AtomicBoolean timerCancelled = new java.util.concurrent.atomic.AtomicBoolean();
         java.util.concurrent.atomic.AtomicReference<AdmissionTicket> holderRef = new java.util.concurrent.atomic.AtomicReference<>();
         java.util.concurrent.ScheduledFuture<Object> mockFuture = org.mockito.Mockito.mock();
-        org.mockito.Mockito.when(mockFuture.cancel(false)).thenAnswer(inv -> {
+        org.mockito.Mockito.when(mockFuture.cancel(false)).thenAnswer(_ -> {
             timerCancelled.set(true);
             return true;
         });
         org.springframework.scheduling.TaskScheduler promoteDuringSchedule = org.mockito.Mockito.mock(org.springframework.scheduling.TaskScheduler.class);
         org.mockito.Mockito.when(promoteDuringSchedule.schedule(org.mockito.ArgumentMatchers.any(Runnable.class), org.mockito.ArgumentMatchers.any(java.time.Instant.class)))
-            .thenAnswer(inv -> {
+            .thenAnswer(_ -> {
                 holderRef.get().release();
                 return mockFuture;
             });
@@ -273,7 +273,7 @@ class RequestAdmissionTest {
         java.util.concurrent.ScheduledFuture<Object> okFuture = org.mockito.Mockito.mock();
         org.springframework.scheduling.TaskScheduler promoteThenThrow = org.mockito.Mockito.mock(org.springframework.scheduling.TaskScheduler.class);
         org.mockito.Mockito.when(promoteThenThrow.schedule(org.mockito.ArgumentMatchers.any(Runnable.class), org.mockito.ArgumentMatchers.any(java.time.Instant.class)))
-            .thenAnswer(inv -> {
+            .thenAnswer(_ -> {
                 if (shouldThrow.getAndSet(false)) {
                     holderRef.get().release();
                     throw new org.springframework.core.task.TaskRejectedException("scheduler rejected after promote");

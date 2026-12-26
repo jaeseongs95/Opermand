@@ -124,7 +124,7 @@ class ResidentDaemonBoundaryTest {
         SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("rd-tok-");
         exec.setVirtualThreads(true);
         try (ResidentDaemon daemon = ResidentDaemon.tryStart(
-            stateDir, cfg, obs, route -> null,
+            stateDir, cfg, obs, _ -> null,
             new CompletionWaker(blankEnv, JSON, noopRunner()), null, blankEnv, FIXED_CLOCK, fs, exec, JSON
         ).orElseThrow()) {
             daemon.store().registerWatch("blank-sources", "codex", SESSION_ID, "1".repeat(48), null, "srv");
@@ -141,7 +141,7 @@ class ResidentDaemonBoundaryTest {
         ), null);
         StandardEnvironment emptyEnv = envOf(Map.of());
         try (ResidentDaemon daemon = ResidentDaemon.tryStart(
-            absentTokDir, absentTokCfg, obs, route -> null,
+            absentTokDir, absentTokCfg, obs, _ -> null,
             new CompletionWaker(emptyEnv, JSON, noopRunner()), null, emptyEnv, FIXED_CLOCK, fs, exec, JSON
         ).orElseThrow()) {
             daemon.store().registerWatch("no-env-route", "codex", SESSION_ID, "5".repeat(48), null, "srv");
@@ -156,7 +156,7 @@ class ResidentDaemonBoundaryTest {
         ), null);
         StandardEnvironment validEnv = envOf(Map.of("OPERMAND_DEVICE_TOKEN", "dev-secret-tok"));
         try (ResidentDaemon daemon = ResidentDaemon.tryStart(
-            fallbackDir, singleCfg, obs, route -> null,
+            fallbackDir, singleCfg, obs, _ -> null,
             new CompletionWaker(validEnv, JSON, noopRunner()), null, validEnv, FIXED_CLOCK, fs, exec, JSON
         ).orElseThrow()) {
             DaemonIpcClient ipc = new DaemonIpcClient(fallbackDir, JSON, fs);

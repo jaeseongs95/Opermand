@@ -1,19 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { FakeElement } from './helpers/fake-dom.mjs';
+import { FakeElement, installUnrefSetTimeout } from './helpers/fake-dom.mjs';
 
 import { veridgerKind, veridgerCase } from './helpers/veridger-case.mjs';
 
 veridgerKind('UI');
 
-
-const rawSetTimeout = globalThis.setTimeout;
-globalThis.setTimeout = (fn, ms, ...args) => {
-  const handle = rawSetTimeout(fn, ms, ...args);
-  if (typeof ms === 'number' && ms >= 1000) handle.unref?.();
-  return handle;
-};
-test.after(() => { globalThis.setTimeout = rawSetTimeout; });
+installUnrefSetTimeout(test);
 
 
 const storage = new Map();

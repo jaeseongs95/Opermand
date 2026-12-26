@@ -54,12 +54,12 @@ class JdbcRestartRecoveryRollbackTest {
     @DisplayName("when one stored operation cannot be recovered, none is: the journal is as it was before the recovery")
     void aFailureRollsBackEveryChange() {
         // Two operations that wait for the owner: the recovery expires both (a queued operation would be left alone and could not show a rollback).
-        Operation first = tx.execute(status -> fx.pending(journal, fx.command("first", "alpha", "echo 1", new ConflictKey.None())));
-        Operation second = tx.execute(status -> fx.pending(journal, fx.command("second", "alpha", "echo 2", new ConflictKey.None())));
+        Operation first = tx.execute(_ -> fx.pending(journal, fx.command("first", "alpha", "echo 1", new ConflictKey.None())));
+        Operation second = tx.execute(_ -> fx.pending(journal, fx.command("second", "alpha", "echo 2", new ConflictKey.None())));
         jdbc.update("DELETE FROM operation_command WHERE operation_id = ?", second.id().value());
         long events = Objects.requireNonNull(jdbc.queryForObject("SELECT COUNT(*) FROM operation_event", Long.class));
 
-        assertThatThrownBy(() -> tx.executeWithoutResult(status -> recovery.recoverAfterRestart(JournalFixture.NOW.plusSeconds(60))))
+        assertThatThrownBy(() -> tx.executeWithoutResult(_ -> recovery.recoverAfterRestart(JournalFixture.NOW.plusSeconds(60))))
             .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(OperationErrorCode.INVALID_OPERATION_RECORD));
 
         assertThat(jdbc.queryForList("SELECT state FROM operation", String.class)).containsExactly("PENDING", "PENDING");

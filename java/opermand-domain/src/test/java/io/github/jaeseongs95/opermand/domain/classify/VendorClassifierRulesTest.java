@@ -196,10 +196,10 @@ class VendorClassifierRulesTest {
         assertThat(Interpreter.resolve("rscript")).contains(Interpreter.R_SCRIPT);
         assertThat(Interpreter.resolve("Node.EXE")).contains(Interpreter.NODE);
         assertThat(Interpreter.resolve("sh.BAT")).contains(Interpreter.SH);
-        assertThat(Interpreter.resolve("\u212Ash")).as("the Kelvin sign folds to k in JavaScript and in Java").contains(Interpreter.KSH);
+        assertThat(Interpreter.resolve((char) 0x212A + "sh")).as("the Kelvin sign folds to k in JavaScript and in Java").contains(Interpreter.KSH);
         assertThat(Interpreter.resolve("pwsh.exe.exe")).isEmpty();
         assertThat(Interpreter.resolve("ps")).isEmpty();
-        assertThat(Interpreter.resolve("Rscr\u0130pt")).isEmpty();
+        assertThat(Interpreter.resolve("Rscr" + (char) 0x0130 + "pt")).isEmpty();
     }
 
     @VeridgerCase("SSH_PORTAL-TC-UNIT-3633")
@@ -289,8 +289,8 @@ class VendorClassifierRulesTest {
         assertThat(decoder.decode(sudoId.replace("=", ""))).as("no padding").contains("sudo id");
         assertThat(decoder.decode("cwB1AGQAbwAg*AGkA?ZAA=")).as("characters outside the alphabets are skipped").contains("sudo id");
         assertThat(decoder.decode("cwB1AGQA\nbwAgAGkAZAA=")).as("so is white space").contains("sudo id");
-        assertThat(decoder.decode("/wD+AA==")).as("standard alphabet").contains("\u00FF\u00FE");
-        assertThat(decoder.decode("_wD-AA")).as("URL-safe alphabet without padding").contains("\u00FF\u00FE");
+        assertThat(decoder.decode("/wD+AA==")).as("standard alphabet").contains(new String(new char[]{0x00FF, 0x00FE}));
+        assertThat(decoder.decode("_wD-AA")).as("URL-safe alphabet without padding").contains(new String(new char[]{0x00FF, 0x00FE}));
         assertThat(decoder.decode("cwB1AGQAbwAgAGkAZAA=cwB1AGQAbwAg")).as("the first = ends the input").contains("sudo id");
         assertThat(decoder.decode(Base64.getEncoder().encodeToString(new byte[] {'s', 0, 'u', 0, 'd'}))).as("an odd last byte is dropped").contains("su");
     }

@@ -60,7 +60,7 @@ class SchemaMigrationTest {
     @DisplayName("Applied scripts are V1 to V22, each once as attempt 1, and a second migration runs nothing")
     void aSecondRunChangesNothing() {
         List<String> applied = jdbc.query("SELECT version, attempt, outcome FROM portal_meta.expand_history ORDER BY version, attempt",
-            (rows, number) -> rows.getLong("version") + "/" + rows.getInt("attempt") + "/" + rows.getString("outcome"));
+            (rows, _) -> rows.getLong("version") + "/" + rows.getInt("attempt") + "/" + rows.getString("outcome"));
         assertThat(applied).containsExactly("1/1/SUCCEEDED", "2/1/SUCCEEDED", "3/1/SUCCEEDED", "4/1/SUCCEEDED", "5/1/SUCCEEDED", "6/1/SUCCEEDED", "7/1/SUCCEEDED", "8/1/SUCCEEDED",
             "9/1/SUCCEEDED", "10/1/SUCCEEDED", "11/1/SUCCEEDED", "12/1/SUCCEEDED", "13/1/SUCCEEDED", "14/1/SUCCEEDED", "15/1/SUCCEEDED", "16/1/SUCCEEDED", "17/1/SUCCEEDED",
             "18/1/SUCCEEDED", "19/1/SUCCEEDED", "20/1/SUCCEEDED", "21/1/SUCCEEDED", "22/1/SUCCEEDED");

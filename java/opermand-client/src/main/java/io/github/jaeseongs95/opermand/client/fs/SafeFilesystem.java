@@ -51,9 +51,9 @@ public final class SafeFilesystem {
     private static final Set<String> RESERVED_WINDOWS_STEMS = Set.of(
         "CON", "PRN", "AUX", "NUL",
         "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
-        "COM\u00B9", "COM\u00B2", "COM\u00B3",
+        "COM" + (char) 0x00B9, "COM" + (char) 0x00B2, "COM" + (char) 0x00B3,
         "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
-        "LPT\u00B9", "LPT\u00B2", "LPT\u00B3",
+        "LPT" + (char) 0x00B9, "LPT" + (char) 0x00B2, "LPT" + (char) 0x00B3,
         "CONIN$", "CONOUT$"
     );
     private static final Pattern DRIVE_RELATIVE_PATH = Pattern.compile("^[A-Za-z]:(?![\\\\/]).*");
@@ -220,7 +220,7 @@ public final class SafeFilesystem {
             throw new IllegalArgumentException("NUL byte is forbidden in path");
         }
         char first = raw.charAt(0);
-        if (first == '-' || (first >= '\u2013' && first <= '\u2015')) {
+        if (first == '-' || (first >= (char) 0x2013 && first <= (char) 0x2015)) {
             throw new IllegalArgumentException("Path must not begin with a dash: " + raw);
         }
         if (raw.startsWith("\\\\") || raw.startsWith("//") || raw.startsWith("\\/") || raw.startsWith("/\\")) {

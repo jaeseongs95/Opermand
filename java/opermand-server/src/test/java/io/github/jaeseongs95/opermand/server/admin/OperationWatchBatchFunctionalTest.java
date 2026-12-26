@@ -202,7 +202,7 @@ class OperationWatchBatchFunctionalTest {
             .contentType(MediaType.APPLICATION_JSON)
             .header(HttpHeaders.AUTHORIZATION, authorization)
             .body(body)
-            .exchange((req, res) -> new Reply(
+            .exchange((_, res) -> new Reply(
                 res.getStatusCode().value(),
                 res.getHeaders(),
                 new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)

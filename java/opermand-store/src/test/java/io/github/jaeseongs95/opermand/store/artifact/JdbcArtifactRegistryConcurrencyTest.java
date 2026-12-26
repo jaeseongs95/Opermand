@@ -86,7 +86,7 @@ class JdbcArtifactRegistryConcurrencyTest {
         actions.deleteAll();
         chunks.deleteAll();
         artifacts.deleteAll();
-        tx.executeWithoutResult(status -> registry.reconcileBudget());
+        tx.executeWithoutResult(_ -> registry.reconcileBudget());
     }
 
     @VeridgerCase("SSH_PORTAL-TC-INT-0603")
@@ -113,7 +113,7 @@ class JdbcArtifactRegistryConcurrencyTest {
     @Test
     @DisplayName("two callers that acknowledge the same chunk number at once: second waits on DB lock then gets ARTIFACT_CHUNK_CONFLICT")
     void theSameChunkNumberIsAcknowledgedOnce() throws Exception {
-        ArtifactId id = fixtures.reservedId(tx.execute(status -> registry.reserve(fixtures.upload(8), fixtures.at(), ArtifactFixtures.UNLIMITED_DISK)));
+        ArtifactId id = fixtures.reservedId(tx.execute(_ -> registry.reserve(fixtures.upload(8), fixtures.at(), ArtifactFixtures.UNLIMITED_DISK)));
 
         List<Optional<ErrorCode>> outcomes = raceWithLockWait(
             () -> registry.append(id, 0, fixtures.chunk(fixtures.bytes(4, 1))),
@@ -155,7 +155,7 @@ class JdbcArtifactRegistryConcurrencyTest {
         CountDownLatch releaseHolder = new CountDownLatch(1);
         AtomicLong holderSession = new AtomicLong(-1L);
         try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
-            Future<Optional<ErrorCode>> one = pool.submit(() -> tx.execute(status -> {
+            Future<Optional<ErrorCode>> one = pool.submit(() -> tx.execute(_ -> {
                 first.run();
                 holderSession.set(H2LockWaits.currentSessionId(jdbc));
                 holderReady.countDown();
@@ -183,7 +183,7 @@ class JdbcArtifactRegistryConcurrencyTest {
 
     private Optional<ErrorCode> attempt(Runnable call) {
         try {
-            tx.executeWithoutResult(status -> call.run());
+            tx.executeWithoutResult(_ -> call.run());
             return Optional.empty();
         } catch (RequestRefusedException e) {
             LOG.debug("The call was refused", e);

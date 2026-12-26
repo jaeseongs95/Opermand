@@ -21,7 +21,7 @@ public class RunningExecutions {
 
     /** The cancel for the execution of the operation; the same one while the execution is registered. */
     public CancelSource register(OperationId id) {
-        return running.computeIfAbsent(id, key -> new CancelSource());
+        return running.computeIfAbsent(id, _ -> new CancelSource());
     }
 
     /** Asks the execution to stop; true when one was registered. */

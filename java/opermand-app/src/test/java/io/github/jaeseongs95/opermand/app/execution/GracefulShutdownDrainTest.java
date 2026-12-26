@@ -211,7 +211,7 @@ class GracefulShutdownDrainTest {
             List.of()
         );
 
-        when(scheduler.select(any())).thenAnswer(invocation -> {
+        when(scheduler.select(any())).thenAnswer(_ -> {
             dispatcher.closeAndDrain(Duration.ofMillis(50));
             dispatcher.wake();
             return new SchedulingDecision.ExpireQueued(List.of(OP_1));
@@ -299,7 +299,7 @@ class GracefulShutdownDrainTest {
         };
 
         ClaimStore blockingClaims = mock(ClaimStore.class);
-        when(blockingClaims.claimDeferred(any(), any(Long.class), any(), any())).thenAnswer(inv -> {
+        when(blockingClaims.claimDeferred(any(), any(Long.class), any(), any())).thenAnswer(_ -> {
             claimEntered.countDown();
             if (!allowClaimProceed.await(5, TimeUnit.SECONDS)) {
                 throw new AssertionError("allowClaimProceed latch timed out");
@@ -363,7 +363,7 @@ class GracefulShutdownDrainTest {
         CountDownLatch stuckClaimEntered = new CountDownLatch(1);
         CountDownLatch releaseStuckClaim = new CountDownLatch(1);
         ClaimStore stuckClaims = mock(ClaimStore.class);
-        when(stuckClaims.claimDeferred(any(), any(Long.class), any(), any())).thenAnswer(inv -> {
+        when(stuckClaims.claimDeferred(any(), any(Long.class), any(), any())).thenAnswer(_ -> {
             stuckClaimEntered.countDown();
             if (!releaseStuckClaim.await(5, TimeUnit.SECONDS)) {
                 throw new IllegalStateException("Stuck claim wait timed out");

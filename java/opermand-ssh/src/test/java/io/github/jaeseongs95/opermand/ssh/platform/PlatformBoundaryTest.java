@@ -338,7 +338,7 @@ class PlatformBoundaryTest {
         assertThat(windows(gd + "; ; " + gd).isComplete()).isFalse();
         assertThat(windows(gd + " |").isComplete()).isFalse();
         assertThat(windows(gd + "\t-Format o").completeness()).isEqualTo(Completeness.INCOMPLETE);
-        assertThat(windows(gd + " \u2014x").isComplete()).isFalse();
+        assertThat(windows(gd + " " + (char) 0x2014 + "x").isComplete()).isFalse();
     }
 
     // ---- PythonSourceReceiver ----
@@ -499,7 +499,7 @@ class PlatformBoundaryTest {
     }
 
     private HiddenLinkProbe.Verdict probeWith(ExecutionOutcome outcome, RemoteTarget target, WindowsRemotePath path) {
-        RemoteExecutor stub = (req, sink, ctrl) -> new ExecutionReport(outcome, ExecutionTimeline.empty());
+        RemoteExecutor stub = (_, _, _) -> new ExecutionReport(outcome, ExecutionTimeline.empty());
         WindowsReparseProbe probe = new WindowsReparseProbe(wrapper, stub);
         return probe.check(target, path, TransferLimits.defaults(), new ExecutionControl(new CancelSource(), () -> { }));
     }

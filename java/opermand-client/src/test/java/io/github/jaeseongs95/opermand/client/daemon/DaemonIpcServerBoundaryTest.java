@@ -163,7 +163,7 @@ class DaemonIpcServerBoundaryTest {
             Files.writeString(staleSock, "stale-socket-placeholder", StandardCharsets.UTF_8);
             boolean fitsUnix = staleSock.toString().getBytes(StandardCharsets.UTF_8).length <= DaemonIpcServer.MAX_AF_UNIX_PATH_UTF8_BYTES;
 
-            try (DaemonIpcServer server = new DaemonIpcServer(staleDir, json, fs, exec, req -> Map.of("ok", true, "staleReplaced", true))) {
+            try (DaemonIpcServer server = new DaemonIpcServer(staleDir, json, fs, exec, _ -> Map.of("ok", true, "staleReplaced", true))) {
                 if (fitsUnix) {
                     assertThat(server.transport()).isEqualTo("unix");
                 } else {
@@ -183,11 +183,11 @@ class DaemonIpcServerBoundaryTest {
             Path hostileSockDir = Files.createDirectory(blockedDir.resolve("d.sock"));
             boolean fitsUnix = hostileSockDir.toString().getBytes(StandardCharsets.UTF_8).length <= DaemonIpcServer.MAX_AF_UNIX_PATH_UTF8_BYTES;
             if (fitsUnix) {
-                assertThatThrownBy(() -> new DaemonIpcServer(blockedDir, json, fs, exec, req -> Map.of("ok", true)))
+                assertThatThrownBy(() -> new DaemonIpcServer(blockedDir, json, fs, exec, _ -> Map.of("ok", true)))
                     .isInstanceOf(SecurityException.class);
                 assertThat(Files.isDirectory(hostileSockDir)).isTrue();
             } else {
-                try (DaemonIpcServer server = new DaemonIpcServer(blockedDir, json, fs, exec, req -> Map.of("ok", true, "fallback", true))) {
+                try (DaemonIpcServer server = new DaemonIpcServer(blockedDir, json, fs, exec, _ -> Map.of("ok", true, "fallback", true))) {
                     assertThat(server.transport()).isEqualTo("loopback");
                     assertThat(Files.isDirectory(hostileSockDir)).isTrue();
                 }
@@ -200,7 +200,7 @@ class DaemonIpcServerBoundaryTest {
         Path sanitizeDir = dir.resolve("sanitize-err");
         try (DaemonIpcServer _ = new DaemonIpcServer(
             sanitizeDir, json, fs, exec,
-            req -> { throw new IllegalArgumentException("bad input Authorization: Bearer SECRET_IPC_LEAK_99"); }
+            _ -> { throw new IllegalArgumentException("bad input Authorization: Bearer SECRET_IPC_LEAK_99"); }
         )) {
             JsonNode reply = new DaemonIpcClient(sanitizeDir, json, fs).send("ping", Map.of()).orElseThrow();
             assertThat(reply.path("ok").asBoolean()).isFalse();
@@ -232,7 +232,7 @@ class DaemonIpcServerBoundaryTest {
         SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("ipc-close-");
         exec.setVirtualThreads(true);
 
-        DaemonIpcServer server = new DaemonIpcServer(stateDir, json, fs, exec, req -> Map.of("ok", true));
+        DaemonIpcServer server = new DaemonIpcServer(stateDir, json, fs, exec, _ -> Map.of("ok", true));
         Path ep = server.endpointFile();
         Path nested = ep.resolve("blocker");
         try {
@@ -378,7 +378,7 @@ class DaemonIpcServerBoundaryTest {
         fs.ensureOwnerDirectory(stateDir);
         SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("ipc-json-");
         exec.setVirtualThreads(true);
-        try (DaemonIpcServer server = new DaemonIpcServer(stateDir, json, fs, exec, req -> Map.of("ok", true, "pong", true))) {
+        try (DaemonIpcServer server = new DaemonIpcServer(stateDir, json, fs, exec, _ -> Map.of("ok", true, "pong", true))) {
             JsonNode ep = json.readTree(Files.readString(server.endpointFile(), StandardCharsets.UTF_8));
             boolean isUnix = "unix".equals(ep.path("transport").asString(""));
             SocketAddress addr = isUnix

@@ -237,9 +237,9 @@ class DispatchStartGuardTest {
             ArtifactState.READY, payload.length, 1, new ContentDigest.Sealed(digest), new ArtifactSubmission.SubmittedAs(id),
             new ArtifactProvenance.NoProvenance(), new ConsumeState.NotConsumed(), 1L, NOW, NOW.plusSeconds(900));
 
-        ArtifactRegistry registry = proxy(ArtifactRegistry.class, (method, args) -> "find".equals(method) ? Optional.of(readyArtifact) : null);
+        ArtifactRegistry registry = proxy(ArtifactRegistry.class, (method, _) -> "find".equals(method) ? Optional.of(readyArtifact) : null);
         ArtifactPayloadStore payloads = proxy(ArtifactPayloadStore.class,
-            (method, args) -> "open".equals(method) ? new PayloadRead(Channels.newChannel(new ByteArrayInputStream(payload)), payload.length) : null);
+            (method, _) -> "open".equals(method) ? new PayloadRead(Channels.newChannel(new ByteArrayInputStream(payload)), payload.length) : null);
 
         AtomicInteger uploadGuards = new AtomicInteger();
         AtomicInteger permissionGuards = new AtomicInteger();
@@ -401,7 +401,7 @@ class DispatchStartGuardTest {
                     }
                     return "reserve".equals(method) ? new ArtifactReservation.Reserved(DOWNLOAD_ARTIFACT) : null;
                 });
-                ArtifactPayloadStore payloads = proxy(ArtifactPayloadStore.class, (method, args) -> {
+                ArtifactPayloadStore payloads = proxy(ArtifactPayloadStore.class, (method, _) -> {
                     payloadCalls.add(method);
                     return "usable".equals(method) ? new io.github.jaeseongs95.opermand.app.storage.DiskSpace(Long.MAX_VALUE) : null;
                 });
@@ -532,15 +532,15 @@ class DispatchStartGuardTest {
     }
 
     private ExecutionDispatcher dispatcher(List<OperationRunner> runners) {
-        OperationEvents events = new OperationEvents(event -> { });
+        OperationEvents events = new OperationEvents(_ -> { });
         AuditGate auditGate = new AuditGate(audits::add);
         OutcomeAudit outcomeAudit = new OutcomeAudit(auditGate, journal, CLOCK);
         TerminalNotifier terminal = new TerminalNotifier(new StaticListableBeanFactory().getBeanProvider(TerminalOperationListener.class));
         OperationExpiry expiry = new OperationExpiry(journal, events, terminal, outcomeAudit, CLOCK);
-        TaskScheduler taskScheduler = proxy(TaskScheduler.class, (method, args) -> null);
+        TaskScheduler taskScheduler = proxy(TaskScheduler.class, (_, _) -> null);
         ExpiryTimers timers = new ExpiryTimers(taskScheduler, expiry);
         OperationWrites writes = new OperationWrites(journal, events, terminal, timers);
-        MaintenanceStore maintenanceStore = proxy(MaintenanceStore.class, (method, args) -> "occupied".equals(method) ? Boolean.FALSE : Optional.empty());
+        MaintenanceStore maintenanceStore = proxy(MaintenanceStore.class, (method, _) -> "occupied".equals(method) ? Boolean.FALSE : Optional.empty());
         MaintenanceView maintenance = new MaintenanceView(maintenanceStore);
         CommandPolicyStore policies = new CommandPolicyStore() {
             @Override
@@ -583,7 +583,7 @@ class DispatchStartGuardTest {
     }
 
     private static TargetPlatform platform(TargetOs os) {
-        return proxy(TargetPlatform.class, (method, args) -> switch (method) {
+        return proxy(TargetPlatform.class, (method, _) -> switch (method) {
             case "os" -> os;
             case "pathPolicy" -> new PathPolicyBinding.NoRootPolicy();
             case "permissionSupport" -> os == TargetOs.LINUX ? new PermissionSupport.Supported() : new PermissionSupport.Unsupported(UnsupportedReason.WINDOWS_SFTP_CHMOD);

@@ -9,12 +9,12 @@ import java.util.regex.Pattern;
 public record DeviceTokenId(String value) {
 
     public static final int LENGTH = 22;
-    public static final Pattern PATTERN = Pattern.compile("^[A-Za-z0-9_-]{22}$");
+    public static final Pattern PATTERN = Pattern.compile("^[A-Za-z0-9_-]{" + LENGTH + "}$");
 
     public DeviceTokenId {
         Objects.requireNonNull(value, "value");
         if (!PATTERN.matcher(value).matches()) {
-            throw new IllegalArgumentException("DeviceTokenId must be 22 base64url characters");
+            throw new IllegalArgumentException("DeviceTokenId must be " + LENGTH + " base64url characters");
         }
     }
 }

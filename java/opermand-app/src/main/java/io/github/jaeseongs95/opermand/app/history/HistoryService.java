@@ -73,10 +73,6 @@ public class HistoryService {
         this(query, targets, TransactionOperations.withoutTransaction(), DEFAULT_MAX_QUERY_PAGES);
     }
 
-    HistoryService(HistoryQuery query, TargetSource targets, int maxQueryPages) {
-        this(query, targets, TransactionOperations.withoutTransaction(), maxQueryPages);
-    }
-
     private HistoryService(HistoryQuery query, TargetSource targets, TransactionOperations readTx, int maxQueryPages) {
         if (maxQueryPages < 1) {
             throw new IllegalArgumentException("maxQueryPages must be positive");
@@ -121,7 +117,7 @@ public class HistoryService {
     /** One operation with its full public metadata; one that does not exist or is not listed (its target is not registered) is {@code OPERATION_NOT_FOUND}. */
     public HistoryEntry entry(OperationId id) {
         Objects.requireNonNull(id, "id");
-        Supplier<Optional<Operation>> fetched = Objects.requireNonNull(readTx.execute(status -> query.fetchPublicMetadata(id)), "metadata");
+        Supplier<Optional<Operation>> fetched = Objects.requireNonNull(readTx.execute(_ -> query.fetchPublicMetadata(id)), "metadata");
         Operation operation = fetched.get().orElseThrow(() -> new RequestRefusedException(RequestErrorCode.OPERATION_NOT_FOUND));
         HistoryEntry entry = statusOf(operation).map(status -> new HistoryEntry(operation, status))
             .orElseThrow(() -> new RequestRefusedException(RequestErrorCode.OPERATION_NOT_FOUND));
@@ -141,7 +137,7 @@ public class HistoryService {
         HistoryCursor resume = new HistoryCursor.End();
         for (int pages = 0; pages < maxQueryPages && listed.size() <= PAGE_SIZE; pages++) {
             HistoryCursor currentCursor = cursor;
-            Supplier<HistoryPage> fetched = Objects.requireNonNull(readTx.execute(status -> query.fetchPage(filter, currentCursor, PAGE_SIZE)), "page");
+            Supplier<HistoryPage> fetched = Objects.requireNonNull(readTx.execute(_ -> query.fetchPage(filter, currentCursor, PAGE_SIZE)), "page");
             HistoryPage page = fetched.get();
             for (Operation operation : page.operations()) {
                 statusOf(operation).ifPresent(status -> listed.add(new HistoryEntry(operation, status)));

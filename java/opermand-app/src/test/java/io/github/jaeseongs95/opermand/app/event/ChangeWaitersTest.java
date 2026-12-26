@@ -95,7 +95,7 @@ class ChangeWaitersTest {
         CancelSource abort = new CancelSource();
         CompletableFuture<WaitResult> waiting = waiters.await(ID, 2, Duration.ofSeconds(30), abort);
         abort.cancel();
-        Throwable failure = waiting.handle((value, error) -> error).join();
+        Throwable failure = waiting.handle((_, error) -> error).join();
         assertThat(failure).isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(OperationErrorCode.OPERATION_OBSERVER_ABORTED));
         assertThat(waiters.waiting()).isZero();
         waiters.changed(new OperationChanged(ID, OperationState.RUNNING, 3));

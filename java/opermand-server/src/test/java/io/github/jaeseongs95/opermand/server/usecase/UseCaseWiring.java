@@ -24,7 +24,6 @@ import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
-import org.springframework.data.jdbc.repository.config.EnableJdbcRepositories;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 import org.springframework.transaction.PlatformTransactionManager;
 
@@ -314,7 +313,7 @@ class UseCaseWiring {
                 if (!(bean instanceof DataSource dataSource)) {
                     return bean;
                 }
-                return Proxy.newProxyInstance(UseCaseWiring.class.getClassLoader(), new Class<?>[] {DataSource.class}, (proxy, method, args) -> {
+                return Proxy.newProxyInstance(UseCaseWiring.class.getClassLoader(), new Class<?>[] {DataSource.class}, (_, method, args) -> {
                     Object result = invoke(dataSource, method, args);
                     if ("getConnection".equals(method.getName()) && result instanceof Connection connection) {
                         return proxyConnection(connection, creators, executors);
@@ -327,7 +326,7 @@ class UseCaseWiring {
 
     private static Connection proxyConnection(Connection delegate, Set<String> creators, Set<String> executors) {
         boolean[] aborted = {false};
-        return (Connection) Proxy.newProxyInstance(UseCaseWiring.class.getClassLoader(), new Class<?>[] {Connection.class}, (proxy, method, args) -> {
+        return (Connection) Proxy.newProxyInstance(UseCaseWiring.class.getClassLoader(), new Class<?>[] {Connection.class}, (_, method, args) -> {
             String name = method.getName();
             if ("rollback".equals(name) || "close".equals(name) || ("setAutoCommit".equals(name) && args != null && args.length == 1 && Boolean.TRUE.equals(args[0]))) {
                 aborted[0] = false;
@@ -368,7 +367,7 @@ class UseCaseWiring {
     }
 
     private static <T extends Statement> T proxyStatement(T statement, Class<T> iface, Connection connection, boolean[] aborted, Set<String> executors) {
-        return iface.cast(Proxy.newProxyInstance(UseCaseWiring.class.getClassLoader(), new Class<?>[] {iface}, (proxy, method, args) -> {
+        return iface.cast(Proxy.newProxyInstance(UseCaseWiring.class.getClassLoader(), new Class<?>[] {iface}, (_, method, args) -> {
             if (executors.contains(method.getName())) {
                 if (aborted[0]) {
                     throw aborted25P02();

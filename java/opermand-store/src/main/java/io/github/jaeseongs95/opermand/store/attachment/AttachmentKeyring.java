@@ -29,6 +29,7 @@ import java.util.regex.Pattern;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
 
+import org.jspecify.annotations.NonNull;
 import org.springframework.beans.factory.ObjectProvider;
 
 import io.github.jaeseongs95.opermand.app.storage.PrivateStorages;
@@ -405,37 +406,29 @@ public class AttachmentKeyring {
         ACTIVE, RETIRED
     }
 
-    private static final class KeyRecord {
-        private final String keyId;
-        private final KeyStatus status;
-        private final Instant createdAt;
-        private final byte[] rawKey;
-
-        KeyRecord(String keyId, KeyStatus status, Instant createdAt, byte[] rawKey) {
-            this.keyId = keyId;
-            this.status = status;
-            this.createdAt = createdAt;
-            this.rawKey = rawKey;
-        }
-
-        String keyId() {
-            return keyId;
-        }
-
-        KeyStatus status() {
-            return status;
-        }
-
-        Instant createdAt() {
-            return createdAt;
-        }
-
-        byte[] rawKey() {
-            return rawKey;
-        }
-
+    private record KeyRecord(String keyId, KeyStatus status, Instant createdAt, byte[] rawKey) {
         SecretKey secretKey() {
             return new SecretKeySpec(rawKey, "AES");
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof KeyRecord(var otherKeyId, var otherStatus, var otherCreatedAt, var otherRawKey)
+                && Objects.equals(keyId, otherKeyId)
+                && status == otherStatus
+                && Objects.equals(createdAt, otherCreatedAt)
+                && Arrays.equals(rawKey, otherRawKey);
+        }
+
+        @Override
+        public int hashCode() {
+            int result = Objects.hash(keyId, status, createdAt);
+            return 31 * result + Arrays.hashCode(rawKey);
+        }
+
+        @Override
+        public @NonNull String toString() {
+            return "KeyRecord[keyId=" + keyId + ", status=" + status + ", createdAt=" + createdAt + ", rawKey=[redacted]]";
         }
     }
 }

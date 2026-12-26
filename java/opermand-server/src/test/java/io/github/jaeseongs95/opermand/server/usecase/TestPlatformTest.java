@@ -29,7 +29,7 @@ import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 @VeridgerKind("UNIT")
 class TestPlatformTest {
 
-    private final TestPlatform platform = new TestPlatform(TargetOs.LINUX, command -> CommandClassification.of(CommandClass.SAFE));
+    private final TestPlatform platform = new TestPlatform(TargetOs.LINUX, _ -> CommandClassification.of(CommandClass.SAFE));
 
     @VeridgerCase("SSH_PORTAL-TC-UNIT-4315")
     @Test

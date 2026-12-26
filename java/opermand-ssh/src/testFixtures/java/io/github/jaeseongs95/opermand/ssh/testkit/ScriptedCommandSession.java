@@ -68,7 +68,7 @@ final class ScriptedCommandSession implements Command {
 
     @Override
     public void start(ChannelSession channel, Environment env) throws IOException {
-        env.addSignalListener((signalChannel, signal) -> {
+        env.addSignalListener((_, signal) -> {
             signals.add(new ReceivedSignal(text, signal));
             if (script instanceof ScriptedCommand.EndsOnSignal(var expected, int exitCode) && expected.equals(signal)) {
                 end(exitCode);

@@ -44,7 +44,7 @@ class MigrateSettingsFailureTest {
     }
 
     private static LegacyJob done(int number) {
-        return job(number).state("completed").times(T0, T0 + 1000, T0 + 2000).exited(0).decision(EXECUTE);
+        return job(number).state("completed").times(T0 + 1000, T0 + 2000).exited(0).decision(EXECUTE);
     }
 
     @VeridgerCase("SSH_PORTAL-TC-MIG-0176")
@@ -91,7 +91,7 @@ class MigrateSettingsFailureTest {
         Path env = LegacyEnvFixture.write(root.resolve("etc").resolve("bridge.env"), "BRIDGE_MCP_PORT=39124");
         List<LegacyJob> unknown = new ArrayList<>();
         for (int number = 1; number <= 3; number++) {
-            unknown.add(job(number).state("running").times(T0, T0 + 5, null).decision(EXECUTE));
+            unknown.add(job(number).state("running").times(T0 + 5, null).decision(EXECUTE));
         }
         LegacyFixture legacy = new LegacyFixture(root.resolve("legacy")).operations(unknown);
         Path target = root.resolve("v3");
@@ -204,7 +204,7 @@ class MigrateSettingsFailureTest {
             Path synthetic = (Path) java.lang.reflect.Proxy.newProxyInstance(
                 Path.class.getClassLoader(),
                 new Class<?>[]{Path.class},
-                (proxy, method, args) -> {
+                (_, method, args) -> {
                     if ("toString".equals(method.getName())) {
                         return unsafePath;
                     }

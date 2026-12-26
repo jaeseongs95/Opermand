@@ -141,7 +141,7 @@ class RealHostKeyTest {
     /** The key the server presents, as the MINA client receives it. */
     private PublicKey presentedKey() throws IOException {
         AtomicReference<PublicKey> presented = new AtomicReference<>();
-        connect((session, remoteAddress, serverKey) -> {
+        connect((_, _, serverKey) -> {
             presented.set(serverKey);
             return true;
         });

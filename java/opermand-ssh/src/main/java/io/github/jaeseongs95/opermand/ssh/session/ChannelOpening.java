@@ -158,6 +158,6 @@ public final class ChannelOpening {
             channel.close(false);
         }
         ScheduledFuture<?> force = scheduler.schedule(() -> channel.close(true), clock.instant().plus(grace));
-        channel.addCloseFutureListener(closed -> force.cancel(false));
+        channel.addCloseFutureListener(_ -> force.cancel(false));
     }
 }

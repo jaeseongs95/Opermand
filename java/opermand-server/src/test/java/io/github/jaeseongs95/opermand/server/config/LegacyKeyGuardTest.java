@@ -117,7 +117,7 @@ class LegacyKeyGuardTest {
 
     private static StandardEnvironment cleanEnvironment(Map<String, Object> properties) {
         StandardEnvironment env = new StandardEnvironment();
-        env.getPropertySources().forEach(ps -> {});
+        env.getPropertySources().forEach(_ -> {});
         // Replace default OS/JVM sources so host environment variables cannot pollute unit assertions
         for (String name : env.getPropertySources().stream().map(org.springframework.core.env.PropertySource::getName).toList()) {
             env.getPropertySources().remove(name);

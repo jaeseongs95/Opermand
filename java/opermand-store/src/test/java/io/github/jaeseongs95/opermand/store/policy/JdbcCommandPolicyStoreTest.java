@@ -113,7 +113,7 @@ class JdbcCommandPolicyStoreTest {
     @DisplayName("S2-DB-08: a replaced policy is read back equal (names with their order, Windows names) at the next revision")
     void aReplacedPolicyIsReadBackEqual() {
         CommandPolicyDocument document = new CommandPolicyDocument(List.of(linuxRule("alpha", 'a', List.of("ls", "cat", "df"), List.of("rm")),
-            windowsRule("beta", 'b', List.of("powershell.exe", "Get-ChildItem.exe"))));
+            betaWindowsRule(List.of("powershell.exe", "Get-ChildItem.exe"))));
 
         PolicySnapshot returned = store.replace(document, 0);
         PolicySnapshot read = store.current();
@@ -162,13 +162,13 @@ class JdbcCommandPolicyStoreTest {
         assertThat(store.targetPolicy(alphaId)).isEqualTo(TargetPolicy.none());
 
         TargetRule alpha1 = linuxRule("alpha", 'a', List.of("ls"), List.of());
-        TargetRule beta1 = windowsRule("beta", 'b', List.of("powershell.exe"));
+        TargetRule beta1 = betaWindowsRule(List.of("powershell.exe"));
         store.replace(new CommandPolicyDocument(List.of(alpha1, beta1)), 0);
         assertThat(store.targetPolicy(alphaId)).isEqualTo(new TargetPolicy(1L, new RuleLookup.Rule(alpha1)));
         assertThat(store.targetPolicy(betaId)).isEqualTo(new TargetPolicy(1L, new RuleLookup.Rule(beta1)));
 
         // Change only beta -> alpha stays at 1, beta advances to 2
-        TargetRule beta2 = windowsRule("beta", 'b', List.of("powershell.exe", "whoami.exe"));
+        TargetRule beta2 = betaWindowsRule(List.of("powershell.exe", "whoami.exe"));
         store.replace(new CommandPolicyDocument(List.of(alpha1, beta2)), 1);
         assertThat(store.targetPolicy(alphaId)).isEqualTo(new TargetPolicy(1L, new RuleLookup.Rule(alpha1)));
         assertThat(store.targetPolicy(betaId)).isEqualTo(new TargetPolicy(2L, new RuleLookup.Rule(beta2)));
@@ -197,7 +197,7 @@ class JdbcCommandPolicyStoreTest {
     void fiveArgConstructorReplacesPolicyViaAggregateInsertFallback() {
         JdbcCommandPolicyStore fallbackStore = new JdbcCommandPolicyStore(policies, rules, names, aggregates, mapper);
         TargetRule alpha = linuxRule("alpha", 'a', List.of("ls", "cat"), List.of("rm"));
-        TargetRule beta = windowsRule("beta", 'b', List.of("powershell.exe"));
+        TargetRule beta = betaWindowsRule(List.of("powershell.exe"));
         CommandPolicyDocument document = new CommandPolicyDocument(List.of(alpha, beta));
 
         PolicySnapshot saved = fallbackStore.replace(document, 0);
@@ -259,9 +259,9 @@ class JdbcCommandPolicyStoreTest {
             new CommandNames(linuxNames(allowed)), new CommandNames(linuxNames(denied)), Toggle.OFF, Toggle.OFF, Toggle.ON, Toggle.OFF, SourceContract.PYTHON_SOURCE_V1);
     }
 
-    private TargetRule windowsRule(String id, char revision, List<String> allowed) {
+    private TargetRule betaWindowsRule(List<String> allowed) {
         List<PolicyName> names = allowed.stream().<PolicyName>map(WindowsPolicyName::new).toList();
-        return new TargetRule(new TargetId(id), TargetConnection.of(String.valueOf(revision).repeat(64)), new ProfileAlias(id + "-write"), TargetOs.WINDOWS,
+        return new TargetRule(new TargetId("beta"), TargetConnection.of("b".repeat(64)), new ProfileAlias("beta-write"), TargetOs.WINDOWS,
             new CommandNames(names), CommandNames.none(), Toggle.ON, Toggle.ON, Toggle.OFF, Toggle.ON, SourceContract.NONE);
     }
 

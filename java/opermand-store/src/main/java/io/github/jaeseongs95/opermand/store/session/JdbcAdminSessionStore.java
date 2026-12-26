@@ -13,8 +13,6 @@ import java.util.Optional;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcOperations;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -43,22 +41,9 @@ public class JdbcAdminSessionStore implements AdminSessionStore {
         WHERE id = :id
         """;
 
-    private static final String INSERT_POLICY_SQL = """
-        INSERT INTO admin_session_policy (id, ttl_minutes, updated_by, updated_at)
-        VALUES (:id, :ttlMinutes, :updatedBy, :updatedAt)
-        """;
-
     private static final String INSERT_POLICY_PS_SQL = """
         INSERT INTO admin_session_policy (id, ttl_minutes, updated_by, updated_at)
         VALUES (?, ?, ?, ?)
-        """;
-
-    private static final String UPDATE_POLICY_SQL = """
-        UPDATE admin_session_policy
-        SET ttl_minutes = :ttlMinutes,
-            updated_by = :updatedBy,
-            updated_at = :updatedAt
-        WHERE id = :id
         """;
 
     private static final String UPDATE_POLICY_PS_SQL = """

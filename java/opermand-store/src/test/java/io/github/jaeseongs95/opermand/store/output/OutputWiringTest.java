@@ -25,8 +25,6 @@ import io.github.jaeseongs95.opermand.store.attachment.ChunkedAeadCodec;
 import io.github.jaeseongs95.opermand.store.storage.StorageBudgetRowRepository;
 
 import io.github.jaeseongs95.opermand.app.output.OutputLookup;
-import io.github.jaeseongs95.opermand.app.output.OutputManifestStore;
-import io.github.jaeseongs95.opermand.app.output.OutputPayloadStore;
 import io.github.jaeseongs95.opermand.app.output.OutputReservation;
 import io.github.jaeseongs95.opermand.store.StoreTest;
 import io.github.jaeseongs95.opermand.testing.VeridgerCase;

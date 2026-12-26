@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { FakeElement as BaseFakeElement } from './helpers/fake-dom.mjs';
+import { FakeElement as BaseFakeElement, installUnrefSetTimeout } from './helpers/fake-dom.mjs';
 import { assertAbortsOnRouteLeave } from './helpers/test-fixtures.mjs';
 
 import { veridgerKind, veridgerCase } from './helpers/veridger-case.mjs';
@@ -75,13 +75,7 @@ function htmlResponse(html, status = 200) {
   };
 }
 
-const rawSetTimeout = globalThis.setTimeout;
-globalThis.setTimeout = (fn, ms, ...args) => {
-  const handle = rawSetTimeout(fn, ms, ...args);
-  if (typeof ms === 'number' && ms >= 1000) handle.unref?.();
-  return handle;
-};
-test.after(() => { globalThis.setTimeout = rawSetTimeout; });
+installUnrefSetTimeout(test);
 const flush = (ms = 20) => new Promise(resolve => setTimeout(resolve, ms));
 
 const elementsById = new Map();

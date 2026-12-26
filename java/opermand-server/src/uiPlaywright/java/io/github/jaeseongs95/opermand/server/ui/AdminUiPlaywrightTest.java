@@ -1113,7 +1113,7 @@ class AdminUiPlaywrightTest {
         @Bean("portalReleaseChecker")
         @org.springframework.context.annotation.Primary
         ReleaseCheckPort portalReleaseChecker(StubUpdateRecorder recorder) {
-            return refresh -> {
+            return _ -> {
                 boolean updated = recorder.calls() > 0;
                 return new ReleaseCheckPort.ReleaseStatusView(
                     updated ? "4.6.0" : "4.5.3",
@@ -1253,7 +1253,7 @@ class AdminUiPlaywrightTest {
         Operation op = intake.submit(spec);
         Instant now = clock.instant();
         ExecutionOutcome unknownOutcome = ExecutionOutcome.transportLost(new ExecutionFailure.Unclassified(), List.of("lost"));
-        Operation settled = writeTx.execute(tx -> {
+        Operation settled = writeTx.execute(_ -> {
             Operation s1 = journal.save(op.enqueue(new StartAuthority.Owner(), now), op.version());
             Operation s2 = ((ClaimResult.Claimed) claimStore.claim(s1.id(), s1.version(), limits, now)).operation();
             Operation s3 = journal.save(s2.markRunning(now), s2.version());

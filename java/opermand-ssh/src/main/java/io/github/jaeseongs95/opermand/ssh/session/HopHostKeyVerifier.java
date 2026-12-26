@@ -41,7 +41,7 @@ final class HopHostKeyVerifier implements ServerKeyVerifier {
             return false;
         }
         Hop hop = found.orElseThrow();
-        ServerKeyVerifier verifier = verifiers.computeIfAbsent(hop.alias(), alias -> policy.verifierFor(hop.profile()));
+        ServerKeyVerifier verifier = verifiers.computeIfAbsent(hop.alias(), _ -> policy.verifierFor(hop.profile()));
         boolean accepted = verifier.verifyServerKey(clientSession, remoteAddress, serverKey);
         if (!accepted) {
             attempt.hostKeyRefused(hop);

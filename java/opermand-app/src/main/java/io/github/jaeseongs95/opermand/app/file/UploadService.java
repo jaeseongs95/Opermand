@@ -95,7 +95,7 @@ public class UploadService {
         Objects.requireNonNull(control, "control");
         UploadInput input = job.input();
         TargetPlatform platform = support.platformOf(job.target());
-        ArtifactRecord stored = Objects.requireNonNull(readTx.execute(status -> registry.find(input.artifactId()).orElseThrow(this::fileGuardRefusal)), "stored");
+        ArtifactRecord stored = Objects.requireNonNull(readTx.execute(_ -> registry.find(input.artifactId()).orElseThrow(this::fileGuardRefusal)), "stored");
         requireApproved(stored, input);
         FileAccess access = support.accessOf(platform, input.elevation());
         PermissionSupport permissionSupport = platform.permissionSupport();

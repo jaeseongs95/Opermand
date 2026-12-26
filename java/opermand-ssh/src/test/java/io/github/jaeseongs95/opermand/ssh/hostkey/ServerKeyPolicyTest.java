@@ -371,7 +371,7 @@ class ServerKeyPolicyTest {
                 }
             }
         }
-        try (EmbeddedSshServer restarted = second) {
+        try (EmbeddedSshServer restarted = java.util.Objects.requireNonNull(second)) {
             assertThat(restarted.port()).isEqualTo(port);
             assertRefused(policy(HostKeyMode.TOFU), restarted, profile(restarted, Setting.unset()));
 

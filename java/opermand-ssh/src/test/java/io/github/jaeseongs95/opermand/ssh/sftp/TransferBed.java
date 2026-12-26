@@ -127,14 +127,14 @@ final class TransferBed implements AutoCloseable {
         SftpDownloader downloader = new SftpDownloader(checker, classifier, channels);
         TargetSource noTargets = TargetLookup.NotRegistered::new;
         ElevationProbe probe = new ElevationProbe(executor, noTargets);
-        SudoSftpChannels sudoChannels = new SudoSftpChannels(channels, classifier, target -> List.of(new SftpServerPath(EMPTY_PLACE), new SftpServerPath(SUDO_SERVER)));
+        SudoSftpChannels sudoChannels = new SudoSftpChannels(channels, classifier, _ -> List.of(new SftpServerPath(EMPTY_PLACE), new SftpServerPath(SUDO_SERVER)));
         this.transfer = new MinaRemoteFileTransfer(sessions, channels, checker, uploader, downloader, classifier, sudoChannels, probe, scheduler, Clock.systemUTC(),
             linkProbes);
     }
 
     /** A bed with the MINA SFTP channel, a policy that does not apply and an executor that runs nothing. */
     static TransferBed start(Path root, boolean posixRename) throws IOException {
-        return start(root, posixRename, new SftpChannels(), ScriptedExecutor.everythingSucceeds(), (target, path) -> new PathPolicyDecision.NotApplicable());
+        return start(root, posixRename, new SftpChannels(), ScriptedExecutor.everythingSucceeds(), (_, _) -> new PathPolicyDecision.NotApplicable());
     }
 
     static TransferBed start(Path root, boolean posixRename, SftpChannels channels, RemoteExecutor executor, FilePathPolicy policy) throws IOException {
@@ -143,7 +143,7 @@ final class TransferBed implements AutoCloseable {
 
     /** A bed with link probes: the checks for the links that the SFTP server of a target does not show. */
     static TransferBed start(Path root, List<HiddenLinkProbe> linkProbes) throws IOException {
-        return new TransferBed(root, true, new SftpChannels(), ScriptedExecutor.everythingSucceeds(), (target, path) -> new PathPolicyDecision.NotApplicable(), Sudo.NO_SERVER,
+        return new TransferBed(root, true, new SftpChannels(), ScriptedExecutor.everythingSucceeds(), (_, _) -> new PathPolicyDecision.NotApplicable(), Sudo.NO_SERVER,
             linkProbes, NO_FAULT);
     }
 
@@ -157,10 +157,10 @@ final class TransferBed implements AutoCloseable {
      * request with a refusal, see {@link #refusingSessionChannels}).
      */
     static TransferBed start(Path root, Sudo sudo, SftpChannels channels, RemoteExecutor executor, Consumer<SshServer> serverFault) throws IOException {
-        return new TransferBed(root, true, channels, executor, (target, path) -> new PathPolicyDecision.NotApplicable(), sudo, List.of(), serverFault);
+        return new TransferBed(root, true, channels, executor, (_, _) -> new PathPolicyDecision.NotApplicable(), sudo, List.of(), serverFault);
     }
 
-    private static final Consumer<SshServer> NO_FAULT = sshd -> { };
+    private static final Consumer<SshServer> NO_FAULT = _ -> { };
 
     /**
      * A server that refuses to open a channel of the type {@code session} (what a server does that has reached its {@code MaxSessions}, or does not offer the
@@ -215,10 +215,6 @@ final class TransferBed implements AutoCloseable {
         scheduler.lastTask().run();
     }
 
-    Path root() {
-        return root;
-    }
-
     EmbeddedSshServer server() {
         return server;
     }
@@ -229,10 +225,6 @@ final class TransferBed implements AutoCloseable {
 
     MinaRemoteFileTransfer transfer() {
         return transfer;
-    }
-
-    AtomicReplacer replacer() {
-        return replacer;
     }
 
     Digest sha256(byte[] bytes) {

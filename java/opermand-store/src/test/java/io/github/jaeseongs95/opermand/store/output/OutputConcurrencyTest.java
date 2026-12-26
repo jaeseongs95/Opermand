@@ -75,7 +75,7 @@ class OutputConcurrencyTest {
     @DisplayName("S2-OUT-05: two writers that make the same pending output ready at once: the second blocks on the DB lock, then is refused, and the row is ready at version 2")
     void exactlyOneWriterWins() throws Exception {
         try {
-            OutputReservation reservation = tx.execute(status -> manifests.reserve(fixture.unbound(), 1000, T0, payloads.usable()));
+            OutputReservation reservation = tx.execute(_ -> manifests.reserve(fixture.unbound(), 1000, T0, payloads.usable()));
             OutputId id = ((OutputReservation.Reserved) reservation).id();
             OutputFormats finished = payloads.finish(id, "{}".getBytes(StandardCharsets.UTF_8), "text".getBytes(StandardCharsets.UTF_8));
             CountDownLatch holderReady = new CountDownLatch(1);
@@ -84,7 +84,7 @@ class OutputConcurrencyTest {
 
             try (ExecutorService writers = Executors.newFixedThreadPool(2)) {
                 try {
-                    Future<Boolean> first = writers.submit(() -> tx.execute(status -> {
+                    Future<Boolean> first = writers.submit(() -> tx.execute(_ -> {
                         manifests.markReady(id, finished, 6);
                         holderSession.set(H2LockWaits.currentSessionId(jdbc));
                         holderReady.countDown();
@@ -95,7 +95,7 @@ class OutputConcurrencyTest {
 
                     Future<Boolean> second = writers.submit(() -> {
                         try {
-                            tx.execute(status -> manifests.markReady(id, finished, 6));
+                            tx.execute(_ -> manifests.markReady(id, finished, 6));
                             return true;
                         } catch (RequestRefusedException refused) {
                             assertThat(refused.code()).isIn(OperationErrorCode.OUTPUT_VERSION_CONFLICT, ExecutionErrorCode.OUTPUT_CAPTURE_FAILED);

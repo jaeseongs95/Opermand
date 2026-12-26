@@ -169,7 +169,7 @@ class ProfileBoundaryTest {
         // 7. Keychain entry parsing: blank service ("/custom-acct"), blank account ("custom-svc/"), NotFound with keyRef -> PRIVATE_KEY
         ConnectionProfile kcWithKey = profile(AuthMethod.KEYCHAIN, Setting.given("some-key-ref"));
         ProfileCatalog kcCat1 = catalogWith(alias, kcWithKey, false, Setting.given("/custom-acct"));
-        KeychainCredentialProvider notFoundKc = (svc, acct) -> new KeychainLookupResult.NotFound();
+        KeychainCredentialProvider notFoundKc = (_, _) -> new KeychainLookupResult.NotFound();
         assertThat(new EnvironmentCredentialSource(env(Map.of()), kcCat1, permissiveStorages(), notFoundKc).resolve(alias, kcWithKey))
             .isInstanceOfSatisfying(CredentialLookup.Missing.class, m -> {
                 assertThat(m.misses().getFirst().part()).isEqualTo(CredentialPart.PRIVATE_KEY);

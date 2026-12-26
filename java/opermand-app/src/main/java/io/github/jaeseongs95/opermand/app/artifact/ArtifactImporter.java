@@ -76,7 +76,7 @@ public class ArtifactImporter {
         Objects.requireNonNull(spec, "spec");
         Objects.requireNonNull(source, "source");
         DiskCheck disk = DiskCheck.measure(payloads::usable);
-        ArtifactReservation reservation = Objects.requireNonNull(writeTx.execute(status -> registry.reserve(spec, clock.instant(), disk)), "reservation");
+        ArtifactReservation reservation = Objects.requireNonNull(writeTx.execute(_ -> registry.reserve(spec, clock.instant(), disk)), "reservation");
         if (!(reservation instanceof ArtifactReservation.Reserved(ArtifactId id))) {
             return new ImportResult.Refused(ArtifactRefusal.of(reservation));
         }
@@ -130,7 +130,7 @@ public class ArtifactImporter {
         if (expected != null && !expected.equals(actual)) {
             return new ImportResult.Failed(ImportResult.Reason.DIGEST_MISMATCH);
         }
-        ArtifactRecord ready = Objects.requireNonNull(writeTx.execute(status -> registry.markReady(id, actual)), "ready");
+        ArtifactRecord ready = Objects.requireNonNull(writeTx.execute(_ -> registry.markReady(id, actual)), "ready");
         return new ImportResult.Imported(ready);
     }
 
@@ -145,9 +145,9 @@ public class ArtifactImporter {
     /** Removes the bytes and the row, and so the charge. A failure is logged: the row is {@code DELETING} and the start-up check finishes the removal. */
     private void discard(ArtifactId id) {
         try {
-            writeTx.executeWithoutResult(status -> registry.beginDelete(id));
+            writeTx.executeWithoutResult(_ -> registry.beginDelete(id));
             payloads.delete(id);
-            writeTx.executeWithoutResult(status -> registry.release(id, ReleaseReason.REFUSED));
+            writeTx.executeWithoutResult(_ -> registry.release(id, ReleaseReason.REFUSED));
         } catch (RuntimeException e) {
             LOG.warn("The imported artifact {} could not be discarded; the start-up check removes it", id.value(), e);
         }

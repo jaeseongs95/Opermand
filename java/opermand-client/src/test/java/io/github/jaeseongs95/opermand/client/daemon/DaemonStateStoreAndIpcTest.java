@@ -202,11 +202,11 @@ class DaemonStateStoreAndIpcTest {
         Path blockedUnixDir = dir.resolve("short");
         Path blockedSock = fs.ensureOwnerDirectory(blockedUnixDir.resolve("d.sock"));
         if (blockedSock.toString().getBytes(StandardCharsets.UTF_8).length <= DaemonIpcServer.MAX_AF_UNIX_PATH_UTF8_BYTES) {
-            assertThatThrownBy(() -> new DaemonIpcServer(blockedUnixDir, json, fs, exec, req -> Map.of("ok", true)))
+            assertThatThrownBy(() -> new DaemonIpcServer(blockedUnixDir, json, fs, exec, _ -> Map.of("ok", true)))
                 .isInstanceOf(SecurityException.class);
             assertThat(Files.isDirectory(blockedSock)).isTrue();
         } else {
-            try (DaemonIpcServer fallbackServer = new DaemonIpcServer(blockedUnixDir, json, fs, exec, req -> Map.of("ok", true))) {
+            try (DaemonIpcServer fallbackServer = new DaemonIpcServer(blockedUnixDir, json, fs, exec, _ -> Map.of("ok", true))) {
                 assertThat(fallbackServer.transport()).isEqualTo("loopback");
                 assertThat(new DaemonIpcClient(blockedUnixDir, json, fs).send("status", Map.of()).orElseThrow().path("ok").asBoolean()).isTrue();
             }
@@ -418,7 +418,7 @@ class DaemonStateStoreAndIpcTest {
             json,
             fs,
             exec,
-            req -> Map.of("ok", true, "pong", true),
+            _ -> Map.of("ok", true, "pong", true),
             200L
         )) {
             JsonNode ep = json.readTree(Files.readString(server.endpointFile(), StandardCharsets.UTF_8));
@@ -752,7 +752,7 @@ class DaemonStateStoreAndIpcTest {
     void nullIpcErrorMessageAndWalRollback(@TempDir Path dir) throws Exception {
         Path ipcDir = dir.resolve("null-msg-ipc");
         SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("test-ipc-null-");
-        try (DaemonIpcServer server = new DaemonIpcServer(ipcDir, json, fs, exec, req -> {
+        try (DaemonIpcServer server = new DaemonIpcServer(ipcDir, json, fs, exec, _ -> {
             throw new IllegalArgumentException((String) null);
         })) {
             assertThat(server.endpointFile()).isRegularFile();

@@ -477,7 +477,7 @@ class ArtifactBudgetRecoveryTest {
         final Map<ArtifactId, ReleaseReason> reasons = new LinkedHashMap<>();
         final List<String> calls = new ArrayList<>();
         final ArtifactRegistry registry = (ArtifactRegistry) Proxy.newProxyInstance(ArtifactRegistry.class.getClassLoader(), new Class<?>[] {ArtifactRegistry.class},
-            (proxy, method, args) -> {
+            (_, method, args) -> {
                 calls.add(method.getName());
                 if ("beginDeleteIfPresent".equals(method.getName()) && beginDeleteRefusal != null) {
                     throw beginDeleteRefusal;

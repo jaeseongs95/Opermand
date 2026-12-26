@@ -52,7 +52,7 @@ class MigrateUnknownTest {
     private static List<LegacyJob> unknown(int from, int count) {
         List<LegacyJob> jobs = new ArrayList<>();
         for (int number = from; number < from + count; number++) {
-            jobs.add(job(number).state("running").times(T0, T0 + 5, null).decision(EXECUTE));
+            jobs.add(job(number).state("running").times(T0 + 5, null).decision(EXECUTE));
         }
         return jobs;
     }

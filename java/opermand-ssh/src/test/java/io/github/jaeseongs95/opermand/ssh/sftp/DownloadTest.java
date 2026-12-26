@@ -249,7 +249,7 @@ class DownloadTest {
     @Test
     @DisplayName("a file read to its last byte, with its size and SHA-256 right, is Fetched when closing the read stream then fails: a close error does not turn a verified read into TRANSPORT_LOST")
     void closeFailureAfterACompleteReadKeepsTheFetchedResult() throws IOException {
-        try (TransferBed testBed = startWith(client -> new SftpDoubles().failingToCloseWhenReading(client, ".bin"))) {
+        try (TransferBed testBed = startWith(client -> new SftpDoubles().failingToCloseWhenReadingBin(client))) {
             byte[] content = pattern(850);
             Files.write(root.resolve("small.bin"), content);
             TransferBed.Collecting sink = new TransferBed.Collecting();
@@ -270,7 +270,7 @@ class DownloadTest {
     @Test
     @DisplayName("a close failure that comes with the end of the channel after the last byte is still Failed(TRANSPORT_LOST): the session is discarded and the read is not tried again")
     void closeFailureWithAChannelThatEndedIsTransportLost() throws IOException {
-        try (TransferBed testBed = startWith(client -> new SftpDoubles().channelEndingAfterTheRead(client, ".bin", true, () -> { }))) {
+        try (TransferBed testBed = startWith(client -> new SftpDoubles().channelEndingAfterTheReadBin(client, true, () -> { }))) {
             Files.write(root.resolve("small.bin"), pattern(850));
 
             DownloadResult result = testBed.transfer().download(testBed.download("/small.bin"), new TransferBed.Collecting(), testBed.control());
@@ -285,7 +285,7 @@ class DownloadTest {
     @Test
     @DisplayName("a stop, a file that changed and a sink that failed keep their own result when closing the read stream fails as well")
     void closeFailureDoesNotReplaceTheResultOfAnEarlyEnd() throws IOException {
-        try (TransferBed testBed = startWith(client -> new SftpDoubles().failingToCloseWhenReading(client, ".bin"))) {
+        try (TransferBed testBed = startWith(client -> new SftpDoubles().failingToCloseWhenReadingBin(client))) {
             Path moving = root.resolve("moving.bin");
             Files.write(moving, pattern(1024 * 1024));
             Files.write(root.resolve("a.bin"), pattern(1024 * 1024));
@@ -295,7 +295,7 @@ class DownloadTest {
             DownloadResult stopped = testBed.transfer().download(testBed.download("/a.bin"), new TransferBed.Collecting(cancel::cancel), testBed.control(cancel));
             DownloadResult changed = testBed.transfer().download(testBed.download("/moving.bin"), new TransferBed.Collecting(() -> appendQuietly(moving)), testBed.control());
             DownloadResult sinkFailed = testBed.transfer().download(testBed.download("/sunk.bin"),
-                data -> new SinkResult.Failed(new IOException("the artifact store is full")), testBed.control());
+                _ -> new SinkResult.Failed(new IOException("the artifact store is full")), testBed.control());
 
             assertThat(stopped).as("a cancel in the middle").isEqualTo(new DownloadResult.Failed(TransferFailureCause.CANCELLED));
             assertThat(changed).as("a file that changed while it was read").isEqualTo(new DownloadResult.Refused(TransferErrorCode.FILE_CHANGED, new FileDiagnostic.None()));
@@ -309,7 +309,7 @@ class DownloadTest {
     @DisplayName("a cancel that comes after the last byte and ends the channel before the look at the file stays Failed(CANCELLED), not TRANSPORT_LOST")
     void cancelAfterTheLastByteKeepsItsCause() throws IOException {
         CancelSource cancel = new CancelSource();
-        try (TransferBed testBed = startWith(client -> new SftpDoubles().channelEndingAfterTheRead(client, ".bin", false, cancel::cancel))) {
+        try (TransferBed testBed = startWith(client -> new SftpDoubles().channelEndingAfterTheReadBin(client, false, cancel::cancel))) {
             Files.write(root.resolve("small.bin"), pattern(850));
 
             DownloadResult result = testBed.transfer().download(testBed.download("/small.bin"), new TransferBed.Collecting(), testBed.control(cancel));
@@ -319,7 +319,7 @@ class DownloadTest {
     }
 
     private TransferBed startWith(UnaryOperator<SftpClient> fault) throws IOException {
-        return TransferBed.start(root, true, new SftpDoubles.FaultyChannels(fault), ScriptedExecutor.everythingSucceeds(), (target, path) -> new PathPolicyDecision.NotApplicable());
+        return TransferBed.start(root, true, new SftpDoubles.FaultyChannels(fault), ScriptedExecutor.everythingSucceeds(), (_, _) -> new PathPolicyDecision.NotApplicable());
     }
 
     @VeridgerCase("SSH_PORTAL-TC-INT-0901")
@@ -389,7 +389,7 @@ class DownloadTest {
     @Test
     @DisplayName("a loss judged at the look after the last byte logs the cause at WARN with the throwable (no remote path in the message)")
     void lossAfterTheLastByteIsLoggedWithItsCause() throws IOException, ClassNotFoundException {
-        try (TransferBed testBed = startWith(client -> new SftpDoubles().channelEndingAfterTheRead(client, ".bin", false, () -> { }))) {
+        try (TransferBed testBed = startWith(client -> new SftpDoubles().channelEndingAfterTheReadBin(client, false, () -> { }))) {
             Files.write(root.resolve("small.bin"), pattern(850));
 
             DownloadResult result = testBed.transfer().download(testBed.download("/small.bin"), new TransferBed.Collecting(), testBed.control());
@@ -421,7 +421,7 @@ class DownloadTest {
     @DisplayName("(b) a cancel that ends the channel after the last byte is CANCELLED and logs no lost connection")
     void aCancelAfterTheLastByteIsNotLoggedAsALoss() throws IOException {
         CancelSource cancel = new CancelSource();
-        try (TransferBed testBed = startWith(client -> new SftpDoubles().channelEndingAfterTheRead(client, ".bin", false, cancel::cancel))) {
+        try (TransferBed testBed = startWith(client -> new SftpDoubles().channelEndingAfterTheReadBin(client, false, cancel::cancel))) {
             Files.write(root.resolve("small.bin"), pattern(850));
 
             DownloadResult result = testBed.transfer().download(testBed.download("/small.bin"), new TransferBed.Collecting(), testBed.control(cancel));
@@ -460,7 +460,7 @@ class DownloadTest {
                 session.close(true).await(Duration.ofSeconds(5));
                 throw new ClosedChannelException();
             }
-        }, ScriptedExecutor.everythingSucceeds(), (target, path) -> new PathPolicyDecision.NotApplicable())) {
+        }, ScriptedExecutor.everythingSucceeds(), (_, _) -> new PathPolicyDecision.NotApplicable())) {
             DownloadResult lost = lostBed.transfer().download(lostBed.download("/small.bin"), new TransferBed.Collecting(), lostBed.control());
 
             assertThat(lost).isEqualTo(new DownloadResult.Failed(TransferFailureCause.TRANSPORT_LOST));
@@ -473,7 +473,7 @@ class DownloadTest {
         transferAppender.list.clear();
 
         try (TransferBed refusingBed = TransferBed.start(root, TransferBed.Sudo.NO_SERVER, new SftpChannels(), ScriptedExecutor.everythingSucceeds(),
-            TransferBed.refusingSessionChannels(opening -> true))) {
+            TransferBed.refusingSessionChannels(_ -> true))) {
             DownloadResult refusedChannel = refusingBed.transfer().download(refusingBed.download("/small.bin"), new TransferBed.Collecting(), refusingBed.control());
 
             assertThat(refusedChannel).isEqualTo(new DownloadResult.Failed(TransferFailureCause.CHANNEL_OPEN_FAILED));
@@ -490,7 +490,7 @@ class DownloadTest {
                 session.close(true).await(Duration.ofSeconds(5));
                 throw new ClosedChannelException();
             }
-        }, ScriptedExecutor.everythingSucceeds(), (target, path) -> new PathPolicyDecision.NotApplicable())) {
+        }, ScriptedExecutor.everythingSucceeds(), (_, _) -> new PathPolicyDecision.NotApplicable())) {
             DownloadResult cancelled = cancelledBed.transfer().download(cancelledBed.download("/small.bin"), new TransferBed.Collecting(), cancelledBed.control(cancel));
 
             assertThat(cancelled).isEqualTo(new DownloadResult.Failed(TransferFailureCause.CANCELLED));
@@ -522,7 +522,7 @@ class DownloadTest {
     void fileSwappedBetweenLstatAndOpenIsRejectedBeforeReadingAByte() throws IOException {
         Path target = root.resolve("target.bin");
         Files.write(target, pattern(512));
-        try (TransferBed testBed = startWith(client -> new SftpDoubles().runningBeforeReadOpen(client, "/target.bin", () -> {
+        try (TransferBed testBed = startWith(client -> new SftpDoubles().runningBeforeTargetBinReadOpen(client, () -> {
             try {
                 // Simulate a TOCTOU swap right after checker.inspect() lstat and immediately before open(Read).
                 Files.writeString(target, "secret-replacement-bytes-that-must-not-leak");
@@ -570,7 +570,7 @@ class DownloadTest {
         try (TransferBed testBed = start()) {
             Files.write(root.resolve("a.bin"), pattern(500_000));
 
-            DownloadResult result = testBed.transfer().download(testBed.download("/a.bin"), data -> new SinkResult.Failed(new IOException("the artifact store is full")), testBed.control());
+            DownloadResult result = testBed.transfer().download(testBed.download("/a.bin"), _ -> new SinkResult.Failed(new IOException("the artifact store is full")), testBed.control());
 
             assertThat(result).isEqualTo(new DownloadResult.Failed(TransferFailureCause.LOCAL_IO_FAILED));
             assertThat(Files.size(root.resolve("a.bin"))).isEqualTo(500_000);

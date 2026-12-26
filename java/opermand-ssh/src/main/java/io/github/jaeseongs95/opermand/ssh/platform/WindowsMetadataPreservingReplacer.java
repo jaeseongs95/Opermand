@@ -157,7 +157,7 @@ public final class WindowsMetadataPreservingReplacer implements MetadataPreservi
         ExecutionControl control = new ExecutionControl(new CancelSource(), () -> { });
         ExecutionOutcome outcome = executor.run(
             new RemoteExecution(target, command, executionLimits, ExecReply.NOT_AWAITED),
-            frame -> new SinkResult.Accepted(),
+            _ -> new SinkResult.Accepted(),
             control).outcome();
         if (outcome.reason() == ExecutionReason.EXIT
             && outcome.exit() instanceof ExitStatus.Exited(int code)

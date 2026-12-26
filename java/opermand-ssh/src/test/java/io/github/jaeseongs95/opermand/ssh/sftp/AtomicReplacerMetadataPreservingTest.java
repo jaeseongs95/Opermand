@@ -74,7 +74,7 @@ class AtomicReplacerMetadataPreservingTest {
     private static final String TEMP_NAME = ".opermand-0123456789abcdef.part";
 
     private final SftpFailureClassifier classifier = new SftpFailureClassifier();
-    private final RemotePathChecker checker = new RemotePathChecker((id, path) -> new PathPolicyDecision.NotApplicable(), classifier);
+    private final RemotePathChecker checker = new RemotePathChecker((_, _) -> new PathPolicyDecision.NotApplicable(), classifier);
 
     @FunctionalInterface
     private interface StubMethod {
@@ -221,7 +221,7 @@ class AtomicReplacerMetadataPreservingTest {
         List<String> removedPaths = new ArrayList<>();
         AtomicInteger lstatCalls = new AtomicInteger();
 
-        SftpClient client = sftpProxy((p, m, a) -> switch (m.getName()) {
+        SftpClient client = sftpProxy((_, m, a) -> switch (m.getName()) {
             case "lstat" -> {
                 String path = (String) a[0];
                 if (path.endsWith("file.txt")) {
@@ -241,7 +241,7 @@ class AtomicReplacerMetadataPreservingTest {
         });
 
         AtomicReplacer replacer = new AtomicReplacer(checker, classifier, new SecureRandom(), FIXED_CLOCK,
-            List.of(windowsStub(capturedBackup, bak -> new MetadataPreservingReplacer.Replaced(ReplaceMethod.WINDOWS_REPLACE_FILE))));
+            List.of(windowsStub(capturedBackup, _ -> new MetadataPreservingReplacer.Replaced(ReplaceMethod.WINDOWS_REPLACE_FILE))));
 
         UploadResult result = replacer.replace(
             new ReplaceJob(client, WIN_LOC, TEMP_NAME, origPresent, OverwriteMode.REPLACE, PAYLOAD.length, DIGEST, TARGET, TransferLimits.defaults()));
@@ -261,7 +261,7 @@ class AtomicReplacerMetadataPreservingTest {
         List<String> renamedPairs = new ArrayList<>();
         AtomicInteger lstatCalls = new AtomicInteger();
 
-        SftpClient client = sftpProxy((p, m, a) -> switch (m.getName()) {
+        SftpClient client = sftpProxy((_, m, a) -> switch (m.getName()) {
             case "lstat" -> {
                 String path = (String) a[0];
                 if (path.endsWith("file.txt")) {
@@ -288,7 +288,7 @@ class AtomicReplacerMetadataPreservingTest {
         });
 
         AtomicReplacer replacer = new AtomicReplacer(checker, classifier, new SecureRandom(), FIXED_CLOCK,
-            List.of(windowsStub(capturedBackup, bak -> new MetadataPreservingReplacer.Replaced(ReplaceMethod.WINDOWS_REPLACE_FILE))));
+            List.of(windowsStub(capturedBackup, _ -> new MetadataPreservingReplacer.Replaced(ReplaceMethod.WINDOWS_REPLACE_FILE))));
 
         UploadResult result = replacer.replace(
             new ReplaceJob(client, WIN_LOC, TEMP_NAME, origPresent, OverwriteMode.REPLACE, PAYLOAD.length, DIGEST, TARGET, TransferLimits.defaults()));
@@ -306,7 +306,7 @@ class AtomicReplacerMetadataPreservingTest {
         PathInspection origPresent = new PathInspection.Present(origState);
         List<String> removed = new ArrayList<>();
 
-        SftpClient client = sftpProxy((p, m, a) -> switch (m.getName()) {
+        SftpClient client = sftpProxy((_, m, a) -> switch (m.getName()) {
             case "lstat" -> ((String) a[0]).endsWith("file.txt") ? regularAttrs(4, 1000) : dirAttrs();
             case "remove" -> {
                 removed.add((String) a[0]);
@@ -317,7 +317,7 @@ class AtomicReplacerMetadataPreservingTest {
 
         AtomicReplacer refusingReplacer = new AtomicReplacer(checker, classifier, new SecureRandom(), FIXED_CLOCK,
             List.of(windowsStub(new AtomicReference<>(),
-                bak -> new MetadataPreservingReplacer.Refused(TransferErrorCode.PERMISSION_DENIED, new FileDiagnostic.None()))));
+                _ -> new MetadataPreservingReplacer.Refused(TransferErrorCode.PERMISSION_DENIED, new FileDiagnostic.None()))));
         UploadResult refused = refusingReplacer.replace(
             new ReplaceJob(client, WIN_LOC, TEMP_NAME, origPresent, OverwriteMode.REPLACE, PAYLOAD.length, DIGEST, TARGET, TransferLimits.defaults()));
         assertThat(refused).isEqualTo(new UploadResult.Refused(TransferErrorCode.PERMISSION_DENIED, new FileDiagnostic.None(), CleanupState.COMPLETE));
@@ -346,7 +346,7 @@ class AtomicReplacerMetadataPreservingTest {
         AtomicReplacer replacer = new AtomicReplacer(checker, classifier, new SecureRandom(), FIXED_CLOCK, List.of(countingWindowsOnlyReplacer(metadataCalls)));
 
         AtomicInteger lstatCalls = new AtomicInteger();
-        SftpClient backupSwapClient = sftpProxy((p, m, a) -> switch (m.getName()) {
+        SftpClient backupSwapClient = sftpProxy((_, m, a) -> switch (m.getName()) {
             case "lstat" -> {
                 String path = (String) a[0];
                 if (path.endsWith("file.txt")) {
@@ -409,7 +409,7 @@ class AtomicReplacerMetadataPreservingTest {
         SftpUploader uploader = new SftpUploader(checker, replacer, classifier, new SftpChannels(), new SpaceProbe());
         AtomicInteger lstatCalls = new AtomicInteger();
 
-        SftpClient client = sftpProxy((p, m, a) -> switch (m.getName()) {
+        SftpClient client = sftpProxy((_, m, a) -> switch (m.getName()) {
             case "lstat" -> {
                 String path = (String) a[0];
                 if (path.endsWith("file.txt")) {
@@ -459,7 +459,7 @@ class AtomicReplacerMetadataPreservingTest {
         assertThatThrownBy(() -> new MetadataPreservingReplacer.Refused(TransferErrorCode.UNSAFE_PATH, null)).isInstanceOf(NullPointerException.class);
         assertThatThrownBy(() -> new MetadataPreservingReplacer.Unconfirmed(null)).isInstanceOf(NullPointerException.class);
 
-        try (SftpClient client = sftpProxy((p, m, a) -> null)) {
+        try (SftpClient client = sftpProxy((_, _, _) -> null)) {
             assertThatThrownBy(() -> new ReplaceJob(client, WIN_LOC, TEMP_NAME, new PathInspection.Lost(new IOException("eof")),
                 OverwriteMode.REPLACE, 1, DIGEST)).isInstanceOf(IllegalArgumentException.class);
             assertThatThrownBy(() -> new ReplaceJob(client, WIN_LOC, TEMP_NAME, new PathInspection.Absent(),

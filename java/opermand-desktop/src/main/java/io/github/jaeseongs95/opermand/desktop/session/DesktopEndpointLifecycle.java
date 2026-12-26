@@ -232,7 +232,16 @@ final class DesktopEndpointLifecycle {
             settings.observeTimeout(),
             endpoint.vncPassword()
         );
-        return rfbClientFactory.open(LOOPBACK_HOST, forward.localPort(), rfbOptions, cancelSource);
+        try {
+            return rfbClientFactory.open(LOOPBACK_HOST, forward.localPort(), rfbOptions, cancelSource);
+        } catch (RuntimeException | Error ex) {
+            try {
+                forward.close();
+            } catch (RuntimeException | Error closeEx) {
+                ex.addSuppressed(closeEx);
+            }
+            throw ex;
+        }
     }
 
     void releaseEndpointSync(
@@ -293,21 +302,25 @@ final class DesktopEndpointLifecycle {
                 return injectedTeardownExecutor;
             }
             if (asyncTeardownExecutor == null) {
-                ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
-                executor.setCorePoolSize(TEARDOWN_CORE_THREADS);
-                executor.setMaxPoolSize(TEARDOWN_MAX_THREADS);
-                executor.setQueueCapacity(TEARDOWN_QUEUE_CAPACITY);
-                executor.setKeepAliveSeconds(TEARDOWN_KEEP_ALIVE_SECONDS);
-                executor.setAllowCoreThreadTimeOut(true);
-                executor.setDaemon(true);
-                executor.setThreadNamePrefix("desktop-teardown-");
-                executor.setWaitForTasksToCompleteOnShutdown(true);
-                executor.setAwaitTerminationSeconds(TEARDOWN_SHUTDOWN_WAIT_SECONDS);
-                executor.initialize();
-                asyncTeardownExecutor = executor;
+                asyncTeardownExecutor = createTeardownExecutor();
             }
             return asyncTeardownExecutor;
         }
+    }
+
+    private static ThreadPoolTaskExecutor createTeardownExecutor() {
+        ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
+        executor.setCorePoolSize(TEARDOWN_CORE_THREADS);
+        executor.setMaxPoolSize(TEARDOWN_MAX_THREADS);
+        executor.setQueueCapacity(TEARDOWN_QUEUE_CAPACITY);
+        executor.setKeepAliveSeconds(TEARDOWN_KEEP_ALIVE_SECONDS);
+        executor.setAllowCoreThreadTimeOut(true);
+        executor.setDaemon(true);
+        executor.setThreadNamePrefix("desktop-teardown-");
+        executor.setWaitForTasksToCompleteOnShutdown(true);
+        executor.setAwaitTerminationSeconds(TEARDOWN_SHUTDOWN_WAIT_SECONDS);
+        executor.initialize();
+        return executor;
     }
 
     private void verifyTargetBeforeDispatch(TargetId targetId, TargetRevision expectedRevision) {

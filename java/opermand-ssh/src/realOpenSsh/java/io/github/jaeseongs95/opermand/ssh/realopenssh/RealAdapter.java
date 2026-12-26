@@ -75,8 +75,8 @@ final class RealAdapter implements AutoCloseable {
         ConnectionProfile profile = new ConnectionProfile(target.host(), port, target.user(), Setting.unset(), Setting.unset(), AuthMethod.KEY, Setting.unset(),
             Setting.unset(), AccessMode.READ_WRITE, TtyMode.NO_TTY);
         SecretValue key = SecretValue.of(Files.readString(target.keyFile()));
-        ProxyJumpResolver resolver = new ProxyJumpResolver(alias -> new ProfileLookup.Found(profile),
-            (alias, found) -> new CredentialLookup.Resolved(new SshCredential.PrivateKey(key, Setting.unset(), Setting.unset())));
+        ProxyJumpResolver resolver = new ProxyJumpResolver(_ -> new ProfileLookup.Found(profile),
+            (_, _) -> new CredentialLookup.Resolved(new SshCredential.PrivateKey(key, Setting.unset(), Setting.unset())));
         ServerKeyPolicy hostKeys = new ServerKeyPolicy(settings, guard);
         ThreadPoolTaskScheduler scheduler = new ThreadPoolTaskScheduler();
         scheduler.setPoolSize(2);

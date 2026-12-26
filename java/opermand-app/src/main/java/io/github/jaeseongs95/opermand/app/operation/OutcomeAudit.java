@@ -57,7 +57,7 @@ public class OutcomeAudit {
             return;
         }
         try {
-            writeTx.executeWithoutResult(status -> journal.save(stored.recordAuditFailure(clock.instant()), stored.version()));
+            writeTx.executeWithoutResult(_ -> journal.save(stored.recordAuditFailure(clock.instant()), stored.version()));
         } catch (RuntimeException e) {
             LOG.error("The audit failure of an operation could not be recorded", e);
         }

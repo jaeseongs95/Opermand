@@ -105,7 +105,7 @@ class JdbcAuditLogTest {
         });
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM audit_record", Long.class)).isZero();
 
-        tx.executeWithoutResult(status -> log.append(new AuditEvent(AuditAction.APPROVED, OP, "committed")));
+        tx.executeWithoutResult(_ -> log.append(new AuditEvent(AuditAction.APPROVED, OP, "committed")));
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM audit_record", Long.class)).isEqualTo(1L);
     }
 

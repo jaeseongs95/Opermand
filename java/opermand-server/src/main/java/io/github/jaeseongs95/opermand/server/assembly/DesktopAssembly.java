@@ -76,7 +76,7 @@ public class DesktopAssembly {
     ) {
         RemoteExecutor remoteExecutor = remoteExecutorProvider.getIfAvailable();
         if (remoteExecutor == null) {
-            return (target, sessionId, cancel) -> {
+            return (_, _, _) -> {
                 throw new DesktopFailureException(
                     classifier.classify(DesktopErrorCode.DESKTOP_BACKEND_UNAVAILABLE, false, ExecutionAttempt.NOT_ATTEMPTED, "")
                 );
@@ -100,7 +100,7 @@ public class DesktopAssembly {
         DesktopSessionCoordinator.ManagedXvncEndpointResolver xvncEndpointResolver
     ) {
         RemoteForwarder forwarder = remoteForwarderProvider.getIfAvailable(
-            () -> (request, control) -> new ForwardOpenResult.Refused(TransferFailureCause.CONNECT_FAILED)
+            () -> (_, _) -> new ForwardOpenResult.Refused(TransferFailureCause.CONNECT_FAILED)
         );
         return new DesktopSessionCoordinator(
             leaseService,

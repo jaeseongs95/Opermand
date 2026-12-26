@@ -118,13 +118,13 @@ class JdbcMaintenanceStoreTest {
     @DisplayName("concurrent release blocks on the row lock and allows exactly one transaction to succeed")
     void concurrentReleaseBlocksOnRowLockAndAllowsExactlyOneWinner() throws Exception {
         try {
-            tx.executeWithoutResult(status -> store.reserve(T1));
+            tx.executeWithoutResult(_ -> store.reserve(T1));
             CountDownLatch holderReady = new CountDownLatch(1);
             CountDownLatch releaseHolder = new CountDownLatch(1);
             AtomicLong holderSession = new AtomicLong(-1L);
 
             try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
-                Future<Optional<ErrorCode>> first = pool.submit(() -> tx.execute(status -> {
+                Future<Optional<ErrorCode>> first = pool.submit(() -> tx.execute(_ -> {
                     store.release();
                     holderSession.set(H2LockWaits.currentSessionId(jdbc));
                     holderReady.countDown();
@@ -155,7 +155,7 @@ class JdbcMaintenanceStoreTest {
 
     private Optional<ErrorCode> attemptRelease() {
         try {
-            tx.executeWithoutResult(status -> store.release());
+            tx.executeWithoutResult(_ -> store.release());
             return Optional.empty();
         } catch (RequestRefusedException e) {
             return Optional.of(e.code());

@@ -109,7 +109,7 @@ public class SettlementRecovery {
             LOG.debug("The settlement sweep is held back: {}", reason);
             return 0;
         }
-        Set<OperationId> held = Objects.requireNonNull(readTx.execute(status -> {
+        Set<OperationId> held = Objects.requireNonNull(readTx.execute(_ -> {
             Set<OperationId> ids = new LinkedHashSet<>();
             for (ArtifactRecord record : registry.holding()) {
                 ids.addAll(operationsHeldBy(record));
@@ -141,7 +141,7 @@ public class SettlementRecovery {
 
     private int tellIfEnded(OperationId id, Instant endedBefore) {
         try {
-            Operation operation = readTx.execute(status -> journal.find(id).orElse(null));
+            Operation operation = readTx.execute(_ -> journal.find(id).orElse(null));
             if (operation == null || !operation.state().isFinal() || operation.updatedAt().isAfter(endedBefore)) {
                 return 0;
             }

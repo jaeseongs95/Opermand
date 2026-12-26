@@ -140,7 +140,7 @@ class AttachmentStoreTest {
         AttachmentMetadata[] stored = new AttachmentMetadata[roles.length];
         for (int i = 0; i < roles.length; i++) {
             PreparedAttachment prepared = store.prepare(roles[i], payloads.get(i).getBytes(StandardCharsets.UTF_8));
-            tx.executeWithoutResult(status -> store.recordMetadata(prepared.metadata()));
+            tx.executeWithoutResult(_ -> store.recordMetadata(prepared.metadata()));
             stored[i] = store.findMetadata(prepared.metadata().id()).orElseThrow();
 
             Path blob = files.pathOf(stored[i].id());
@@ -164,7 +164,7 @@ class AttachmentStoreTest {
             assertThat(store.readUtf8(stored[i], roles[i])).as("old attachment decrypts via retired key for " + roles[i]).isEqualTo(payloads.get(i));
         }
         PreparedAttachment afterRotate = store.prepare(AttachmentRole.COMMAND_TEXT, "after rotation".getBytes(StandardCharsets.UTF_8));
-        tx.executeWithoutResult(status -> store.recordMetadata(afterRotate.metadata()));
+        tx.executeWithoutResult(_ -> store.recordMetadata(afterRotate.metadata()));
         assertThat(store.readUtf8(afterRotate.metadata(), AttachmentRole.COMMAND_TEXT)).isEqualTo("after rotation");
     }
 
@@ -238,7 +238,7 @@ class AttachmentStoreTest {
     void midWriteFailureLeavesNoMetadataAndOrphanIsQuarantinedAfterGrace() throws IOException {
         PreparedAttachment prepared = store.prepare(AttachmentRole.COMMAND_TEXT, "orphan body".getBytes(StandardCharsets.UTF_8));
         AttachmentId orphanId = prepared.metadata().id();
-        assertThatThrownBy(() -> tx.executeWithoutResult(status -> {
+        assertThatThrownBy(() -> tx.executeWithoutResult(_ -> {
             store.recordMetadata(prepared.metadata());
             throw new IllegalStateException("simulated mid-transaction crash");
         })).isInstanceOf(IllegalStateException.class);
@@ -261,7 +261,7 @@ class AttachmentStoreTest {
     void unreadableAndTamperedAttachmentsFailClosed() throws IOException {
         PreparedAttachment first = store.prepare(AttachmentRole.COMMAND_TEXT, "alpha command".getBytes(StandardCharsets.UTF_8));
         PreparedAttachment second = store.prepare(AttachmentRole.CALLER_CONTEXT, "beta context".getBytes(StandardCharsets.UTF_8));
-        tx.executeWithoutResult(status -> {
+        tx.executeWithoutResult(_ -> {
             store.recordMetadata(first.metadata());
             store.recordMetadata(second.metadata());
         });
@@ -319,7 +319,7 @@ class AttachmentStoreTest {
     @DisplayName("AttachmentReaper never deletes or quarantines files that have a row in attachment, protects <1h orphans, and quarantines >1h orphans")
     void reaperNeverTouchesReferencedAttachmentsAndProtectsGraceWindow() throws IOException {
         PreparedAttachment referenced = store.prepare(AttachmentRole.COMMAND_TEXT, "keep forever".getBytes(StandardCharsets.UTF_8));
-        tx.executeWithoutResult(status -> store.recordMetadata(referenced.metadata()));
+        tx.executeWithoutResult(_ -> store.recordMetadata(referenced.metadata()));
         PreparedAttachment recentOrphan = store.prepare(AttachmentRole.CALLER_CONTEXT, "in-flight orphan".getBytes(StandardCharsets.UTF_8));
         PreparedAttachment staleOrphan = store.prepare(AttachmentRole.DISPLAY_CONTEXT, "stale orphan".getBytes(StandardCharsets.UTF_8));
 
@@ -344,7 +344,7 @@ class AttachmentStoreTest {
         List<AttachmentId> allIds = new java.util.ArrayList<>(505);
         PreparedAttachment first = store.prepare(AttachmentRole.COMMAND_TEXT, "first".getBytes(StandardCharsets.UTF_8));
         PreparedAttachment last = store.prepare(AttachmentRole.COMMAND_TEXT, "last".getBytes(StandardCharsets.UTF_8));
-        tx.executeWithoutResult(status -> {
+        tx.executeWithoutResult(_ -> {
             store.recordMetadata(first.metadata());
             store.recordMetadata(last.metadata());
         });

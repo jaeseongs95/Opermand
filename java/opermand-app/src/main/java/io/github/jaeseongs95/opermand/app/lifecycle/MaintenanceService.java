@@ -85,7 +85,7 @@ public class MaintenanceService {
 
     public Status status(String owner) {
         String normalizedOwner = normalizeOptionalOwner(owner);
-        MaintenanceStore.Reservation row = readTx.execute(tx -> store.reservation().orElse(null));
+        MaintenanceStore.Reservation row = readTx.execute(_ -> store.reservation().orElse(null));
         if (row == null) {
             return new Status(MaintenanceState.IDLE.wireValue(), false, null, null, OWNERSHIP);
         }
@@ -99,14 +99,14 @@ public class MaintenanceService {
     public ReserveResult reserve(String owner) {
         String validOwner = requireOwner(owner);
         Instant now = clock.instant();
-        writeTx.executeWithoutResult(tx -> store.reserve(now, validOwner));
+        writeTx.executeWithoutResult(_ -> store.reserve(now, validOwner));
         return new ReserveResult(true, OWNERSHIP);
     }
 
     public CaptureResult capturePreservation(String owner) {
         String validOwner = requireOwner(owner);
         Instant capturedAt = clock.instant();
-        writeTx.executeWithoutResult(tx -> {
+        writeTx.executeWithoutResult(_ -> {
             MaintenanceStore.Reservation row = requireActiveOwnedReservation(validOwner);
             requireMatchingOwner(row.ownerId(), validOwner);
             StateCounts counts = currentCounts();
@@ -123,7 +123,7 @@ public class MaintenanceService {
         if (!BASELINE_PRESERVATION_CONTRACT.equals(contract)) {
             throw new RequestRefusedException(RequestErrorCode.INVALID_OPERATION_INPUT);
         }
-        return Objects.requireNonNull(readTx.execute(tx -> {
+        return Objects.requireNonNull(readTx.execute(_ -> {
             MaintenanceStore.Reservation row = requireActiveOwnedReservation(validOwner);
             if (row.baselineCapturedAt() == null || row.baselineCountsJson() == null) {
                 throw new RequestRefusedException(RequestErrorCode.REQUEST_REFUSED);
@@ -144,7 +144,7 @@ public class MaintenanceService {
         if (compareRequired && !BASELINE_PRESERVATION_CONTRACT.equals(effectiveContract)) {
             throw new RequestRefusedException(RequestErrorCode.INVALID_OPERATION_INPUT);
         }
-        writeTx.executeWithoutResult(tx -> {
+        writeTx.executeWithoutResult(_ -> {
             MaintenanceStore.Reservation row = requireActiveOwnedReservation(validOwner);
             if (compareRequired) {
                 if (row.baselineCapturedAt() == null || row.baselineCountsJson() == null) {

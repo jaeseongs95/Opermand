@@ -176,7 +176,7 @@ class ClientUploadServiceTest {
             HttpUploadTransport shortTimeoutTransport = new HttpUploadTransport(
                 HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build(),
                 mapper,
-                origin -> Map.of(),
+                _ -> Map.of(),
                 Duration.ofMillis(150)
             );
             URI stalledOrigin = URI.create("http://127.0.0.1:" + stalled.getLocalPort());
@@ -430,14 +430,14 @@ class ClientUploadServiceTest {
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessageNotContaining("SECRET_UPLOAD_TOKEN_42");
 
-        HttpUploadTransport ioFail = new HttpUploadTransport(new StubHttpClient((req) -> {
+        HttpUploadTransport ioFail = new HttpUploadTransport(new StubHttpClient((_) -> {
             throw new IOException("connection reset");
         }), mapper);
         assertThatThrownBy(() -> ioFail.complete(httpsOrigin, "Bearer tok", uuid))
             .isInstanceOf(UncheckedIOException.class)
             .hasMessageContaining("Upload HTTP request failed");
 
-        HttpUploadTransport interrupted = new HttpUploadTransport(new StubHttpClient((req) -> {
+        HttpUploadTransport interrupted = new HttpUploadTransport(new StubHttpClient((_) -> {
             throw new InterruptedException("cancelled");
         }), mapper);
         try {
@@ -509,7 +509,7 @@ class ClientUploadServiceTest {
 
             @Override
             public HttpHeaders headers() {
-                return HttpHeaders.of(Map.of(), (a, b) -> true);
+                return HttpHeaders.of(Map.of(), (_, _) -> true);
             }
 
             @Override

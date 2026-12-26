@@ -80,7 +80,7 @@ public class AttachmentReaper {
         if (candidates.isEmpty()) {
             return new ReapReport.Reaped(0, 0);
         }
-        Set<AttachmentId> referenced = Objects.requireNonNull(readTx.execute(status -> attachments.existingMetadataIds(candidates)), "referenced");
+        Set<AttachmentId> referenced = Objects.requireNonNull(readTx.execute(_ -> attachments.existingMetadataIds(candidates)), "referenced");
         int quarantined = 0;
         int failed = 0;
         for (AttachmentId candidate : candidates) {

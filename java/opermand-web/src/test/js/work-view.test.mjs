@@ -1,21 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { FakeElement as BaseFakeElement } from './helpers/fake-dom.mjs';
+import { FakeElement as BaseFakeElement, installUnrefSetTimeout } from './helpers/fake-dom.mjs';
 
 import { veridgerKind, veridgerCase } from './helpers/veridger-case.mjs';
 
 veridgerKind('UI');
 
-
-const rawSetTimeout = globalThis.setTimeout;
-globalThis.setTimeout = (fn, ms, ...args) => {
-  const handle = rawSetTimeout(fn, ms, ...args);
-  if (typeof ms === 'number' && ms >= 1000) {
-    handle.unref?.();
-  }
-  return handle;
-};
-test.after(() => { globalThis.setTimeout = rawSetTimeout; });
+installUnrefSetTimeout(test);
 
 class FakeElement extends BaseFakeElement {
   get childElementCount() {

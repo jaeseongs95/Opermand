@@ -92,7 +92,7 @@ public class FileArtifactPayloadStore implements ArtifactPayloadStore, RetainedP
         this.root = Objects.requireNonNull(roots, "roots").artifacts();
         Objects.requireNonNull(mover, "mover");
         Objects.requireNonNull(retryWait, "retryWait");
-        this.vault = new PrivateFileVault(Objects.requireNonNull(storages, "storages"), (src, dst, opts) -> mover.move(src, dst), dir -> { }, retryWait);
+        this.vault = new PrivateFileVault(Objects.requireNonNull(storages, "storages"), (src, dst, _) -> mover.move(src, dst), _ -> { }, retryWait);
         this.codec = Objects.requireNonNull(codec, "codec");
         this.channelOpener = FileChannel::open;
     }

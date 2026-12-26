@@ -114,7 +114,7 @@ public class StartupRecovery implements StartupStep {
     public List<Operation> recover() {
         List<Operation> changed;
         try {
-            changed = Objects.requireNonNull(writeTx.execute(status -> recovery.recoverAfterRestart(clock.instant())), "changed");
+            changed = Objects.requireNonNull(writeTx.execute(_ -> recovery.recoverAfterRestart(clock.instant())), "changed");
         } catch (PortalException e) {
             throw e;
         } catch (RuntimeException e) {
@@ -131,7 +131,7 @@ public class StartupRecovery implements StartupStep {
             desktopLeases.expireAllOpenOnStartup();
         }
         List<Operation> queued = Objects.requireNonNull(
-            readTx.execute(status -> queueView.fetchInStates(Set.of(OperationState.QUEUED), new TargetFilter.AnyTarget(),
+            readTx.execute(_ -> queueView.fetchInStates(Set.of(OperationState.QUEUED), new TargetFilter.AnyTarget(),
                 limitsSource.currentLimits().queueCapacity().value())), "queued").get();
         for (Operation item : queued) {
             timers.arm(item);

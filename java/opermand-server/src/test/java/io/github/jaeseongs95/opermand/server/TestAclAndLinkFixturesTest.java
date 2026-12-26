@@ -28,13 +28,13 @@ class TestAclAndLinkFixturesTest {
             "&", "|", "^", "<", ">", "%", "!", "\"", "(", ")", ";", ",", "=", "\r", "\n", "\0", "\t", "\u001F", "\u007F"
         )) {
             Path candidate = new UnsafeLiteralPath(tempDir.toAbsolutePath() + "\\entry" + badChar + "name");
-            assertThatThrownBy(() -> TestAclAndLinkFixtures.requireSafeCmdPath(candidate, "junction"))
+            assertThatThrownBy(() -> TestAclAndLinkFixtures.requireSafeJunctionCmdPath(candidate))
                 .as("unsafe char codepoint 0x%X", (int) badChar.charAt(0))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("Refusing unsafe cmd.exe character");
         }
         Path safe = tempDir.resolve("plain-link-name");
-        assertThat(TestAclAndLinkFixtures.requireSafeCmdPath(safe, "junction"))
+        assertThat(TestAclAndLinkFixtures.requireSafeJunctionCmdPath(safe))
             .isEqualTo(safe.toAbsolutePath().normalize().toString());
     }
 

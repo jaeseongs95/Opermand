@@ -169,7 +169,7 @@ class CapacityServiceTest {
         CountDownLatch allowStaleReadReturn = new CountDownLatch(1);
         AtomicInteger readCount = new AtomicInteger();
 
-        when(store.read()).thenAnswer(inv -> {
+        when(store.read()).thenAnswer(_ -> {
             int n = readCount.incrementAndGet();
             if (n == 1) {
                 staleReadEntered.countDown();

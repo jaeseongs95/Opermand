@@ -347,7 +347,7 @@ class StagedPlacementRecoveryTest {
     /** An admission that fails before anything is written, like a call that is cut off before the journal got the row. */
     private UploadAdmission failsBeforeAdmitting() {
         AtomicInteger calls = new AtomicInteger();
-        return (NewOperation operation, OperationId id) -> {
+        return (NewOperation _, OperationId _) -> {
             calls.incrementAndGet();
             throw new IllegalStateException("cut off before the admission");
         };
@@ -355,7 +355,7 @@ class StagedPlacementRecoveryTest {
 
     /** The real journal, except that it cannot say whether a key was accepted while {@code blind} is set: the use case then cannot tell what its cut-off call did. */
     private OperationJournal blindJournal(AtomicBoolean blind) {
-        return (OperationJournal) Proxy.newProxyInstance(OperationJournal.class.getClassLoader(), new Class<?>[] {OperationJournal.class}, (proxy, method, args) -> {
+        return (OperationJournal) Proxy.newProxyInstance(OperationJournal.class.getClassLoader(), new Class<?>[] {OperationJournal.class}, (_, method, args) -> {
             if (blind.get() && method.getName().equals("findByRequestKey")) {
                 throw new IllegalStateException("the journal cannot be read now");
             }

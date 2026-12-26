@@ -187,7 +187,7 @@ class ClientCommandBoundaryTest {
             noopObserver(),
             new Sha256Digester(),
             noopRunner(),
-            ms -> {}
+            _ -> {}
         );
         CompletableFuture<Integer> exit2 = CompletableFuture.supplyAsync(() -> fgCmd2.run(new String[] {
             "daemon", "--state-dir", stateDir2.toString(), "--inbox", inbox2.toString()
@@ -315,7 +315,7 @@ class ClientCommandBoundaryTest {
                 customObserver,
                 new Sha256Digester(),
                 noopRunner(),
-                ms -> {}
+                _ -> {}
             );
             CompletableFuture<Integer> exit2 = CompletableFuture.supplyAsync(() -> cmd2.run(new String[] {
                 "daemon", "--state-dir", stateDir2.toString(), "--inbox", inbox2.toString(), "--watch-config", watchCfg.toString()
@@ -637,7 +637,7 @@ class ClientCommandBoundaryTest {
             noopObserver(),
             new Sha256Digester(),
             noopRunner(),
-            ms -> {}
+            _ -> {}
         );
         assertThat(cmd.resolveClientJarPath()).isNull();
         assertThat(ClientCommand.validateRegularJarCandidate(realJar)).isEqualTo(realJar.toAbsolutePath().normalize());
@@ -941,7 +941,7 @@ class ClientCommandBoundaryTest {
             new io.github.jaeseongs95.opermand.client.upload.HttpUploadTransport(
                 java.net.http.HttpClient.newHttpClient(),
                 JSON,
-                origin -> Map.of("Connection", "keep-alive-secret-val")
+                _ -> Map.of("Connection", "keep-alive-secret-val")
             );
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> transport.begin(
             URI.create("http://127.0.0.1:1"),
@@ -1225,7 +1225,7 @@ class ClientCommandBoundaryTest {
             noopObserver(),
             new Sha256Digester(),
             noopRunner(),
-            ms -> {}
+            _ -> {}
         );
         int uioExit = uioCmd.run(new String[]{
             "status", "--origin", "https://portal.example.test", "--uuid", "12345678-1234-4234-8234-123456789abc"
@@ -1341,7 +1341,7 @@ class ClientCommandBoundaryTest {
             noopObserver(),
             new Sha256Digester(),
             noopRunner(),
-            ms -> {}
+            _ -> {}
         );
         assertThat(cmd.resolveJavaExecutable(null)).isNull();
         assertThat(cmd.resolveClientJarPath()).isNull();
@@ -1367,7 +1367,7 @@ class ClientCommandBoundaryTest {
             observer,
             new Sha256Digester(),
             runner,
-            ms -> {}
+            _ -> {}
         );
         int code = cmd.run(args);
         return new CliResult(code, outBuf.toString(StandardCharsets.UTF_8), errBuf.toString(StandardCharsets.UTF_8));

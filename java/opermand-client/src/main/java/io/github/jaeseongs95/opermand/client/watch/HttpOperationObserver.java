@@ -40,7 +40,7 @@ public final class HttpOperationObserver implements OperationObserver {
     private final Function<URI, Map<String, String>> extraHeadersProvider;
 
     public HttpOperationObserver(HttpClient httpClient, JsonMapper jsonMapper) {
-        this(httpClient, jsonMapper, origin -> Map.of());
+        this(httpClient, jsonMapper, _ -> Map.of());
     }
 
     public HttpOperationObserver(

@@ -12,8 +12,6 @@ import java.util.Objects;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcOperations;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -216,27 +214,18 @@ public class JdbcManagedTargetStore implements ManagedTargetStore {
             .param("version", initial.version(), Types.BIGINT)
             .param("updatedAt", timestamps.write(initial.updatedAt()), Types.TIMESTAMP)
             .update();
-        if (jdbcOperations != null) {
-            jdbcOperations.batchUpdate(
-                INSERT_PROFILE_PS_SQL,
-                initial.profiles(),
-                BATCH_SIZE,
-                (ps, profile) -> bindProfileInsert(ps, profile, timestamps)
-            );
-            jdbcOperations.batchUpdate(
-                INSERT_TARGET_PS_SQL,
-                initial.targets(),
-                BATCH_SIZE,
-                (ps, targetRecord) -> bindTargetInsert(ps, targetRecord, timestamps)
-            );
-            return;
-        }
-        for (ManagedProfileRecord profile : initial.profiles()) {
-            upsertProfile(profile);
-        }
-        for (ManagedTargetRecord target : initial.targets()) {
-            upsertTarget(target);
-        }
+        jdbcOperations.batchUpdate(
+            INSERT_PROFILE_PS_SQL,
+            initial.profiles(),
+            BATCH_SIZE,
+            (ps, profile) -> bindProfileInsert(ps, profile, timestamps)
+        );
+        jdbcOperations.batchUpdate(
+            INSERT_TARGET_PS_SQL,
+            initial.targets(),
+            BATCH_SIZE,
+            (ps, targetRecord) -> bindTargetInsert(ps, targetRecord, timestamps)
+        );
     }
 
     @Override

@@ -582,7 +582,7 @@ class RuleIntakeTest {
         Operation deniedAfterRename = intake.submit(kit.command("rm /tmp/after-rename"));
         assertThat(deniedAfterRename.state()).isEqualTo(OperationState.DENIED);
 
-        targets.changeHost("other-host.example");
+        targets.changeToOtherHost();
         Operation afterHostChange = intake.submit(kit.command("touch after-host-change"));
         assertThat(afterHostChange.state()).isEqualTo(OperationState.PENDING);
         assertThat(afterHostChange.decision()).isInstanceOfSatisfying(DecisionRecord.Decided.class,

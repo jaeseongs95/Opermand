@@ -1405,7 +1405,7 @@ class ClientMainTest {
             Path parentless = (Path) java.lang.reflect.Proxy.newProxyInstance(
                 Path.class.getClassLoader(),
                 new Class<?>[] { Path.class },
-                (proxy, method, args) -> switch (method.getName()) {
+                (_, method, _) -> switch (method.getName()) {
                     case "getParent" -> null;
                     case "toString" -> unsafe;
                     default -> throw new UnsupportedOperationException(method.getName());
@@ -1500,7 +1500,7 @@ class ClientMainTest {
                 },
                 new Sha256Digester(),
                 new io.github.jaeseongs95.opermand.client.autostart.ProcessCommandRunner(),
-                ms -> {},
+                _ -> {},
                 50L,
                 monoNanos::get
             );
@@ -1530,7 +1530,7 @@ class ClientMainTest {
                 },
                 new Sha256Digester(),
                 new io.github.jaeseongs95.opermand.client.autostart.ProcessCommandRunner(),
-                ms -> fastStopNanos.addAndGet(java.util.concurrent.TimeUnit.SECONDS.toNanos(6L)),
+                _ -> fastStopNanos.addAndGet(java.util.concurrent.TimeUnit.SECONDS.toNanos(6L)),
                 50L,
                 fastStopNanos::get
             );
@@ -1556,7 +1556,7 @@ class ClientMainTest {
                     @Override public ObservedOperation observeByKey(URI o, String a, String k, long w) { throw new AssertionError(); }
                 },
                 new Sha256Digester(), new io.github.jaeseongs95.opermand.client.autostart.ProcessCommandRunner(),
-                ms -> { throw new InterruptedException("cancel-stop"); }, 50L, System::nanoTime
+                _ -> { throw new InterruptedException("cancel-stop"); }, 50L, System::nanoTime
             );
             try {
                 assertThat(intStopCmd.run(new String[]{
@@ -1612,7 +1612,7 @@ class ClientMainTest {
                     @Override public ObservedOperation observeByKey(URI o, String a, String k, long w) { throw new AssertionError(); }
                 },
                 new Sha256Digester(), new io.github.jaeseongs95.opermand.client.autostart.ProcessCommandRunner(),
-                ms -> {
+                _ -> {
                     if (polls.incrementAndGet() >= 2 && lockCh.isOpen()) {
                         try {
                             heldLock.release();
@@ -1766,7 +1766,7 @@ class ClientMainTest {
                 @Override public ObservedOperation observeByKey(URI o, String a, String k, long w) { throw new AssertionError(); }
             },
             new Sha256Digester(), new io.github.jaeseongs95.opermand.client.autostart.ProcessCommandRunner(),
-            ms -> dirLockNanos.addAndGet(java.util.concurrent.TimeUnit.SECONDS.toNanos(6L)), 50L, dirLockNanos::get
+            _ -> dirLockNanos.addAndGet(java.util.concurrent.TimeUnit.SECONDS.toNanos(6L)), 50L, dirLockNanos::get
         );
         assertThat(dirLockCmd.run(new String[]{
             "daemon", "--stop", "--state-dir", dirLockStop.toString(), "--inbox", dirLockStop.resolve("inbox.jsonl").toString()
@@ -1892,7 +1892,7 @@ class ClientMainTest {
             observer,
             new Sha256Digester(),
             new io.github.jaeseongs95.opermand.client.autostart.ProcessCommandRunner(),
-            ms -> {}
+            _ -> {}
         );
     }
 

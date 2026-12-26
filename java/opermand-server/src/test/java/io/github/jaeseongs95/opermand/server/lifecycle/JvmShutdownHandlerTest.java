@@ -37,11 +37,11 @@ class JvmShutdownHandlerTest {
     void validatesArguments() {
         GenericApplicationContext ctx = new GenericApplicationContext();
         Clock clock = Clock.systemUTC();
-        assertThatThrownBy(() -> new JvmShutdownHandler(null, clock, true, 0L, code -> { }))
+        assertThatThrownBy(() -> new JvmShutdownHandler(null, clock, true, 0L, _ -> { }))
             .isInstanceOf(NullPointerException.class);
-        assertThatThrownBy(() -> new JvmShutdownHandler(ctx, null, true, 0L, code -> { }))
+        assertThatThrownBy(() -> new JvmShutdownHandler(ctx, null, true, 0L, _ -> { }))
             .isInstanceOf(NullPointerException.class);
-        assertThatThrownBy(() -> new JvmShutdownHandler(ctx, clock, true, -1L, code -> { }))
+        assertThatThrownBy(() -> new JvmShutdownHandler(ctx, clock, true, -1L, _ -> { }))
             .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new JvmShutdownHandler(ctx, clock, true, 0L, null))
             .isInstanceOf(NullPointerException.class);
@@ -150,7 +150,7 @@ class JvmShutdownHandlerTest {
         GenericApplicationContext ctx = new GenericApplicationContext();
         CountDownLatch closed = new CountDownLatch(1);
         AtomicReference<String> closeThreadName = new AtomicReference<>();
-        ctx.addApplicationListener((ApplicationListener<ContextClosedEvent>) event -> {
+        ctx.addApplicationListener((ApplicationListener<ContextClosedEvent>) _ -> {
             closeThreadName.set(Thread.currentThread().getName());
             closed.countDown();
         });
@@ -242,7 +242,7 @@ class JvmShutdownHandlerTest {
                 }
             }, "mock-container");
             containerThread.setDaemon(false);
-            ctx.addApplicationListener((ApplicationListener<ContextClosedEvent>) event -> containerStop.countDown());
+            ctx.addApplicationListener((ApplicationListener<ContextClosedEvent>) _ -> containerStop.countDown());
             ctx.refresh();
             containerThread.start();
 

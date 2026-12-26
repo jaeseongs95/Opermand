@@ -17,8 +17,6 @@ public record AdminSessionPolicy(
     public static final int MAX_TTL_MINUTES = 43_200;
     public static final long MIN_TIMEOUT_SECONDS = MIN_TTL_MINUTES * 60L;
     public static final long MAX_TIMEOUT_SECONDS = MAX_TTL_MINUTES * 60L;
-    public static final long DEFAULT_IDLE_SECONDS = DEFAULT_TTL_MINUTES * 60L;
-    public static final long DEFAULT_MAX_SECONDS = DEFAULT_TTL_MINUTES * 60L;
 
     public AdminSessionPolicy {
         validateTtlMinutes(ttlMinutes);

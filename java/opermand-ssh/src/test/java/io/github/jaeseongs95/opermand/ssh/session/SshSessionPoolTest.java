@@ -177,7 +177,7 @@ class SshSessionPoolTest {
     @Test
     @DisplayName("S3-SS-02 / vendor defect 197 the first connection fails (closed port), the next request after the server started succeeds: a failed connection is not replayed")
     void aFailedConnectionIsNotReplayed() throws Exception {
-        for (int attempt = 1; attempt <= 3; attempt++) {
+        for (int attempt = 1; ; attempt++) {
             EmbeddedSshServer probe = serverBuilder().start();
             int port = probe.port();
             probe.close();
@@ -410,7 +410,7 @@ class SshSessionPoolTest {
     void concurrentRequestsShareOneConnection() throws Exception {
         startAll(AdapterFixture.defaultSettings());
         CompletableFuture<Void> gate = new CompletableFuture<>();
-        List<CompletableFuture<ExecutionReport>> running = IntStream.range(0, 8).mapToObj(i -> gate.thenApplyAsync(start -> runEchoOk(), adapter.async())).toList();
+        List<CompletableFuture<ExecutionReport>> running = IntStream.range(0, 8).mapToObj(_ -> gate.thenApplyAsync(_ -> runEchoOk(), adapter.async())).toList();
         gate.complete(null);
         for (CompletableFuture<ExecutionReport> one : running) {
             assertThat(one.get(WAIT.toSeconds(), TimeUnit.SECONDS).outcome().verdict()).isEqualTo(OperationState.COMPLETED);
@@ -476,7 +476,7 @@ class SshSessionPoolTest {
     void channelPermits() throws Exception {
         startAll(settings(SshSettings.DEFAULT_HEARTBEAT_INTERVAL, SshSettings.DEFAULT_IDLE_PROBE_AFTER, 2));
         CancelSource cancel = new CancelSource();
-        List<CompletableFuture<ExecutionReport>> hanging = IntStream.range(0, 2).mapToObj(i -> CompletableFuture.supplyAsync(
+        List<CompletableFuture<ExecutionReport>> hanging = IntStream.range(0, 2).mapToObj(_ -> CompletableFuture.supplyAsync(
             () -> adapter.executor().run(AdapterFixture.execution(ALIAS, "hang", hangLimits(), ExecReply.NOT_AWAITED), CollectingSink.accepting(),
                 AdapterFixture.control(cancel)), adapter.async())).toList();
         server.startedCommands().await(2, WAIT);

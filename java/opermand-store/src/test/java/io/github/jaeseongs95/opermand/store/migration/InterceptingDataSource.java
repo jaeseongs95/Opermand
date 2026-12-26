@@ -41,7 +41,7 @@ final class InterceptingDataSource extends DelegatingDataSource {
     }
 
     private Connection intercepted(Connection real) {
-        return (Connection) Proxy.newProxyInstance(Connection.class.getClassLoader(), new Class<?>[] {Connection.class}, (proxy, method, arguments) -> {
+        return (Connection) Proxy.newProxyInstance(Connection.class.getClassLoader(), new Class<?>[] {Connection.class}, (_, method, arguments) -> {
             interceptor.before(method.getName(), arguments == null ? new Object[0] : arguments);
             try {
                 return method.invoke(real, arguments);

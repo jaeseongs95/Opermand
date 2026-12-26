@@ -62,14 +62,14 @@ public class OutputReaper {
         }
         int removed = 0;
         int failed = 0;
-        List<OutputManifest> expiredOutputs = Objects.requireNonNull(readTx.execute(status -> manifests.expired(clock.instant())), "expired");
+        List<OutputManifest> expiredOutputs = Objects.requireNonNull(readTx.execute(_ -> manifests.expired(clock.instant())), "expired");
         for (OutputManifest expired : expiredOutputs) {
             if (expired.state() == OutputState.PENDING) {
                 continue;
             }
             try {
                 payloads.delete(expired.id());
-                writeTx.executeWithoutResult(status -> manifests.delete(expired.id()));
+                writeTx.executeWithoutResult(_ -> manifests.delete(expired.id()));
                 removed++;
             } catch (RuntimeException e) {
                 failed++;

@@ -67,7 +67,7 @@ class DispatcherLifecycleTest {
     @DisplayName("S3-UC-05 the dispatcher does nothing until it is opened, the recovery of the journal runs first, and the first dispatch comes after it")
     void theRecoveryFinishesBeforeTheFirstDispatch() {
         List<String> order = new CopyOnWriteArrayList<>();
-        ExecutionDispatcher dispatcher = dispatcher(task -> order.add("dispatch"), List.of());
+        ExecutionDispatcher dispatcher = dispatcher(_ -> order.add("dispatch"), List.of());
         RestartRecovery real = context.getBean(RestartRecovery.class);
         RestartRecovery recording = at -> {
             order.add("recovered");
@@ -88,8 +88,8 @@ class DispatcherLifecycleTest {
     @DisplayName("S3-UC-05 a recovery that fails leaves the dispatcher closed: nothing is dispatched")
     void aFailedRecoveryKeepsTheDispatcherClosed() {
         List<String> order = new CopyOnWriteArrayList<>();
-        ExecutionDispatcher dispatcher = dispatcher(task -> order.add("dispatch"), List.of());
-        RestartRecovery failing = at -> {
+        ExecutionDispatcher dispatcher = dispatcher(_ -> order.add("dispatch"), List.of());
+        RestartRecovery failing = _ -> {
             throw new IllegalStateException("the journal is not writable");
         };
         StartupRecovery startup = new StartupRecovery(failing, context.getBean(OperationQueueView.class), context.getBean(OperationEvents.class),
@@ -108,7 +108,7 @@ class DispatcherLifecycleTest {
     void aRefusedDrainDoesNotStopTheDispatcherForGood() {
         List<String> order = new CopyOnWriteArrayList<>();
         AtomicInteger offers = new AtomicInteger();
-        TaskExecutor refusingOnce = task -> {
+        TaskExecutor refusingOnce = _ -> {
             if (offers.incrementAndGet() == 1) {
                 throw new TaskRejectedException("the pool is shut down");
             }
@@ -129,7 +129,7 @@ class DispatcherLifecycleTest {
     void twoRunnersForOneKindAreRefused() {
         OperationRunner first = new IdleRunner();
         OperationRunner second = new IdleRunner();
-        assertThatThrownBy(() -> dispatcher(task -> { }, List.of(first, second))).isInstanceOf(IllegalStateException.class).hasMessageContaining("COMMAND");
+        assertThatThrownBy(() -> dispatcher(_ -> { }, List.of(first, second))).isInstanceOf(IllegalStateException.class).hasMessageContaining("COMMAND");
     }
 
     /** A runner that is never asked to run; it only says which kind it is for. */

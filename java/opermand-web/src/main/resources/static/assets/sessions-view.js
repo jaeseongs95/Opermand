@@ -138,6 +138,7 @@ export async function renderSessionsView(root, { session = null, onSessionUpdate
 
   async function executeRevokeAll() {
     try {
+      /** @type {{ signedOut?: boolean }} */
       const res = await apiRequest('/api/session/revoke-all', { method: 'POST', body: {} });
       if (isStale()) return;
       if (res?.signedOut) {
@@ -210,6 +211,7 @@ export async function renderSessionsView(root, { session = null, onSessionUpdate
   let policyUnavailable = false;
 
   try {
+    /** @type {{ ttlMinutes?: number, updatedBy?: string | null, updatedAt?: string | null, csrfToken?: string, activeSessions?: Array<any> } | null} */
     const policy = await apiRequest('/api/session/policy', { signal });
     if (isStale()) return;
     if (policy) {
@@ -324,6 +326,7 @@ export async function renderSessionsView(root, { session = null, onSessionUpdate
         onClick: () => void runLocked(revokeRowBtn, async () => {
           async function performRevokeRow() {
             try {
+              /** @type {{ revokedCurrent?: boolean, activeSessions?: Array<any> }} */
               const res = await apiRequest('/api/session/revoke', {
                 method: 'POST',
                 body: { familyId: item.familyId },
@@ -395,6 +398,7 @@ export async function renderSessionsView(root, { session = null, onSessionUpdate
       return;
     }
     try {
+      /** @type {{ csrfToken?: string, ttlMinutes?: number, updatedBy?: string | null, updatedAt?: string | null, activeSessions?: Array<any> }} */
       const saved = await apiRequest('/api/session/policy', {
         method: 'POST',
         body: { ttlMinutes },

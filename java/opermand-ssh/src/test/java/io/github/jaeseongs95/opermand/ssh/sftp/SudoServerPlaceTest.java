@@ -105,7 +105,7 @@ class SudoServerPlaceTest {
     @Test
     @DisplayName("a place with a single quote in it cannot become code: the quote is closed, escaped and opened again")
     void aQuoteInAPlaceIsEscaped() throws IOException {
-        SudoSftpChannels.Opening opening = open(target -> List.of(new SftpServerPath(QUOTE_PLACE)));
+        SudoSftpChannels.Opening opening = open(_ -> List.of(new SftpServerPath(QUOTE_PLACE)));
 
         assertOpened(opening);
         assertThat(commands).containsExactly("sudo -n '/opt/it'\\''s/sftp-server'");
@@ -131,7 +131,7 @@ class SudoServerPlaceTest {
             "", "sftp-server", "usr/lib/sftp-server",
             "/usr/lib/sftp-server\nrm -rf /", "/usr/lib/\0sftp-server",
             "/usr/lib/\u202Esftp-server", "/usr/lib/\u200Bsftp-server",
-            "/usr/lib/\u3164sftp-server", "/usr/lib/\u034Fsftp-server",
+            "/usr/lib/" + (char) 0x3164 + "sftp-server", "/usr/lib/\u034Fsftp-server",
             "/usr/lib/\u2028sftp-server", "/usr/lib/\uD800sftp-server",
             "/usr/lib/" + new String(Character.toChars(0xE0001)) + "sftp-server",
             "/" + "a".repeat(600)

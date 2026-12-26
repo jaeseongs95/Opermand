@@ -48,14 +48,14 @@ class MigrateImportTest {
     @Test
     void everyStateIsMovedWithItsCommandItsDecisionAndItsTimes(@TempDir Path root) {
         LegacyFixture legacy = new LegacyFixture(root.resolve("legacy")).operations(List.of(
-            job(1).state("completed").times(T0, T0 + 1000, T0 + 2000).exited(0).decision(EXECUTE).command("systemctl status 한글-서비스 😀"),
-            job(2).state("failed").times(T0, T0 + 1000, T0 + 2000).exited(2).decision(EXECUTE),
-            job(3).state("cancelled").times(T0, null, T0 + 500),
-            job(4).state("denied").times(T0, null, T0 + 10).decision(DENY),
-            job(5).state("expired").times(T0, null, T0 + 3_600_000L),
+            job(1).state("completed").times(T0 + 1000, T0 + 2000).exited(0).decision(EXECUTE).command("systemctl status 한글-서비스 😀"),
+            job(2).state("failed").times(T0 + 1000, T0 + 2000).exited(2).decision(EXECUTE),
+            job(3).state("cancelled").times(null, T0 + 500),
+            job(4).state("denied").times(null, T0 + 10).decision(DENY),
+            job(5).state("expired").times(null, T0 + 3_600_000L),
             job(6).state("pending"),
-            job(7).state("unknown").times(T0, T0 + 1000, T0 + 2000).transportLost().decision(EXECUTE),
-            job(8).state("running").times(T0, T0 + 100, null).decision(EXECUTE),
+            job(7).state("unknown").times(T0 + 1000, T0 + 2000).transportLost().decision(EXECUTE),
+            job(8).state("running").times(T0 + 100, null).decision(EXECUTE),
             job(9).state("queued").decision(EXECUTE))).otherFiles();
         Map<String, String> sourceBefore = kit.fingerprint(legacy.folder());
         Path target = root.resolve("v3");
@@ -102,8 +102,8 @@ class MigrateImportTest {
     @Test
     void unknownOperationsStayUnknownAndNeedReconciliation(@TempDir Path root) {
         LegacyFixture legacy = new LegacyFixture(root.resolve("legacy")).operations(List.of(
-            job(1).state("unknown").times(T0, T0 + 1000, T0 + 2000).transportLost().decision(EXECUTE),
-            job(2).state("running").times(T0, T0 + 100, null).decision(EXECUTE)));
+            job(1).state("unknown").times(T0 + 1000, T0 + 2000).transportLost().decision(EXECUTE),
+            job(2).state("running").times(T0 + 100, null).decision(EXECUTE)));
         Path target = root.resolve("v3");
 
         Run run = kit.run(kit.importArgs(legacy.folder(), target));
@@ -128,8 +128,8 @@ class MigrateImportTest {
     @Test
     void anOperationTheOwnerApprovedKeepsTheOwnerAsStarter(@TempDir Path root) {
         LegacyFixture legacy = new LegacyFixture(root.resolve("legacy")).operations(List.of(
-            job(1).state("completed").times(T0, T0 + 1000, T0 + 2000).exited(0).approvalMode("owner"),
-            job(2).state("completed").times(T0, T0 + 1000, T0 + 2000).exited(0).readOnly().approvalMode("automatic")));
+            job(1).state("completed").times(T0 + 1000, T0 + 2000).exited(0).approvalMode("owner"),
+            job(2).state("completed").times(T0 + 1000, T0 + 2000).exited(0).readOnly().approvalMode("automatic")));
         Path target = root.resolve("v3");
 
         Run run = kit.run(kit.importArgs(legacy.folder(), target));
@@ -146,12 +146,12 @@ class MigrateImportTest {
     @VeridgerCase("SSH_PORTAL-TC-MIG-0160")
     @Test
     void theRequestJournalsAreMovedAndAnOperationTheFormalJournalAlsoHoldsIsMovedOnce(@TempDir Path root) {
-        LegacyJob sameKey = job(1).state("completed").times(T0, T0 + 1000, T0 + 2000).exited(0).decision(EXECUTE).key("shared-key-0000000000000001");
-        LegacyJob noKeyInTheJournal = job(4).state("completed").times(T0, T0 + 1000, T0 + 2000).exited(0).decision(EXECUTE);
+        LegacyJob sameKey = job(1).state("completed").times(T0 + 1000, T0 + 2000).exited(0).decision(EXECUTE).key("shared-key-0000000000000001");
+        LegacyJob noKeyInTheJournal = job(4).state("completed").times(T0 + 1000, T0 + 2000).exited(0).decision(EXECUTE);
         LegacyFixture legacy = new LegacyFixture(root.resolve("legacy"))
             .operations(List.of(sameKey, noKeyInTheJournal))
-            .commandJournal(List.of(sameKey, noKeyInTheJournal, job(2).state("failed").times(T0, T0 + 1000, T0 + 2000).exited(1).decision(EXECUTE).withoutKey()))
-            .agentCliJournal(List.of(job(3).state("completed").times(T0, T0 + 1000, T0 + 2000).exited(0).key("agent-cli:0123456789abcdef0123456789abcdef")
+            .commandJournal(List.of(sameKey, noKeyInTheJournal, job(2).state("failed").times(T0 + 1000, T0 + 2000).exited(1).decision(EXECUTE).withoutKey()))
+            .agentCliJournal(List.of(job(3).state("completed").times(T0 + 1000, T0 + 2000).exited(0).key("agent-cli:0123456789abcdef0123456789abcdef")
                 .command("npm install -g @example/agent-cli")));
         Path target = root.resolve("v3");
 
@@ -173,7 +173,7 @@ class MigrateImportTest {
     @Test
     void operationsOfOtherKindsAreReportedAsNotMovedAndTheFolderIsListedCompletely(@TempDir Path root) {
         LegacyFixture legacy = new LegacyFixture(root.resolve("legacy")).operations(List.of(
-            job(1).state("completed").times(T0, T0 + 1000, T0 + 2000).exited(0).decision(EXECUTE),
+            job(1).state("completed").times(T0 + 1000, T0 + 2000).exited(0).decision(EXECUTE),
             job(2).kind("upload").state("completed"),
             job(3).kind("download").state("completed"),
             job(4).kind("cli-probe").state("completed"))).otherFiles();
@@ -201,7 +201,7 @@ class MigrateImportTest {
     @Test
     void anOperationWhoseRecordedOutcomeDoesNotConfirmItsStateIsStoredCarefullyAndSaidSo(@TempDir Path root) {
         LegacyFixture legacy = new LegacyFixture(root.resolve("legacy")).operations(List.of(
-            job(1).state("completed").times(T0, T0 + 1000, T0 + 2000).decision(EXECUTE)));
+            job(1).state("completed").times(T0 + 1000, T0 + 2000).decision(EXECUTE)));
         Path target = root.resolve("v3");
 
         Run run = kit.run(kit.importArgs(legacy.folder(), target));
@@ -239,7 +239,7 @@ class MigrateImportTest {
     @Test
     void importingHistoryWithAnExternalDatasourceStillRequiresTarget(@TempDir Path root) {
         LegacyFixture legacy = new LegacyFixture(root.resolve("legacy")).operations(List.of(
-            job(1).state("completed").times(T0, T0 + 1000, T0 + 2000).exited(0).decision(EXECUTE)));
+            job(1).state("completed").times(T0 + 1000, T0 + 2000).exited(0).decision(EXECUTE)));
 
         Run run = kit.run("--source=" + legacy.folder(), "--spring.datasource.url=jdbc:h2:mem:b7-no-target-test");
 
@@ -251,7 +251,7 @@ class MigrateImportTest {
     @Test
     void importingHistoryStoresEncryptedAttachmentsAndOwnerOnlyKeyringUnderTarget(@TempDir Path root) {
         LegacyFixture legacy = new LegacyFixture(root.resolve("legacy")).operations(List.of(
-            job(1).state("completed").times(T0, T0 + 1000, T0 + 2000).exited(0).decision(EXECUTE).command("echo secret-payload-check")));
+            job(1).state("completed").times(T0 + 1000, T0 + 2000).exited(0).decision(EXECUTE).command("echo secret-payload-check")));
         Path target = root.resolve("v3");
 
         Run run = kit.run(kit.importArgs(legacy.folder(), target));

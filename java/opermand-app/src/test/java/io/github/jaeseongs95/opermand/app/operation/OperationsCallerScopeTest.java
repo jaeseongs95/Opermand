@@ -291,7 +291,7 @@ class OperationsCallerScopeTest {
         SimpleAsyncTaskScheduler scheduler = new SimpleAsyncTaskScheduler();
         OperationWrites writes = new OperationWrites(
             journal,
-            new OperationEvents(ev -> { }),
+            new OperationEvents(_ -> { }),
             new TerminalNotifier(null) {
                 @Override
                 public void ended(Operation op) {

@@ -26,12 +26,12 @@ class LinuxSecretToolKeychainTest {
     @DisplayName("Requires POSIX support and DBUS_SESSION_BUS_ADDRESS before invoking secret-tool")
     void unavailableWithoutPosixOrDbus() {
         MockEnvironment env = new MockEnvironment();
-        LinuxSecretToolKeychain nonPosix = new LinuxSecretToolKeychain(env, false, (cmd, t) -> {
+        LinuxSecretToolKeychain nonPosix = new LinuxSecretToolKeychain(env, false, (_, _) -> {
             throw new AssertionError("should not run");
         });
         assertThat(nonPosix.lookup("ssh-mcp", "acct")).isInstanceOf(KeychainLookupResult.Unavailable.class);
 
-        LinuxSecretToolKeychain noDbus = new LinuxSecretToolKeychain(env, true, (cmd, t) -> {
+        LinuxSecretToolKeychain noDbus = new LinuxSecretToolKeychain(env, true, (_, _) -> {
             throw new AssertionError("should not run");
         });
         KeychainLookupResult res = noDbus.lookup("ssh-mcp", "acct");
@@ -46,7 +46,7 @@ class LinuxSecretToolKeychainTest {
         MockEnvironment env = new MockEnvironment().withProperty("DBUS_SESSION_BUS_ADDRESS", "unix:path=/run/user/1000/bus");
         List<List<String>> recorded = new ArrayList<>();
 
-        LinuxSecretToolKeychain foundKc = new LinuxSecretToolKeychain(env, true, (cmd, timeout) -> {
+        LinuxSecretToolKeychain foundKc = new LinuxSecretToolKeychain(env, true, (cmd, _) -> {
             recorded.add(cmd);
             return new LinuxSecretToolKeychain.CommandOutput(0, "my-secret-value\n", false);
         });
@@ -56,7 +56,7 @@ class LinuxSecretToolKeychainTest {
         assertThat(new String(((KeychainLookupResult.Found) found).secret().reveal())).isEqualTo("my-secret-value");
 
         // Rejects leading dashes, blank inputs, and control characters without running secret-tool.
-        LinuxSecretToolKeychain failOnRun = new LinuxSecretToolKeychain(env, true, (cmd, t) -> {
+        LinuxSecretToolKeychain failOnRun = new LinuxSecretToolKeychain(env, true, (cmd, _) -> {
             throw new AssertionError("option-injection or control attribute should never reach runner: " + cmd);
         });
         assertThat(failOnRun.lookup("--unlock", "prod")).isInstanceOf(KeychainLookupResult.Unavailable.class);
@@ -65,14 +65,14 @@ class LinuxSecretToolKeychainTest {
         assertThat(failOnRun.lookup("ssh\nmcp", "prod")).isInstanceOf(KeychainLookupResult.Unavailable.class);
 
         LinuxSecretToolKeychain missingKc = new LinuxSecretToolKeychain(env, true,
-            (cmd, t) -> new LinuxSecretToolKeychain.CommandOutput(1, "", false));
+            (_, _) -> new LinuxSecretToolKeychain.CommandOutput(1, "", false));
         assertThat(missingKc.lookup("ssh-mcp", "prod")).isInstanceOf(KeychainLookupResult.NotFound.class);
 
         LinuxSecretToolKeychain timeoutKc = new LinuxSecretToolKeychain(env, true,
-            (cmd, t) -> new LinuxSecretToolKeychain.CommandOutput(-1, "", true));
+            (_, _) -> new LinuxSecretToolKeychain.CommandOutput(-1, "", true));
         assertThat(timeoutKc.lookup("ssh-mcp", "prod")).isInstanceOf(KeychainLookupResult.Unavailable.class);
 
-        LinuxSecretToolKeychain ioErrKc = new LinuxSecretToolKeychain(env, true, (cmd, t) -> {
+        LinuxSecretToolKeychain ioErrKc = new LinuxSecretToolKeychain(env, true, (_, _) -> {
             throw new IOException("No such file");
         });
         assertThat(ioErrKc.lookup("ssh-mcp", "prod")).isInstanceOf(KeychainLookupResult.Unavailable.class);
@@ -95,7 +95,7 @@ class LinuxSecretToolKeychainTest {
         assertThat(output.stdout()).startsWith("OK-");
 
         MockEnvironment env = new MockEnvironment().withProperty("DBUS_SESSION_BUS_ADDRESS", "unix:path=/run/user/1000/bus");
-        LinuxSecretToolKeychain truncatedKc = new LinuxSecretToolKeychain(env, true, (cmd, t) -> output);
+        LinuxSecretToolKeychain truncatedKc = new LinuxSecretToolKeychain(env, true, (_, _) -> output);
         KeychainLookupResult lookup = truncatedKc.lookup("ssh-mcp", "prod");
         assertThat(lookup).isInstanceOf(KeychainLookupResult.Unavailable.class);
         assertThat(((KeychainLookupResult.Unavailable) lookup).reason()).contains("exceeded maximum");

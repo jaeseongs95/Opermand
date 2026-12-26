@@ -343,7 +343,7 @@ class WindowsCommandWrapperTest {
     @Test
     @DisplayName("일반·곡선 작은따옴표와 곡선 큰따옴표가 든 작업 폴더도 코드가 아니라 데이터로 복원되고 calc.exe 평문이 없다")
     void quotesInTheDirectoryNeverBecomeCode() throws IOException {
-        for (String quote : List.of("'", "\u2018", "\u2019", "\u201c", "\u201d")) {
+        for (String quote : List.of("'", Character.toString(0x2018), Character.toString(0x2019), Character.toString(0x201c), Character.toString(0x201d))) {
             String workdir = "C:\\한글\\owner" + quote + "; calc.exe; # files";
             PreparedCommand plan = wrapper.prepare(new CommandText("whoami.exe"), at(workdir));
             String receiver = receiverOf(plan);

@@ -1,7 +1,6 @@
 package io.github.jaeseongs95.opermand.server.config;
 
 import java.net.URI;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;

@@ -151,8 +151,8 @@ class PythonSourceReceiverTest {
         SourceText source = new SourceText("pass\n");
         for (String bad : List.of(
             "relative", "", "x/y", "/x\ny", "/x\ry", "/x\u0001y", "/x\0y", "/" + "a".repeat(512), "/\uD800",
-            "/tmp/\u202Eevil", "/tmp/\u2066evil", "/tmp/\u200Bevil", "/tmp/\u3164evil",
-            "/tmp/\u034Fevil", "/tmp/\uFFA0evil", "/tmp/\u0085evil", "/tmp/" + new String(Character.toChars(0xE0001))
+            "/tmp/\u202Eevil", "/tmp/\u2066evil", "/tmp/\u200Bevil", "/tmp/" + (char) 0x3164 + "evil",
+            "/tmp/\u034Fevil", "/tmp/" + (char) 0xFFA0 + "evil", "/tmp/\u0085evil", "/tmp/" + new String(Character.toChars(0xE0001))
         )) {
             assertRefused(() -> receiver.prepareLinux(source, SourceArguments.none(), bad, false));
         }
@@ -292,14 +292,16 @@ class PythonSourceReceiverTest {
     @Test
     @DisplayName("곡선 따옴표·calc.exe 인자와 곡선 따옴표 경로는 launcher 평문에 없고 인터프리터는 base64 복원식이다")
     void curlyQuotesNeverReachTheLauncherText() throws IOException {
-        String interpreter = "C:\\\u2018\u2019\u201c\u201d\\python.exe";
-        PreparedCommand command = windows("pass\n", List.of("\u2018\u2019\u201c\u201d", "\u2019; calc.exe; }catch{};#"), "C:\\\u2018\u2019\u201c\u201d", interpreter, false);
+        String curlyQuotes = new String(new char[]{0x2018, 0x2019, 0x201c, 0x201d});
+        String curlyInjection = (char) 0x2019 + "; calc.exe; }catch{};#";
+        String interpreter = "C:\\" + curlyQuotes + "\\python.exe";
+        PreparedCommand command = windows("pass\n", List.of(curlyQuotes, curlyInjection), "C:\\" + curlyQuotes, interpreter, false);
         String launcher = launcherOf(command);
-        assertThat(launcher).doesNotContainPattern("[\u2018\u2019\u201c\u201d]").doesNotContain("calc.exe");
+        assertThat(launcher).doesNotContainPattern("[" + curlyQuotes + "]").doesNotContain("calc.exe");
         Matcher fileName = FILE_NAME.matcher(launcher);
         assertThat(fileName.find()).isTrue();
         assertThat(new String(Base64.getDecoder().decode(fileName.group(1)), StandardCharsets.UTF_8)).isEqualTo(interpreter);
-        assertThat(headerOf(command)).contains("\u2019; calc.exe; }catch{};#");
+        assertThat(headerOf(command)).contains(curlyInjection);
     }
 
     @VeridgerCase("SSH_PORTAL-TC-SEC-0713")

@@ -82,7 +82,7 @@ class DesktopAdminHandlerTest {
         Clock clock = Clock.fixed(T0, ZoneOffset.UTC);
         ResolvedTarget target = sampleRfbTarget();
         DesktopSessionCoordinator coordinator = newCoordinator(tmpDir, clock, target,
-            (req, ctrl) -> new ForwardOpenResult.Opened(new ForwardHandle() {
+            (_, _) -> new ForwardOpenResult.Opened(new ForwardHandle() {
                 @Override
                 public int localPort() {
                     return 45901;
@@ -301,7 +301,7 @@ class DesktopAdminHandlerTest {
         Clock clock = Clock.fixed(T0, ZoneOffset.UTC);
         ResolvedTarget target = sampleRfbTarget();
         DesktopSessionCoordinator coordinator = newCoordinator(tmpDir, clock, target,
-            (req, ctrl) -> new ForwardOpenResult.Refused(TransferFailureCause.DEADLINE));
+            (_, _) -> new ForwardOpenResult.Refused(TransferFailureCause.DEADLINE));
         DesktopAdminHandler handler = new DesktopAdminHandler(coordinator, classifier, jsonMapper);
 
         String openJson = "{\"target\":\"linux-rfb\",\"expectedTargetRevision\":\"" + target.revision().hex() + "\"}";
@@ -317,7 +317,7 @@ class DesktopAdminHandlerTest {
         RemoteForwarder forwarder
     ) {
         DesktopLeaseService leaseService = new DesktopLeaseService(new InMemoryLeaseStore(), digester, clock);
-        TargetSource targetSource = id -> new TargetLookup.Found(target);
+        TargetSource targetSource = _ -> new TargetLookup.Found(target);
         RfbClientPort fakeClient = new RfbClientPort() {
             @Override
             public DesktopFrame observe(Duration timeout) {
@@ -352,9 +352,9 @@ class DesktopAdminHandlerTest {
             Duration.ofSeconds(5), Duration.ofSeconds(2), 2, 1, 4_194_304, true, tmpDir
         );
         return new DesktopSessionCoordinator(
-            leaseService, targetSource, forwarder, (h, p, o, c) -> fakeClient,
+            leaseService, targetSource, forwarder, (_, _, _, _) -> fakeClient,
             new OwnedForwardRegistry(classifier, clock),
-            new X11PreflightCheck(tmpDir, classifier, path -> new X11PreflightCheck.ModeResult.PosixMode(MODE_1777)),
+            new X11PreflightCheck(tmpDir, classifier, _ -> new X11PreflightCheck.ModeResult.PosixMode(MODE_1777)),
             classifier, digester, clock, settings
         );
     }

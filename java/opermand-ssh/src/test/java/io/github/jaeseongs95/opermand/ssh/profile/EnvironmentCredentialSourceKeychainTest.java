@@ -105,13 +105,13 @@ class EnvironmentCredentialSourceKeychainTest {
     @Test
     @DisplayName("NotFound from keychain yields CredentialLookup.Missing naming service/account; Unavailable yields Unsupported")
     void notFoundYieldsMissingAndUnavailableYieldsUnsupported() throws IOException {
-        KeychainCredentialProvider notFound = (s, a) -> new KeychainLookupResult.NotFound();
+        KeychainCredentialProvider notFound = (_, _) -> new KeychainLookupResult.NotFound();
         CredentialLookup miss = resolve("aws-local", "auth = \"keychain\"\nkeychainEntry = \"svc/acct\"", Map.of(), notFound);
         assertThat(miss).isInstanceOf(CredentialLookup.Missing.class);
         assertThat(((CredentialLookup.Missing) miss).misses())
             .containsExactly(new CredentialMiss(CredentialPart.PASSWORD, "OS keychain entry svc/acct"));
 
-        KeychainCredentialProvider unavail = (s, a) -> new KeychainLookupResult.Unavailable("dbus unset");
+        KeychainCredentialProvider unavail = (_, _) -> new KeychainLookupResult.Unavailable("dbus unset");
         CredentialLookup unsup = resolve("aws-local", "auth = \"keychain\"\nkeychainEntry = \"svc/acct\"", Map.of(), unavail);
         assertThat(unsup).isEqualTo(new CredentialLookup.Unsupported(AuthMethod.KEYCHAIN));
     }

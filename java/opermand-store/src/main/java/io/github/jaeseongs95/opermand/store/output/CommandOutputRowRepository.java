@@ -23,10 +23,6 @@ public interface CommandOutputRowRepository extends CrudRepository<CommandOutput
     @Query("UPDATE command_output SET version = :next WHERE id = :id AND version = :expected")
     int bumpVersion(@Param("id") String id, @Param("expected") long expected, @Param("next") long next);
 
-    /** The sum of the charges of all outputs (2.x {@code coalesce(sum(charge),0)}). */
-    @Query("SELECT COALESCE(SUM(charge_bytes), 0) FROM command_output")
-    long totalCharge();
-
     /**
      * The outputs that are not in {@code state} and whose expiry is not after {@code now}. The cleaner asks it with {@code PENDING}: an output that is still being written is
      * not the cleaner's (2.x {@code command-output.mjs:338}); its expiry is set again when it is ready or given up. The index {@code ix_command_output_expiry} is on (state, expires_at).

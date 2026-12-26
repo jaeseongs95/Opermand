@@ -171,7 +171,7 @@ class DesktopMcpRuntimeIntegrationTest {
         DesktopSessionCoordinator coordinator = new DesktopSessionCoordinator(
             new DesktopLeaseService(new InMemoryLeaseStore(), digester, clock),
             targetSource,
-            (req, ctrl) -> new ForwardOpenResult.Opened(new ForwardHandle() {
+            (_, _) -> new ForwardOpenResult.Opened(new ForwardHandle() {
                 @Override
                 public int localPort() {
                     return 45901;
@@ -182,11 +182,11 @@ class DesktopMcpRuntimeIntegrationTest {
                     return forwardReleaseState.get();
                 }
             }),
-            (h, p, o, c) -> fakeRfb,
+            (_, _, _, _) -> fakeRfb,
             new OwnedForwardRegistry(classifier, clock),
-            new X11PreflightCheck(tempDir, classifier, path -> new X11PreflightCheck.ModeResult.PosixMode(0x3FF)),
+            new X11PreflightCheck(tempDir, classifier, _ -> new X11PreflightCheck.ModeResult.PosixMode(0x3FF)),
             classifier, digester, clock, settings,
-            (target, sessionId, cancel) -> 5912
+            (_, _, _) -> 5912
         );
 
         DesktopMcpPort port = new DesktopWebBridgeConfiguration().desktopMcpPort(coordinator);
@@ -321,7 +321,7 @@ class DesktopMcpRuntimeIntegrationTest {
         return new DesktopSessionCoordinator(
             leaseService,
             targetSource,
-            (req, ctrl) -> new ForwardOpenResult.Opened(new ForwardHandle() {
+            (_, _) -> new ForwardOpenResult.Opened(new ForwardHandle() {
                 @Override
                 public int localPort() {
                     return 45901;
@@ -332,9 +332,9 @@ class DesktopMcpRuntimeIntegrationTest {
                     return CleanupState.COMPLETE;
                 }
             }),
-            (h, p, o, c) -> createStubRfb(),
+            (_, _, _, _) -> createStubRfb(),
             new OwnedForwardRegistry(classifier, clock),
-            new X11PreflightCheck(settings.preflightTmpDir(), classifier, path -> new X11PreflightCheck.ModeResult.PosixMode(0x3FF)),
+            new X11PreflightCheck(settings.preflightTmpDir(), classifier, _ -> new X11PreflightCheck.ModeResult.PosixMode(0x3FF)),
             classifier, digester, clock, settings
         );
     }

@@ -43,7 +43,7 @@ public class ReapGate {
 
     /** Maintenance first in a short read-only transaction (no file I/O), then the protection of the stores outside any transaction. */
     public ReapPermission permission() {
-        if (Boolean.TRUE.equals(readTx.execute(status -> maintenance.occupied()))) {
+        if (Boolean.TRUE.equals(readTx.execute(_ -> maintenance.occupied()))) {
             return new ReapPermission.Suspended(ReapPermission.SuspendReason.MAINTENANCE);
         }
         if (protection.check() instanceof ProtectionCheck.Unprotected(var area, var cause)) {

@@ -279,7 +279,7 @@ public final class SshSessionPool implements InitializingBean, DisposableBean, S
         }
         CompletableFuture<SlotValue> slot = slots.remove(alias);
         if (slot != null) {
-            slot.whenComplete((val, err) -> {
+            slot.whenComplete((val, _) -> {
                 if (val instanceof SlotValue.Live(PooledSession session)) {
                     session.unfit();
                 }
@@ -297,7 +297,7 @@ public final class SshSessionPool implements InitializingBean, DisposableBean, S
         List<CompletableFuture<SlotValue>> snapshot = List.copyOf(slots.values());
         slots.clear();
         for (CompletableFuture<SlotValue> slot : snapshot) {
-            slot.whenCompleteAsync((val, err) -> {
+            slot.whenCompleteAsync((val, _) -> {
                 if (val instanceof SlotValue.Live(PooledSession session)) {
                     session.stop();
                 }

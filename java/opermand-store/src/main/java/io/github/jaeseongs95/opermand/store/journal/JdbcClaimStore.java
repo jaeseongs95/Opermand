@@ -79,14 +79,8 @@ public class JdbcClaimStore implements ClaimStore {
         if (operations.countLiveUnknown() >= limits.unknownBudgetLimit().value()) {
             return Optional.empty();
         }
-        Instant effective = at.isBefore(row.updatedAt()) ? row.updatedAt() : at;
-        aggregates.insert(new OperationSlotRow(GLOBAL_SCOPE, globalSlot, row.id()));
-        aggregates.insert(new OperationSlotRow(targetScope, targetSlot, row.id()));
-        if (row.conflictKey() != null) {
-            aggregates.insert(new OperationFenceRow(row.targetId(), row.targetRevision(), digester.digestUtf8(row.conflictKey()).hex(), row.id()));
-        }
-        storage.persistClaim(row, effective, expectedVersion);
-        return Optional.of(current.claim(effective));
+        OperationRow updatedRow = recordClaim(row, targetScope, globalSlot, targetSlot, at, expectedVersion);
+        return Optional.of(current.claim(updatedRow.updatedAt()));
     }
 
     @Override
@@ -110,17 +104,21 @@ public class JdbcClaimStore implements ClaimStore {
             return () -> new ClaimResult.Saturated(SaturationReason.UNKNOWN_BUDGET);
         }
         OperationStorage.LoadedOperation raw = storage.fetchRaw(row);
+        OperationRow updatedRow = recordClaim(row, targetScope, globalSlot, targetSlot, at, expectedVersion);
+        OperationStorage.LoadedOperation updatedRaw = new OperationStorage.LoadedOperation(
+            updatedRow, raw.command(), raw.source(), raw.upload(), raw.download(),
+            raw.decision(), raw.result(), raw.reconciliation(), raw.metadata());
+        return () -> new ClaimResult.Claimed(storage.hydrate(updatedRaw));
+    }
+
+    private OperationRow recordClaim(OperationRow row, String targetScope, int globalSlot, int targetSlot, Instant at, long expectedVersion) {
         Instant effective = at.isBefore(row.updatedAt()) ? row.updatedAt() : at;
         aggregates.insert(new OperationSlotRow(GLOBAL_SCOPE, globalSlot, row.id()));
         aggregates.insert(new OperationSlotRow(targetScope, targetSlot, row.id()));
         if (row.conflictKey() != null) {
             aggregates.insert(new OperationFenceRow(row.targetId(), row.targetRevision(), digester.digestUtf8(row.conflictKey()).hex(), row.id()));
         }
-        OperationRow updatedRow = storage.persistClaim(row, effective, expectedVersion);
-        OperationStorage.LoadedOperation updatedRaw = new OperationStorage.LoadedOperation(
-            updatedRow, raw.command(), raw.source(), raw.upload(), raw.download(),
-            raw.decision(), raw.result(), raw.reconciliation(), raw.metadata());
-        return () -> new ClaimResult.Claimed(storage.hydrate(updatedRaw));
+        return storage.persistClaim(row, effective, expectedVersion);
     }
 
     /** The smallest slot number from 1 to {@code limit} that is not taken in the scope, or 0 when every slot of the limit is taken. */

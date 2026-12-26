@@ -54,7 +54,6 @@ import org.apache.sshd.server.Environment;
 import org.apache.sshd.server.ExitCallback;
 import org.apache.sshd.server.channel.ChannelSession;
 import org.apache.sshd.server.command.Command;
-import org.apache.sshd.server.command.CommandFactory;
 import org.apache.sshd.server.subsystem.SubsystemFactory;
 import org.apache.sshd.sftp.SftpModuleProperties;
 import org.apache.sshd.sftp.client.SftpClient;
@@ -809,77 +808,6 @@ class SftpChannelLeakTest {
         final AtomicReference<Runnable> onClosePacketWrite = new AtomicReference<>();
         final AtomicReference<IOException> syncCloseWriteFailure = new AtomicReference<>();
         final AtomicReference<IOException> asyncCloseWriteFailure = new AtomicReference<>();
-    }
-
-    private static SubsystemFactory sftpVersionSubsystem() {
-        return new SubsystemFactory() {
-            @Override
-            public String getName() {
-                return "sftp";
-            }
-
-            @Override
-            public Command createSubsystem(ChannelSession channel) {
-                return sftpVersionCommand();
-            }
-        };
-    }
-
-    private static Command sftpVersionCommand() {
-        return new Command() {
-            private InputStream in;
-            private OutputStream out;
-            private volatile boolean stopped;
-
-            @Override
-            public void setInputStream(InputStream in) {
-                this.in = in;
-            }
-
-            @Override
-            public void setOutputStream(OutputStream out) {
-                this.out = out;
-            }
-
-            @Override
-            public void setErrorStream(OutputStream err) {
-            }
-
-            @Override
-            public void setExitCallback(ExitCallback callback) {
-            }
-
-            @Override
-            public void start(ChannelSession sessionChannel, Environment env) {
-                Thread.ofVirtual().name("sftp-version-stub").start(() -> {
-                    try {
-                        // Wait for client SSH_FXP_INIT before replying with SSH_FXP_VERSION so DefaultSftpClient.process()
-                        // never observes VERSION before init() registers the expected request IDs.
-                        byte[] header = in.readNBytes(4);
-                        if (stopped || header.length < 4) {
-                            return;
-                        }
-                        int length = ((header[0] & 0xFF) << 24)
-                            | ((header[1] & 0xFF) << 16)
-                            | ((header[2] & 0xFF) << 8)
-                            | (header[3] & 0xFF);
-                        if (length <= 0 || length > 1024 || in.readNBytes(length).length < length || stopped) {
-                            return;
-                        }
-                        // Minimal SSH_FXP_VERSION (version 3) reply so SFTP init completes without running a filesystem backend.
-                        out.write(new byte[] {0, 0, 0, 5, 2, 0, 0, 0, 3});
-                        out.flush();
-                    } catch (IOException ex) {
-                        LOG.debug("Stub SFTP version responder stopped before handshake finished", ex);
-                    }
-                });
-            }
-
-            @Override
-            public void destroy(ChannelSession sessionChannel) {
-                stopped = true;
-            }
-        };
     }
 
     private static SubsystemFactory silentSftpSubsystem(CompletableFuture<Void> initStarted) {

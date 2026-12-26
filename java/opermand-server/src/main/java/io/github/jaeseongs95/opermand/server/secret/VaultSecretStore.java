@@ -155,7 +155,7 @@ public class VaultSecretStore implements SecretProvider, AutoCloseable {
             responseBody = restClient.get()
                 .uri(requestUri, mount, reference.name())
                 .header("X-Vault-Token", String.valueOf(tokenChars))
-                .exchange((request, response) -> {
+                .exchange((_, response) -> {
                     int status = response.getStatusCode().value();
                     if (status >= 300 && status < 400) {
                         throw new SecretResolutionException(reference, "Vault HTTP redirect (" + status + ") is rejected");

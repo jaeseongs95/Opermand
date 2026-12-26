@@ -148,7 +148,7 @@ public final class OAuthConsentService {
         OAuthRuntimePolicy policy = policyHolder.current();
         Instant now = clock.instant();
         synchronized (handoffCapacityLock) {
-            return tx.execute(status -> persistHandoff(req, validated, policy, now));
+            return tx.execute(_ -> persistHandoff(req, validated, policy, now));
         }
     }
 
@@ -285,7 +285,7 @@ public final class OAuthConsentService {
         }
         String hash = OAuthTokens.sha256Hex(rawHandoffCookie);
         Instant now = clock.instant();
-        return Boolean.TRUE.equals(readTx.execute(status -> repository.existsUnconsumedHandoff(hash, now)));
+        return Boolean.TRUE.equals(readTx.execute(_ -> repository.existsUnconsumedHandoff(hash, now)));
     }
 
     public Optional<ConsentSummary> currentConsent(String rawHandoffCookie) {
@@ -294,7 +294,7 @@ public final class OAuthConsentService {
         }
         String hash = OAuthTokens.sha256Hex(rawHandoffCookie);
         Instant now = clock.instant();
-        return readTx.execute(status -> loadConsentSummary(hash, now));
+        return readTx.execute(_ -> loadConsentSummary(hash, now));
     }
 
     private Optional<ConsentSummary> loadConsentSummary(String handoffHash, Instant now) {

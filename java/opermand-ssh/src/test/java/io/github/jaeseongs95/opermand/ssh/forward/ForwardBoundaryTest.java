@@ -277,7 +277,7 @@ class ForwardBoundaryTest {
                 .isEqualTo(new ForwardOpenResult.Refused(TransferFailureCause.CHANNEL_OPEN_FAILED));
 
             MinaRemoteForwarder rejectingFwd = new MinaRemoteForwarder(adapter.pool(), opening, noopScheduler(),
-                task -> { throw new RejectedExecutionException("busy"); }, FIXED_CLOCK);
+                _ -> { throw new RejectedExecutionException("busy"); }, FIXED_CLOCK);
             ChannelDirectTcpip okCh = stubDirectChannel(true, null);
             TestChannelLeases.Handle hStartFail = TestChannelLeases.create(stubSession(true, false, okCh, null), false, 3, FIXED_CLOCK);
             assertThat(rejectingFwd.openOn(req, new ExecutionControl(new CancelSource(), () -> { }), hStartFail.lease()))

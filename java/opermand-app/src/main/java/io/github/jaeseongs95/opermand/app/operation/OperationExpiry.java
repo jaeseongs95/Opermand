@@ -50,7 +50,7 @@ public class OperationExpiry {
     public boolean expireIfDue(OperationId id) {
         Operation stored;
         try {
-            stored = writeTx.execute(status -> {
+            stored = writeTx.execute(_ -> {
                 Optional<Operation> found = journal.find(id);
                 if (found.isEmpty()) {
                     return null;

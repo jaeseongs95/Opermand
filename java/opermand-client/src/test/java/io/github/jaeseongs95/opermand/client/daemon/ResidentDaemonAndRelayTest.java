@@ -380,7 +380,7 @@ class ResidentDaemonAndRelayTest {
             }
         };
 
-        OperationWatcher watcher = new OperationWatcher(observer, mutableClock, ms -> now[0] = now[0].plusMillis(5_000L));
+        OperationWatcher watcher = new OperationWatcher(observer, mutableClock, _ -> now[0] = now[0].plusMillis(5_000L));
         OperationWatcher.WatchOutcome outcome = watcher.watchUntilTerminal(
             new OperationWatcher.WatchRequest(
                 URI.create("https://admin.opermand.test"),
@@ -1061,7 +1061,7 @@ class ResidentDaemonAndRelayTest {
         // Custom IPC server returning ok=false exercises negative IPC branches and default relay host/pollIntervalMs=0 interruption
         Path negIpcDir = dir.resolve("neg-ipc");
         SimpleAsyncTaskExecutor negExec = new SimpleAsyncTaskExecutor("neg-ipc-");
-        try (DaemonIpcServer negSrv = new DaemonIpcServer(negIpcDir, JSON, fs, negExec, req -> Map.of("ok", false))) {
+        try (DaemonIpcServer negSrv = new DaemonIpcServer(negIpcDir, JSON, fs, negExec, _ -> Map.of("ok", false))) {
             java.util.Objects.requireNonNull(negSrv);
             assertThat(runCli(
                 new String[]{"daemon", "--stop", "--state-dir", negIpcDir.toString(), "--inbox", inboxFile.toString()},
@@ -1348,7 +1348,7 @@ class ResidentDaemonAndRelayTest {
         Path errIpcDir = dir.resolve("err-backoff-ipc");
         SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("relay-backoff-");
         AtomicInteger errCalls = new AtomicInteger();
-        try (DaemonIpcServer srv = new DaemonIpcServer(errIpcDir, JSON, fs, exec, req -> {
+        try (DaemonIpcServer srv = new DaemonIpcServer(errIpcDir, JSON, fs, exec, _ -> {
             errCalls.incrementAndGet();
             return Map.of("ok", false, "error", "UNAUTHORIZED");
         })) {
@@ -1366,7 +1366,7 @@ class ResidentDaemonAndRelayTest {
         // 2. Server returns ok=true, hasNotice=false in <1ms during waitMs=500 -> abnormal fast-empty triggers backoff
         Path fastEmptyDir = dir.resolve("fast-empty-ipc");
         AtomicInteger emptyCalls = new AtomicInteger();
-        try (DaemonIpcServer srv = new DaemonIpcServer(fastEmptyDir, JSON, fs, exec, req -> {
+        try (DaemonIpcServer srv = new DaemonIpcServer(fastEmptyDir, JSON, fs, exec, _ -> {
             emptyCalls.incrementAndGet();
             return Map.of("ok", true, "hasNotice", false);
         })) {
@@ -1952,7 +1952,7 @@ class ResidentDaemonAndRelayTest {
 
         // 1. Rejection on 1st execute (DaemonIpcServer acceptLoop) must close bound ServerSocketChannel, delete daemon.endpoint & d.sock, and release daemon.lock.
         Path firstFailDir = dir.resolve("init-fail-first-execute");
-        org.springframework.core.task.TaskExecutor failFirstExec = task -> {
+        org.springframework.core.task.TaskExecutor failFirstExec = _ -> {
             throw new java.util.concurrent.RejectedExecutionException("simulated acceptLoop rejection");
         };
         assertThatThrownBy(() -> ResidentDaemon.tryStart(
@@ -2019,7 +2019,7 @@ class ResidentDaemonAndRelayTest {
                                 JSON,
                                 fs,
                                 fbPool::execute,
-                                req -> Map.of("ok", true)
+                                _ -> Map.of("ok", true)
                             )) {
                                 throw new AssertionError("Expected constructor failure, opened " + unexpected.endpointFile());
                             }
@@ -2031,7 +2031,7 @@ class ResidentDaemonAndRelayTest {
                             JSON,
                             fs,
                             fbPool::execute,
-                            req -> Map.of("ok", true)
+                            _ -> Map.of("ok", true)
                         )) {
                             assertThat(fbIpc.transport()).isEqualTo("loopback");
                             assertThat(Files.isDirectory(hostileSockDir)).isTrue();
@@ -2343,7 +2343,7 @@ class ResidentDaemonAndRelayTest {
             assertThatThrownBy(() -> new DaemonIpcClient(bad, JSON, fs)).isInstanceOf(IllegalArgumentException.class);
             assertThatThrownBy(() -> DaemonStateStore.tryOpen(bad, JSON, Clock.systemUTC(), fs)).isInstanceOf(IllegalArgumentException.class);
             assertThatThrownBy(() -> {
-                try (DaemonIpcServer unexpected = new DaemonIpcServer(bad, JSON, fs, Runnable::run, req -> Map.of("ok", true))) {
+                try (DaemonIpcServer unexpected = new DaemonIpcServer(bad, JSON, fs, Runnable::run, _ -> Map.of("ok", true))) {
                     throw new AssertionError("Expected constructor failure, opened " + unexpected.endpointFile());
                 }
             }).isInstanceOf(IllegalArgumentException.class);
@@ -2557,17 +2557,7 @@ class ResidentDaemonAndRelayTest {
         WatchRouteConfig routeConfig = WatchRouteConfig.load(watchCfg, JSON);
         StandardEnvironment env = new StandardEnvironment();
         java.util.concurrent.CountDownLatch loopGate = new java.util.concurrent.CountDownLatch(1);
-        org.springframework.core.task.SimpleAsyncTaskExecutor baseExec = new org.springframework.core.task.SimpleAsyncTaskExecutor("rd-backoff-");
-        baseExec.setVirtualThreads(true);
-        org.springframework.core.task.TaskExecutor gatedExec = task -> baseExec.execute(() -> {
-            try {
-                // Keep background watchLoop and IPC tasks off the caller thread; park until test assertions complete.
-                loopGate.await(5, TimeUnit.SECONDS);
-            } catch (InterruptedException ex) {
-                Thread.currentThread().interrupt();
-            }
-            task.run();
-        });
+        org.springframework.core.task.TaskExecutor gatedExec = createGatedVirtualExecutor("rd-backoff-", loopGate);
         CommandRunner noopRunner = new CommandRunner() {
             @Override
             public CommandResult run(List<String> command) {
@@ -2674,5 +2664,25 @@ class ResidentDaemonAndRelayTest {
         );
         int code = cmd.run(args);
         return new CliOutput(code, outBuf.toString(StandardCharsets.UTF_8), errBuf.toString(StandardCharsets.UTF_8));
+    }
+
+    private static org.springframework.core.task.TaskExecutor createGatedVirtualExecutor(
+        String threadNamePrefix,
+        java.util.concurrent.CountDownLatch loopGate
+    ) {
+        org.springframework.core.task.SimpleAsyncTaskExecutor baseExec = new org.springframework.core.task.SimpleAsyncTaskExecutor(threadNamePrefix);
+        baseExec.setVirtualThreads(true);
+        return task -> baseExec.execute(() -> {
+            try {
+                // Keep background watchLoop and IPC tasks off the caller thread; park until test assertions complete.
+                boolean released = loopGate.await(5, TimeUnit.SECONDS);
+                if (!released) {
+                    Thread.currentThread().interrupt();
+                }
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+            }
+            task.run();
+        });
     }
 }

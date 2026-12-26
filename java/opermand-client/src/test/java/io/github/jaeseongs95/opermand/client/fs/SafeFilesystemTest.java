@@ -17,6 +17,7 @@ import java.nio.file.attribute.AclFileAttributeView;
 import java.nio.file.attribute.UserPrincipal;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.stream.Stream;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
 
@@ -26,6 +27,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import io.github.jaeseongs95.opermand.testing.VeridgerCase;
 import io.github.jaeseongs95.opermand.testing.VeridgerKind;
@@ -59,7 +61,7 @@ class SafeFilesystemTest {
 
     @VeridgerCase("SSH_PORTAL-TC-SEC-0383")
     @ParameterizedTest
-    @ValueSource(strings = {"-", "-o", "--flag", "\u2013dash", "\u2014dash", "\u2015dash"})
+    @MethodSource("leadingDashPaths")
     @DisplayName("validateSafePath rejects paths starting with ASCII or Unicode dashes")
     void validateSafePathRejectsLeadingDashes(String rawPath) {
         assertThatThrownBy(() -> fs.validateSafePath(rawPath))
@@ -67,12 +69,16 @@ class SafeFilesystemTest {
             .hasMessageContaining("must not begin with a dash");
     }
 
+    private static Stream<String> leadingDashPaths() {
+        return Stream.of("-", "-o", "--flag", (char) 0x2013 + "dash", (char) 0x2014 + "dash", (char) 0x2015 + "dash");
+    }
+
     @VeridgerCase("SSH_PORTAL-TC-SEC-0384")
     @Test
     @DisplayName("validateSafePath accepts non-dash Unicode prefix above U+2015 and classifies UNC/drive-relative inputs")
     void validateSafePathUnicodeBoundaryAndUncClassifier(@TempDir Path tempDir) {
-        Path aboveDashRange = fs.validateSafePath("\u2016marker");
-        assertThat(aboveDashRange.getFileName().toString()).isEqualTo("\u2016marker");
+        Path aboveDashRange = fs.validateSafePath((char) 0x2016 + "marker");
+        assertThat(aboveDashRange.getFileName().toString()).isEqualTo((char) 0x2016 + "marker");
 
         assertThat(fs.isUnsafeUncOrDriveRelative(null)).isTrue();
         assertThat(fs.isUnsafeUncOrDriveRelative("   ")).isTrue();
@@ -199,14 +205,14 @@ class SafeFilesystemTest {
     void pathSyntaxStrictUtf8AndJunctionPathValidation() {
         for (String trailing : List.of(
             "C:\\tmp\\evil.cmd.", "C:\\tmp\\evil.bat ", "C:\\tmp\\evil.ps1. ",
-            "C:\\tmp\\evil.cmd\u00A0", "C:\\tmp\\evil.bat\u200B", "C:\\tmp\\evil.cmd\u202E", "C:\\tmp\\evil.cmd\u0009"
+            "C:\\tmp\\evil.cmd" + (char) 0x00A0, "C:\\tmp\\evil.bat\u200B", "C:\\tmp\\evil.cmd\u202E", "C:\\tmp\\evil.cmd\u0009"
         )) {
             assertThatThrownBy(() -> fs.rejectForbiddenScriptExtension(TestClientFsLinks.syntheticPath(trailing)))
                 .as("rejectForbiddenScriptExtension(%s)", trailing)
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("Script wrapper");
         }
-        for (String superscriptDevice : List.of("COM\u00B9", "LPT\u00B9", "COM\u00B2.txt", "LPT\u00B3")) {
+        for (String superscriptDevice : List.of("COM" + (char) 0x00B9, "LPT" + (char) 0x00B9, "COM" + (char) 0x00B2 + ".txt", "LPT" + (char) 0x00B3)) {
             assertThatThrownBy(() -> fs.validatePathSyntax(TestClientFsLinks.syntheticPath("C:\\tmp\\" + superscriptDevice)))
                 .as("validatePathSyntax(%s)", superscriptDevice)
                 .isInstanceOf(IllegalArgumentException.class)
@@ -227,7 +233,7 @@ class SafeFilesystemTest {
             "C:\\tmp\\a<b", "C:\\tmp\\a>b", "C:\\tmp\\a\"b", "C:\\tmp\\a(b", "C:\\tmp\\a)b",
             "C:\\tmp\\a\nb", "C:\\tmp\\a\rb", "C:\\tmp\\a\0b", "C:\\tmp\\a\u001Fb",
             "C:\\tmp\\a\u007Fb", "C:\\tmp\\a\u200Bb", "C:\\tmp\\a\u2028b", "C:\\tmp\\a\u2029b",
-            "-flag", "\u2013flag", "\u2014flag", "\u2015flag"
+            "-flag", (char) 0x2013 + "flag", (char) 0x2014 + "flag", (char) 0x2015 + "flag"
         )) {
             assertThatThrownBy(() -> TestClientFsLinks.validateJunctionPath(TestClientFsLinks.syntheticPath(unsafeJunction), "link"))
                 .as("validateJunctionPath(%s)", unsafeJunction)

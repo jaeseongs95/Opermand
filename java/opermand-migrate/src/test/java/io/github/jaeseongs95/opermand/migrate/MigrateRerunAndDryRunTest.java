@@ -41,13 +41,13 @@ class MigrateRerunAndDryRunTest {
     private static final String FIRST_ID = String.format("%048x", 1);
 
     private static LegacyJob done(int number) {
-        return job(number).state("completed").times(T0, T0 + 1000, T0 + 2000).exited(0).decision(EXECUTE);
+        return job(number).state("completed").times(T0 + 1000, T0 + 2000).exited(0).decision(EXECUTE);
     }
 
     @VeridgerCase("SSH_PORTAL-TC-MIG-0167")
     @Test
     void theSameFolderRunAgainMovesNothingAndTouchesNothing(@TempDir Path root) {
-        LegacyFixture legacy = new LegacyFixture(root.resolve("legacy")).operations(List.of(done(1), done(2), job(3).state("running").times(T0, T0 + 5, null).decision(EXECUTE)));
+        LegacyFixture legacy = new LegacyFixture(root.resolve("legacy")).operations(List.of(done(1), done(2), job(3).state("running").times(T0 + 5, null).decision(EXECUTE)));
         Path target = root.resolve("v3");
         assertThat(kit.run(kit.importArgs(legacy.folder(), target)).exitCode()).isZero();
         Map<OperationState, Integer> countsBefore;
@@ -87,7 +87,7 @@ class MigrateRerunAndDryRunTest {
     @VeridgerCase("SSH_PORTAL-TC-MIG-0169")
     @Test
     void aDryRunWritesNothingAndDoesNotEvenCreateAStore(@TempDir Path root) {
-        LegacyFixture legacy = new LegacyFixture(root.resolve("legacy")).operations(List.of(done(1), done(2), job(3).state("running").times(T0, T0 + 5, null).decision(EXECUTE)))
+        LegacyFixture legacy = new LegacyFixture(root.resolve("legacy")).operations(List.of(done(1), done(2), job(3).state("running").times(T0 + 5, null).decision(EXECUTE)))
             .otherFiles();
         Map<String, String> sourceBefore = kit.fingerprint(legacy.folder());
         Path target = root.resolve("v3");

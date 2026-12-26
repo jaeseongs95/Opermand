@@ -70,7 +70,7 @@ class JdbcArtifactRegistryBudgetGateTest {
     @AfterEach
     void removeRows() {
         artifacts.deleteAll();
-        new TransactionTemplate(transactions).executeWithoutResult(status -> registry.reconcileBudget());
+        new TransactionTemplate(transactions).executeWithoutResult(_ -> registry.reconcileBudget());
     }
 
     @VeridgerCase("SSH_PORTAL-TC-INT-0593")
@@ -80,7 +80,7 @@ class JdbcArtifactRegistryBudgetGateTest {
         CountDownLatch held = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
         try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
-            Future<ArtifactReservation> first = pool.submit(() -> new TransactionTemplate(transactions).execute(status -> {
+            Future<ArtifactReservation> first = pool.submit(() -> new TransactionTemplate(transactions).execute(_ -> {
                 ArtifactReservation reservation = registry.reserve(fixtures.upload(FILE), fixtures.at(), ArtifactFixtures.UNLIMITED_DISK);
                 held.countDown();
                 try {
@@ -92,7 +92,7 @@ class JdbcArtifactRegistryBudgetGateTest {
                 return reservation;
             }));
             assertThat(held.await(DEADLINE.toSeconds(), TimeUnit.SECONDS)).as("the first reservation holds its row, uncommitted").isTrue();
-            Future<ArtifactReservation> second = pool.submit(() -> new TransactionTemplate(transactions).execute(status ->
+            Future<ArtifactReservation> second = pool.submit(() -> new TransactionTemplate(transactions).execute(_ ->
                 registry.reserve(fixtures.upload(FILE), fixtures.at(), ArtifactFixtures.UNLIMITED_DISK)));
 
             await().atMost(DEADLINE).untilAsserted(() -> assertThat(blockedSessions()).as("a session that the database shows as blocked by the first reservation").isPositive());

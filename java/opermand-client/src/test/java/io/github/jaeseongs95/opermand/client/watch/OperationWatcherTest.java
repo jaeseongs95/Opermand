@@ -351,7 +351,7 @@ class OperationWatcherTest {
             }
             @Override public ObservedOperation observeByKey(URI o, String a, String k, long w) { return observeById(o, a, OP_ID, w); }
         };
-        OperationWatcher.WatchOutcome retryTimeout = new OperationWatcher(retryAtDeadline, clock, ms -> {
+        OperationWatcher.WatchOutcome retryTimeout = new OperationWatcher(retryAtDeadline, clock, _ -> {
             throw new AssertionError("Should not sleep once deadline reached");
         }).watchUntilTerminal(
             new OperationWatcher.WatchRequest(origin, "Bearer tok", "codex", "s-rto", OP_ID, null, null, null, null, 200L, 200L),
@@ -360,7 +360,7 @@ class OperationWatcherTest {
         assertThat(retryTimeout.stopReason()).isEqualTo("TIMEOUT");
 
         // 5. InterruptedException during retry backoff sleep and during poll interval sleep both restore interrupt flag & return INTERRUPTED
-        OperationWatcher.Sleeper interruptingSleeper = ms -> { throw new InterruptedException("stop"); };
+        OperationWatcher.Sleeper interruptingSleeper = _ -> { throw new InterruptedException("stop"); };
         OperationObserver transientErr = new OperationObserver() {
             @Override public ObservedOperation observeById(URI o, String a, String id, long w) {
                 throw new OperationObserveException(503, "HTTP_503", true, "busy");
@@ -398,7 +398,7 @@ class OperationWatcherTest {
             }
             @Override public ObservedOperation observeByKey(URI o, String a, String k, long w) { return observeById(o, a, OP_ID, w); }
         };
-        OperationWatcher.WatchOutcome postProbeDone = new OperationWatcher(twoProbes, clock, ms -> clock.advanceMillis(10_000L))
+        OperationWatcher.WatchOutcome postProbeDone = new OperationWatcher(twoProbes, clock, _ -> clock.advanceMillis(10_000L))
             .watchUntilTerminal(
                 new OperationWatcher.WatchRequest(origin, "Bearer tok", "codex", "s-pp", OP_ID, null, null, null, null, 100L, 1_000L),
                 inbox

@@ -52,7 +52,7 @@ class TargetPlatformsTest {
 
     private final PlatformFixtures fixtures = new PlatformFixtures();
     private final AtomicInteger classifierCalls = new AtomicInteger();
-    private final CommandClassifier classifier = command -> {
+    private final CommandClassifier classifier = _ -> {
         classifierCalls.incrementAndGet();
         return CommandClassification.of(CommandClass.DESTRUCTIVE);
     };
@@ -216,7 +216,7 @@ class TargetPlatformsTest {
         assertThat(windows.deniesName(windowsRule, new CommandText("remove-item C:\\x"))).isTrue();
         assertThat(windows.deniesName(windowsRule, new CommandText("REMOVE-ITEM C:\\x"))).isTrue();
         assertThat(windows.deniesName(windowsRule, new CommandText("Re`move-I`tem C:\\x"))).isTrue();
-        assertThat(windows.deniesName(windowsRule, new CommandText("remove\u2019-item C:\\x"))).isTrue();
+        assertThat(windows.deniesName(windowsRule, new CommandText("remove" + (char) 0x2019 + "-item C:\\x"))).isTrue();
         assertThat(windows.deniesName(windowsRule, new CommandText("Get-Date"))).isFalse();
         TargetRule linuxRule = new TargetRule(new TargetId("lin"), TargetConnection.of("a".repeat(64)), new ProfileAlias("writer"), TargetOs.LINUX, CommandNames.none(),
             new CommandNames(List.of(new LinuxPolicyName("rm"))), Toggle.OFF, Toggle.OFF, Toggle.OFF, Toggle.OFF, SourceContract.NONE);

@@ -113,7 +113,7 @@ class DesktopSessionCoordinatorTest {
         TargetSource targetSource = id -> id.equals(rfbTarget.target().id()) ? new TargetLookup.Found(rfbTarget) : new TargetLookup.NotRegistered(id);
 
         AtomicInteger forwardReleases = new AtomicInteger();
-        RemoteForwarder forwarder = (req, ctrl) -> {
+        RemoteForwarder forwarder = (_, ctrl) -> {
             ctrl.guard().beforeDispatch();
             return new ForwardOpenResult.Opened(new ForwardHandle() {
                 @Override
@@ -130,7 +130,7 @@ class DesktopSessionCoordinatorTest {
         };
 
         FakeRfbClient rfbClient = new FakeRfbClient(classifier);
-        RfbClientFactory rfbFactory = (host, port, opts, cancel) -> rfbClient;
+        RfbClientFactory rfbFactory = (_, _, _, _) -> rfbClient;
         OwnedForwardRegistry registry = new OwnedForwardRegistry(classifier, clock);
         DesktopRuntimeSettings settings = testSettings(tmpDir);
         DesktopSessionCoordinator coordinator = new DesktopSessionCoordinator(
@@ -230,9 +230,9 @@ class DesktopSessionCoordinatorTest {
         InMemoryLeaseStore leaseStore = new InMemoryLeaseStore();
         DesktopLeaseService leaseService = new DesktopLeaseService(leaseStore, digester, clock);
         ResolvedTarget xvncTarget = resolvedXvncTarget("linux-xvnc", Toggle.ON);
-        TargetSource targetSource = id -> new TargetLookup.Found(xvncTarget);
+        TargetSource targetSource = _ -> new TargetLookup.Found(xvncTarget);
         AtomicInteger forwardCalls = new AtomicInteger();
-        RemoteForwarder forwarder = (req, ctrl) -> {
+        RemoteForwarder forwarder = (_, _) -> {
             forwardCalls.incrementAndGet();
             return new ForwardOpenResult.Opened(new ForwardHandle() {
                 @Override
@@ -249,10 +249,10 @@ class DesktopSessionCoordinatorTest {
         X11PreflightCheck failingPreflight = new X11PreflightCheck(
             tmpDir,
             classifier,
-            path -> new X11PreflightCheck.ModeResult.PosixMode(MODE_0755)
+            _ -> new X11PreflightCheck.ModeResult.PosixMode(MODE_0755)
         );
         DesktopSessionCoordinator coordinator = new DesktopSessionCoordinator(
-            leaseService, targetSource, forwarder, (h, p, o, c) -> new FakeRfbClient(classifier),
+            leaseService, targetSource, forwarder, (_, _, _, _) -> new FakeRfbClient(classifier),
             new OwnedForwardRegistry(classifier, clock), failingPreflight, classifier, digester, clock, testSettings(tmpDir)
         );
 
@@ -268,12 +268,12 @@ class DesktopSessionCoordinatorTest {
 
         // Passing preflight + ManagedXvncEndpointResolver succeeds and opens session
         X11PreflightCheck passingPreflight = new X11PreflightCheck(
-            tmpDir, classifier, path -> new X11PreflightCheck.ModeResult.PosixMode(MODE_1777)
+            tmpDir, classifier, _ -> new X11PreflightCheck.ModeResult.PosixMode(MODE_1777)
         );
         DesktopSessionCoordinator xvncCoordinator = new DesktopSessionCoordinator(
-            leaseService, targetSource, forwarder, (h, p, o, c) -> new FakeRfbClient(classifier),
+            leaseService, targetSource, forwarder, (_, _, _, _) -> new FakeRfbClient(classifier),
             new OwnedForwardRegistry(classifier, clock), passingPreflight, classifier, digester, clock, testSettings(tmpDir),
-            (target, sessionId, cancel) -> 5999
+            (_, _, _) -> 5999
         );
         DesktopSessionSnapshot snap = xvncCoordinator.open(OWNER_1, xvncTarget.target().id(), xvncTarget.revision(),
             new RequestKey("op-xvnc-ok-000000001"));
@@ -295,7 +295,7 @@ class DesktopSessionCoordinatorTest {
             ? new TargetLookup.Found(target1)
             : new TargetLookup.Found(target2);
 
-        RemoteForwarder forwarder = (req, ctrl) -> new ForwardOpenResult.Opened(new ForwardHandle() {
+        RemoteForwarder forwarder = (req, _) -> new ForwardOpenResult.Opened(new ForwardHandle() {
             @Override
             public int localPort() {
                 return 45900 + req.port() % 10;
@@ -308,8 +308,8 @@ class DesktopSessionCoordinatorTest {
         });
         OwnedForwardRegistry registry = new OwnedForwardRegistry(classifier, clock);
         DesktopSessionCoordinator coordinator = new DesktopSessionCoordinator(
-            leaseService, targetSource, forwarder, (h, p, o, c) -> new FakeRfbClient(classifier),
-            registry, new X11PreflightCheck(tmpDir, classifier, path -> new X11PreflightCheck.ModeResult.PosixMode(MODE_1777)),
+            leaseService, targetSource, forwarder, (_, _, _, _) -> new FakeRfbClient(classifier),
+            registry, new X11PreflightCheck(tmpDir, classifier, _ -> new X11PreflightCheck.ModeResult.PosixMode(MODE_1777)),
             classifier, digester, clock, testSettings(tmpDir)
         );
 
@@ -350,15 +350,15 @@ class DesktopSessionCoordinatorTest {
         InMemoryLeaseStore leaseStore = new InMemoryLeaseStore();
         DesktopLeaseService leaseService = new DesktopLeaseService(leaseStore, digester, clock);
         ResolvedTarget target = resolvedRfbTarget("linux-rfb", 5901, Toggle.ON);
-        TargetSource targetSource = id -> new TargetLookup.Found(target);
+        TargetSource targetSource = _ -> new TargetLookup.Found(target);
 
         AtomicReference<ForwardOpenResult> nextForward = new AtomicReference<>(new ForwardOpenResult.Refused(TransferFailureCause.DEADLINE));
-        RemoteForwarder forwarder = (req, ctrl) -> nextForward.get();
+        RemoteForwarder forwarder = (_, _) -> nextForward.get();
         OwnedForwardRegistry registry = new OwnedForwardRegistry(classifier, clock);
         AtomicReference<FakeRfbClient> clientRef = new AtomicReference<>(new FakeRfbClient(classifier));
         DesktopSessionCoordinator coordinator = new DesktopSessionCoordinator(
-            leaseService, targetSource, forwarder, (h, p, o, c) -> clientRef.get(),
-            registry, new X11PreflightCheck(tmpDir, classifier, path -> new X11PreflightCheck.ModeResult.PosixMode(MODE_1777)),
+            leaseService, targetSource, forwarder, (_, _, _, _) -> clientRef.get(),
+            registry, new X11PreflightCheck(tmpDir, classifier, _ -> new X11PreflightCheck.ModeResult.PosixMode(MODE_1777)),
             classifier, digester, clock, testSettings(tmpDir)
         );
 
@@ -421,7 +421,7 @@ class DesktopSessionCoordinatorTest {
             new TargetId("disabled"), new TargetLookup.Disabled(new TargetId("disabled"))
         );
         TargetSource targetSource = id -> targets.getOrDefault(id, new TargetLookup.NotRegistered(id));
-        RemoteForwarder forwarder = (req, ctrl) -> new ForwardOpenResult.Opened(new ForwardHandle() {
+        RemoteForwarder forwarder = (_, _) -> new ForwardOpenResult.Opened(new ForwardHandle() {
             @Override
             public int localPort() {
                 return 45901;
@@ -433,7 +433,7 @@ class DesktopSessionCoordinatorTest {
             }
         });
         DesktopSessionCoordinator coordinator = new DesktopSessionCoordinator(
-            leaseService, targetSource, forwarder, (h, p, o, c) -> new FakeRfbClient(classifier),
+            leaseService, targetSource, forwarder, (_, _, _, _) -> new FakeRfbClient(classifier),
             new OwnedForwardRegistry(classifier, clock), new X11PreflightCheck(tmpDir, classifier),
             classifier, digester, clock, testSettings(tmpDir)
         );
@@ -561,7 +561,7 @@ class DesktopSessionCoordinatorTest {
         DesktopLeaseService failLeaseService = new DesktopLeaseService(failLeaseStore, digester, clock);
         FakeRfbClient failingClient = new FakeRfbClient(classifier);
         DesktopSessionCoordinator failCoordinator = new DesktopSessionCoordinator(
-            failLeaseService, targetSource, forwarder, (h, p, o, c) -> failingClient,
+            failLeaseService, targetSource, forwarder, (_, _, _, _) -> failingClient,
             new OwnedForwardRegistry(classifier, clock), new X11PreflightCheck(tmpDir, classifier),
             classifier, digester, clock, testSettings(tmpDir)
         );
@@ -578,7 +578,7 @@ class DesktopSessionCoordinatorTest {
         // Expired live session closed explicitly -> DESKTOP_EXPIRED; expired persistent lease closed -> DESKTOP_EXPIRED
         FakeRfbClient liveClient2 = new FakeRfbClient(classifier);
         DesktopSessionCoordinator expCoordinator = new DesktopSessionCoordinator(
-            leaseService, targetSource, forwarder, (h, p, o, c) -> liveClient2,
+            leaseService, targetSource, forwarder, (_, _, _, _) -> liveClient2,
             new OwnedForwardRegistry(classifier, clock), new X11PreflightCheck(tmpDir, classifier),
             classifier, digester, clock, testSettings(tmpDir)
         );
@@ -608,7 +608,7 @@ class DesktopSessionCoordinatorTest {
         DesktopLeaseService leaseService = new DesktopLeaseService(leaseStore, digester, clock);
         ResolvedTarget target = resolvedRfbTarget("alpha", 5901, Toggle.ON);
         TargetSource targetSource = id -> id.equals(target.target().id()) ? new TargetLookup.Found(target) : new TargetLookup.NotRegistered(id);
-        RemoteForwarder forwarder = (req, ctrl) -> {
+        RemoteForwarder forwarder = (_, ctrl) -> {
             ctrl.guard().beforeDispatch();
             return new ForwardOpenResult.Opened(new ForwardHandle() {
                 @Override
@@ -672,7 +672,7 @@ class DesktopSessionCoordinatorTest {
         };
 
         DesktopSessionCoordinator coordinator = new DesktopSessionCoordinator(
-            leaseService, targetSource, forwarder, (h, p, o, c) -> racingClient,
+            leaseService, targetSource, forwarder, (_, _, _, _) -> racingClient,
             new OwnedForwardRegistry(classifier, clock), new X11PreflightCheck(tmpDir, classifier),
             classifier, digester, clock, testSettings(tmpDir)
         );
@@ -738,7 +738,7 @@ class DesktopSessionCoordinatorTest {
             }
         };
         DesktopSessionCoordinator coord2 = new DesktopSessionCoordinator(
-            leaseService, targetSource, forwarder, (h, p, o, c) -> failingOnObserveClient,
+            leaseService, targetSource, forwarder, (_, _, _, _) -> failingOnObserveClient,
             new OwnedForwardRegistry(classifier, clock), new X11PreflightCheck(tmpDir, classifier),
             classifier, digester, clock, testSettings(tmpDir)
         );
@@ -778,7 +778,7 @@ class DesktopSessionCoordinatorTest {
         DesktopLeaseService leaseService = new DesktopLeaseService(leaseStore, digester, clock);
         java.util.concurrent.atomic.AtomicInteger fwdOpens = new java.util.concurrent.atomic.AtomicInteger();
         java.util.concurrent.atomic.AtomicInteger fwdReleases = new java.util.concurrent.atomic.AtomicInteger();
-        RemoteForwarder forwarder = (req, ctrl) -> {
+        RemoteForwarder forwarder = (_, ctrl) -> {
             ctrl.guard().beforeDispatch();
             fwdOpens.incrementAndGet();
             return new ForwardOpenResult.Opened(new ForwardHandle() {
@@ -795,7 +795,7 @@ class DesktopSessionCoordinatorTest {
             });
         };
         DesktopSessionCoordinator coordinator = new DesktopSessionCoordinator(
-            leaseService, targetSource, forwarder, (h, p, o, c) -> new FakeRfbClient(classifier),
+            leaseService, targetSource, forwarder, (_, _, _, _) -> new FakeRfbClient(classifier),
             new OwnedForwardRegistry(classifier, clock), new X11PreflightCheck(tmpDir, classifier),
             classifier, digester, clock, testSettings(tmpDir)
         );
@@ -862,7 +862,7 @@ class DesktopSessionCoordinatorTest {
         DesktopLeaseService leaseService = new DesktopLeaseService(leaseStore, digester, clock);
         java.util.concurrent.atomic.AtomicInteger fwdOpens = new java.util.concurrent.atomic.AtomicInteger();
         java.util.concurrent.atomic.AtomicInteger fwdReleases = new java.util.concurrent.atomic.AtomicInteger();
-        RemoteForwarder forwarder = (req, ctrl) -> {
+        RemoteForwarder forwarder = (_, ctrl) -> {
             ctrl.guard().beforeDispatch();
             fwdOpens.incrementAndGet();
             return new ForwardOpenResult.Opened(new ForwardHandle() {
@@ -878,7 +878,7 @@ class DesktopSessionCoordinatorTest {
         java.util.concurrent.CountDownLatch allowPreReserveFinish = new java.util.concurrent.CountDownLatch(1);
         Digester pausingDigester = pausingDigester(leaseStore, preReserveEntered, allowPreReserveFinish);
         DesktopSessionCoordinator coordinator = new DesktopSessionCoordinator(
-            leaseService, targetSource, forwarder, (h, p, o, c) -> new FakeRfbClient(classifier),
+            leaseService, targetSource, forwarder, (_, _, _, _) -> new FakeRfbClient(classifier),
             new OwnedForwardRegistry(classifier, clock), new X11PreflightCheck(tmpDir, classifier),
             classifier, pausingDigester, clock, testSettings(tmpDir)
         );
@@ -946,7 +946,7 @@ class DesktopSessionCoordinatorTest {
             }
         };
         DesktopSessionCoordinator reentryCoordinator = new DesktopSessionCoordinator(
-            reentryLeaseService, targetSource, forwarder, (h, p, o, c) -> new FakeRfbClient(classifier),
+            reentryLeaseService, targetSource, forwarder, (_, _, _, _) -> new FakeRfbClient(classifier),
             new OwnedForwardRegistry(classifier, clock), new X11PreflightCheck(tmpDir, classifier),
             classifier, reentryDigester, clock, testSettings(tmpDir)
         );
@@ -974,7 +974,7 @@ class DesktopSessionCoordinatorTest {
 
         java.util.concurrent.atomic.AtomicInteger fwdOpens = new java.util.concurrent.atomic.AtomicInteger();
         java.util.concurrent.atomic.AtomicInteger fwdReleases = new java.util.concurrent.atomic.AtomicInteger();
-        RemoteForwarder forwarder = (req, ctrl) -> {
+        RemoteForwarder forwarder = (_, ctrl) -> {
             ctrl.guard().beforeDispatch();
             fwdOpens.incrementAndGet();
             return new ForwardOpenResult.Opened(new ForwardHandle() {
@@ -987,7 +987,7 @@ class DesktopSessionCoordinatorTest {
         };
         OwnedForwardRegistry registry = new OwnedForwardRegistry(classifier, pausingClock);
         DesktopSessionCoordinator coordinator = new DesktopSessionCoordinator(
-            leaseService, targetSource, forwarder, (h, p, o, c) -> new FakeRfbClient(classifier),
+            leaseService, targetSource, forwarder, (_, _, _, _) -> new FakeRfbClient(classifier),
             registry, new X11PreflightCheck(tmpDir, classifier),
             classifier, digester, baseClock, testSettings(tmpDir)
         );
@@ -1034,7 +1034,7 @@ class DesktopSessionCoordinatorTest {
         java.util.concurrent.atomic.AtomicInteger fwdOpens = new java.util.concurrent.atomic.AtomicInteger();
         java.util.concurrent.atomic.AtomicInteger fwdReleases = new java.util.concurrent.atomic.AtomicInteger();
 
-        RemoteForwarder forwarder = (req, ctrl) -> {
+        RemoteForwarder forwarder = (_, ctrl) -> {
             ctrl.guard().beforeDispatch();
             fwdOpens.incrementAndGet();
             return new ForwardOpenResult.Opened(new ForwardHandle() {
@@ -1070,7 +1070,7 @@ class DesktopSessionCoordinatorTest {
         };
         OwnedForwardRegistry registry = new OwnedForwardRegistry(classifier, clock);
         DesktopSessionCoordinator coordinator = new DesktopSessionCoordinator(
-            leaseService, targetSource, forwarder, (h, p, o, c) -> new FakeRfbClient(classifier),
+            leaseService, targetSource, forwarder, (_, _, _, _) -> new FakeRfbClient(classifier),
             registry, new X11PreflightCheck(tmpDir, classifier),
             classifier, digester, clock, testSettings(tmpDir), resolver
         );
@@ -1117,7 +1117,7 @@ class DesktopSessionCoordinatorTest {
         java.util.concurrent.atomic.AtomicInteger fwdOpens = new java.util.concurrent.atomic.AtomicInteger();
         java.util.concurrent.atomic.AtomicInteger fwdReleases = new java.util.concurrent.atomic.AtomicInteger();
 
-        RemoteForwarder forwarder = (req, ctrl) -> {
+        RemoteForwarder forwarder = (_, ctrl) -> {
             ctrl.guard().beforeDispatch();
             fwdOpens.incrementAndGet();
             fwdOpenEntered.countDown();
@@ -1142,7 +1142,7 @@ class DesktopSessionCoordinatorTest {
         };
         OwnedForwardRegistry registry = new OwnedForwardRegistry(classifier, clock);
         DesktopSessionCoordinator coordinator = new DesktopSessionCoordinator(
-            leaseService, targetSource, forwarder, (h, p, o, c) -> new FakeRfbClient(classifier),
+            leaseService, targetSource, forwarder, (_, _, _, _) -> new FakeRfbClient(classifier),
             registry, new X11PreflightCheck(tmpDir, classifier),
             classifier, digester, clock, testSettings(tmpDir)
         );
@@ -1523,8 +1523,8 @@ class DesktopSessionCoordinatorTest {
         MutableClock clock = new MutableClock();
         InMemoryLeaseStore leaseStore = new InMemoryLeaseStore();
         DesktopLeaseService leaseService = new DesktopLeaseService(leaseStore, digester, clock);
-        TargetSource rdpSource = id -> new TargetLookup.Found(resolvedRdpTarget("win-rdp", Toggle.ON));
-        RemoteForwarder forwarder = (req, ctrl) -> new ForwardOpenResult.Opened(new ForwardHandle() {
+        TargetSource rdpSource = _ -> new TargetLookup.Found(resolvedRdpTarget("win-rdp", Toggle.ON));
+        RemoteForwarder forwarder = (_, _) -> new ForwardOpenResult.Opened(new ForwardHandle() {
             @Override
             public int localPort() {
                 return 45903;
@@ -1537,7 +1537,7 @@ class DesktopSessionCoordinatorTest {
         });
         DesktopRuntimeSettings settings = testSettings(tmpDir);
         DesktopSessionCoordinator rdpCoord = new DesktopSessionCoordinator(
-            leaseService, rdpSource, forwarder, (h, p, o, c) -> new FakeRfbClient(classifier),
+            leaseService, rdpSource, forwarder, (_, _, _, _) -> new FakeRfbClient(classifier),
             new OwnedForwardRegistry(classifier, clock), new X11PreflightCheck(tmpDir, classifier),
             classifier, digester, clock, settings
         );
@@ -1548,7 +1548,7 @@ class DesktopSessionCoordinatorTest {
 
         ResolvedTarget rdpDisabled = resolvedRdpTarget("win-rdp-off", Toggle.OFF);
         DesktopSessionCoordinator disabledCoord = new DesktopSessionCoordinator(
-            leaseService, id -> new TargetLookup.Found(rdpDisabled), forwarder, (h, p, o, c) -> new FakeRfbClient(classifier),
+            leaseService, _ -> new TargetLookup.Found(rdpDisabled), forwarder, (_, _, _, _) -> new FakeRfbClient(classifier),
             new OwnedForwardRegistry(classifier, clock), new X11PreflightCheck(tmpDir, classifier),
             classifier, digester, clock, settings
         );
@@ -1558,7 +1558,7 @@ class DesktopSessionCoordinatorTest {
 
         ResolvedTarget xvncDisabled = resolvedXvncTarget("xvnc-off", Toggle.OFF);
         DesktopSessionCoordinator xvncDisabledCoord = new DesktopSessionCoordinator(
-            leaseService, id -> new TargetLookup.Found(xvncDisabled), forwarder, (h, p, o, c) -> new FakeRfbClient(classifier),
+            leaseService, _ -> new TargetLookup.Found(xvncDisabled), forwarder, (_, _, _, _) -> new FakeRfbClient(classifier),
             new OwnedForwardRegistry(classifier, clock), new X11PreflightCheck(tmpDir, classifier),
             classifier, digester, clock, settings
         );
@@ -1572,7 +1572,7 @@ class DesktopSessionCoordinatorTest {
         AtomicReference<RuntimeException> nextReleaseError = new AtomicReference<>();
         AtomicReference<RuntimeException> nextCloseError = new AtomicReference<>();
         DesktopSessionCoordinator rfbCoord = new DesktopSessionCoordinator(
-            leaseService, id -> new TargetLookup.Found(rfb), forwarder, (h, p, o, c) -> new RfbClientPort() {
+            leaseService, _ -> new TargetLookup.Found(rfb), forwarder, (_, _, _, _) -> new RfbClientPort() {
                 private boolean closed;
                 @Override
                 public DesktopFrame observe(Duration timeout) {
@@ -1667,7 +1667,7 @@ class DesktopSessionCoordinatorTest {
         TargetSource targetSource = id -> id.equals(rfbTarget.target().id()) ? new TargetLookup.Found(rfbTarget) : new TargetLookup.NotRegistered(id);
 
         AtomicInteger forwardReleases = new AtomicInteger();
-        RemoteForwarder forwarder = (req, ctrl) -> new ForwardOpenResult.Opened(new ForwardHandle() {
+        RemoteForwarder forwarder = (_, _) -> new ForwardOpenResult.Opened(new ForwardHandle() {
             @Override
             public int localPort() {
                 return 45911;
@@ -1683,7 +1683,7 @@ class DesktopSessionCoordinatorTest {
         FakeRfbClient rfbClient = new FakeRfbClient(classifier);
         DesktopRuntimeSettings settings = testSettings(tmpDir);
         DesktopSessionCoordinator coordinator = new DesktopSessionCoordinator(
-            leaseService, targetSource, forwarder, (h, p, o, c) -> rfbClient,
+            leaseService, targetSource, forwarder, (_, _, _, _) -> rfbClient,
             new OwnedForwardRegistry(classifier, clock), new X11PreflightCheck(tmpDir, classifier),
             classifier, digester, clock, settings
         );
@@ -1710,7 +1710,7 @@ class DesktopSessionCoordinatorTest {
 
         // After live eviction (fresh coordinator sharing only the persistent lease store) while lease is still OPEN:
         DesktopSessionCoordinator restartedCoordinator = new DesktopSessionCoordinator(
-            leaseService, targetSource, forwarder, (h, p, o, c) -> new FakeRfbClient(classifier),
+            leaseService, targetSource, forwarder, (_, _, _, _) -> new FakeRfbClient(classifier),
             new OwnedForwardRegistry(classifier, clock), new X11PreflightCheck(tmpDir, classifier),
             classifier, digester, clock, settings
         );
@@ -1769,7 +1769,7 @@ class DesktopSessionCoordinatorTest {
         ResolvedTarget xvnc = resolvedXvncTarget("xvnc-default", Toggle.ON);
 
         // 1. Default 10-arg constructor Xvnc resolver fails with DESKTOP_BACKEND_UNAVAILABLE after passing preflight
-        RemoteForwarder okForwarder = (req, ctrl) -> new ForwardOpenResult.Opened(new ForwardHandle() {
+        RemoteForwarder okForwarder = (_, _) -> new ForwardOpenResult.Opened(new ForwardHandle() {
             @Override
             public int localPort() {
                 return 45920;
@@ -1781,9 +1781,9 @@ class DesktopSessionCoordinatorTest {
             }
         });
         DesktopSessionCoordinator defaultXvncCoord = new DesktopSessionCoordinator(
-            leaseService, id -> new TargetLookup.Found(xvnc), okForwarder, (h, p, o, c) -> new FakeRfbClient(classifier),
+            leaseService, _ -> new TargetLookup.Found(xvnc), okForwarder, (_, _, _, _) -> new FakeRfbClient(classifier),
             new OwnedForwardRegistry(classifier, clock),
-            new X11PreflightCheck(tmpDir, classifier, path -> new X11PreflightCheck.ModeResult.PosixMode(MODE_1777)),
+            new X11PreflightCheck(tmpDir, classifier, _ -> new X11PreflightCheck.ModeResult.PosixMode(MODE_1777)),
             classifier, digester, clock, testSettings(tmpDir)
         );
         assertThatThrownBy(() -> defaultXvncCoord.open(OWNER_1, xvnc.target().id(), xvnc.revision(), new RequestKey("op-default-xvnc-0001")))
@@ -1799,7 +1799,7 @@ class DesktopSessionCoordinatorTest {
             }
             return dynamicLookup.get();
         };
-        RemoteForwarder guardedForwarder = (req, ctrl) -> {
+        RemoteForwarder guardedForwarder = (_, ctrl) -> {
             ctrl.guard().beforeDispatch();
             return new ForwardOpenResult.Opened(new ForwardHandle() {
                 @Override
@@ -1814,7 +1814,7 @@ class DesktopSessionCoordinatorTest {
             });
         };
         DesktopSessionCoordinator guardCoord = new DesktopSessionCoordinator(
-            leaseService, mutatingSource, guardedForwarder, (h, p, o, c) -> new FakeRfbClient(classifier),
+            leaseService, mutatingSource, guardedForwarder, (_, _, _, _) -> new FakeRfbClient(classifier),
             new OwnedForwardRegistry(classifier, clock), new X11PreflightCheck(tmpDir, classifier),
             classifier, digester, clock, testSettings(tmpDir)
         );
@@ -1826,8 +1826,8 @@ class DesktopSessionCoordinatorTest {
         ResolvedTarget rfbAModified = resolvedRfbTarget("rfb-race-a", 5999, Toggle.ON);
         AtomicInteger revCalls = new AtomicInteger();
         DesktopSessionCoordinator revGuardCoord = new DesktopSessionCoordinator(
-            leaseService, id -> revCalls.incrementAndGet() >= 2 ? new TargetLookup.Found(rfbAModified) : new TargetLookup.Found(rfbA),
-            guardedForwarder, (h, p, o, c) -> new FakeRfbClient(classifier),
+            leaseService, _ -> revCalls.incrementAndGet() >= 2 ? new TargetLookup.Found(rfbAModified) : new TargetLookup.Found(rfbA),
+            guardedForwarder, (_, _, _, _) -> new FakeRfbClient(classifier),
             new OwnedForwardRegistry(classifier, clock), new X11PreflightCheck(tmpDir, classifier),
             classifier, digester, clock, testSettings(tmpDir)
         );
@@ -1882,7 +1882,7 @@ class DesktopSessionCoordinatorTest {
         };
         DesktopSessionCoordinator expOnLeaseCoord = new DesktopSessionCoordinator(
             new DesktopLeaseService(advancingLeaseStore, digester, clock),
-            id -> new TargetLookup.Found(rfbA), okForwarder, (h, p, o, c) -> new FakeRfbClient(classifier),
+            _ -> new TargetLookup.Found(rfbA), okForwarder, (_, _, _, _) -> new FakeRfbClient(classifier),
             new OwnedForwardRegistry(classifier, clock), new X11PreflightCheck(tmpDir, classifier),
             classifier, digester, clock, testSettings(tmpDir)
         );
@@ -1892,7 +1892,7 @@ class DesktopSessionCoordinatorTest {
 
         // 4. RFB start timeout when lease already expired -> reclassifies DESKTOP_START_TIMEOUT as DESKTOP_EXPIRED
         DesktopSessionCoordinator startTimeoutExpCoord = new DesktopSessionCoordinator(
-            leaseService, id -> new TargetLookup.Found(rfbA), okForwarder, (h, p, o, c) -> {
+            leaseService, _ -> new TargetLookup.Found(rfbA), okForwarder, (_, _, _, _) -> {
                 clock.advance(Duration.ofMinutes(20));
                 throw new DesktopFailureException(classifier.startTimeout());
             },
@@ -1907,7 +1907,7 @@ class DesktopSessionCoordinatorTest {
         AtomicReference<DesktopSessionCoordinator> raceCoordRef = new AtomicReference<>();
         FakeRfbClient lateClient = new FakeRfbClient(classifier);
         DesktopSessionCoordinator raceCloseCoord = new DesktopSessionCoordinator(
-            leaseService, id -> new TargetLookup.Found(rfbA), okForwarder, (h, p, o, c) -> {
+            leaseService, _ -> new TargetLookup.Found(rfbA), okForwarder, (_, _, _, _) -> {
                 raceCoordRef.get().closeAll();
                 return lateClient;
             },
@@ -1971,7 +1971,7 @@ class DesktopSessionCoordinatorTest {
         };
         DesktopSessionCoordinator shutdownRaceCoord = new DesktopSessionCoordinator(
             new DesktopLeaseService(shutdownOnInsertStore, digester, clock),
-            id -> new TargetLookup.Found(rfbA), okForwarder, (h, p, o, c) -> new FakeRfbClient(classifier),
+            _ -> new TargetLookup.Found(rfbA), okForwarder, (_, _, _, _) -> new FakeRfbClient(classifier),
             new OwnedForwardRegistry(classifier, clock), new X11PreflightCheck(tmpDir, classifier),
             classifier, digester, clock, testSettings(tmpDir)
         );
@@ -1997,7 +1997,7 @@ class DesktopSessionCoordinatorTest {
         AtomicReference<Runnable> onObserveCallback = new AtomicReference<>();
         DesktopSessionCoordinator capCoord = new DesktopSessionCoordinator(
             leaseService, id -> multiTargets.getOrDefault(id, new TargetLookup.NotRegistered(id)),
-            okForwarder, (h, p, o, c) -> new RfbClientPort() {
+            okForwarder, (_, _, _, _) -> new RfbClientPort() {
                 private boolean closed;
 
                 @Override
@@ -2162,7 +2162,7 @@ class DesktopSessionCoordinatorTest {
         };
         DesktopSessionCoordinator quietCloseCoord = new DesktopSessionCoordinator(
             new DesktopLeaseService(failingCloseStore, digester, clock),
-            id -> new TargetLookup.Found(rfbA), okForwarder, (h, p, o, c) -> new FakeRfbClient(classifier),
+            _ -> new TargetLookup.Found(rfbA), okForwarder, (_, _, _, _) -> new FakeRfbClient(classifier),
             new OwnedForwardRegistry(classifier, clock), new X11PreflightCheck(tmpDir, classifier),
             classifier, digester, clock, capSettings
         );
@@ -2178,7 +2178,7 @@ class DesktopSessionCoordinatorTest {
         InMemoryLeaseStore leaseStore = new InMemoryLeaseStore();
         DesktopLeaseService leaseService = new DesktopLeaseService(leaseStore, digester, clock);
         ResolvedTarget rfb = resolvedRfbTarget("linux-rfb-reap", 5905, Toggle.ON);
-        RemoteForwarder okForwarder = (req, ctrl) -> new ForwardOpenResult.Opened(new ForwardHandle() {
+        RemoteForwarder okForwarder = (_, _) -> new ForwardOpenResult.Opened(new ForwardHandle() {
             @Override
             public int localPort() {
                 return 45905;
@@ -2195,9 +2195,9 @@ class DesktopSessionCoordinatorTest {
         );
         DesktopSessionCoordinator coord = new DesktopSessionCoordinator(
             leaseService,
-            id -> new TargetLookup.Found(rfb),
+            _ -> new TargetLookup.Found(rfb),
             okForwarder,
-            (h, p, o, c) -> new FakeRfbClient(classifier),
+            (_, _, _, _) -> new FakeRfbClient(classifier),
             new OwnedForwardRegistry(classifier, clock),
             new X11PreflightCheck(tmpDir, classifier),
             classifier,
@@ -2238,11 +2238,11 @@ class DesktopSessionCoordinatorTest {
         ResolvedTarget rfb = resolvedRfbTarget("linux-rfb-conc", 5906, Toggle.ON);
         java.util.concurrent.CountDownLatch openEntered = new java.util.concurrent.CountDownLatch(1);
         java.util.concurrent.CountDownLatch allowOpenFinish = new java.util.concurrent.CountDownLatch(1);
-        RemoteForwarder okForwarder = (req, ctrl) -> new ForwardOpenResult.Opened(new ForwardHandle() {
+        RemoteForwarder okForwarder = (_, _) -> new ForwardOpenResult.Opened(new ForwardHandle() {
             @Override public int localPort() { return 45906; }
             @Override public CleanupState release() { return CleanupState.COMPLETE; }
         });
-        RfbClientFactory gatedRfb = (h, p, o, c) -> {
+        RfbClientFactory gatedRfb = (_, _, _, _) -> {
             openEntered.countDown();
             try {
                 assertThat(allowOpenFinish.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
@@ -2253,7 +2253,7 @@ class DesktopSessionCoordinatorTest {
         };
         OwnedForwardRegistry registry = new OwnedForwardRegistry(classifier, clock);
         DesktopSessionCoordinator coord = new DesktopSessionCoordinator(
-            leaseService, id -> new TargetLookup.Found(rfb), okForwarder, gatedRfb,
+            leaseService, _ -> new TargetLookup.Found(rfb), okForwarder, gatedRfb,
             registry, new X11PreflightCheck(tmpDir, classifier), classifier, digester, clock, testSettings(tmpDir)
         );
         RequestKey sameKey = new RequestKey("op-conc-open-0000001");
@@ -2339,13 +2339,13 @@ class DesktopSessionCoordinatorTest {
 
         // Failing local X11 preflight (0755) is skipped because performsRemoteX11Preflight() is true.
         X11PreflightCheck failingLocalPreflight = new X11PreflightCheck(
-            tmpDir, classifier, path -> new X11PreflightCheck.ModeResult.PosixMode(MODE_0755)
+            tmpDir, classifier, _ -> new X11PreflightCheck.ModeResult.PosixMode(MODE_0755)
         );
         DesktopSessionCoordinator coordinator = new DesktopSessionCoordinator(
             leaseService,
-            id -> new TargetLookup.Found(xvncTarget),
+            _ -> new TargetLookup.Found(xvncTarget),
             simpleForwarder(45910),
-            (host, port, options, cancel) -> {
+            (_, _, options, _) -> {
                 capturedOptions.set(options);
                 return new FakeRfbClient(classifier);
             },
@@ -2433,9 +2433,9 @@ class DesktopSessionCoordinatorTest {
         ResolvedTarget rfb = resolvedRfbTarget("linux-exp-paths", 5901, Toggle.ON);
         DesktopSessionCoordinator coordinator = new DesktopSessionCoordinator(
             leaseService,
-            id -> new TargetLookup.Found(rfb),
+            _ -> new TargetLookup.Found(rfb),
             simpleForwarder(45931),
-            (h, p, o, c) -> new FakeRfbClient(classifier),
+            (_, _, _, _) -> new FakeRfbClient(classifier),
             new OwnedForwardRegistry(classifier, clock),
             new X11PreflightCheck(tmpDir, classifier),
             classifier,
@@ -2485,9 +2485,9 @@ class DesktopSessionCoordinatorTest {
         DesktopSessionSnapshot s5 = coordinator.open(OWNER_1, rfb.target().id(), rfb.revision(), new RequestKey("op-exp-close-race-01"));
         DesktopSessionCoordinator restartedCoord = new DesktopSessionCoordinator(
             leaseService,
-            id -> new TargetLookup.Found(rfb),
+            _ -> new TargetLookup.Found(rfb),
             simpleForwarder(45932),
-            (h, p, o, c) -> new FakeRfbClient(classifier),
+            (_, _, _, _) -> new FakeRfbClient(classifier),
             new OwnedForwardRegistry(classifier, clock),
             new X11PreflightCheck(tmpDir, classifier),
             classifier,
@@ -2524,9 +2524,9 @@ class DesktopSessionCoordinatorTest {
         AtomicReference<RuntimeException> observeThrow = new AtomicReference<>();
         DesktopSessionCoordinator coordinator = new DesktopSessionCoordinator(
             leaseService,
-            id -> new TargetLookup.Found(rfb),
+            _ -> new TargetLookup.Found(rfb),
             simpleForwarder(45941),
-            (h, p, o, c) -> new RfbClientPort() {
+            (_, _, _, _) -> new RfbClientPort() {
                 private boolean closed;
 
                 @Override
@@ -2644,9 +2644,9 @@ class DesktopSessionCoordinatorTest {
         CountDownLatch allowFail1 = new CountDownLatch(1);
         DesktopSessionCoordinator runtimeFailCoord = new DesktopSessionCoordinator(
             leaseService,
-            id -> new TargetLookup.Found(rfb),
+            _ -> new TargetLookup.Found(rfb),
             simpleForwarder(45951),
-            (h, p, o, c) -> {
+            (_, _, _, _) -> {
                 entered1.countDown();
                 awaitLatch(allowFail1);
                 throw new IllegalStateException("unexpected driver failure");
@@ -2692,9 +2692,9 @@ class DesktopSessionCoordinatorTest {
         CountDownLatch allowFail2 = new CountDownLatch(1);
         DesktopSessionCoordinator dfeFailCoord = new DesktopSessionCoordinator(
             leaseService,
-            id -> new TargetLookup.Found(rfb),
+            _ -> new TargetLookup.Found(rfb),
             simpleForwarder(45952),
-            (h, p, o, c) -> {
+            (_, _, _, _) -> {
                 entered2.countDown();
                 awaitLatch(allowFail2);
                 throw new DesktopFailureException(
@@ -2747,9 +2747,9 @@ class DesktopSessionCoordinatorTest {
         );
         DesktopSessionCoordinator openingCoord = new DesktopSessionCoordinator(
             leaseService,
-            id -> new TargetLookup.Found(rfb),
+            _ -> new TargetLookup.Found(rfb),
             simpleForwarder(45953),
-            (h, p, o, c) -> {
+            (_, _, _, _) -> {
                 entered3.countDown();
                 awaitLatch(allowOpen3);
                 return new FakeRfbClient(classifier);
@@ -2825,14 +2825,14 @@ class DesktopSessionCoordinatorTest {
         };
         DesktopSessionCoordinator recoverCoord = new DesktopSessionCoordinator(
             mismatchedOwnerLeaseService,
-            id -> {
+            _ -> {
                 if (advanceOnLookup.getAndSet(false)) {
                     clock.advance(Duration.ofMinutes(3));
                 }
                 return new TargetLookup.Found(rfb);
             },
             simpleForwarder(45954),
-            (h, p, o, c) -> {
+            (_, _, _, _) -> {
                 FakeRfbClient client = new FakeRfbClient(classifier);
                 activeClientRef.set(client);
                 return client;
@@ -2868,9 +2868,9 @@ class DesktopSessionCoordinatorTest {
         CountDownLatch allowCloseFinish = new CountDownLatch(1);
         DesktopSessionCoordinator closeReapRaceCoord = new DesktopSessionCoordinator(
             leaseService,
-            id -> new TargetLookup.Found(rfb),
+            _ -> new TargetLookup.Found(rfb),
             simpleForwarder(45955),
-            (h, p, o, c) -> new RfbClientPort() {
+            (_, _, _, _) -> new RfbClientPort() {
                 private boolean closed;
                 @Override public DesktopFrame observe(Duration timeout) { return new DesktopFrame(4, 3, 1L, new byte[]{1, 2}); }
                 @Override public void sendInput(DesktopActions actions) { }
@@ -2918,9 +2918,9 @@ class DesktopSessionCoordinatorTest {
         CountDownLatch allowReapFinish = new CountDownLatch(1);
         DesktopSessionCoordinator reapStatusRaceCoord = new DesktopSessionCoordinator(
             leaseService,
-            id -> new TargetLookup.Found(rfb),
+            _ -> new TargetLookup.Found(rfb),
             simpleForwarder(45956),
-            (h, p, o, c) -> new RfbClientPort() {
+            (_, _, _, _) -> new RfbClientPort() {
                 private boolean closed;
                 @Override public DesktopFrame observe(Duration timeout) { return new DesktopFrame(4, 3, 1L, new byte[]{1, 2}); }
                 @Override public void sendInput(DesktopActions actions) { }
@@ -2977,9 +2977,9 @@ class DesktopSessionCoordinatorTest {
         AtomicReference<FakeRfbClient> activeClient = new AtomicReference<>();
         DesktopSessionCoordinator coordinator = new DesktopSessionCoordinator(
             leaseService,
-            id -> new TargetLookup.Found(rfb),
+            _ -> new TargetLookup.Found(rfb),
             simpleForwarder(45960),
-            (h, p, o, c) -> {
+            (_, _, _, _) -> {
                 FakeRfbClient client = new FakeRfbClient(classifier);
                 activeClient.set(client);
                 return client;
@@ -3110,9 +3110,9 @@ class DesktopSessionCoordinatorTest {
 
         DesktopSessionCoordinator coordinator = new DesktopSessionCoordinator(
             leaseService,
-            id -> new TargetLookup.Found(xvncTarget),
+            _ -> new TargetLookup.Found(xvncTarget),
             simpleForwarder(45961),
-            (h, p, o, c) -> new FakeRfbClient(classifier),
+            (_, _, _, _) -> new FakeRfbClient(classifier),
             new OwnedForwardRegistry(classifier, clock),
             new X11PreflightCheck(tmpDir, classifier),
             classifier,
@@ -3167,9 +3167,9 @@ class DesktopSessionCoordinatorTest {
 
         DesktopSessionCoordinator coordinator = new DesktopSessionCoordinator(
             leaseService,
-            id -> new TargetLookup.Found(xvncTarget),
+            _ -> new TargetLookup.Found(xvncTarget),
             simpleForwarder(45962),
-            (h, p, o, c) -> new FakeRfbClient(classifier),
+            (_, _, _, _) -> new FakeRfbClient(classifier),
             new OwnedForwardRegistry(classifier, clock),
             new X11PreflightCheck(tmpDir, classifier),
             classifier,
@@ -3207,9 +3207,9 @@ class DesktopSessionCoordinatorTest {
 
         // Direct lifecycle guard checks: null endpoint no-ops and post-shutdown async release skips cleanly
         DesktopEndpointLifecycle lifecycle = new DesktopEndpointLifecycle(
-            id -> new TargetLookup.Found(xvncTarget),
+            _ -> new TargetLookup.Found(xvncTarget),
             simpleForwarder(45963),
-            (h, p, o, c) -> new FakeRfbClient(classifier),
+            (_, _, _, _) -> new FakeRfbClient(classifier),
             new OwnedForwardRegistry(classifier, clock),
             new X11PreflightCheck(tmpDir, classifier),
             classifier,
@@ -3292,9 +3292,9 @@ class DesktopSessionCoordinatorTest {
         FakeRfbClient lateCloseClient = new FakeRfbClient(classifier);
         DesktopSessionCoordinator closeCoord = new DesktopSessionCoordinator(
             new DesktopLeaseService(racingCloseStore, digester, closeClock),
-            id -> new TargetLookup.Found(rfb),
+            _ -> new TargetLookup.Found(rfb),
             simpleForwarder(45971),
-            (h, p, o, c) -> {
+            (_, _, _, _) -> {
                 inOpenTransport.countDown();
                 awaitLatch(closeDisposedSession);
                 return lateCloseClient;
@@ -3388,9 +3388,9 @@ class DesktopSessionCoordinatorTest {
         FakeRfbClient lateCloseAllClient = new FakeRfbClient(classifier);
         DesktopSessionCoordinator closeAllCoord = new DesktopSessionCoordinator(
             new DesktopLeaseService(countingCloseAllStore, digester, closeAllClock),
-            id -> new TargetLookup.Found(rfb),
+            _ -> new TargetLookup.Found(rfb),
             simpleForwarder(45972),
-            (h, p, o, c) -> {
+            (_, _, _, _) -> {
                 closeAllCoordRef.get().closeAll();
                 return lateCloseAllClient;
             },
@@ -3419,9 +3419,9 @@ class DesktopSessionCoordinatorTest {
         FakeRfbClient lateReapClient = new FakeRfbClient(classifier);
         DesktopSessionCoordinator reapCoord = new DesktopSessionCoordinator(
             new DesktopLeaseService(reapStore, digester, reapClock),
-            id -> new TargetLookup.Found(rfb),
+            _ -> new TargetLookup.Found(rfb),
             simpleForwarder(45973),
-            (h, p, o, c) -> {
+            (_, _, _, _) -> {
                 reapClock.advance(Duration.ofMinutes(20));
                 assertThat(reapCoordRef.get().reapExpiredSessions()).isEqualTo(1);
                 return lateReapClient;
@@ -3453,9 +3453,9 @@ class DesktopSessionCoordinatorTest {
         FakeRfbClient lateDirectExpClient = new FakeRfbClient(classifier);
         DesktopSessionCoordinator directExpCoord = new DesktopSessionCoordinator(
             new DesktopLeaseService(directExpStore, digester, directExpClock),
-            id -> new TargetLookup.Found(rfb),
+            _ -> new TargetLookup.Found(rfb),
             simpleForwarder(45974),
-            (h, p, o, c) -> {
+            (_, _, _, _) -> {
                 directExpClock.advance(Duration.ofMinutes(20));
                 return lateDirectExpClient;
             },
@@ -3599,7 +3599,7 @@ class DesktopSessionCoordinatorTest {
             new DesktopLeaseService(expireAfterInsertStore, digester, clock),
             targetSource,
             simpleForwarder(43101),
-            (h, p, o, c) -> new FakeRfbClient(classifier),
+            (_, _, _, _) -> new FakeRfbClient(classifier),
             new OwnedForwardRegistry(classifier, clock),
             new X11PreflightCheck(tmpDir, classifier),
             classifier,
@@ -3674,7 +3674,7 @@ class DesktopSessionCoordinatorTest {
             new DesktopLeaseService(sameKeyRaceStore, digester, raceClock),
             targetSource,
             simpleForwarder(43102),
-            (h, p, o, c) -> {
+            (_, _, _, _) -> {
                 threadOneInTransport.countDown();
                 awaitLatch(allowTransportFinish);
                 return new FakeRfbClient(classifier);
@@ -3732,7 +3732,7 @@ class DesktopSessionCoordinatorTest {
     @DisplayName("concurrent same-key open never resurrects a closed or idle-reaped lease")
     void concurrentSameKeyOpenNeverResurrectsClosedOrIdleReapedLease(@TempDir Path tmpDir) throws Exception {
         ResolvedTarget rfb = resolvedRfbTarget("linux-no-resurrect", 5901, Toggle.ON);
-        TargetSource targetSource = id -> new TargetLookup.Found(rfb);
+        TargetSource targetSource = _ -> new TargetLookup.Found(rfb);
 
         // Case A: open(sameKey) paused after findByOperationKey() while close() completes -> DESKTOP_STALE_LEASE
         MutableClock closeClock = new MutableClock();
@@ -3766,7 +3766,7 @@ class DesktopSessionCoordinatorTest {
                 closeForwardOpens.incrementAndGet();
                 return simpleForwarder(43201).open(req, ctrl);
             },
-            (h, p, o, c) -> new FakeRfbClient(classifier),
+            (_, _, _, _) -> new FakeRfbClient(classifier),
             new OwnedForwardRegistry(classifier, closeClock),
             new X11PreflightCheck(tmpDir, classifier),
             classifier,
@@ -3843,7 +3843,7 @@ class DesktopSessionCoordinatorTest {
                 idleForwardOpens.incrementAndGet();
                 return simpleForwarder(43202).open(req, ctrl);
             },
-            (h, p, o, c) -> new FakeRfbClient(classifier),
+            (_, _, _, _) -> new FakeRfbClient(classifier),
             new OwnedForwardRegistry(classifier, idleClock),
             new X11PreflightCheck(tmpDir, classifier),
             classifier,
@@ -3935,7 +3935,7 @@ class DesktopSessionCoordinatorTest {
                 windowForwardOpens.incrementAndGet();
                 return simpleForwarder(43203).open(req, ctrl);
             },
-            (h, p, o, c) -> new FakeRfbClient(classifier),
+            (_, _, _, _) -> new FakeRfbClient(classifier),
             new OwnedForwardRegistry(classifier, windowClock),
             new X11PreflightCheck(tmpDir, classifier),
             classifier,
@@ -3985,7 +3985,7 @@ class DesktopSessionCoordinatorTest {
     @DisplayName("bounded retired-session eviction falls back to persistent lease verification and admission refusal retires unreserved leases")
     void boundedRetiredSessionEvictionFallsBackToPersistentLeaseVerificationAndUnreservedRefusalRetiresLease(@TempDir Path tmpDir) throws Exception {
         ResolvedTarget rfb = resolvedRfbTarget("linux-evict-verify", 5901, Toggle.ON);
-        TargetSource targetSource = id -> new TargetLookup.Found(rfb);
+        TargetSource targetSource = _ -> new TargetLookup.Found(rfb);
         MutableClock clock = new MutableClock();
         InMemoryLeaseStore backingStore = new InMemoryLeaseStore();
         AtomicInteger forwardOpens = new AtomicInteger();
@@ -4020,14 +4020,14 @@ class DesktopSessionCoordinatorTest {
                 forwardOpens.incrementAndGet();
                 return simpleForwarder(43204).open(req, ctrl);
             },
-            (h, p, o, c) -> new FakeRfbClient(classifier),
+            (_, _, _, _) -> new FakeRfbClient(classifier),
             new OwnedForwardRegistry(classifier, clock),
             new X11PreflightCheck(tmpDir, classifier),
             classifier,
             digester,
             clock,
             testSettings(tmpDir),
-            (target, sessionId, cancel) -> 5901,
+            (_, _, _) -> 5901,
             1
         );
 
@@ -4225,7 +4225,7 @@ class DesktopSessionCoordinatorTest {
             new DesktopLeaseService(keepLiveStore, digester, keepLiveRaceClock),
             targetSource,
             simpleForwarder(43205),
-            (h, p, o, c) -> {
+            (_, _, _, _) -> {
                 keepFirstInTransport.countDown();
                 awaitLatch(keepAllowTransportFinish);
                 return new FakeRfbClient(classifier);
@@ -4283,7 +4283,7 @@ class DesktopSessionCoordinatorTest {
     }
 
     private static RemoteForwarder simpleForwarder(int localPort) {
-        return (req, ctrl) -> new ForwardOpenResult.Opened(new ForwardHandle() {
+        return (_, _) -> new ForwardOpenResult.Opened(new ForwardHandle() {
             @Override
             public int localPort() {
                 return localPort;
@@ -4337,7 +4337,7 @@ class DesktopSessionCoordinatorTest {
         TargetSource targetSource = id -> id.equals(target.target().id()) ? new TargetLookup.Found(target) : new TargetLookup.NotRegistered(id);
         InMemoryLeaseStore leaseStore = new InMemoryLeaseStore();
         DesktopLeaseService leaseService = new DesktopLeaseService(leaseStore, digester, clock);
-        RemoteForwarder forwarder = (req, ctrl) -> {
+        RemoteForwarder forwarder = (_, ctrl) -> {
             ctrl.guard().beforeDispatch();
             return new ForwardOpenResult.Opened(new ForwardHandle() {
                 @Override public int localPort() { return 45920; }
@@ -4348,7 +4348,7 @@ class DesktopSessionCoordinatorTest {
         CountDownLatch allowLeaderClose = new CountDownLatch(1);
         AtomicBoolean leaderFinishedClose = new AtomicBoolean();
         AtomicBoolean throwErrorOnRelease = new AtomicBoolean();
-        RfbClientFactory factory = (h, p, o, c) -> {
+        RfbClientFactory factory = (_, _, _, _) -> {
             FakeRfbClient delegate = new FakeRfbClient(classifier);
             return new RfbClientPort() {
                 @Override public DesktopFrame observe(Duration timeout) { return delegate.observe(timeout); }
@@ -4418,7 +4418,7 @@ class DesktopSessionCoordinatorTest {
         AtomicInteger errEndpointReleases = new AtomicInteger();
         ResolvedTarget xvncTarget = resolvedXvncTarget("xvnc-error-cleanup", Toggle.ON);
         TargetSource xvncSource = id -> id.equals(xvncTarget.target().id()) ? new TargetLookup.Found(xvncTarget) : new TargetLookup.NotRegistered(id);
-        RemoteForwarder errForwarder = (req, ctrl) -> {
+        RemoteForwarder errForwarder = (_, ctrl) -> {
             ctrl.guard().beforeDispatch();
             return new ForwardOpenResult.Opened(new ForwardHandle() {
                 @Override public int localPort() { return 45921; }
@@ -4428,7 +4428,7 @@ class DesktopSessionCoordinatorTest {
                 }
             });
         };
-        RfbClientFactory errFactory = (h, p, o, c) -> {
+        RfbClientFactory errFactory = (_, _, _, _) -> {
             FakeRfbClient delegate = new FakeRfbClient(classifier);
             return new RfbClientPort() {
                 @Override public DesktopFrame observe(Duration timeout) { return delegate.observe(timeout); }
@@ -4573,19 +4573,19 @@ class DesktopSessionCoordinatorTest {
         );
 
         DesktopSessionCoordinator c1 = new DesktopSessionCoordinator(
-            leaseService, targetSource, simpleForwarder(45001), (h, p, o, c) -> new FakeRfbClient(classifier),
+            leaseService, targetSource, simpleForwarder(45001), (_, _, _, _) -> new FakeRfbClient(classifier),
             new OwnedForwardRegistry(classifier, clock), preflight, classifier, digester, clock, nearOverflow
         );
         DesktopSessionCoordinator c2 = new DesktopSessionCoordinator(
-            leaseService, targetSource, simpleForwarder(45001), (h, p, o, c) -> new FakeRfbClient(classifier),
+            leaseService, targetSource, simpleForwarder(45001), (_, _, _, _) -> new FakeRfbClient(classifier),
             new OwnedForwardRegistry(classifier, clock), preflight, classifier, digester, clock, extremeOverflow
         );
         DesktopSessionCoordinator c3 = new DesktopSessionCoordinator(
-            leaseService, targetSource, simpleForwarder(45001), (h, p, o, c) -> new FakeRfbClient(classifier),
+            leaseService, targetSource, simpleForwarder(45001), (_, _, _, _) -> new FakeRfbClient(classifier),
             new OwnedForwardRegistry(classifier, clock), preflight, classifier, digester, clock, smallConnect
         );
         DesktopSessionCoordinator c4 = new DesktopSessionCoordinator(
-            leaseService, targetSource, simpleForwarder(45001), (h, p, o, c) -> new FakeRfbClient(classifier),
+            leaseService, targetSource, simpleForwarder(45001), (_, _, _, _) -> new FakeRfbClient(classifier),
             new OwnedForwardRegistry(classifier, clock), preflight, classifier, digester, clock, midConnect
         );
 
@@ -4601,7 +4601,7 @@ class DesktopSessionCoordinatorTest {
         AtomicInteger clientCloses
     ) {
         AtomicInteger createdClients = new AtomicInteger();
-        return (h, p, o, c) -> {
+        return (_, _, _, _) -> {
             boolean failThisClient = createdClients.incrementAndGet() == 1;
             FakeRfbClient delegate = new FakeRfbClient(classifier);
             return new RfbClientPort() {

@@ -68,7 +68,7 @@ class IdentifierTest {
         assertThat(new OwnerId("x".repeat(512)).value()).hasSize(512);
         for (String bad : new String[] {
             "", "x".repeat(513), "a\nb", "a" + (char) 0x7f, "a" + (char) 0,
-            "owner\u202Eid", "owner\u200Bid", "owner\u3164id", "owner\u034Fid", "owner\uFFA0id", "owner\u0085id", "owner\uD800id"
+            "owner\u202Eid", "owner\u200Bid", "owner" + (char) 0x3164 + "id", "owner\u034Fid", "owner" + (char) 0xFFA0 + "id", "owner\u0085id", "owner\uD800id"
         }) {
             assertThatThrownBy(() -> new OwnerId(bad)).as("owner %s", bad).isInstanceOf(IllegalArgumentException.class);
         }

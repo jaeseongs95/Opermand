@@ -34,7 +34,7 @@ class MigrateConflictTest {
     }
 
     private static LegacyJob done(int number) {
-        return job(number).state("completed").times(T0, T0 + 1000, T0 + 2000).exited(0).decision(EXECUTE);
+        return job(number).state("completed").times(T0 + 1000, T0 + 2000).exited(0).decision(EXECUTE);
     }
 
     @VeridgerCase("SSH_PORTAL-TC-MIG-0149")

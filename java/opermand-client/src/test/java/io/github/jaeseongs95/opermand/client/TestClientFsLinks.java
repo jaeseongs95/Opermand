@@ -32,10 +32,6 @@ public final class TestClientFsLinks {
         return TestFsLinks.validateJunctionPath(path, label);
     }
 
-    static Path resolveWindowsCmdExe() throws IOException {
-        return TestFsLinks.resolveWindowsCmdExe();
-    }
-
     static Path resolveWindowsCmdExe(String systemRoot) throws IOException {
         return TestFsLinks.resolveWindowsCmdExe(systemRoot);
     }

@@ -97,7 +97,7 @@ class DispatchFailureTest {
     @DisplayName("S2-FA-01 a diagnosis is two enums and nothing else: no message, no cause, no property of an exception can be part of it")
     void aDiagnosisHoldsNoText() {
         for (Class<?> variant : List.of(DispatchFailure.Refused.class, DispatchFailure.StepFailed.class)) {
-            assertThat(Arrays.stream(variant.getRecordComponents()).map(RecordComponent::getType)).containsExactlyInAnyOrder(DispatchReason.class, DispatchStage.class);
+            assertThat(Arrays.stream(variant.getRecordComponents()).<Class<?>>map(RecordComponent::getType).toList()).containsExactlyInAnyOrder(DispatchReason.class, DispatchStage.class);
         }
         assertThat(DispatchFailure.Unclassified.class.getRecordComponents()).isEmpty();
     }

@@ -201,7 +201,7 @@ class DownloadOperationRunnerFailureTest {
     @DisplayName("an exception before the transfer (the target lookup, the platform's path policy) is a read-only failure too; a target that is gone is still a refusal before dispatch")
     void anExceptionBeforeTheTransferIsAReadOnlyFailure() {
         IllegalStateException lookupFailure = new IllegalStateException("injected: the target source failed");
-        DownloadOperationRunner lookup = runner(id -> {
+        DownloadOperationRunner lookup = runner(_ -> {
             throw lookupFailure;
         }, () -> new ArtifactReservation.Reserved(RESERVED), linux(), () -> new DownloadResult.Failed(io.github.jaeseongs95.opermand.app.remote.TransferFailureCause.CONNECT_FAILED));
 
@@ -251,7 +251,7 @@ class DownloadOperationRunnerFailureTest {
     // ---- fakes ----
 
     private TargetSource found() {
-        return id -> new TargetLookup.Found(target);
+        return _ -> new TargetLookup.Found(target);
     }
 
     private DownloadOperationRunner runner(TargetSource source, Supplier<ArtifactReservation> reservation, TargetPlatform linuxPlatform, Supplier<DownloadResult> adapter) {
@@ -293,7 +293,7 @@ class DownloadOperationRunnerFailureTest {
     }
 
     private static <T> T recording(Class<T> type, List<String> calls, Answer answer) {
-        InvocationHandler handler = (proxy, method, arguments) -> {
+        InvocationHandler handler = (_, method, arguments) -> {
             String name = method.getName();
             if (name.equals("release") && arguments != null && arguments.length == 2) {
                 calls.add("release:" + arguments[1]);

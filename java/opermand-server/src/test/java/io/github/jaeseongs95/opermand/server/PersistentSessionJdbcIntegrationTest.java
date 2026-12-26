@@ -169,7 +169,7 @@ class PersistentSessionJdbcIntegrationTest {
             .header(HttpHeaders.ORIGIN, ADMIN_ORIGIN)
             .header(HttpHeaders.USER_AGENT, CHROME_WIN)
             .body("token=" + ADMIN_TOKEN)
-            .exchange((req, res) -> new Reply(res.getStatusCode().value(), res.getHeaders(), ""), true);
+            .exchange((_, res) -> new Reply(res.getStatusCode().value(), res.getHeaders(), ""), true);
         assertThat(login.status()).isEqualTo(302);
         List<String> setCookies = login.headers().get(HttpHeaders.SET_COOKIE);
         assertThat(setCookies).isNotNull();
@@ -210,7 +210,7 @@ class PersistentSessionJdbcIntegrationTest {
         return client.get().uri(path)
             .header(HttpHeaders.COOKIE, cookie)
             .header(HttpHeaders.USER_AGENT, ua)
-            .exchange((req, res) -> new Reply(
+            .exchange((_, res) -> new Reply(
                 res.getStatusCode().value(),
                 res.getHeaders(),
                 new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)
@@ -225,7 +225,7 @@ class PersistentSessionJdbcIntegrationTest {
             .header("X-CSRF-TOKEN", csrf)
             .header(HttpHeaders.USER_AGENT, CHROME_WIN)
             .body(body)
-            .exchange((req, res) -> new Reply(
+            .exchange((_, res) -> new Reply(
                 res.getStatusCode().value(),
                 res.getHeaders(),
                 new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)

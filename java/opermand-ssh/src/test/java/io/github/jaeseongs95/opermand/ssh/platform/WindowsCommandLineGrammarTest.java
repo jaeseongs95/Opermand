@@ -30,7 +30,7 @@ import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * The PowerShell command-line name grammar, against the cases of 2.x test/windows-command-line.test.mjs and test/multiline-commands.test.mjs. The checks of
- * {@code CommandLineGrammarContract} are written out here (the contract class is not on the classpath of this module's tests): a complete line names its programs
+ * grammar contract checks are written out here: a complete line names its programs
  * and every name is a comparison key, an unknown construct is incomplete and not an exception, the answer depends on the text only, and a name is accepted or
  * refused as an answer.
  */
@@ -68,7 +68,7 @@ class WindowsCommandLineGrammarTest {
         }
     }
 
-    // ---- the checks of CommandLineGrammarContract ----
+    // ---- the grammar contract checks ----
 
     @VeridgerCase("SSH_PORTAL-TC-SEC-0737")
     @Test
@@ -119,7 +119,7 @@ class WindowsCommandLineGrammarTest {
             assertThat(grammar.normalize(name)).as(name).isInstanceOf(NormalizedName.Accepted.class);
         }
         for (String name : List.of("", "ls", "Get-Date", " git.exe", "git.exe ", "C:\\a:stream.exe", "C:\\" + "가".repeat(171) + ".exe", "C:\\a\\..\\whoami.exe",
-            "whoami\u2019.exe")) {
+            "whoami" + (char) 0x2019 + ".exe")) {
             assertThat(grammar.normalize(name)).as(name).isInstanceOf(NormalizedName.Rejected.class);
         }
     }
@@ -218,10 +218,10 @@ class WindowsCommandLineGrammarTest {
     @Test
     @DisplayName("a PowerShell Unicode quote anywhere gives up the whole name approval: no name, incomplete, no sudo (7 shapes x 7 quotes)")
     void curvedQuotesGiveUpEverything() {
-        CommandLineAnalysis attack = analyze("whoami.exe 'ok\u2019; calc.exe; #'");
+        CommandLineAnalysis attack = analyze("whoami.exe 'ok" + (char) 0x2019 + "; calc.exe; #'");
         assertThat(attack).isEqualTo(NOTHING_KNOWN);
         int shapes = 0;
-        for (String quote : List.of("\u2018", "\u2019", "\u201a", "\u201b", "\u201c", "\u201d", "\u201e")) {
+        for (String quote : List.of(Character.toString(0x2018), Character.toString(0x2019), Character.toString(0x201a), Character.toString(0x201b), Character.toString(0x201c), Character.toString(0x201d), Character.toString(0x201e))) {
             List<String> lines = List.of(quote + "whoami.exe" + quote, "C:/dir" + quote + "/tool.exe", "& 'C:/dir" + quote + "/tool.exe'", "whoami.exe bare" + quote + "argument",
                 "whoami.exe " + quote + "argument" + quote, "whoami.exe 'mixed" + quote + "; calc.exe; #'", "whoami.exe \"mixed" + quote + "; calc.exe; #\"");
             assertThat(lines).hasSize(7);
@@ -237,7 +237,7 @@ class WindowsCommandLineGrammarTest {
     @Test
     @DisplayName("a name with a PowerShell Unicode quote is refused as a policy name (3 shapes x 7 quotes)")
     void policyNamesWithCurvedQuotesAreRefused() {
-        for (String quote : List.of("\u2018", "\u2019", "\u201a", "\u201b", "\u201c", "\u201d", "\u201e")) {
+        for (String quote : List.of(Character.toString(0x2018), Character.toString(0x2019), Character.toString(0x201a), Character.toString(0x201b), Character.toString(0x201c), Character.toString(0x201d), Character.toString(0x201e))) {
             for (String name : List.of("whoami" + quote + ".exe", "C:/dir" + quote + "/tool.exe", "C:/dir/tool" + quote + ".exe")) {
                 assertThat(grammar.normalize(name)).as(name).isInstanceOf(NormalizedName.Rejected.class);
             }
@@ -343,9 +343,9 @@ class WindowsCommandLineGrammarTest {
             "certutil.exe -decode in.b64 out.bin",
             "certutil.exe /decodehex in.hex out.bin",
             "certutil.exe /f -decode in out",
-            "Microsoft.PowerShell.Utility\\Invoke-WebRequest https://example.com \u2013OutFile C:\\temp\\x.txt",
-            "Microsoft.PowerShell.Utility\\Invoke-WebRequest https://example.com \u2014OutFile C:\\temp\\x.txt",
-            "Microsoft.PowerShell.Utility\\Invoke-WebRequest https://example.com \u2015OutFile C:\\temp\\x.txt",
+            "Microsoft.PowerShell.Utility\\Invoke-WebRequest https://example.com " + (char) 0x2013 + "OutFile C:\\temp\\x.txt",
+            "Microsoft.PowerShell.Utility\\Invoke-WebRequest https://example.com " + (char) 0x2014 + "OutFile C:\\temp\\x.txt",
+            "Microsoft.PowerShell.Utility\\Invoke-WebRequest https://example.com " + (char) 0x2015 + "OutFile C:\\temp\\x.txt",
             "git.exe --config=core.pager=cmd.exe status",
             "git.exe -u all status",
             "git.exe diff --ext",

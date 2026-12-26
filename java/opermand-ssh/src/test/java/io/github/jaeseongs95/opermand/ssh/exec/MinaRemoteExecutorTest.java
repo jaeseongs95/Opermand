@@ -593,7 +593,7 @@ class MinaRemoteExecutorTest {
 
         AtomicInteger certAccepted = new AtomicInteger();
         server = EmbeddedSshServer.builder()
-            .customize(sshd -> sshd.setPublickeyAuthenticator((username, key, session) -> {
+            .customize(sshd -> sshd.setPublickeyAuthenticator((username, key, _) -> {
                 if (USER.equals(username) && key instanceof OpenSshCertificate cert
                     && cert.getPrincipals().contains(username)) {
                     certAccepted.incrementAndGet();
@@ -665,7 +665,7 @@ class MinaRemoteExecutorTest {
         AtomicInteger keyTries = new AtomicInteger();
         server = EmbeddedSshServer.builder()
             .password(USER, PASSWORD)
-            .customize(sshd -> sshd.setPublickeyAuthenticator((username, key, session) -> {
+            .customize(sshd -> sshd.setPublickeyAuthenticator((_, _, _) -> {
                 keyTries.incrementAndGet();
                 return false;
             }))
@@ -736,7 +736,7 @@ class MinaRemoteExecutorTest {
     void execSupervisorAwaitedTimeoutAndRefusalEdges() throws Exception {
         java.util.concurrent.CountDownLatch releaseHang = new java.util.concurrent.CountDownLatch(1);
         startAll(serverBuilder().script("refuse-exec", ScriptedCommand.exits(1, "", "refused"))
-            .customize(sshd -> sshd.setCommandFactory((session, command) -> {
+            .customize(sshd -> sshd.setCommandFactory((_, command) -> {
                 if ("missing-cmd".equals(command)) {
                     throw new RuntimeException("command factory failure");
                 }
@@ -745,7 +745,10 @@ class MinaRemoteExecutorTest {
                         @Override
                         public void run() {
                             try {
-                                releaseHang.await(2L, java.util.concurrent.TimeUnit.SECONDS);
+                                boolean released = releaseHang.await(2L, java.util.concurrent.TimeUnit.SECONDS);
+                                if (!released) {
+                                    Thread.currentThread().interrupt();
+                                }
                             } catch (InterruptedException e) {
                                 Thread.currentThread().interrupt();
                             }

@@ -20,7 +20,7 @@ final class RecordingAudit implements AuditLog {
 
     private final List<AuditEvent> written = new CopyOnWriteArrayList<>();
     private final Set<AuditAction> failing = ConcurrentHashMap.newKeySet();
-    private volatile Consumer<AuditEvent> whenWritten = event -> { };
+    private volatile Consumer<AuditEvent> whenWritten = _ -> { };
 
     @Override
     public void append(AuditEvent event) {
@@ -43,7 +43,7 @@ final class RecordingAudit implements AuditLog {
 
     void failNothing() {
         failing.clear();
-        whenWritten = event -> { };
+        whenWritten = _ -> { };
     }
 
     /** The actions written for the operation, in the order they were written. */

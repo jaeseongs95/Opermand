@@ -272,7 +272,7 @@ class ElevatedTransferTest {
     @Test
     @DisplayName("a server that refuses to open the SFTP channel while the session lives is CHANNEL_OPEN_FAILED, as on the plain path: the session is kept")
     void serverRefusesTheLookingChannel() throws IOException {
-        try (TransferBed testBed = startWorks(new SftpChannels(), TransferBed.refusingSessionChannels(opening -> true))) {
+        try (TransferBed testBed = startWorks(new SftpChannels(), TransferBed.refusingSessionChannels(_ -> true))) {
             DownloadResult download = testBed.transfer().download(elevatedDownload("/x.bin"), new TransferBed.Collecting(), testBed.control());
             UploadResult upload = testBed.transfer().upload(elevatedUpload(testBed, "/x.bin", OverwriteMode.REPLACE, SUDO), TransferBed.source(CONTENT), testBed.control());
 
@@ -301,7 +301,7 @@ class ElevatedTransferTest {
     @Test
     @DisplayName("a close of the channel that looked for the server program fails: the elevated download is still Fetched")
     void closeFailureOfTheLookDoesNotCoverTheResult() throws IOException {
-        try (TransferBed testBed = startWorks(new SftpDoubles.FaultyChannels(client -> new SftpDoubles().failingToClose(client)), sshd -> { })) {
+        try (TransferBed testBed = startWorks(new SftpDoubles.FaultyChannels(client -> new SftpDoubles().failingToClose(client)), _ -> { })) {
             Files.write(root.resolve("secret.txt"), CONTENT);
             TransferBed.Collecting sink = new TransferBed.Collecting();
 
@@ -318,7 +318,7 @@ class ElevatedTransferTest {
     @DisplayName("a refusal of the permission to look for the server program is PERMISSION_DENIED, not a missing program: the session is kept")
     void refusedLookIsNotAMissingProgram() throws IOException {
         try (TransferBed testBed = startWorks(
-            new SftpDoubles.FaultyChannels(client -> new SftpDoubles().refusingToStat(client, "sftp-server", SftpConstants.SSH_FX_PERMISSION_DENIED)), sshd -> { })) {
+            new SftpDoubles.FaultyChannels(client -> new SftpDoubles().refusingToStatSftpServer(client)), sshd -> { })) {
             DownloadResult result = testBed.transfer().download(elevatedDownload("/x.bin"), new TransferBed.Collecting(), testBed.control());
 
             assertThat(result).isEqualTo(new DownloadResult.Refused(TransferErrorCode.PERMISSION_DENIED, new FileDiagnostic.None()));
@@ -446,7 +446,7 @@ class ElevatedTransferTest {
                 session.close(true).await(Duration.ofSeconds(5));
                 throw new ClosedChannelException();
             }
-        }, sshd -> { })) {
+        }, _ -> { })) {
             DownloadResult lost = lostBed.transfer().download(elevatedDownload("/x.bin"), new TransferBed.Collecting(), lostBed.control());
 
             List<ILoggingEvent> warnings = transferAppender.list.stream().filter(event -> event.getLevel().isGreaterOrEqual(Level.WARN)).toList();
@@ -467,7 +467,7 @@ class ElevatedTransferTest {
                 session.close(true).await(Duration.ofSeconds(5));
                 throw new ClosedChannelException();
             }
-        }, sshd -> { })) {
+        }, _ -> { })) {
             DownloadResult cancelled = cancelledBed.transfer().download(elevatedDownload("/x.bin"), new TransferBed.Collecting(), cancelledBed.control(cancel));
 
             List<ILoggingEvent> cancelWarnings = transferAppender.list.stream().filter(event -> event.getLevel().isGreaterOrEqual(Level.WARN)).toList();
@@ -496,7 +496,7 @@ class ElevatedTransferTest {
     @Test
     @DisplayName("S3-EL-03 a connection that is not the administrator's is refused before the transfer: PERMISSION_DENIED, nothing written, no SFTP session")
     void administratorDenied() throws IOException {
-        try (TransferBed testBed = start(TransferBed.Sudo.NO_SERVER, new ScriptedExecutor(commandLine -> new ScriptedExecutor.Answer.Exits(1, "")))) {
+        try (TransferBed testBed = start(TransferBed.Sudo.NO_SERVER, new ScriptedExecutor(_ -> new ScriptedExecutor.Answer.Exits(1, "")))) {
             UploadResult result = testBed.transfer().upload(elevatedUpload(testBed, "/admin.bin", OverwriteMode.FAIL_IF_EXISTS, ADMINISTRATOR), TransferBed.source(CONTENT), testBed.control());
 
             assertThat(result).isEqualTo(new UploadResult.Refused(TransferErrorCode.PERMISSION_DENIED, new FileDiagnostic.None(), CleanupState.COMPLETE));
@@ -529,11 +529,11 @@ class ElevatedTransferTest {
             assertThat(granted.transfer().checkElevation(sudoRequest, granted.control())).isEqualTo(new ElevationResult.Granted());
         }
 
-        try (TransferBed denied = start(TransferBed.Sudo.NO_SERVER, new ScriptedExecutor(commandLine -> new ScriptedExecutor.Answer.Exits(1, "")))) {
+        try (TransferBed denied = start(TransferBed.Sudo.NO_SERVER, new ScriptedExecutor(_ -> new ScriptedExecutor.Answer.Exits(1, "")))) {
             assertThat(denied.transfer().checkElevation(sudoRequest, denied.control())).isEqualTo(new ElevationResult.Denied());
         }
 
-        try (TransferBed lost = start(TransferBed.Sudo.NO_SERVER, new ScriptedExecutor(commandLine -> new ScriptedExecutor.Answer.Lost()))) {
+        try (TransferBed lost = start(TransferBed.Sudo.NO_SERVER, new ScriptedExecutor(_ -> new ScriptedExecutor.Answer.Lost()))) {
             assertThat(lost.transfer().checkElevation(new ElevationRequest(TransferBed.TARGET, ADMINISTRATOR, ExecutionLimits.defaults()), lost.control()))
                 .isEqualTo(new ElevationResult.Unavailable(TransferFailureCause.TRANSPORT_LOST));
         }
@@ -559,7 +559,7 @@ class ElevatedTransferTest {
             @Override
             public Verdict check(RemoteTarget target, RemotePath path, TransferLimits limits, ExecutionControl control) {
                 PreparedCommand command = new PreparedCommand("powershell.exe -NoLogo link-probe", StdinBytes.none(), CommandKind.COMMAND);
-                linkExecutor.run(new RemoteExecution(target, command, ExecutionLimits.defaults(), ExecReply.NOT_AWAITED), frame -> new SinkResult.Accepted(), control);
+                linkExecutor.run(new RemoteExecution(target, command, ExecutionLimits.defaults(), ExecReply.NOT_AWAITED), _ -> new SinkResult.Accepted(), control);
                 return new HiddenLinkProbe.Clear();
             }
         };
@@ -627,7 +627,7 @@ class ElevatedTransferTest {
                                     created.close(true);
                                     return null;
                                 }
-                                created.addCloseFutureListener(future -> activeSessionChannel.compareAndSet(created, null));
+                                created.addCloseFutureListener(_ -> activeSessionChannel.compareAndSet(created, null));
                                 return created;
                             }
                         }
@@ -710,14 +710,14 @@ class ElevatedTransferTest {
     private static MinaRemoteFileTransfer pooledTransfer(AdapterFixture fixture, ThreadPoolTaskScheduler scheduler) {
         SftpChannels channels = new SftpChannels();
         SftpFailureClassifier classifier = new SftpFailureClassifier();
-        RemotePathChecker checker = new RemotePathChecker((target, path) -> new PathPolicyDecision.NotApplicable(), classifier);
+        RemotePathChecker checker = new RemotePathChecker((_, _) -> new PathPolicyDecision.NotApplicable(), classifier);
         AtomicReplacer replacer = new AtomicReplacer(checker, classifier, new SecureRandom(), Clock.systemUTC());
         SftpUploader uploader = new SftpUploader(checker, replacer, classifier, channels, new SpaceProbe());
         SftpDownloader downloader = new SftpDownloader(checker, classifier, channels);
         TargetSource noTargets = TargetLookup.NotRegistered::new;
         ElevationProbe probe = new ElevationProbe(ScriptedExecutor.everythingSucceeds(), noTargets);
         SudoSftpChannels sudoChannels = new SudoSftpChannels(channels, classifier,
-            target -> List.of(new SftpServerPath(TransferBed.EMPTY_PLACE), new SftpServerPath(TransferBed.SUDO_SERVER)));
+            _ -> List.of(new SftpServerPath(TransferBed.EMPTY_PLACE), new SftpServerPath(TransferBed.SUDO_SERVER)));
         return new MinaRemoteFileTransfer(new PoolSessionSource(fixture.pool()), channels, checker, uploader, downloader, classifier, sudoChannels, probe, scheduler,
             Clock.systemUTC(), List.of());
     }

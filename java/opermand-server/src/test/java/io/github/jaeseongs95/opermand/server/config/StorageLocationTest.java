@@ -34,7 +34,7 @@ class StorageLocationTest {
     @Test
     @DisplayName("refuses filesystem supporting neither posix nor acl with store name, type, missing views, and remediation")
     void refusesUnsupportedFilesystem(@TempDir Path dir) {
-        StorageLocationValidator validator = new StorageLocationValidator(p -> new SyntheticFileStore("usb-stick", "vfat", false, false));
+        StorageLocationValidator validator = new StorageLocationValidator(_ -> new SyntheticFileStore("usb-stick", "vfat", false, false));
 
         assertThatThrownBy(() -> validator.validate(dir))
             .isInstanceOf(UnsafeStorageException.class)
@@ -49,15 +49,15 @@ class StorageLocationTest {
     @Test
     @DisplayName("flags network filesystems (NFS/CIFS) as networkFilesystem=true and wraps IOException in UnsafeStorageException")
     void detectsNetworkFilesystemsAndWrapsIoFailure(@TempDir Path dir) {
-        StorageLocationValidator nfsValidator = new StorageLocationValidator(p -> new SyntheticFileStore("nas:/data", "nfs4", true, false));
+        StorageLocationValidator nfsValidator = new StorageLocationValidator(_ -> new SyntheticFileStore("nas:/data", "nfs4", true, false));
         StorageLocationValidator.CheckResult nfsResult = nfsValidator.validate(dir);
         assertThat(nfsResult.networkFilesystem()).isTrue();
         assertThat(nfsResult.posixSupported()).isTrue();
 
-        StorageLocationValidator cifsValidator = new StorageLocationValidator(p -> new SyntheticFileStore("//server/share", "cifs", false, true));
+        StorageLocationValidator cifsValidator = new StorageLocationValidator(_ -> new SyntheticFileStore("//server/share", "cifs", false, true));
         assertThat(cifsValidator.validate(dir).networkFilesystem()).isTrue();
 
-        StorageLocationValidator failing = new StorageLocationValidator(p -> {
+        StorageLocationValidator failing = new StorageLocationValidator(_ -> {
             throw new IOException("mount unavailable");
         });
         assertThatThrownBy(() -> failing.validate(dir))

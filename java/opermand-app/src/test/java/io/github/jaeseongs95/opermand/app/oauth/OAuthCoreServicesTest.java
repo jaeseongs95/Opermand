@@ -192,9 +192,9 @@ class OAuthCoreServicesTest {
             "\u200B",
             "\u202E",
             "\uFEFF",
-            "\u3164",
+            Character.toString(0x3164),
             "\u034F",
-            "\uFFA0",
+            Character.toString(0xFFA0),
             "\uDB40\uDC20",
             "\uD800",
             "\n\r\t"

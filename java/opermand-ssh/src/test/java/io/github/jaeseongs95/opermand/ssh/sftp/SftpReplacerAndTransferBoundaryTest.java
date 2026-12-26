@@ -85,7 +85,7 @@ class SftpReplacerAndTransferBoundaryTest {
     private static final SftpLocation LOC = new SftpLocation(new PosixRemotePath("/work/file.txt"));
 
     private final SftpFailureClassifier classifier = new SftpFailureClassifier();
-    private final RemotePathChecker checker = new RemotePathChecker((id, p) -> new PathPolicyDecision.NotApplicable(), classifier);
+    private final RemotePathChecker checker = new RemotePathChecker((_, _) -> new PathPolicyDecision.NotApplicable(), classifier);
     private final AtomicReplacer replacer = new AtomicReplacer(checker, classifier, new SecureRandom(), FIXED_CLOCK);
 
     @FunctionalInterface
@@ -164,7 +164,7 @@ class SftpReplacerAndTransferBoundaryTest {
     }
 
     private static SessionSource leaseSource(AtomicInteger discards, AtomicInteger rejected) {
-        return (target, cancel) -> new SessionAcquisition.Acquired(new SessionLease() {
+        return (_, _) -> new SessionAcquisition.Acquired(new SessionLease() {
             private final ClientSession session = stubSession();
             @Override public ClientSession session() { return session; }
             @Override public void openRejected() { rejected.incrementAndGet(); }
@@ -184,7 +184,7 @@ class SftpReplacerAndTransferBoundaryTest {
         PathInspection origAbsent = new PathInspection.Absent();
 
         // 1. Pre-replace inspect Lost -> Unconfirmed(TransportLost)
-        SftpClient lostClient = sftpProxy((p, m, a) -> {
+        SftpClient lostClient = sftpProxy((_, m, _) -> {
             if ("lstat".equals(m.getName())) {
                 throw new IOException("eof");
             }
@@ -194,7 +194,7 @@ class SftpReplacerAndTransferBoundaryTest {
             .isEqualTo(new UploadResult.Unconfirmed(new UnconfirmedCause.TransportLost(), CleanupState.INCOMPLETE));
 
         // 2. Pre-replace inspect Refused + remove temp fails -> CleanupUnconfirmed
-        SftpClient refusedClient = sftpProxy((p, m, a) -> switch (m.getName()) {
+        SftpClient refusedClient = sftpProxy((_, m, _) -> switch (m.getName()) {
             case "lstat" -> throw new SftpException(SftpConstants.SSH_FX_PERMISSION_DENIED, "denied");
             case "remove" -> throw new SftpException(SftpConstants.SSH_FX_PERMISSION_DENIED, "cannot remove");
             default -> null;
@@ -203,7 +203,7 @@ class SftpReplacerAndTransferBoundaryTest {
             .isEqualTo(new UploadResult.Unconfirmed(new UnconfirmedCause.CleanupUnconfirmed(".opermand-t.part"), CleanupState.INCOMPLETE));
 
         // 3. !unchanged: Absent -> Present with FAIL_IF_EXISTS (DESTINATION_EXISTS) vs REPLACE (FILE_CHANGED)
-        SftpClient nowPresent = sftpProxy((p, m, a) -> {
+        SftpClient nowPresent = sftpProxy((_, m, a) -> {
             if ("lstat".equals(m.getName())) {
                 return ((String) a[0]).endsWith("file.txt") ? regularAttrs(5, 1000, 0x1A4) : dirAttrs();
             }
@@ -224,7 +224,7 @@ class SftpReplacerAndTransferBoundaryTest {
                 case "toString" -> "stub-failing-posix-rename";
                 default -> throw new IOException("eof");
             });
-        SftpClient posixFailClient = sftpProxy((p, m, a) -> switch (m.getName()) {
+        SftpClient posixFailClient = sftpProxy((_, m, a) -> switch (m.getName()) {
             case "lstat" -> ((String) a[0]).endsWith("file.txt") ? regularAttrs(5, 1000, 0x1A4) : dirAttrs();
             case "getServerExtensions" -> new java.util.TreeMap<>(Map.of(PosixRenameExtensionParser.NAME, new byte[0]));
             case "getExtension" -> failingPosix;
@@ -235,7 +235,7 @@ class SftpReplacerAndTransferBoundaryTest {
 
         // 6. noClobberRename fails with PLAIN_FAILURE: targetExists true (REPLACE -> FILE_CHANGED), and targetExists false -> falls back to classifier
         AtomicInteger lstatCalls = new AtomicInteger();
-        SftpClient renameFailTargetAppeared = sftpProxy((p, m, a) -> switch (m.getName()) {
+        SftpClient renameFailTargetAppeared = sftpProxy((_, m, a) -> switch (m.getName()) {
             case "lstat" -> {
                 String path = (String) a[0];
                 if (path.endsWith("file.txt")) {
@@ -256,7 +256,7 @@ class SftpReplacerAndTransferBoundaryTest {
         assertThat(replacer.replace(new ReplaceJob(renameFailTargetAppeared, LOC, ".opermand-t.part", origAbsent, OverwriteMode.FAIL_IF_EXISTS, 5, DIGEST)))
             .isInstanceOfSatisfying(UploadResult.Refused.class, r -> assertThat(r.code()).isEqualTo(TransferErrorCode.DESTINATION_EXISTS));
 
-        SftpClient renameFailNoTarget = sftpProxy((p, m, a) -> switch (m.getName()) {
+        SftpClient renameFailNoTarget = sftpProxy((_, m, a) -> switch (m.getName()) {
             case "lstat" -> {
                 if (((String) a[0]).endsWith("file.txt")) {
                     throw new SftpException(SftpConstants.SSH_FX_NO_SUCH_FILE, "absent");
@@ -271,7 +271,7 @@ class SftpReplacerAndTransferBoundaryTest {
 
         // 7. renameFailed probe distinguishes transport loss and permission denied from SSH_FX_NO_SUCH_FILE
         AtomicInteger probeLostCalls = new AtomicInteger();
-        SftpClient renameFailProbeLost = sftpProxy((p, m, a) -> switch (m.getName()) {
+        SftpClient renameFailProbeLost = sftpProxy((_, m, a) -> switch (m.getName()) {
             case "lstat" -> {
                 if (((String) a[0]).endsWith("file.txt")) {
                     if (probeLostCalls.incrementAndGet() == 1) {
@@ -288,7 +288,7 @@ class SftpReplacerAndTransferBoundaryTest {
             .isEqualTo(new UploadResult.Unconfirmed(new UnconfirmedCause.TransportLost(), CleanupState.INCOMPLETE));
 
         AtomicInteger probeDeniedCalls = new AtomicInteger();
-        SftpClient renameFailProbeDenied = sftpProxy((p, m, a) -> switch (m.getName()) {
+        SftpClient renameFailProbeDenied = sftpProxy((_, m, a) -> switch (m.getName()) {
             case "lstat" -> {
                 if (((String) a[0]).endsWith("file.txt")) {
                     if (probeDeniedCalls.incrementAndGet() == 1) {
@@ -314,7 +314,7 @@ class SftpReplacerAndTransferBoundaryTest {
         PathInspection origAbsent = new PathInspection.Absent();
 
         // 1. backupSwap first rename fails -> renameFailed
-        SftpClient firstRenameFail = sftpProxy((p, m, a) -> switch (m.getName()) {
+        SftpClient firstRenameFail = sftpProxy((_, m, a) -> switch (m.getName()) {
             case "lstat" -> ((String) a[0]).endsWith("file.txt") ? regularAttrs(5, 1000, 0x1A4) : dirAttrs();
             case "getServerExtensions" -> new java.util.TreeMap<String, byte[]>();
             case "rename" -> throw new SftpException(SftpConstants.SSH_FX_PERMISSION_DENIED, "no rename");
@@ -325,7 +325,7 @@ class SftpReplacerAndTransferBoundaryTest {
 
         // 2. backupSwap second rename fails with IOException (Lost) -> Unconfirmed(RestoreUnconfirmed)
         AtomicInteger renameCount1 = new AtomicInteger();
-        SftpClient secondRenameLost = sftpProxy((p, m, a) -> switch (m.getName()) {
+        SftpClient secondRenameLost = sftpProxy((_, m, a) -> switch (m.getName()) {
             case "lstat" -> ((String) a[0]).endsWith("file.txt") ? regularAttrs(5, 1000, 0x1A4) : dirAttrs();
             case "getServerExtensions" -> new java.util.TreeMap<String, byte[]>();
             case "rename" -> {
@@ -342,7 +342,7 @@ class SftpReplacerAndTransferBoundaryTest {
 
         // 3. backupSwap succeeds, confirm lstat returns IOException (Lost) -> Unconfirmed(RestoreUnconfirmed)
         AtomicInteger lstatCount2 = new AtomicInteger();
-        SftpClient confirmLostWithBackup = sftpProxy((p, m, a) -> switch (m.getName()) {
+        SftpClient confirmLostWithBackup = sftpProxy((_, m, a) -> switch (m.getName()) {
             case "lstat" -> {
                 String path = (String) a[0];
                 if (path.endsWith("file.txt")) {
@@ -361,7 +361,7 @@ class SftpReplacerAndTransferBoundaryTest {
                 assertThat(u.cause()).isInstanceOf(UnconfirmedCause.RestoreUnconfirmed.class));
 
         // 4. backupSwap succeeds, confirm succeeds, removing backup fails -> Unconfirmed(CleanupUnconfirmed)
-        SftpClient backupCleanupFails = sftpProxy((p, m, a) -> switch (m.getName()) {
+        SftpClient backupCleanupFails = sftpProxy((_, m, a) -> switch (m.getName()) {
             case "lstat" -> ((String) a[0]).endsWith("file.txt") ? regularAttrs(5, 1000, 0x1A4) : dirAttrs();
             case "getServerExtensions" -> new java.util.TreeMap<String, byte[]>();
             case "open" -> dummyHandle();
@@ -375,7 +375,7 @@ class SftpReplacerAndTransferBoundaryTest {
 
         // 5. noClobberRename: confirm lstat returns non-regular -> removeNewFile fails -> Unconfirmed(DurabilityUnconfirmed)
         AtomicInteger lstat3 = new AtomicInteger();
-        SftpClient nonRegAndRemoveFails = sftpProxy((p, m, a) -> switch (m.getName()) {
+        SftpClient nonRegAndRemoveFails = sftpProxy((_, m, a) -> switch (m.getName()) {
             case "lstat" -> {
                 String path = (String) a[0];
                 if (path.endsWith("file.txt")) {
@@ -394,7 +394,7 @@ class SftpReplacerAndTransferBoundaryTest {
 
         // 6. confirm lstat size mismatch -> removeNewFile succeeds -> RolledBack
         AtomicInteger lstat4 = new AtomicInteger();
-        SftpClient sizeMismatchNew = sftpProxy((p, m, a) -> {
+        SftpClient sizeMismatchNew = sftpProxy((_, m, a) -> {
             if ("lstat".equals(m.getName())) {
                 String path = (String) a[0];
                 if (path.endsWith("file.txt")) {
@@ -413,7 +413,7 @@ class SftpReplacerAndTransferBoundaryTest {
 
         // 7. confirm handle stat size mismatch & handle stat IOException
         AtomicInteger lstat5 = new AtomicInteger();
-        SftpClient handleStatWrongSize = sftpProxy((p, m, a) -> switch (m.getName()) {
+        SftpClient handleStatWrongSize = sftpProxy((_, m, a) -> switch (m.getName()) {
             case "lstat" -> {
                 String path = (String) a[0];
                 if (path.endsWith("file.txt")) {
@@ -433,7 +433,7 @@ class SftpReplacerAndTransferBoundaryTest {
             .isInstanceOf(UploadResult.RolledBack.class);
 
         AtomicInteger lstat6 = new AtomicInteger();
-        SftpClient handleStatIoErr = sftpProxy((p, m, a) -> switch (m.getName()) {
+        SftpClient handleStatIoErr = sftpProxy((_, m, a) -> switch (m.getName()) {
             case "lstat" -> {
                 String path = (String) a[0];
                 if (path.endsWith("file.txt")) {
@@ -459,7 +459,7 @@ class SftpReplacerAndTransferBoundaryTest {
         for (String mode : List.of("removeFail", "renameFail", "inspectMismatch", "tempRemoveFail")) {
             AtomicInteger ren = new AtomicInteger();
             AtomicInteger lst = new AtomicInteger();
-            SftpClient client = sftpProxy((p, m, a) -> switch (m.getName()) {
+            SftpClient client = sftpProxy((_, m, a) -> switch (m.getName()) {
                 case "lstat" -> {
                     String path = (String) a[0];
                     if (path.endsWith("file.txt")) {
@@ -519,7 +519,7 @@ class SftpReplacerAndTransferBoundaryTest {
         AtomicInteger discards = new AtomicInteger();
         AtomicInteger rejected = new AtomicInteger();
 
-        ElevationProbe stubElevProbe = new ElevationProbe((r, s, c) -> { throw new AssertionError(); }, TargetLookup.NotRegistered::new) {
+        ElevationProbe stubElevProbe = new ElevationProbe((_, _, _) -> { throw new AssertionError(); }, TargetLookup.NotRegistered::new) {
             @Override public ElevationResult check(ElevationRequest request, ExecutionControl control) {
                 return adminResult.get();
             }
@@ -550,7 +550,7 @@ class SftpReplacerAndTransferBoundaryTest {
 
         ExecutionControl ctrl = new ExecutionControl(new CancelSource(), () -> { });
         PayloadSource src = () -> new PayloadRead(Channels.newChannel(new ByteArrayInputStream(PAYLOAD)), PAYLOAD.length);
-        PayloadSink sink = chunk -> new SinkResult.Accepted();
+        PayloadSink sink = _ -> new SinkResult.Accepted();
         PosixRemotePath path = new PosixRemotePath("/work/file.txt");
         ElevationPlan.WindowsAdministratorCheck winPlan = new ElevationPlan.WindowsAdministratorCheck(new FixedRemoteCommand("whoami", "whoami"));
 
@@ -588,7 +588,7 @@ class SftpReplacerAndTransferBoundaryTest {
             .isEqualTo(new DownloadResult.Failed(TransferFailureCause.CANCELLED));
 
         adminResult.set(new ElevationResult.Granted());
-        sftpClientRef.set(sftpProxy((p, m, a) -> {
+        sftpClientRef.set(sftpProxy((_, m, a) -> {
             if ("lstat".equals(m.getName())) {
                 if (((String) a[0]).endsWith("file.txt")) {
                     throw new SftpException(SftpConstants.SSH_FX_NO_SUCH_FILE, "absent");
@@ -609,7 +609,7 @@ class SftpReplacerAndTransferBoundaryTest {
         PermissionRequest directPerm = new PermissionRequest(TARGET, path, new FileMode(0x180),
             new PermissionSupport.Supported(), new FileAccess.Direct(), new PathPolicyBinding.NoRootPolicy(), TransferLimits.defaults());
 
-        sftpClientRef.set(sftpProxy((p, m, a) -> switch (m.getName()) {
+        sftpClientRef.set(sftpProxy((_, m, a) -> switch (m.getName()) {
             case "lstat" -> ((String) a[0]).endsWith("file.txt") ? regularAttrs(5, 1000, 0x1A4) : dirAttrs();
             case "setStat" -> throw new SftpException(SftpConstants.SSH_FX_PERMISSION_DENIED, "no chmod");
             default -> null;
@@ -617,7 +617,7 @@ class SftpReplacerAndTransferBoundaryTest {
         assertThat(transfer.applyPermissions(directPerm, ctrl))
             .isInstanceOfSatisfying(PermissionResult.Refused.class, r -> assertThat(r.code()).isEqualTo(TransferErrorCode.PERMISSION_DENIED));
 
-        sftpClientRef.set(sftpProxy((p, m, a) -> switch (m.getName()) {
+        sftpClientRef.set(sftpProxy((_, m, a) -> switch (m.getName()) {
             case "lstat" -> ((String) a[0]).endsWith("file.txt") ? regularAttrs(5, 1000, 0x1A4) : dirAttrs();
             case "setStat" -> throw new IOException("eof");
             default -> null;
@@ -625,7 +625,7 @@ class SftpReplacerAndTransferBoundaryTest {
         assertThat(transfer.applyPermissions(directPerm, ctrl)).isInstanceOf(PermissionResult.Unconfirmed.class);
 
         AtomicInteger lstatCount = new AtomicInteger();
-        sftpClientRef.set(sftpProxy((p, m, a) -> {
+        sftpClientRef.set(sftpProxy((_, m, a) -> {
             if ("lstat".equals(m.getName())) {
                 if (((String) a[0]).endsWith("file.txt")) {
                     return lstatCount.incrementAndGet() == 1 ? regularAttrs(5, 1000, 0x1A4) : dirAttrs();
@@ -638,7 +638,7 @@ class SftpReplacerAndTransferBoundaryTest {
             .isInstanceOfSatisfying(PermissionResult.Refused.class, r -> assertThat(r.code()).isEqualTo(TransferErrorCode.UNSAFE_PATH));
 
         lstatCount.set(0);
-        sftpClientRef.set(sftpProxy((p, m, a) -> {
+        sftpClientRef.set(sftpProxy((_, m, a) -> {
             if ("lstat".equals(m.getName())) {
                 if (((String) a[0]).endsWith("file.txt")) {
                     return regularAttrs(5, 1000, 0x1A4);
@@ -651,7 +651,7 @@ class SftpReplacerAndTransferBoundaryTest {
             .isInstanceOfSatisfying(PermissionResult.Refused.class, r -> assertThat(r.code()).isEqualTo(TransferErrorCode.INVALID_REQUEST));
 
         lstatCount.set(0);
-        sftpClientRef.set(sftpProxy((p, m, a) -> {
+        sftpClientRef.set(sftpProxy((_, m, a) -> {
             if ("lstat".equals(m.getName())) {
                 if (((String) a[0]).endsWith("file.txt")) {
                     if (lstatCount.incrementAndGet() == 1) {
@@ -672,7 +672,7 @@ class SftpReplacerAndTransferBoundaryTest {
             new PathPolicyBinding.NoRootPolicy(), TransferLimits.defaults());
 
         // 6a. open throws Refusal and Lost
-        sudoOpeningRef.set(new SudoSftpChannels.Opening.Opened(sftpProxy((p, m, a) -> switch (m.getName()) {
+        sudoOpeningRef.set(new SudoSftpChannels.Opening.Opened(sftpProxy((_, m, a) -> switch (m.getName()) {
             case "lstat" -> ((String) a[0]).endsWith("file.txt") ? regularAttrs(5, 1000, 0x1A4) : dirAttrs();
             case "open" -> throw new SftpException(SftpConstants.SSH_FX_PERMISSION_DENIED, "no open");
             default -> null;
@@ -680,7 +680,7 @@ class SftpReplacerAndTransferBoundaryTest {
         assertThat(transfer.applyPermissions(elevPerm, ctrl))
             .isInstanceOfSatisfying(PermissionResult.Refused.class, r -> assertThat(r.code()).isEqualTo(TransferErrorCode.PERMISSION_DENIED));
 
-        sudoOpeningRef.set(new SudoSftpChannels.Opening.Opened(sftpProxy((p, m, a) -> switch (m.getName()) {
+        sudoOpeningRef.set(new SudoSftpChannels.Opening.Opened(sftpProxy((_, m, a) -> switch (m.getName()) {
             case "lstat" -> ((String) a[0]).endsWith("file.txt") ? regularAttrs(5, 1000, 0x1A4) : dirAttrs();
             case "open" -> throw new IOException("eof open");
             default -> null;
@@ -689,7 +689,7 @@ class SftpReplacerAndTransferBoundaryTest {
             .isEqualTo(new PermissionResult.NotDispatched(TransferFailureCause.TRANSPORT_LOST));
 
         // 6b. fstat throws Refusal, Lost, returns non-regular, returns changed state
-        sudoOpeningRef.set(new SudoSftpChannels.Opening.Opened(sftpProxy((p, m, a) -> switch (m.getName()) {
+        sudoOpeningRef.set(new SudoSftpChannels.Opening.Opened(sftpProxy((_, m, a) -> switch (m.getName()) {
             case "lstat" -> ((String) a[0]).endsWith("file.txt") ? regularAttrs(5, 1000, 0x1A4) : dirAttrs();
             case "open" -> dummyHandle();
             case "stat" -> throw new SftpException(SftpConstants.SSH_FX_PERMISSION_DENIED, "no stat");
@@ -698,7 +698,7 @@ class SftpReplacerAndTransferBoundaryTest {
         assertThat(transfer.applyPermissions(elevPerm, ctrl))
             .isInstanceOfSatisfying(PermissionResult.Refused.class, r -> assertThat(r.code()).isEqualTo(TransferErrorCode.PERMISSION_DENIED));
 
-        sudoOpeningRef.set(new SudoSftpChannels.Opening.Opened(sftpProxy((p, m, a) -> switch (m.getName()) {
+        sudoOpeningRef.set(new SudoSftpChannels.Opening.Opened(sftpProxy((_, m, a) -> switch (m.getName()) {
             case "lstat" -> ((String) a[0]).endsWith("file.txt") ? regularAttrs(5, 1000, 0x1A4) : dirAttrs();
             case "open" -> dummyHandle();
             case "stat" -> throw new IOException("eof stat");
@@ -707,7 +707,7 @@ class SftpReplacerAndTransferBoundaryTest {
         assertThat(transfer.applyPermissions(elevPerm, ctrl))
             .isEqualTo(new PermissionResult.NotDispatched(TransferFailureCause.TRANSPORT_LOST));
 
-        sudoOpeningRef.set(new SudoSftpChannels.Opening.Opened(sftpProxy((p, m, a) -> switch (m.getName()) {
+        sudoOpeningRef.set(new SudoSftpChannels.Opening.Opened(sftpProxy((_, m, a) -> switch (m.getName()) {
             case "lstat" -> ((String) a[0]).endsWith("file.txt") ? regularAttrs(5, 1000, 0x1A4) : dirAttrs();
             case "open" -> dummyHandle();
             case "stat" -> dirAttrs();
@@ -716,7 +716,7 @@ class SftpReplacerAndTransferBoundaryTest {
         assertThat(transfer.applyPermissions(elevPerm, ctrl))
             .isInstanceOfSatisfying(PermissionResult.Refused.class, r -> assertThat(r.code()).isEqualTo(TransferErrorCode.UNSAFE_PATH));
 
-        sudoOpeningRef.set(new SudoSftpChannels.Opening.Opened(sftpProxy((p, m, a) -> switch (m.getName()) {
+        sudoOpeningRef.set(new SudoSftpChannels.Opening.Opened(sftpProxy((_, m, a) -> switch (m.getName()) {
             case "lstat" -> ((String) a[0]).endsWith("file.txt") ? regularAttrs(5, 1000, 0x1A4) : dirAttrs();
             case "open" -> dummyHandle();
             case "stat" -> regularAttrs(9, 1000, 0x1A4);
@@ -726,7 +726,7 @@ class SftpReplacerAndTransferBoundaryTest {
             .isInstanceOfSatisfying(PermissionResult.Refused.class, r -> assertThat(r.code()).isEqualTo(TransferErrorCode.FILE_CHANGED));
 
         // 6c. fsetstat throws Refusal, Lost; post-fsetstat fstat throws IOException; post-fsetstat bits mismatch; and full success -> Applied
-        sudoOpeningRef.set(new SudoSftpChannels.Opening.Opened(sftpProxy((p, m, a) -> switch (m.getName()) {
+        sudoOpeningRef.set(new SudoSftpChannels.Opening.Opened(sftpProxy((_, m, a) -> switch (m.getName()) {
             case "lstat" -> ((String) a[0]).endsWith("file.txt") ? regularAttrs(5, 1000, 0x1A4) : dirAttrs();
             case "open" -> dummyHandle();
             case "stat" -> regularAttrs(5, 1000, 0x1A4);
@@ -736,7 +736,7 @@ class SftpReplacerAndTransferBoundaryTest {
         assertThat(transfer.applyPermissions(elevPerm, ctrl))
             .isInstanceOfSatisfying(PermissionResult.Refused.class, r -> assertThat(r.code()).isEqualTo(TransferErrorCode.PERMISSION_DENIED));
 
-        sudoOpeningRef.set(new SudoSftpChannels.Opening.Opened(sftpProxy((p, m, a) -> switch (m.getName()) {
+        sudoOpeningRef.set(new SudoSftpChannels.Opening.Opened(sftpProxy((_, m, a) -> switch (m.getName()) {
             case "lstat" -> ((String) a[0]).endsWith("file.txt") ? regularAttrs(5, 1000, 0x1A4) : dirAttrs();
             case "open" -> dummyHandle();
             case "stat" -> regularAttrs(5, 1000, 0x1A4);
@@ -746,7 +746,7 @@ class SftpReplacerAndTransferBoundaryTest {
         assertThat(transfer.applyPermissions(elevPerm, ctrl)).isInstanceOf(PermissionResult.Unconfirmed.class);
 
         AtomicInteger fstatCall = new AtomicInteger();
-        sudoOpeningRef.set(new SudoSftpChannels.Opening.Opened(sftpProxy((p, m, a) -> switch (m.getName()) {
+        sudoOpeningRef.set(new SudoSftpChannels.Opening.Opened(sftpProxy((_, m, a) -> switch (m.getName()) {
             case "lstat" -> ((String) a[0]).endsWith("file.txt") ? regularAttrs(5, 1000, 0x1A4) : dirAttrs();
             case "open" -> dummyHandle();
             case "stat" -> {
@@ -761,7 +761,7 @@ class SftpReplacerAndTransferBoundaryTest {
 
         AtomicInteger fstatOk = new AtomicInteger();
         AtomicInteger lstatOk = new AtomicInteger();
-        sudoOpeningRef.set(new SudoSftpChannels.Opening.Opened(sftpProxy((p, m, a) -> switch (m.getName()) {
+        sudoOpeningRef.set(new SudoSftpChannels.Opening.Opened(sftpProxy((_, m, a) -> switch (m.getName()) {
             case "lstat" -> {
                 if (((String) a[0]).endsWith("file.txt")) {
                     yield lstatOk.incrementAndGet() == 1 ? regularAttrs(5, 1000, 0x1A4) : regularAttrs(5, 1000, 0x180);
@@ -782,7 +782,7 @@ class SftpReplacerAndTransferBoundaryTest {
         // 8. Watch canceled right after inspect (direct), during elevated open, during elevated fstat, and right before elevated disarm -> NotDispatched(CANCELLED)
         CancelSource cancelAfterInspect = new CancelSource();
         AtomicInteger directSetStatCalls = new AtomicInteger();
-        sftpClientRef.set(sftpProxy((p, m, a) -> switch (m.getName()) {
+        sftpClientRef.set(sftpProxy((_, m, a) -> switch (m.getName()) {
             case "lstat" -> {
                 if (((String) a[0]).endsWith("file.txt")) {
                     cancelAfterInspect.cancel();
@@ -801,7 +801,7 @@ class SftpReplacerAndTransferBoundaryTest {
         assertThat(directSetStatCalls.get()).isZero();
 
         CancelSource cancelInElevOpen = new CancelSource();
-        sudoOpeningRef.set(new SudoSftpChannels.Opening.Opened(sftpProxy((p, m, a) -> switch (m.getName()) {
+        sudoOpeningRef.set(new SudoSftpChannels.Opening.Opened(sftpProxy((_, m, a) -> switch (m.getName()) {
             case "lstat" -> ((String) a[0]).endsWith("file.txt") ? regularAttrs(5, 1000, 0x1A4) : dirAttrs();
             case "open" -> {
                 cancelInElevOpen.cancel();
@@ -813,7 +813,7 @@ class SftpReplacerAndTransferBoundaryTest {
             .isEqualTo(new PermissionResult.NotDispatched(TransferFailureCause.CANCELLED));
 
         CancelSource cancelInElevStat = new CancelSource();
-        sudoOpeningRef.set(new SudoSftpChannels.Opening.Opened(sftpProxy((p, m, a) -> switch (m.getName()) {
+        sudoOpeningRef.set(new SudoSftpChannels.Opening.Opened(sftpProxy((_, m, a) -> switch (m.getName()) {
             case "lstat" -> ((String) a[0]).endsWith("file.txt") ? regularAttrs(5, 1000, 0x1A4) : dirAttrs();
             case "open" -> dummyHandle();
             case "stat" -> {
@@ -827,7 +827,7 @@ class SftpReplacerAndTransferBoundaryTest {
 
         CancelSource cancelBeforeElevDisarm = new CancelSource();
         AtomicInteger elevSetStatCalls = new AtomicInteger();
-        sudoOpeningRef.set(new SudoSftpChannels.Opening.Opened(sftpProxy((p, m, a) -> switch (m.getName()) {
+        sudoOpeningRef.set(new SudoSftpChannels.Opening.Opened(sftpProxy((_, m, a) -> switch (m.getName()) {
             case "lstat" -> ((String) a[0]).endsWith("file.txt") ? regularAttrs(5, 1000, 0x1A4) : dirAttrs();
             case "open" -> dummyHandle();
             case "stat" -> {

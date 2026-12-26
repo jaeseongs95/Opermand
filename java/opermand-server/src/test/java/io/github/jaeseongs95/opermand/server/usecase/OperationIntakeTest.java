@@ -77,7 +77,7 @@ class OperationIntakeTest {
 
     private static RequestRefusedException refusalOf(CompletionStage<?> stage) {
         CompletableFuture<?> future = stage.toCompletableFuture();
-        future.handle((value, error) -> null).join();
+        future.handle((_, _) -> null).join();
         assertThat(future).isCompletedExceptionally();
         Throwable error = future.exceptionNow();
         assertThat(error).isInstanceOf(RequestRefusedException.class);

@@ -84,12 +84,8 @@ public final class TestAclAndLinkFixtures {
         return new BoundedOutput(result.text(), result.truncated());
     }
 
-    static String requireSafeCmdPath(Path path, String role) {
-        return TestFsLinks.validateJunctionPath(path, role);
-    }
-
-    static String resolveCmdExecutable() {
-        return resolveCmdExecutable(System.getenv("SystemRoot"), System.getenv("WINDIR"));
+    static String requireSafeJunctionCmdPath(Path path) {
+        return TestFsLinks.validateJunctionPath(path, "junction");
     }
 
     static String resolveCmdExecutable(String systemRootEnv, String windirEnv) {

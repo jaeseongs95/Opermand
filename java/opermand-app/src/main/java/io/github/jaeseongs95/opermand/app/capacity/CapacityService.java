@@ -80,7 +80,7 @@ public class CapacityService implements ConcurrencyLimitsSource, StartupStep {
 
     @Override
     public void run() {
-        CapacityState persisted = readTx.execute(status -> store.read().orElse(null));
+        CapacityState persisted = readTx.execute(_ -> store.read().orElse(null));
         updateCacheMonotonically(cacheEntry(persisted));
     }
 
@@ -97,7 +97,7 @@ public class CapacityService implements ConcurrencyLimitsSource, StartupStep {
     public ConcurrencyLimits currentLimits() {
         CachedRuntime cached = cachedRuntimeState.get();
         if (cached == null) {
-            CapacityState loaded = readTx.execute(status -> store.read().orElse(null));
+            CapacityState loaded = readTx.execute(_ -> store.read().orElse(null));
             cached = updateCacheMonotonically(cacheEntry(loaded));
         }
         return buildEffectiveLimits(baseLimits, configuredTargets.entries(), cached.state());
@@ -141,19 +141,19 @@ public class CapacityService implements ConcurrencyLimitsSource, StartupStep {
 
     /** The stored limits; the first call of a new installation stores the defaults (two first writers: the loser rolls back and reads the winner in a fresh read-only TX). */
     public CapacityState current() {
-        CapacityState existing = readTx.execute(status -> store.read().orElse(null));
+        CapacityState existing = readTx.execute(_ -> store.read().orElse(null));
         if (existing != null) {
             updateCacheMonotonically(cacheEntry(existing));
             return existing;
         }
         CapacityState initial = defaults();
         try {
-            CapacityState created = Objects.requireNonNull(writeTx.execute(status -> store.initialize(initial)), "capacity");
+            CapacityState created = Objects.requireNonNull(writeTx.execute(_ -> store.initialize(initial)), "capacity");
             updateCacheMonotonically(cacheEntry(created));
             return created;
         } catch (DuplicateKeyException e) {
             LOG.info("Another writer initialized the runtime capacity first; reading the stored state in a fresh transaction", e);
-            CapacityState winner = readTx.execute(status -> store.read().orElse(null));
+            CapacityState winner = readTx.execute(_ -> store.read().orElse(null));
             if (winner == null) {
                 throw new IllegalStateException("The runtime capacity row vanished after a duplicate insert", e);
             }

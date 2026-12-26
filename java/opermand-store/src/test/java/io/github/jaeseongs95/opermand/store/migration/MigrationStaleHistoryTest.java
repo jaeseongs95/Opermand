@@ -70,7 +70,7 @@ class MigrationStaleHistoryTest {
 
     /** A data source of the same database whose first {@code commit()} waits for the test: the commit right after the history was read. */
     private DataSource stoppedAfterReadingTheHistory() {
-        return new InterceptingDataSource(database, (method, arguments) -> {
+        return new InterceptingDataSource(database, (method, _) -> {
             if (method.equals("commit") && stopped.compareAndSet(false, true)) {
                 historyIsRead.countDown();
                 try {

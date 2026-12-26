@@ -314,7 +314,7 @@ class SessionBoundaryTest {
         SessionConnector failingResolveConnector = failingResolveConnector(settings);
 
         // 1. Executor rejects startConnecting -> AcquireResult.Failed
-        TaskExecutor rejecting = task -> { throw new RejectedExecutionException("full"); };
+        TaskExecutor rejecting = _ -> { throw new RejectedExecutionException("full"); };
         SshSessionPool pool1 = new SshSessionPool(settings, failingResolveConnector, FIXED_CLOCK, rejecting, noopScheduler(), SessionReapSettings.defaults());
         assertThat(pool1.acquire(ALIAS, new CancelSource())).isInstanceOf(AcquireResult.Failed.class);
         pool1.destroy();
@@ -324,7 +324,7 @@ class SessionBoundaryTest {
         assertThat(pool2.acquire(ALIAS, new CancelSource())).isInstanceOf(AcquireResult.Failed.class);
 
         // 3. Interrupted during pick -> AcquireResult.Cancelled
-        SshSessionPool poolInt = new SshSessionPool(settings, failingResolveConnector, FIXED_CLOCK, task -> { }, noopScheduler(), SessionReapSettings.defaults());
+        SshSessionPool poolInt = new SshSessionPool(settings, failingResolveConnector, FIXED_CLOCK, _ -> { }, noopScheduler(), SessionReapSettings.defaults());
         Thread.currentThread().interrupt();
         assertThat(poolInt.acquire(ALIAS, new CancelSource())).isInstanceOf(AcquireResult.Cancelled.class);
         assertThat(Thread.interrupted()).isTrue();
@@ -404,7 +404,7 @@ class SessionBoundaryTest {
         io.github.jaeseongs95.opermand.ssh.hostkey.ServerKeyPolicy hostKeys = new io.github.jaeseongs95.opermand.ssh.hostkey.ServerKeyPolicy(
             settings, privateFiles);
         return new SessionConnector(
-            new ProxyJumpResolver(a -> { throw new RuntimeException("boom"); }, (a, p) -> { throw new AssertionError(); }),
+            new ProxyJumpResolver(_ -> { throw new RuntimeException("boom"); }, (_, _) -> { throw new AssertionError(); }),
             factory, hostKeys, settings);
     }
 
@@ -431,7 +431,7 @@ class SessionBoundaryTest {
         SshClient dummyClient = new SshClient() {
             @Override public void stop() { unfitCalled.set(true); }
         };
-        PooledSession ps = new PooledSession(liveSess, dummyClient, false, 1, 3, FIXED_CLOCK, s -> unfitCalled.set(true));
+        PooledSession ps = new PooledSession(liveSess, dummyClient, false, 1, 3, FIXED_CLOCK, _ -> unfitCalled.set(true));
         assertThat(ps.tryAcquirePermit()).isTrue();
         assertThat(ps.tryRetireIfIdle(Duration.ZERO)).isFalse();
         assertThat(ps.retired()).isFalse();
@@ -447,7 +447,7 @@ class SessionBoundaryTest {
         };
         SshSessionPool poolInflight = new SshSessionPool(
             settings,
-            new SessionConnector(new ProxyJumpResolver(a -> { throw new RuntimeException("unused"); }, (a, p) -> { throw new AssertionError(); }),
+            new SessionConnector(new ProxyJumpResolver(_ -> { throw new RuntimeException("unused"); }, (_, _) -> { throw new AssertionError(); }),
                 new MinaClientFactory(settings, new SshAlgorithmPolicy()),
                 new io.github.jaeseongs95.opermand.ssh.hostkey.ServerKeyPolicy(settings,
                     new io.github.jaeseongs95.opermand.ssh.profile.PrivateFiles(new io.github.jaeseongs95.opermand.app.storage.PrivateStorages(List.of(
@@ -470,7 +470,7 @@ class SessionBoundaryTest {
         SshSettings settings = new SshSettings(Duration.ofSeconds(5), Duration.ofSeconds(5), 3, Duration.ofSeconds(30),
             Duration.ofSeconds(2), 1, 2, AdapterFixture.defaultSettings().hostKeyMode(), tempDir.resolve("known_hosts"));
         SessionConnector unusedConnector = new SessionConnector(
-            new ProxyJumpResolver(a -> { throw new RuntimeException("unused"); }, (a, p) -> { throw new AssertionError(); }),
+            new ProxyJumpResolver(_ -> { throw new RuntimeException("unused"); }, (_, _) -> { throw new AssertionError(); }),
             new MinaClientFactory(settings, new SshAlgorithmPolicy()),
             new io.github.jaeseongs95.opermand.ssh.hostkey.ServerKeyPolicy(settings,
                 new io.github.jaeseongs95.opermand.ssh.profile.PrivateFiles(new io.github.jaeseongs95.opermand.app.storage.PrivateStorages(List.of(

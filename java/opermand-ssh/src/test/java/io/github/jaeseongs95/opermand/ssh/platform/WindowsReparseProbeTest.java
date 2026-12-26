@@ -164,7 +164,7 @@ class WindowsReparseProbeTest {
     }
 
     private static RemoteExecutor localPowerShellExecutor() {
-        return (request, sink, control) -> {
+        return (request, _, _) -> {
             try {
                 io.github.jaeseongs95.opermand.ssh.profile.TestFiles.HelperProcessResult result =
                     io.github.jaeseongs95.opermand.ssh.profile.TestFiles.runHelperProcess(

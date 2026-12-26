@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
+import org.jspecify.annotations.NonNull;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.config.BeanDefinition;
 import org.springframework.beans.factory.config.BeanFactoryPostProcessor;
@@ -202,7 +203,7 @@ public class SettingsAssembly {
         if (service != null) {
             service.bindBaseLimits(baseLimits);
             // Keep a ConcurrencyLimitsSource-only wrapper so Spring does not register CapacityService as a second StartupStep bean.
-            return service::currentLimits;
+            return new ConcurrencyLimitsView(service);
         }
         return () -> io.github.jaeseongs95.opermand.app.capacity.CapacityService.mergeTargetOverrides(
             baseLimits, configuredTargets.entries()
@@ -271,7 +272,7 @@ public class SettingsAssembly {
     @Primary
     public ProfileSource liveProfileSource(LiveTargetRegistry targetSource) {
         // Keep a ProfileSource-only wrapper so @Primary does not also compete for TargetSource or ConfiguredTargets.
-        return targetSource::lookup;
+        return new LiveProfileSourceView(targetSource);
     }
 
     @Bean
@@ -347,6 +348,23 @@ public class SettingsAssembly {
         return new ConfiguredFilePathPolicy(targets, policies);
     }
 
+    private record ConcurrencyLimitsView(io.github.jaeseongs95.opermand.app.capacity.CapacityService service)
+        implements io.github.jaeseongs95.opermand.app.capacity.ConcurrencyLimitsSource {
+        @Override
+        public io.github.jaeseongs95.opermand.domain.schedule.ConcurrencyLimits currentLimits() {
+            return service.currentLimits();
+        }
+    }
+
+    private record LiveProfileSourceView(LiveTargetRegistry targetSource) implements ProfileSource {
+        @Override
+        public io.github.jaeseongs95.opermand.app.remote.ProfileLookup lookup(
+            io.github.jaeseongs95.opermand.domain.target.ProfileAlias alias
+        ) {
+            return targetSource.lookup(alias);
+        }
+    }
+
     private static final class EmptyPolicyStore implements CommandPolicyStore {
         @Override
         public PolicySnapshot current() {
@@ -372,7 +390,7 @@ public class SettingsAssembly {
         scheduler.setDaemon(true);
         scheduler.setThreadFactory(new org.springframework.scheduling.concurrent.CustomizableThreadFactory("portal-timer-") {
             @Override
-            public Thread createThread(Runnable runnable) {
+            public @NonNull Thread createThread(@NonNull Runnable runnable) {
                 Thread thread = super.createThread(runnable);
                 thread.setDaemon(true);
                 thread.setContextClassLoader(SettingsAssembly.class.getClassLoader());

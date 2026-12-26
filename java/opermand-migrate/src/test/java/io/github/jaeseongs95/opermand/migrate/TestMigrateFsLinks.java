@@ -32,8 +32,8 @@ public final class TestMigrateFsLinks {
         }
     }
 
-    static String validateMklinkPath(Path path, String label) {
-        return TestFsLinks.validateJunctionPath(path, label);
+    static String validateMklinkLinkPath(Path path) {
+        return TestFsLinks.validateJunctionPath(path, "link");
     }
 
     static String readBoundedStream(InputStream in) throws IOException {

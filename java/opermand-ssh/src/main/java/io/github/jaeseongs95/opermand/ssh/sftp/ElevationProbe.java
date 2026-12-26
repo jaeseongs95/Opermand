@@ -73,7 +73,7 @@ public class ElevationProbe {
     private ElevationResult run(ElevationRequest request, FixedRemoteCommand probe, ExecutionControl control) {
         PreparedCommand command = new PreparedCommand(probe.commandLine(), StdinBytes.none(), CommandKind.COMMAND);
         // The reply to the request is not awaited: a probe that fails is "could not be asked" either way, and a server that does not answer must not make it wait.
-        ExecutionReport report = executor.run(new RemoteExecution(request.target(), command, request.limits(), ExecReply.NOT_AWAITED), frame -> new SinkResult.Accepted(),
+        ExecutionReport report = executor.run(new RemoteExecution(request.target(), command, request.limits(), ExecReply.NOT_AWAITED), _ -> new SinkResult.Accepted(),
             control);
         ExecutionOutcome outcome = report.outcome();
         if (outcome.reason() == ExecutionReason.EXIT && outcome.failure().code() != ExecutionErrorCode.SSH_CONNECT_FAILED) {

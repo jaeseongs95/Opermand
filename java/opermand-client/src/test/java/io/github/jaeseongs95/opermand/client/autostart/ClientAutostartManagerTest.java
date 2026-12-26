@@ -420,7 +420,7 @@ class ClientAutostartManagerTest {
         return (Path) java.lang.reflect.Proxy.newProxyInstance(
             Path.class.getClassLoader(),
             new Class<?>[]{Path.class},
-            (proxy, method, args) -> switch (method.getName()) {
+            (_, method, _) -> switch (method.getName()) {
                 case "toString" -> rawPath;
                 case "isAbsolute" -> true;
                 case "getNameCount" -> 0;

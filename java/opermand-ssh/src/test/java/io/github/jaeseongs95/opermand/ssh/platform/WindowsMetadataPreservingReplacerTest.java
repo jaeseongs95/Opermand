@@ -210,7 +210,7 @@ class WindowsMetadataPreservingReplacerTest {
     @Tag("windows-only")
     @DisplayName("Real PowerShell replacement preserves protected explicit NTFS DACL, owner, Low integrity label, and creation time, and refuses NTFS junctions and read-only targets")
     void realPowerShellReplacementPreservesNtfsMetadataAndRefusesReparsePoints(@TempDir Path tempDir) throws IOException, InterruptedException {
-        RemoteExecutor localPowershellExecutor = (request, sink, control) -> {
+        RemoteExecutor localPowershellExecutor = (request, _, _) -> {
             try {
                 io.github.jaeseongs95.opermand.ssh.profile.TestFiles.HelperProcessResult result =
                     io.github.jaeseongs95.opermand.ssh.profile.TestFiles.runHelperProcess(

@@ -56,7 +56,7 @@ public class OperationWrites {
             ? attachments.prepareResult(settled.result()) : PreparedOperationAttachments.empty();
         Operation stored;
         try {
-            stored = Objects.requireNonNull(writeTx.execute(status -> journal.save(next, expectedVersion, prepared, beforeWrite)), "stored");
+            stored = Objects.requireNonNull(writeTx.execute(_ -> journal.save(next, expectedVersion, prepared, beforeWrite)), "stored");
         } catch (RuntimeException e) {
             attachments.discard(prepared);
             throw e;

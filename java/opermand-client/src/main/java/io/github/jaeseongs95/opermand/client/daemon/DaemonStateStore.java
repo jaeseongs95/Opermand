@@ -870,7 +870,7 @@ public final class DaemonStateStore implements Closeable {
         }
         int toRemove = noticesByReceipt.size() - limit;
         toRemove = removeMatchingEntries(noticesByReceipt, toRemove, n -> n.ackedAt() != null);
-        removeMatchingEntries(noticesByReceipt, toRemove, n -> true);
+        removeMatchingEntries(noticesByReceipt, toRemove, _ -> true);
     }
 
     private void pruneWatchesToLimit(int limit) {
@@ -879,7 +879,7 @@ public final class DaemonStateStore implements Closeable {
         }
         int toRemove = watchesById.size() - limit;
         toRemove = removeMatchingEntries(watchesById, toRemove, w -> !isActiveWatch(w));
-        removeMatchingEntries(watchesById, toRemove, w -> true);
+        removeMatchingEntries(watchesById, toRemove, _ -> true);
     }
 
     private static <K, V> int removeMatchingEntries(Map<K, V> map, int remaining, java.util.function.Predicate<V> predicate) {
@@ -905,8 +905,8 @@ public final class DaemonStateStore implements Closeable {
             int dropBudget = Math.clamp(total / 4, 1, total - 1);
             dropBudget = removeMatchingEntries(noticesByReceipt, dropBudget, n -> n.ackedAt() != null);
             dropBudget = removeMatchingEntries(watchesById, dropBudget, w -> !isActiveWatch(w));
-            dropBudget = removeMatchingEntries(noticesByReceipt, dropBudget, n -> true);
-            removeMatchingEntries(watchesById, dropBudget, w -> true);
+            dropBudget = removeMatchingEntries(noticesByReceipt, dropBudget, _ -> true);
+            removeMatchingEntries(watchesById, dropBudget, _ -> true);
             snapJson = serializeSnapshot(nextGen);
         }
         rebuildNaturalNoticeIndex();

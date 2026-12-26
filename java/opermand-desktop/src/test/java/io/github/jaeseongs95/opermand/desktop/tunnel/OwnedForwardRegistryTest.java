@@ -56,7 +56,7 @@ class OwnedForwardRegistryTest {
     void tracksAndConfirmsCleanTeardown() {
         OwnedForwardRegistry registry = new OwnedForwardRegistry(classifier, fixedClock);
         AtomicInteger releases = new AtomicInteger();
-        RemoteForwarder forwarder = (req, ctrl) -> new ForwardOpenResult.Opened(handle(41001, CleanupState.COMPLETE, releases));
+        RemoteForwarder forwarder = (_, _) -> new ForwardOpenResult.Opened(handle(41001, CleanupState.COMPLETE, releases));
 
         ForwardHandle opened = registry.openAndTrack("sess-1", forwarder, forwardRequest(), control(), T0.plusSeconds(60));
         assertThat(opened.localPort()).isEqualTo(41001);
@@ -125,7 +125,7 @@ class OwnedForwardRegistryTest {
         AtomicInteger lateReleases = new AtomicInteger();
 
         // Session is torn down while forwarder.open() is in flight
-        RemoteForwarder racingForwarder = (req, ctrl) -> {
+        RemoteForwarder racingForwarder = (_, _) -> {
             registry.teardownSession("sess-race", false);
             return new ForwardOpenResult.Opened(handle(41005, CleanupState.COMPLETE, lateReleases));
         };
@@ -138,7 +138,7 @@ class OwnedForwardRegistryTest {
         assertOpenAndTrackFails(
             registry,
             "sess-race",
-            (r, c) -> new ForwardOpenResult.Opened(handle(1, CleanupState.COMPLETE, lateReleases)),
+            (_, _) -> new ForwardOpenResult.Opened(handle(1, CleanupState.COMPLETE, lateReleases)),
             T0.plusSeconds(60),
             DesktopErrorCode.DESKTOP_CLOSED
         );
@@ -154,19 +154,19 @@ class OwnedForwardRegistryTest {
     @DisplayName("separates lease expiration (DESKTOP_EXPIRED) from forward start deadline (DESKTOP_START_TIMEOUT)")
     void separatesLeaseExpirationFromForwardStartDeadline() {
         OwnedForwardRegistry registry = new OwnedForwardRegistry(classifier, fixedClock);
-        RemoteForwarder deadlineForwarder = (req, ctrl) -> new ForwardOpenResult.Refused(TransferFailureCause.DEADLINE);
+        RemoteForwarder deadlineForwarder = (_, _) -> new ForwardOpenResult.Refused(TransferFailureCause.DEADLINE);
 
         assertOpenAndTrackFails(registry, "sess-timeout", deadlineForwarder, T0.plusSeconds(60), DesktopErrorCode.DESKTOP_START_TIMEOUT);
 
         assertOpenAndTrackFails(registry, "sess-expired", deadlineForwarder, T0, DesktopErrorCode.DESKTOP_EXPIRED);
 
-        RemoteForwarder refusedChannel = (req, ctrl) -> new ForwardOpenResult.Refused(TransferFailureCause.CHANNEL_OPEN_FAILED);
+        RemoteForwarder refusedChannel = (_, _) -> new ForwardOpenResult.Refused(TransferFailureCause.CHANNEL_OPEN_FAILED);
         assertOpenAndTrackFails(registry, "sess-refused", refusedChannel, T0.plusSeconds(60), DesktopErrorCode.DESKTOP_TUNNEL_UNAVAILABLE);
 
-        RemoteForwarder cancelled = (req, ctrl) -> new ForwardOpenResult.Refused(TransferFailureCause.CANCELLED);
+        RemoteForwarder cancelled = (_, _) -> new ForwardOpenResult.Refused(TransferFailureCause.CANCELLED);
         assertOpenAndTrackFails(registry, "sess-cancel", cancelled, T0.plusSeconds(60), DesktopErrorCode.DESKTOP_CLOSED);
 
-        RemoteForwarder unconfirmed = (req, ctrl) -> new ForwardOpenResult.Unconfirmed(new UnconfirmedCause.TransportLost());
+        RemoteForwarder unconfirmed = (_, _) -> new ForwardOpenResult.Unconfirmed(new UnconfirmedCause.TransportLost());
         assertOpenAndTrackFails(registry, "sess-unconfirmed", unconfirmed, T0.plusSeconds(60), DesktopErrorCode.DESKTOP_TRANSPORT_FAILED);
 
         assertThat(registry.teardownAll()).isNotEmpty();
@@ -198,7 +198,7 @@ class OwnedForwardRegistryTest {
 
         // Lease expires while forwarder.open() returns Opened -> releases handle quietly and throws DESKTOP_EXPIRED
         Instant deadline = T0.plusSeconds(10);
-        RemoteForwarder expiringOpened = (req, ctrl) -> {
+        RemoteForwarder expiringOpened = (_, _) -> {
             now.set(T0.plusSeconds(20));
             return new ForwardOpenResult.Opened(handle(42001, CleanupState.COMPLETE, releases));
         };
@@ -207,7 +207,7 @@ class OwnedForwardRegistryTest {
 
         // Lease expires while forwarder.open() returns Refused -> maps refusal to DESKTOP_EXPIRED
         now.set(T0);
-        RemoteForwarder expiringRefused = (req, ctrl) -> {
+        RemoteForwarder expiringRefused = (_, _) -> {
             now.set(T0.plusSeconds(20));
             return new ForwardOpenResult.Refused(TransferFailureCause.DEADLINE);
         };

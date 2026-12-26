@@ -78,7 +78,7 @@ public class OutputFiles {
     }
 
     OutputFiles(StorageRoots roots, PrivateStorages storages, FileMover mover, DirectorySyncer syncer) {
-        this(roots, storages, mover, syncer, ms -> { });
+        this(roots, storages, mover, syncer, _ -> { });
     }
 
     OutputFiles(StorageRoots roots, PrivateStorages storages, FileMover mover, DirectorySyncer syncer, LongConsumer retryWait) {

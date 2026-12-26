@@ -203,20 +203,20 @@ class TargetManagementIntegrationTest {
     private static Reply send(RestClient client, String method, String path, String auth, String jsonBody) {
         if ("GET".equals(method)) {
             return client.get().uri(path).header(HttpHeaders.AUTHORIZATION, auth)
-                .exchange((r, res) -> new Reply(res.getStatusCode().value(), new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)), true);
+                .exchange((_, res) -> new Reply(res.getStatusCode().value(), new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)), true);
         }
         if ("DELETE".equals(method)) {
             return client.delete().uri(path).header(HttpHeaders.AUTHORIZATION, auth)
-                .exchange((r, res) -> new Reply(res.getStatusCode().value(), new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)), true);
+                .exchange((_, res) -> new Reply(res.getStatusCode().value(), new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)), true);
         }
         if ("PUT".equals(method)) {
             return client.put().uri(path).header(HttpHeaders.AUTHORIZATION, auth)
                 .contentType(MediaType.APPLICATION_JSON).body(jsonBody)
-                .exchange((r, res) -> new Reply(res.getStatusCode().value(), new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)), true);
+                .exchange((_, res) -> new Reply(res.getStatusCode().value(), new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)), true);
         }
         return client.post().uri(path).header(HttpHeaders.AUTHORIZATION, auth)
             .contentType(MediaType.APPLICATION_JSON).body(jsonBody != null ? jsonBody : "{}")
-            .exchange((r, res) -> new Reply(res.getStatusCode().value(), new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)), true);
+            .exchange((_, res) -> new Reply(res.getStatusCode().value(), new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)), true);
     }
 
     private static Map<String, Object> baseProps(Path dataDir, Path profiles, String dbUrl, String targetsJson) {

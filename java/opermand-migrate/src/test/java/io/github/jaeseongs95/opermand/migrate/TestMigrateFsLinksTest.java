@@ -45,7 +45,7 @@ class TestMigrateFsLinksTest {
             .isInstanceOf(IllegalArgumentException.class);
 
         Path spaced = tempDir.resolve("dir with space");
-        assertThat(TestMigrateFsLinks.validateMklinkPath(spaced, "link"))
+        assertThat(TestMigrateFsLinks.validateMklinkLinkPath(spaced))
             .isEqualTo(spaced.toAbsolutePath().normalize().toString());
     }
 

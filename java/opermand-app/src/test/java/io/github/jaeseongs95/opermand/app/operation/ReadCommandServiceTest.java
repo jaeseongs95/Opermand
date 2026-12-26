@@ -131,7 +131,7 @@ class ReadCommandServiceTest {
 
         // 2. Non-terminal after waitLimit expires -> returns current non-terminal operation
         when(intake.submit(any())).thenReturn(queued);
-        when(operations.observe(eq(OP_ID), any(), any())).thenAnswer(inv -> {
+        when(operations.observe(eq(OP_ID), any(), any())).thenAnswer(_ -> {
             now.set(START.plusSeconds(5));
             return CompletableFuture.completedStage(new Observation(queued, true));
         });

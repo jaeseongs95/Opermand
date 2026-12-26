@@ -71,8 +71,8 @@ final class FixedTargets implements TargetSource {
     }
 
     /** The administrator pointed the target's profiles at another host: both the connection and the revision change. */
-    void changeHost(String host) {
-        current = build(host, "Web one");
+    void changeToOtherHost() {
+        current = build("other-host.example", "Web one");
     }
 
     /** Back to the first revision, so the next test starts from the same target. */

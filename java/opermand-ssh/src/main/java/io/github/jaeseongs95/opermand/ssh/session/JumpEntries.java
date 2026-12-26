@@ -38,7 +38,7 @@ final class JumpEntries {
 
     /** What MINA asks to turn an alias of {@link #specification()} into the real host, port and user; any other name is not ours and gets no entry. */
     HostConfigEntryResolver resolver() {
-        return (host, port, localAddress, username, proxyJump, context) -> entries.get(host);
+        return (host, _, _, _, _, _) -> entries.get(host);
     }
 
     private String bare(String host) {

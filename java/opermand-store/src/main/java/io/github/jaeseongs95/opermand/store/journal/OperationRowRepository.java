@@ -24,11 +24,7 @@ public interface OperationRowRepository extends CrudRepository<OperationRow, Str
 
     List<OperationRow> findByRequestKeyIn(Collection<String> requestKeys);
 
-    long countByState(OperationState state);
-
     long countByStateIn(Collection<OperationState> states);
-
-    long countByTargetIdAndStateIn(String targetId, Collection<OperationState> states);
 
     /** Unknown operations (the live unknown budget). */
     @Query("SELECT COUNT(*) FROM operation o WHERE o.state = 'UNKNOWN'")
@@ -48,8 +44,6 @@ public interface OperationRowRepository extends CrudRepository<OperationRow, Str
     List<OperationRow> findByStateInOrderByCreatedAtAscIdAsc(Collection<OperationState> states, Pageable page);
 
     List<OperationRow> findByTargetIdAndStateInOrderByCreatedAtAscIdAsc(String targetId, Collection<OperationState> states, Pageable page);
-
-    Optional<OperationRow> findFirstByTargetIdAndStartedAtIsNotNullOrderByStartedAtDesc(String targetId);
 
     /** Every operation that a restart has to close, whatever the state set (the caller passes it). */
     List<OperationRow> findByStateIn(Collection<OperationState> states);

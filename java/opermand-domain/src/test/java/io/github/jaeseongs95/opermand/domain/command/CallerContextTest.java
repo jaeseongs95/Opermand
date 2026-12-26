@@ -74,7 +74,7 @@ class CallerContextTest {
             "safe\u202etxt.sh",
             "safe\u200btext",
             "safe\u00adtext",
-            "safe\u3164text",
+            "safe" + (char) 0x3164 + "text",
             "safe\u2066text",
             "safe" + new String(Character.toChars(0xE0001)) + "text");
         for (String sample : disguised) {

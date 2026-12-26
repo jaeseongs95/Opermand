@@ -144,11 +144,6 @@ public final class WindowsTargetPlatform implements TargetPlatform {
             : new RemoteStopPolicy.None();
     }
 
-    /** Convenience overload with an explicit {@link WindowsDirectory}, {@link WindowsPythonExecutable} and boolean elevation flag. */
-    public PreparedCommand prepareSource(SourceText source, SourceArguments args, WindowsDirectory cwd, WindowsPythonExecutable interpreter, boolean elevate) {
-        return receiver.prepareWindows(source, args, cwd, interpreter, elevate);
-    }
-
     @Override
     public PathPolicyBinding pathPolicy(Target target) {
         return new PathPolicyBinding.RootPolicy(PathSyntax.WINDOWS);

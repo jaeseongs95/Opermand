@@ -406,11 +406,7 @@ class McpToolFingerprintGateTest {
     }
 
     private enum SampleStatusV1 {
-        OPEN, CLOSED;
-
-        public String wire() {
-            return name().toLowerCase();
-        }
+        OPEN, CLOSED
     }
 
     private record SampleOuterV2(String id, SampleNestedV2 nested, SampleStatusV1 status) {
@@ -423,10 +419,6 @@ class McpToolFingerprintGateTest {
     }
 
     private enum SampleStatusV2 {
-        OPEN, CLOSED, ARCHIVED;
-
-        public String wire() {
-            return name().toLowerCase();
-        }
+        OPEN, CLOSED, ARCHIVED
     }
 }

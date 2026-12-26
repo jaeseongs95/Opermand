@@ -38,7 +38,7 @@ class X11PreflightCheckTest {
         X11PreflightCheck check = new X11PreflightCheck(
             root,
             classifier,
-            path -> new X11PreflightCheck.ModeResult.PosixMode(MODE_0755)
+            _ -> new X11PreflightCheck.ModeResult.PosixMode(MODE_0755)
         );
 
         assertThatThrownBy(check::verify)
@@ -63,7 +63,7 @@ class X11PreflightCheckTest {
         X11PreflightCheck check = new X11PreflightCheck(
             root,
             classifier,
-            path -> new X11PreflightCheck.ModeResult.PosixMode(MODE_0777)
+            _ -> new X11PreflightCheck.ModeResult.PosixMode(MODE_0777)
         );
 
         assertThatThrownBy(check::verify)
@@ -105,7 +105,7 @@ class X11PreflightCheckTest {
         X11PreflightCheck check = new X11PreflightCheck(
             root,
             classifier,
-            path -> new X11PreflightCheck.ModeResult.PosixMode(MODE_1777)
+            _ -> new X11PreflightCheck.ModeResult.PosixMode(MODE_1777)
         );
 
         check.verify();
@@ -136,7 +136,7 @@ class X11PreflightCheckTest {
         X11PreflightCheck badSocketDir = new X11PreflightCheck(
             root,
             classifier,
-            path -> new X11PreflightCheck.ModeResult.NonPosix()
+            _ -> new X11PreflightCheck.ModeResult.NonPosix()
         );
         assertThatThrownBy(badSocketDir::verify)
             .isInstanceOf(DesktopFailureException.class)
@@ -162,7 +162,7 @@ class X11PreflightCheckTest {
         X11PreflightCheck restrictiveTmp = new X11PreflightCheck(
             x11Parent,
             classifier,
-            path -> new X11PreflightCheck.ModeResult.PosixMode(MODE_1755)
+            _ -> new X11PreflightCheck.ModeResult.PosixMode(MODE_1755)
         );
         assertThatThrownBy(restrictiveTmp::verify)
             .isInstanceOf(DesktopFailureException.class)
@@ -172,14 +172,14 @@ class X11PreflightCheckTest {
         X11PreflightCheck setgidTmp = new X11PreflightCheck(
             x11Parent,
             classifier,
-            path -> new X11PreflightCheck.ModeResult.PosixMode(MODE_3777)
+            _ -> new X11PreflightCheck.ModeResult.PosixMode(MODE_3777)
         );
         assertThatThrownBy(setgidTmp::verify)
             .isInstanceOf(DesktopFailureException.class)
             .satisfies(ex -> assertThat(((DesktopFailureException) ex).diagnosticMessage()).contains("3777").contains("instead of 1777"));
 
         // Non-POSIX mode probe passes when directories exist and are writable
-        new X11PreflightCheck(x11Parent, classifier, path -> new X11PreflightCheck.ModeResult.NonPosix()).verify();
+        new X11PreflightCheck(x11Parent, classifier, _ -> new X11PreflightCheck.ModeResult.NonPosix()).verify();
 
         X11PreflightCheck defaultTmp = new X11PreflightCheck(classifier);
         assertThat(defaultTmp).isNotNull();
@@ -187,8 +187,8 @@ class X11PreflightCheckTest {
         X11PreflightCheck nonWritableTmp = new X11PreflightCheck(
             x11Parent,
             classifier,
-            path -> new X11PreflightCheck.ModeResult.PosixMode(MODE_1777),
-            path -> false
+            _ -> new X11PreflightCheck.ModeResult.PosixMode(MODE_1777),
+            _ -> false
         );
         assertThatThrownBy(nonWritableTmp::verify)
             .isInstanceOf(DesktopFailureException.class)
@@ -197,7 +197,7 @@ class X11PreflightCheckTest {
         X11PreflightCheck nonWritableX11 = new X11PreflightCheck(
             x11Parent,
             classifier,
-            path -> new X11PreflightCheck.ModeResult.PosixMode(MODE_1777),
+            _ -> new X11PreflightCheck.ModeResult.PosixMode(MODE_1777),
             path -> !path.endsWith(".X11-unix")
         );
         assertThatThrownBy(nonWritableX11::verify)
@@ -212,7 +212,7 @@ class X11PreflightCheckTest {
         X11PreflightCheck ioFailCheck = new X11PreflightCheck(
             root,
             classifier,
-            path -> {
+            _ -> {
                 throw new IOException("java.lang.SecurityException: internal");
             }
         );
@@ -286,8 +286,8 @@ class X11PreflightCheckTest {
         X11PreflightCheck nonWritableDeepTmp = new X11PreflightCheck(
             deepTmp,
             classifier,
-            path -> new X11PreflightCheck.ModeResult.PosixMode(MODE_1777),
-            path -> false
+            _ -> new X11PreflightCheck.ModeResult.PosixMode(MODE_1777),
+            _ -> false
         );
         assertThatThrownBy(nonWritableDeepTmp::verify)
             .isInstanceOf(DesktopFailureException.class)
@@ -304,7 +304,7 @@ class X11PreflightCheckTest {
         X11PreflightCheck fileX11Check = new X11PreflightCheck(
             deepTmp,
             classifier,
-            path -> new X11PreflightCheck.ModeResult.PosixMode(MODE_1777)
+            _ -> new X11PreflightCheck.ModeResult.PosixMode(MODE_1777)
         );
         assertThatThrownBy(fileX11Check::verify)
             .isInstanceOf(DesktopFailureException.class)
@@ -323,7 +323,7 @@ class X11PreflightCheckTest {
         X11PreflightCheck nonWritableX11 = new X11PreflightCheck(
             deepTmp,
             classifier,
-            path -> new X11PreflightCheck.ModeResult.PosixMode(MODE_1777),
+            _ -> new X11PreflightCheck.ModeResult.PosixMode(MODE_1777),
             path -> !path.equals(x11Dir)
         );
         assertThatThrownBy(nonWritableX11::verify)

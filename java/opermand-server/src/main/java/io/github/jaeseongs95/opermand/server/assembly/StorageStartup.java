@@ -71,9 +71,9 @@ public class StorageStartup implements StartupStep {
     @Override
     public void run() {
         startupProtection.verify();
-        Consumer<Runnable> inTransaction = work -> writeTx.executeWithoutResult(status -> work.run());
+        Consumer<Runnable> inTransaction = work -> writeTx.executeWithoutResult(_ -> work.run());
         artifacts.reconcile(inTransaction);
-        if (Boolean.TRUE.equals(readTx.execute(status -> maintenance.occupied()))) {
+        if (Boolean.TRUE.equals(readTx.execute(_ -> maintenance.occupied()))) {
             outputs.recover(clock.instant(), inTransaction);
         } else {
             outputs.reconcile(clock.instant(), inTransaction);

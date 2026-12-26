@@ -104,7 +104,7 @@ public final class OAuthPruneService {
     private int revokeUnusedDcrClientsCreatedBefore(Instant createdBefore, Instant now, String revokedBy) {
         int total = 0;
         while (true) {
-            Integer revoked = tx.execute(status -> {
+            Integer revoked = tx.execute(_ -> {
                 int count = 0;
                 for (String clientId : repository.findUnusedDcrClientIdsToRevoke(createdBefore, now, BATCH_SIZE)) {
                     count += repository.revokeUnusedDcrClient(new OAuthClientId(clientId), now, revokedBy);
@@ -120,7 +120,7 @@ public final class OAuthPruneService {
     }
 
     private int retireEligibleVerifyOnlyKeys(Instant retireRequestedBefore, Instant now) {
-        List<OAuthKeyId> retiredKeyIds = tx.execute(status -> {
+        List<OAuthKeyId> retiredKeyIds = tx.execute(_ -> {
             List<OAuthKeyId> ready = repository.findVerifyOnlyKeysReadyToRetire(retireRequestedBefore, BATCH_SIZE);
             List<OAuthKeyId> retired = new ArrayList<>();
             for (OAuthKeyId keyId : ready) {
@@ -155,7 +155,7 @@ public final class OAuthPruneService {
     private int deleteRefreshTokenBatches(Instant cutoff) {
         int total = 0;
         while (true) {
-            Integer deleted = tx.execute(status -> {
+            Integer deleted = tx.execute(_ -> {
                 List<String> hashes = repository.findPrunableRefreshTokenHashes(cutoff, BATCH_SIZE);
                 if (hashes.isEmpty()) {
                     return 0;
@@ -173,7 +173,7 @@ public final class OAuthPruneService {
     private int deleteTokenFamilyBatches(Instant cutoff) {
         int total = 0;
         while (true) {
-            Integer deleted = tx.execute(status -> {
+            Integer deleted = tx.execute(_ -> {
                 List<String> ids = repository.findPrunableTokenFamilyIds(cutoff, BATCH_SIZE);
                 if (ids.isEmpty()) {
                     return 0;
@@ -191,7 +191,7 @@ public final class OAuthPruneService {
     private int deleteAuthCodeBatches(Instant cutoff) {
         int total = 0;
         while (true) {
-            Integer deleted = tx.execute(status -> {
+            Integer deleted = tx.execute(_ -> {
                 List<String> ids = repository.findPrunableAuthCodeIds(cutoff, BATCH_SIZE);
                 if (ids.isEmpty()) {
                     return 0;
@@ -209,7 +209,7 @@ public final class OAuthPruneService {
     private int deleteUnusedDcrClientBatches(Instant createdBefore) {
         int total = 0;
         while (true) {
-            Integer deleted = tx.execute(status -> {
+            Integer deleted = tx.execute(_ -> {
                 List<String> ids = repository.findPrunableUnusedDcrClientIds(createdBefore, BATCH_SIZE);
                 if (ids.isEmpty()) {
                     return 0;
@@ -228,7 +228,7 @@ public final class OAuthPruneService {
         int removed = 0;
         for (String clientId : ids) {
             try {
-                Integer one = nestedTx.execute(nested -> repository.deleteClientById(clientId));
+                Integer one = nestedTx.execute(_ -> repository.deleteClientById(clientId));
                 if (one != null) {
                     removed += one;
                 }

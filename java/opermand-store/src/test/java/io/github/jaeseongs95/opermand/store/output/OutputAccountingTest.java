@@ -200,7 +200,7 @@ class OutputAccountingTest {
         w.plant(w.file(old, PayloadKind.STREAM), utf8("partial evidence"));
         w.plant(w.file(old, PayloadKind.OUT), utf8("published evidence"));
         w.plant(w.file(interrupted, PayloadKind.STREAM), utf8("interrupted evidence"));
-        w.forceCharge(old, 1024);
+        w.forceOvercharge(old);
         CommandOutputRow original = w.row(old);
 
         OutputWorld restarted = factory.create(folder, LIMITS);
@@ -235,7 +235,7 @@ class OutputAccountingTest {
         OutputBinding binding = fixture.unbound();
         OutputId old = w.reserve(binding, 1024, T0);
         w.markUnavailable(old, T0.plusMillis(50));
-        w.forceCharge(old, 1024);
+        w.forceOvercharge(old);
 
         assertThat(w.manifests.reserve(binding, 1024, T0, w.payloads.usable())).isInstanceOf(OutputReservation.BudgetExceeded.class);
         w.startup.recover(T0);

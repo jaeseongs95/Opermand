@@ -451,7 +451,10 @@ class PortalReleaseCheckerTest {
                     .requestFactory((_, _) -> {
                         leaderEntered.countDown();
                         try {
-                            allowLeaderFail.await(5, java.util.concurrent.TimeUnit.SECONDS);
+                            boolean released = allowLeaderFail.await(5, java.util.concurrent.TimeUnit.SECONDS);
+                            if (!released) {
+                                throw new AssertionError("allowLeaderFail latch timed out");
+                            }
                         } catch (InterruptedException ignored) {
                             Thread.currentThread().interrupt();
                         }

@@ -46,7 +46,7 @@ class MigrateTextPreservationTest {
                 for (int before = 1; before < length; before++) {
                     // The glyph starts "before" bytes before the boundary, so the boundary falls inside its bytes.
                     String command = "echo " + "a".repeat(boundary - 5 - before) + glyph + "z".repeat(40);
-                    LegacyJob job = job(number).state("completed").times(T0, T0 + 1, T0 + 2).exited(0).decision(EXECUTE).command(command);
+                    LegacyJob job = job(number).state("completed").times(T0 + 1, T0 + 2).exited(0).decision(EXECUTE).command(command);
                     jobs.add(job);
                     expected.put(job.id(), command);
                     number++;
@@ -56,9 +56,9 @@ class MigrateTextPreservationTest {
         // The longest command 3.0 takes (32768 bytes) made only of four-byte characters, and layout (LF, CR LF, TAB) that must not be touched.
         String longest = "echo " + "😀".repeat((32768 - 5) / 4);
         String layout = "line one\r\nline two\n\tindented 한글\nlast";
-        jobs.add(job(number).state("completed").times(T0, T0 + 1, T0 + 2).exited(0).decision(EXECUTE).command(longest));
+        jobs.add(job(number).state("completed").times(T0 + 1, T0 + 2).exited(0).decision(EXECUTE).command(longest));
         expected.put(jobs.getLast().id(), longest);
-        jobs.add(job(number + 1).state("completed").times(T0, T0 + 1, T0 + 2).exited(0).decision(EXECUTE).command(layout));
+        jobs.add(job(number + 1).state("completed").times(T0 + 1, T0 + 2).exited(0).decision(EXECUTE).command(layout));
         expected.put(jobs.getLast().id(), layout);
         LegacyFixture legacy = new LegacyFixture(root.resolve("legacy")).operations(jobs);
         Path target = root.resolve("v3");
@@ -82,7 +82,7 @@ class MigrateTextPreservationTest {
         String context = "배포 전 확인 🚀 " + "é".repeat(3000) + "\n둘째 줄\r\n\t끝";
         String display = "표시용 설명 " + "한".repeat(5000);
         LegacyFixture legacy = new LegacyFixture(root.resolve("legacy")).operations(List.of(
-            job(1).state("completed").times(T0, T0 + 1, T0 + 2).exited(0).decision(EXECUTE).context(context).displayContext(display)));
+            job(1).state("completed").times(T0 + 1, T0 + 2).exited(0).decision(EXECUTE).context(context).displayContext(display)));
         Path target = root.resolve("v3");
 
         Run run = kit.run(kit.importArgs(legacy.folder(), target));

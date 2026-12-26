@@ -60,7 +60,7 @@ public class CommandPolicyService {
 
     /** Returns the stored command policy and its revision. */
     public PolicySnapshot get() {
-        return Objects.requireNonNull(readTx.execute(status -> store.current()), "policySnapshot");
+        return Objects.requireNonNull(readTx.execute(_ -> store.current()), "policySnapshot");
     }
 
     /** Computes a deterministic review token and target diff against {@code expectedRevision}. */
@@ -105,7 +105,7 @@ public class CommandPolicyService {
         )) {
             throw new RequestRefusedException(RequestErrorCode.POLICY_REVISION_CONFLICT);
         }
-        return Objects.requireNonNull(writeTx.execute(status -> {
+        return Objects.requireNonNull(writeTx.execute(_ -> {
             if (maintenance.occupied()) {
                 throw new RequestRefusedException(RequestErrorCode.MAINTENANCE_ACTIVE);
             }

@@ -174,7 +174,6 @@ public final class HistoryWriter {
 
     public void write(ImportPlan plan) {
         Operation current = store.accept(plan.spec(), plan.admission(), plan.id(), plan.createdAt());
-        int index = 0;
         for (Step step : plan.steps()) {
             if (step instanceof Step.Claim(Instant at)) {
                 current = store.claim(plan.id(), current.version(), UNLIMITED, at, current)
@@ -182,7 +181,6 @@ public final class HistoryWriter {
             } else {
                 current = store.save(step.advance(current), current.version());
             }
-            index++;
         }
     }
 

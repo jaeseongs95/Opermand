@@ -96,7 +96,7 @@ public class DispatchChecks {
     public void beforeDispatch(OperationId id) {
         record DispatchSnapshot(Operation operation, MaintenanceState maintenance) {
         }
-        DispatchSnapshot snapshot = Objects.requireNonNull(readTx.execute(status -> new DispatchSnapshot(
+        DispatchSnapshot snapshot = Objects.requireNonNull(readTx.execute(_ -> new DispatchSnapshot(
             journal.find(id).orElseThrow(() -> refused(DispatchReason.REQUEST_STATE, DispatchStage.REQUEST_STATE)),
             maintenance.state())), "snapshot");
         Operation operation = snapshot.operation();
@@ -116,7 +116,7 @@ public class DispatchChecks {
             : AuditAction.APPROVED, id, "start"));
         Operation stored;
         try {
-            stored = Objects.requireNonNull(writeTx.execute(status -> journal.save(operation.markRunning(now), operation.version())), "stored");
+            stored = Objects.requireNonNull(writeTx.execute(_ -> journal.save(operation.markRunning(now), operation.version())), "stored");
         } catch (RequestRefusedException e) {
             if (e.code() == OperationErrorCode.OPERATION_VERSION_CONFLICT) {
                 throw refused(DispatchReason.REQUEST_STATE, DispatchStage.REQUEST_STATE);

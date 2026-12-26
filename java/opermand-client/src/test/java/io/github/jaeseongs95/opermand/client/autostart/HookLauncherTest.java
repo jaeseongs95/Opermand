@@ -129,8 +129,8 @@ class HookLauncherTest {
                     return 8000L + concSpawns.incrementAndGet();
                 }
             },
-            (rec, cfg) -> rec.pid() == 8001L && rec.startEpochMillis() == 1700000009000L,
-            pid -> 1700000009000L
+            (rec, _) -> rec.pid() == 8001L && rec.startEpochMillis() == 1700000009000L,
+            _ -> 1700000009000L
         );
         int threads = 6;
         CountDownLatch ready = new CountDownLatch(threads);
@@ -419,7 +419,7 @@ class HookLauncherTest {
         };
         return new HookLauncher(
             runner,
-            (rec, cfg) -> rec.pid() == 5001L && rec.startEpochMillis() == 1700000001000L && "node".equals(rec.executableName()),
+            (rec, _) -> rec.pid() == 5001L && rec.startEpochMillis() == 1700000001000L && "node".equals(rec.executableName()),
             pid -> 1700000000000L + (pid - 5000L) * 1000L
         );
     }

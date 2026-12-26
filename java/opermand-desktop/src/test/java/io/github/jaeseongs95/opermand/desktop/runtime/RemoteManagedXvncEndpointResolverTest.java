@@ -8,7 +8,6 @@ import java.nio.CharBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Duration;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -149,7 +148,7 @@ class RemoteManagedXvncEndpointResolverTest {
 
         // Plain integer port output
         RemoteManagedXvncEndpointResolver plainResolver = new RemoteManagedXvncEndpointResolver(
-            (req, sink, ctrl) -> {
+            (_, sink, _) -> {
                 sink.accept(new StreamFrame(StreamKind.STDOUT, "5915\n".getBytes(StandardCharsets.UTF_8)));
                 return exitReport(0);
             },
@@ -181,7 +180,7 @@ class RemoteManagedXvncEndpointResolverTest {
         // Target revision drift and target disappearance before dispatch -> DESKTOP_STALE_TARGET
         AtomicInteger lookupCalls = new AtomicInteger();
         ResolvedTarget mutatedXvnc = resolvedTarget("linux-xvnc", new DesktopSettings.ManagedXvnc(Toggle.ON, new DesktopGeometry(1024, 768)));
-        TargetSource driftingSource = id -> lookupCalls.getAndIncrement() == 0
+        TargetSource driftingSource = _ -> lookupCalls.getAndIncrement() == 0
             ? new TargetLookup.Found(xvncResolved)
             : new TargetLookup.Found(mutatedXvnc);
         RemoteManagedXvncEndpointResolver driftResolver = new RemoteManagedXvncEndpointResolver(labeledExecutor, driftingSource, classifier, settings);
@@ -204,21 +203,21 @@ class RemoteManagedXvncEndpointResolverTest {
     @DisplayName("Maps deadline, cancel, SSH failure, non-zero exit, signals, and invalid port outputs cleanly")
     void classifiesAllRemoteXvncFailureModes(@TempDir Path tmpDir) {
         ResolvedTarget xvncResolved = resolvedTarget("linux-xvnc", new DesktopSettings.ManagedXvnc(Toggle.ON, DesktopGeometry.standard()));
-        TargetSource source = id -> new TargetLookup.Found(xvncResolved);
+        TargetSource source = _ -> new TargetLookup.Found(xvncResolved);
         DesktopRuntimeSettings settings = testSettings(tmpDir);
 
         // DEADLINE -> DESKTOP_START_TIMEOUT
-        assertError(xvncResolved, source, settings, (req, sink, ctrl) -> new ExecutionReport(
+        assertError(xvncResolved, source, settings, (_, _, _) -> new ExecutionReport(
             ExecutionOutcome.notDispatched(ExecutionReason.DEADLINE, List.of()), timeline()
         ), DesktopErrorCode.DESKTOP_START_TIMEOUT, "DESKTOP_START_TIMEOUT");
 
         // CANCEL -> DESKTOP_CLOSED
-        assertError(xvncResolved, source, settings, (req, sink, ctrl) -> new ExecutionReport(
+        assertError(xvncResolved, source, settings, (_, _, _) -> new ExecutionReport(
             ExecutionOutcome.notDispatched(ExecutionReason.CANCEL, List.of()), timeline()
         ), DesktopErrorCode.DESKTOP_CLOSED, "DESKTOP_CLOSED");
 
         // TRANSPORT_LOST -> DESKTOP_TUNNEL_UNAVAILABLE
-        assertError(xvncResolved, source, settings, (req, sink, ctrl) -> new ExecutionReport(
+        assertError(xvncResolved, source, settings, (_, _, _) -> new ExecutionReport(
             ExecutionOutcome.transportLost(
                 new ExecutionFailure.Classified(ExecutionStage.SSH_CONNECT, ExecutionErrorCode.SSH_CONNECT_FAILED, RemoteOutcome.NOT_STARTED),
                 List.of()
@@ -227,56 +226,52 @@ class RemoteManagedXvncEndpointResolverTest {
 
         // Exit 127 (Xvnc missing) -> DESKTOP_XVNC_START_FAILED
         DesktopFailureException missingExe = captureError(xvncResolved, source, settings,
-            (req, sink, ctrl) -> exitReport(127),
-            DesktopErrorCode.DESKTOP_BACKEND_UNAVAILABLE, "DESKTOP_XVNC_START_FAILED");
+            (req, sink, ctrl) -> exitReport(127));
         assertThat(missingExe.diagnosticMessage()).contains("Xvnc executable is not installed");
 
         // Exit 126 (vncpasswd missing) -> DESKTOP_XVNC_START_FAILED
         DesktopFailureException missingPasswd = captureError(xvncResolved, source, settings,
-            (req, sink, ctrl) -> exitReport(126),
-            DesktopErrorCode.DESKTOP_BACKEND_UNAVAILABLE, "DESKTOP_XVNC_START_FAILED");
+            (req, sink, ctrl) -> exitReport(126));
         assertThat(missingPasswd.diagnosticMessage()).contains("vncpasswd");
 
         // Non-zero exit with safe stderr detail
         DesktopFailureException stderrFailure = captureError(xvncResolved, source, settings,
-            (req, sink, ctrl) -> {
+            (_, sink, _) -> {
                 sink.accept(new StreamFrame(StreamKind.STDERR, "X11 socket directory locked\n".getBytes(StandardCharsets.UTF_8)));
                 return exitReport(1);
-            },
-            DesktopErrorCode.DESKTOP_BACKEND_UNAVAILABLE, "DESKTOP_XVNC_START_FAILED");
+            });
         assertThat(stderrFailure.diagnosticMessage()).contains("X11 socket directory locked");
 
         // Non-zero exit with empty stderr
         DesktopFailureException emptyStderr = captureError(xvncResolved, source, settings,
-            (req, sink, ctrl) -> exitReport(2),
-            DesktopErrorCode.DESKTOP_BACKEND_UNAVAILABLE, "DESKTOP_XVNC_START_FAILED");
+            (req, sink, ctrl) -> exitReport(2));
         assertThat(emptyStderr.diagnosticMessage()).contains("status 2");
 
         // Signaled exit
         DesktopFailureException signaled = captureError(xvncResolved, source, settings,
-            (req, sink, ctrl) -> new ExecutionReport(
+            (_, _, _) -> new ExecutionReport(
                 customExitOutcome(new ExitStatus.Signaled("KILL")),
                 timeline()
-            ), DesktopErrorCode.DESKTOP_BACKEND_UNAVAILABLE, "DESKTOP_XVNC_START_FAILED");
+            ));
         assertThat(signaled.diagnosticMessage()).contains("terminated by a signal");
 
         // NoExit status
         DesktopFailureException noExit = captureError(xvncResolved, source, settings,
-            (req, sink, ctrl) -> new ExecutionReport(
+            (_, _, _) -> new ExecutionReport(
                 customExitOutcome(new ExitStatus.NoExit()),
                 timeline()
-            ), DesktopErrorCode.DESKTOP_BACKEND_UNAVAILABLE, "DESKTOP_XVNC_START_FAILED");
+            ));
         assertThat(noExit.diagnosticMessage()).contains("before reporting a display port");
 
         // CHANNEL_OPEN_FAILED -> DESKTOP_TUNNEL_UNAVAILABLE
-        assertError(xvncResolved, source, settings, (req, sink, ctrl) -> new ExecutionReport(
+        assertError(xvncResolved, source, settings, (_, _, _) -> new ExecutionReport(
             ExecutionOutcome.notDispatched(ExecutionReason.CHANNEL_OPEN_FAILED, List.of()), timeline()
         ), DesktopErrorCode.DESKTOP_TUNNEL_UNAVAILABLE, "DESKTOP_TUNNEL_UNAVAILABLE");
 
         // Invalid/missing/out-of-range port on exit 0 + multi-chunk oversized stream cap
         for (String badStdout : List.of("", "no-port-here", "RFB_PORT=0\n", "RFB_PORT=70000\n", "x".repeat(3000))) {
             assertError(xvncResolved, source, settings,
-                (req, sink, ctrl) -> {
+                (_, sink, _) -> {
                     byte[] chunk = badStdout.getBytes(StandardCharsets.UTF_8);
                     sink.accept(new StreamFrame(StreamKind.STDOUT, chunk));
                     sink.accept(new StreamFrame(StreamKind.STDOUT, chunk));
@@ -301,12 +296,10 @@ class RemoteManagedXvncEndpointResolverTest {
         ResolvedTarget resolved,
         TargetSource source,
         DesktopRuntimeSettings settings,
-        RemoteExecutor executor,
-        DesktopErrorCode expectedCode,
-        String expectedDiagnosticCode
+        RemoteExecutor executor
     ) {
         AtomicReference<DesktopFailureException> caught = new AtomicReference<>();
-        runAndAssertError(resolved, source, settings, executor, expectedCode, expectedDiagnosticCode, caught::set);
+        runAndAssertError(resolved, source, settings, executor, DesktopErrorCode.DESKTOP_BACKEND_UNAVAILABLE, "DESKTOP_XVNC_START_FAILED", caught::set);
         return caught.get();
     }
 
@@ -336,7 +329,7 @@ class RemoteManagedXvncEndpointResolverTest {
     void enforcesRemoteTmpSafetyExpectedRevisionAndDisabledTeardown(@TempDir Path tmpDir) {
         ResolvedTarget currentTarget = resolvedTarget("linux-xvnc", new DesktopSettings.ManagedXvnc(Toggle.ON, DesktopGeometry.standard()));
         List<String> cmds = new java.util.concurrent.CopyOnWriteArrayList<>();
-        RemoteExecutor recordingExecutor = (req, sink, ctrl) -> {
+        RemoteExecutor recordingExecutor = (req, sink, _) -> {
             cmds.add(req.command().commandLine());
             sink.accept(new StreamFrame(StreamKind.STDOUT,
                 "RFB_PORT=5930\nXVNC_DISPLAY=30\nXVNC_PID=51000\nXVNC_AUTH_DIR=/tmp/.opermand-vnc-xyz123\n".getBytes(StandardCharsets.UTF_8)));
@@ -344,7 +337,7 @@ class RemoteManagedXvncEndpointResolverTest {
         };
         DesktopRuntimeSettings settings = testSettings(tmpDir);
         RemoteManagedXvncEndpointResolver resolver = new RemoteManagedXvncEndpointResolver(
-            recordingExecutor, id -> new TargetLookup.Found(currentTarget), classifier, settings
+            recordingExecutor, _ -> new TargetLookup.Found(currentTarget), classifier, settings
         );
         assertThat(resolver.performsRemoteX11Preflight()).isTrue();
 
@@ -381,14 +374,12 @@ class RemoteManagedXvncEndpointResolverTest {
         )) {
             DesktopFailureException preflightFailure = captureError(
                 currentTarget,
-                id -> new TargetLookup.Found(currentTarget),
+                _ -> new TargetLookup.Found(currentTarget),
                 settings,
-                (req, sink, ctrl) -> {
+                (_, sink, _) -> {
                     sink.accept(new StreamFrame(StreamKind.STDERR, (expectedStderr + "\n").getBytes(StandardCharsets.UTF_8)));
                     return exitReport(1);
-                },
-                DesktopErrorCode.DESKTOP_BACKEND_UNAVAILABLE,
-                "DESKTOP_XVNC_START_FAILED"
+                }
             );
             assertThat(preflightFailure.diagnosticMessage()).contains(expectedStderr);
         }
@@ -412,7 +403,7 @@ class RemoteManagedXvncEndpointResolverTest {
             5931, 31, 51001L, io.github.jaeseongs95.opermand.app.remote.SecretValue.of("abc12345"), "/tmp/.opermand-vnc-rel01"
         );
         List<RemoteExecution> executions = new java.util.concurrent.CopyOnWriteArrayList<>();
-        RemoteExecutor recordingExecutor = (req, sink, ctrl) -> {
+        RemoteExecutor recordingExecutor = (req, _, ctrl) -> {
             ctrl.guard().beforeDispatch();
             executions.add(req);
             return exitReport(0);
@@ -420,7 +411,7 @@ class RemoteManagedXvncEndpointResolverTest {
 
         // Explicit null expectedRevision is rejected fail-fast
         RemoteManagedXvncEndpointResolver foundResolver = new RemoteManagedXvncEndpointResolver(
-            recordingExecutor, id -> new TargetLookup.Found(currentTarget), classifier, settings
+            recordingExecutor, _ -> new TargetLookup.Found(currentTarget), classifier, settings
         );
         assertThatThrownBy(() -> foundResolver.resolveEndpoint(currentTarget.target(), null, "sess-null-rev", new CancelSource()))
             .isInstanceOf(NullPointerException.class);
@@ -457,10 +448,10 @@ class RemoteManagedXvncEndpointResolverTest {
 
         // RuntimeException from RemoteExecutor during teardown is caught and does not propagate
         RemoteManagedXvncEndpointResolver failingTeardownResolver = new RemoteManagedXvncEndpointResolver(
-            (req, sink, ctrl) -> {
+            (_, _, _) -> {
                 throw new IllegalStateException("ssh teardown transport lost");
             },
-            id -> new TargetLookup.Found(currentTarget),
+            _ -> new TargetLookup.Found(currentTarget),
             classifier,
             settings
         );
@@ -527,18 +518,18 @@ class RemoteManagedXvncEndpointResolverTest {
         try {
             // Exit 0 -> no WARN
             RemoteManagedXvncEndpointResolver okResolver = new RemoteManagedXvncEndpointResolver(
-                (req, sink, ctrl) -> exitReport(0), id -> new TargetLookup.Found(currentTarget), classifier, settings
+                (_, _, _) -> exitReport(0), _ -> new TargetLookup.Found(currentTarget), classifier, settings
             );
             okResolver.releaseEndpoint(currentTarget.target(), currentTarget.revision(), endpoint);
             assertThat(appender.list).noneMatch(e -> e.getLevel() == Level.WARN);
 
             // Non-zero exit with stderr -> logs WARN with target, display, exit, and stderr
             RemoteManagedXvncEndpointResolver exitFailResolver = new RemoteManagedXvncEndpointResolver(
-                (req, sink, ctrl) -> {
+                (_, sink, _) -> {
                     sink.accept(new StreamFrame(StreamKind.STDERR, "permission denied removing lock\n".getBytes(StandardCharsets.UTF_8)));
                     return exitReport(2);
                 },
-                id -> new TargetLookup.Found(currentTarget),
+                _ -> new TargetLookup.Found(currentTarget),
                 classifier,
                 settings
             );
@@ -546,8 +537,8 @@ class RemoteManagedXvncEndpointResolverTest {
 
             // Non-EXIT outcome (DEADLINE) -> logs WARN
             RemoteManagedXvncEndpointResolver deadlineResolver = new RemoteManagedXvncEndpointResolver(
-                (req, sink, ctrl) -> new ExecutionReport(ExecutionOutcome.notDispatched(ExecutionReason.DEADLINE, List.of()), timeline()),
-                id -> new TargetLookup.Found(currentTarget),
+                (_, _, _) -> new ExecutionReport(ExecutionOutcome.notDispatched(ExecutionReason.DEADLINE, List.of()), timeline()),
+                _ -> new TargetLookup.Found(currentTarget),
                 classifier,
                 settings
             );
@@ -555,8 +546,8 @@ class RemoteManagedXvncEndpointResolverTest {
 
             // Signaled exit -> logs WARN
             RemoteManagedXvncEndpointResolver signaledResolver = new RemoteManagedXvncEndpointResolver(
-                (req, sink, ctrl) -> new ExecutionReport(customExitOutcome(new ExitStatus.Signaled("TERM")), timeline()),
-                id -> new TargetLookup.Found(currentTarget),
+                (_, _, _) -> new ExecutionReport(customExitOutcome(new ExitStatus.Signaled("TERM")), timeline()),
+                _ -> new TargetLookup.Found(currentTarget),
                 classifier,
                 settings
             );

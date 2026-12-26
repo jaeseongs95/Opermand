@@ -54,11 +54,7 @@ final class ScriptedExecutor implements RemoteExecutor {
 
     /** An executor on which every command ends with 0 and prints nothing. */
     static ScriptedExecutor everythingSucceeds() {
-        return new ScriptedExecutor(commandLine -> new Answer.Exits(0, ""));
-    }
-
-    List<Run> runs() {
-        return new ArrayList<>(runs);
+        return new ScriptedExecutor(_ -> new Answer.Exits(0, ""));
     }
 
     List<String> commandLines() {

@@ -79,7 +79,7 @@ class MigrateSettingsTest {
     void theSettingsAreCarriedOverAsWrittenTheDroppedKeysAreLeftOutAndTheHistoryMovesWithThem(@TempDir Path root) {
         Path profile = LegacyEnvFixture.profileFile(root.resolve("etc").resolve("config.toml"));
         Path env = LegacyEnvFixture.write(root.resolve("etc").resolve("bridge.env"), LegacyEnvFixture.installerLines(profile));
-        LegacyFixture legacy = new LegacyFixture(root.resolve("legacy")).operations(List.of(job(1).state("completed").times(T0, T0 + 1000, T0 + 2000).exited(0).decision(EXECUTE)));
+        LegacyFixture legacy = new LegacyFixture(root.resolve("legacy")).operations(List.of(job(1).state("completed").times(T0 + 1000, T0 + 2000).exited(0).decision(EXECUTE)));
         Path target = root.resolve("v3");
         Path out = root.resolve("v3-settings").resolve("bridge.env");
         Map<String, String> sourcesBefore = kit.fingerprint(root.resolve("etc"));
@@ -142,7 +142,7 @@ class MigrateSettingsTest {
     void aDryRunWritesNoSettingsFileAndSaysWhatARealRunWouldDo(@TempDir Path root) {
         Path profile = LegacyEnvFixture.profileFile(root.resolve("etc").resolve("config.toml"));
         Path env = LegacyEnvFixture.write(root.resolve("etc").resolve("bridge.env"), LegacyEnvFixture.installerLines(profile));
-        LegacyFixture legacy = new LegacyFixture(root.resolve("legacy")).operations(List.of(job(1).state("completed").times(T0, T0 + 1000, T0 + 2000).exited(0).decision(EXECUTE)));
+        LegacyFixture legacy = new LegacyFixture(root.resolve("legacy")).operations(List.of(job(1).state("completed").times(T0 + 1000, T0 + 2000).exited(0).decision(EXECUTE)));
         Path target = root.resolve("v3");
         Path out = root.resolve("v3-settings").resolve("bridge.env");
         Map<String, String> before = kit.fingerprint(root);
@@ -163,7 +163,7 @@ class MigrateSettingsTest {
     void aRerunLeavesTheSettingsFileAndTheStoreAsTheyAre(@TempDir Path root) throws IOException {
         Path profile = LegacyEnvFixture.profileFile(root.resolve("etc").resolve("config.toml"));
         Path env = LegacyEnvFixture.write(root.resolve("etc").resolve("bridge.env"), LegacyEnvFixture.installerLines(profile));
-        LegacyFixture legacy = new LegacyFixture(root.resolve("legacy")).operations(List.of(job(1).state("completed").times(T0, T0 + 1000, T0 + 2000).exited(0).decision(EXECUTE)));
+        LegacyFixture legacy = new LegacyFixture(root.resolve("legacy")).operations(List.of(job(1).state("completed").times(T0 + 1000, T0 + 2000).exited(0).decision(EXECUTE)));
         Path target = root.resolve("v3");
         Path out = root.resolve("v3-settings").resolve("bridge.env");
         assertThat(kit.run(settingsArgs(kit, legacy.folder(), target, env, out, false)).exitCode()).isZero();

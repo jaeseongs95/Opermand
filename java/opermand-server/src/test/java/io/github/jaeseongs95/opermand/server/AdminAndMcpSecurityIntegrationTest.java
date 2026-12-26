@@ -212,7 +212,7 @@ class AdminAndMcpSecurityIntegrationTest {
             Reply badBrowserGetOrigin = adminHttp.get().uri("/api/targets")
                 .header(HttpHeaders.COOKIE, cookiePair)
                 .header(HttpHeaders.ORIGIN, "https://evil.example")
-                .exchange((req, res) -> new Reply(res.getStatusCode().value(), res.getHeaders(), new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)), true);
+                .exchange((_, res) -> new Reply(res.getStatusCode().value(), res.getHeaders(), new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)), true);
             assertThat(badBrowserGetOrigin.status()).isEqualTo(403);
             assertThat(MAPPER.readTree(badBrowserGetOrigin.body()).get("code").asString()).isEqualTo("ORIGIN_REJECTED");
 
@@ -281,7 +281,7 @@ class AdminAndMcpSecurityIntegrationTest {
             Reply authRedirect = adminHttp.get().uri("/oauth2/authorization/oidc")
                 .header("X-Forwarded-Host", "evil.attacker.example")
                 .header("X-Forwarded-Proto", "http")
-                .exchange((request, response) -> new Reply(
+                .exchange((_, response) -> new Reply(
                     response.getStatusCode().value(),
                     response.getHeaders(),
                     new String(response.getBody().readAllBytes(), StandardCharsets.UTF_8)
@@ -460,7 +460,7 @@ class AdminAndMcpSecurityIntegrationTest {
         if (cookie != null) {
             req = req.header(HttpHeaders.COOKIE, cookie);
         }
-        return req.exchange((request, response) -> new Reply(
+        return req.exchange((_, response) -> new Reply(
             response.getStatusCode().value(),
             response.getHeaders(),
             new String(response.getBody().readAllBytes(), StandardCharsets.UTF_8)
@@ -477,7 +477,7 @@ class AdminAndMcpSecurityIntegrationTest {
         if (origin != null) {
             req = req.header(HttpHeaders.ORIGIN, origin);
         }
-        return req.body(body).exchange((request, response) -> new Reply(
+        return req.body(body).exchange((_, response) -> new Reply(
             response.getStatusCode().value(),
             response.getHeaders(),
             new String(response.getBody().readAllBytes(), StandardCharsets.UTF_8)
@@ -489,7 +489,7 @@ class AdminAndMcpSecurityIntegrationTest {
             .contentType(MediaType.APPLICATION_FORM_URLENCODED)
             .header(HttpHeaders.ORIGIN, ADMIN_ORIGIN)
             .body(formBody)
-            .exchange((request, response) -> new Reply(
+            .exchange((_, response) -> new Reply(
                 response.getStatusCode().value(),
                 response.getHeaders(),
                 new String(response.getBody().readAllBytes(), StandardCharsets.UTF_8)
@@ -500,7 +500,7 @@ class AdminAndMcpSecurityIntegrationTest {
         return client.get().uri("/api/targets")
             .header(HttpHeaders.AUTHORIZATION, authorization)
             .header("X-Forwarded-For", forwardedFor)
-            .exchange((request, response) -> new Reply(
+            .exchange((_, response) -> new Reply(
                 response.getStatusCode().value(),
                 response.getHeaders(),
                 new String(response.getBody().readAllBytes(), StandardCharsets.UTF_8)
@@ -514,7 +514,7 @@ class AdminAndMcpSecurityIntegrationTest {
             .header(HttpHeaders.AUTHORIZATION, authorization)
             .header("X-Forwarded-For", forwardedFor)
             .body(body)
-            .exchange((request, response) -> new Reply(
+            .exchange((_, response) -> new Reply(
                 response.getStatusCode().value(),
                 response.getHeaders(),
                 new String(response.getBody().readAllBytes(), StandardCharsets.UTF_8)
@@ -527,7 +527,7 @@ class AdminAndMcpSecurityIntegrationTest {
             .header(HttpHeaders.ORIGIN, ADMIN_ORIGIN)
             .header("X-Forwarded-For", forwardedFor)
             .body(formBody)
-            .exchange((request, response) -> new Reply(
+            .exchange((_, response) -> new Reply(
                 response.getStatusCode().value(),
                 response.getHeaders(),
                 new String(response.getBody().readAllBytes(), StandardCharsets.UTF_8)
@@ -542,7 +542,7 @@ class AdminAndMcpSecurityIntegrationTest {
         if (csrf != null) {
             req = req.header("X-CSRF-TOKEN", csrf);
         }
-        return req.body("{}").exchange((request, response) -> new Reply(
+        return req.body("{}").exchange((_, response) -> new Reply(
             response.getStatusCode().value(),
             response.getHeaders(),
             new String(response.getBody().readAllBytes(), StandardCharsets.UTF_8)

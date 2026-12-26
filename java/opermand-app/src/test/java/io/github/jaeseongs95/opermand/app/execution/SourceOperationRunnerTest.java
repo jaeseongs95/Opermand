@@ -177,7 +177,7 @@ class SourceOperationRunnerTest {
         ResolvedTarget linux = resolvedLinux(Setting.unset());
         Operation op = startingSourceOperation(OP_ID, linux, source, "[]", "/", Elevation.NONE);
         AtomicInteger execCalls = new AtomicInteger();
-        SourceOperationRunner runner = runner(linux, new SourcePlanRegistry(4), (exec, sink, ctrl) -> {
+        SourceOperationRunner runner = runner(linux, new SourcePlanRegistry(4), (_, _, _) -> {
             execCalls.incrementAndGet();
             return new ExecutionReport(ExecutionOutcome.exited(0, List.of()), ExecutionTimeline.empty());
         }, new FakeManifestStore(false), new FakePayloadStore(digester));
@@ -202,7 +202,7 @@ class SourceOperationRunnerTest {
         SourcePlanRegistry registry = new SourcePlanRegistry(4);
         registry.register(OP_ID, different);
 
-        SourceOperationRunner runner = runner(linux, registry, (exec, sink, ctrl) -> new ExecutionReport(ExecutionOutcome.exited(0, List.of()), ExecutionTimeline.empty()),
+        SourceOperationRunner runner = runner(linux, registry, (_, _, _) -> new ExecutionReport(ExecutionOutcome.exited(0, List.of()), ExecutionTimeline.empty()),
             new FakeManifestStore(false), new FakePayloadStore(digester));
 
         assertThatThrownBy(() -> runner.run(op, CONTROL))
@@ -223,7 +223,7 @@ class SourceOperationRunnerTest {
             SourcePlanRegistry registry = new SourcePlanRegistry(4);
             registry.register(OP_ID, source);
             Operation op = startingSourceOperation(OP_ID, linux, source, badJson, "/", Elevation.NONE);
-            SourceOperationRunner runner = runner(linux, registry, (exec, sink, ctrl) -> new ExecutionReport(ExecutionOutcome.exited(0, List.of()), ExecutionTimeline.empty()),
+            SourceOperationRunner runner = runner(linux, registry, (_, _, _) -> new ExecutionReport(ExecutionOutcome.exited(0, List.of()), ExecutionTimeline.empty()),
                 new FakeManifestStore(false), new FakePayloadStore(digester));
             assertThatThrownBy(() -> runner.run(op, CONTROL)).as(badJson)
                 .isInstanceOfSatisfying(DispatchRefusedException.class, e -> {
@@ -257,10 +257,10 @@ class SourceOperationRunnerTest {
             capturedWorkdir.set(workdir);
             return new PreparedCommand("prepared-linux", new StdinBytes(src.value().getBytes(StandardCharsets.UTF_8)), CommandKind.SOURCE);
         });
-        TargetPlatform windowsPlatform = new RecordingPlatform(TargetOs.WINDOWS, (s, a, w, r, e) -> {
+        TargetPlatform windowsPlatform = new RecordingPlatform(TargetOs.WINDOWS, (_, _, _, _, _) -> {
             throw new IllegalStateException("unexpected");
         });
-        SourceOperationRunner runner = new SourceOperationRunner((exec, sink, ctrl) -> {
+        SourceOperationRunner runner = new SourceOperationRunner((exec, _, _) -> {
             capturedExecution.set(exec);
             return new ExecutionReport(ExecutionOutcome.exited(0, List.of()), ExecutionTimeline.empty());
         }, id -> id.equals(LINUX_ID) ? new TargetLookup.Found(linux) : new TargetLookup.NotRegistered(id),
@@ -291,15 +291,15 @@ class SourceOperationRunnerTest {
 
         AtomicReference<SourceRuntime> capturedRuntime = new AtomicReference<>();
         AtomicReference<WorkingDirectory> capturedWorkdir = new AtomicReference<>();
-        TargetPlatform linuxPlatform = new RecordingPlatform(TargetOs.LINUX, (s, a, w, r, e) -> {
+        TargetPlatform linuxPlatform = new RecordingPlatform(TargetOs.LINUX, (_, _, _, _, _) -> {
             throw new IllegalStateException("unexpected");
         });
-        TargetPlatform windowsPlatform = new RecordingPlatform(TargetOs.WINDOWS, (src, args, workdir, runtime, elevation) -> {
+        TargetPlatform windowsPlatform = new RecordingPlatform(TargetOs.WINDOWS, (src, _, workdir, runtime, _) -> {
             capturedRuntime.set(runtime);
             capturedWorkdir.set(workdir);
             return new PreparedCommand("prepared-win", new StdinBytes(src.value().getBytes(StandardCharsets.UTF_8)), CommandKind.SOURCE);
         });
-        SourceOperationRunner runner = new SourceOperationRunner((exec, sink, ctrl) -> new ExecutionReport(ExecutionOutcome.exited(0, List.of()), ExecutionTimeline.empty()),
+        SourceOperationRunner runner = new SourceOperationRunner((_, _, _) -> new ExecutionReport(ExecutionOutcome.exited(0, List.of()), ExecutionTimeline.empty()),
             id -> id.equals(WIN_ID) ? new TargetLookup.Found(winWithPy) : new TargetLookup.NotRegistered(id),
             new TargetPlatformRegistry(List.of(linuxPlatform, windowsPlatform)),
             outputWriter(new FakeManifestStore(false), new FakePayloadStore(digester)), ExecutionLimits.defaults(), registry, digester, json);
@@ -312,7 +312,7 @@ class SourceOperationRunnerTest {
         ResolvedTarget winNoPy = resolvedWindows(Setting.unset());
         Operation opNoPy = startingSourceOperation(OP_ID_2, winNoPy, source, "[]", "C:\\", Elevation.NONE);
         registry.register(OP_ID_2, source);
-        SourceOperationRunner noPyRunner = new SourceOperationRunner((exec, sink, ctrl) -> {
+        SourceOperationRunner noPyRunner = new SourceOperationRunner((_, _, _) -> {
             throw new AssertionError("must not execute");
         }, id -> id.equals(WIN_ID) ? new TargetLookup.Found(winNoPy) : new TargetLookup.NotRegistered(id),
             new TargetPlatformRegistry(List.of(linuxPlatform, windowsPlatform)),
@@ -336,7 +336,7 @@ class SourceOperationRunnerTest {
         SourcePlanRegistry reg1 = new SourcePlanRegistry(4);
         reg1.register(OP_ID, source);
         AtomicInteger calls = new AtomicInteger();
-        SourceOperationRunner refusedRunner = runner(linux, reg1, (exec, sink, ctrl) -> {
+        SourceOperationRunner refusedRunner = runner(linux, reg1, (_, _, _) -> {
             calls.incrementAndGet();
             return new ExecutionReport(ExecutionOutcome.exited(0, List.of()), ExecutionTimeline.empty());
         }, new FakeManifestStore(true), new FakePayloadStore(digester));
@@ -348,7 +348,7 @@ class SourceOperationRunnerTest {
         SourcePlanRegistry reg2 = new SourcePlanRegistry(4);
         reg2.register(OP_ID, source);
         FakeManifestStore manifests = new FakeManifestStore(false);
-        SourceOperationRunner failingRunner = runner(linux, reg2, (exec, sink, ctrl) -> {
+        SourceOperationRunner failingRunner = runner(linux, reg2, (_, _, _) -> {
             throw new IllegalStateException("transport boom");
         }, manifests, new FakePayloadStore(digester));
 
@@ -366,7 +366,7 @@ class SourceOperationRunnerTest {
             cmd, new ConflictKey.None(), new Deadline.None());
         Operation op = Operation.admit(spec, OP_ID, NOW, Admission.of(DecisionReason.NO_MATCHING_RULE, OperationKind.COMMAND, 0L))
             .enqueue(new StartAuthority.Owner(), NOW).claim(NOW);
-        SourceOperationRunner runner = runner(linux, new SourcePlanRegistry(4), (e, s, c) -> new ExecutionReport(ExecutionOutcome.exited(0, List.of()), ExecutionTimeline.empty()),
+        SourceOperationRunner runner = runner(linux, new SourcePlanRegistry(4), (_, _, _) -> new ExecutionReport(ExecutionOutcome.exited(0, List.of()), ExecutionTimeline.empty()),
             new FakeManifestStore(false), new FakePayloadStore(digester));
         assertThatThrownBy(() -> runner.run(op, CONTROL)).isInstanceOf(IllegalArgumentException.class);
     }
@@ -383,7 +383,7 @@ class SourceOperationRunnerTest {
         SourcePlanRegistry lenReg = new SourcePlanRegistry(4);
         lenReg.register(OP_ID, shorter);
         Operation op = startingSourceOperation(OP_ID, linux, approved, "[]", "", Elevation.NONE);
-        SourceOperationRunner lenRunner = runner(linux, lenReg, (e, s, c) -> new ExecutionReport(ExecutionOutcome.exited(0, List.of()), ExecutionTimeline.empty()),
+        SourceOperationRunner lenRunner = runner(linux, lenReg, (_, _, _) -> new ExecutionReport(ExecutionOutcome.exited(0, List.of()), ExecutionTimeline.empty()),
             new FakeManifestStore(false), new FakePayloadStore(digester));
         assertThatThrownBy(() -> lenRunner.run(op, CONTROL))
             .isInstanceOfSatisfying(DispatchRefusedException.class, e -> {
@@ -394,12 +394,12 @@ class SourceOperationRunnerTest {
         // Target disappearing before dispatch refuses with TARGET_CHANGED / TARGET_GUARD.
         SourcePlanRegistry missingTargetReg = new SourcePlanRegistry(4);
         missingTargetReg.register(OP_ID, approved);
-        TargetPlatform linuxPlatform = new RecordingPlatform(TargetOs.LINUX, (src, args, w, r, e) ->
+        TargetPlatform linuxPlatform = new RecordingPlatform(TargetOs.LINUX, (_, _, _, _, _) ->
             new PreparedCommand("ok", new StdinBytes(new byte[0]), CommandKind.SOURCE));
-        TargetPlatform winPlatform = new RecordingPlatform(TargetOs.WINDOWS, (src, args, w, r, e) ->
+        TargetPlatform winPlatform = new RecordingPlatform(TargetOs.WINDOWS, (_, _, _, _, _) ->
             new PreparedCommand("ok", new StdinBytes(new byte[0]), CommandKind.SOURCE));
         SourceOperationRunner missingTargetRunner = new SourceOperationRunner(
-            (e, s, c) -> new ExecutionReport(ExecutionOutcome.exited(0, List.of()), ExecutionTimeline.empty()),
+            (_, _, _) -> new ExecutionReport(ExecutionOutcome.exited(0, List.of()), ExecutionTimeline.empty()),
             TargetLookup.NotRegistered::new,
             new TargetPlatformRegistry(List.of(linuxPlatform, winPlatform)),
             outputWriter(new FakeManifestStore(false), new FakePayloadStore(digester)),
@@ -414,12 +414,12 @@ class SourceOperationRunnerTest {
         for (RuntimeException failure : List.of(new IllegalArgumentException("bad arg"), new RequestRefusedException(CapacityErrorCode.REQUEST_CAPACITY_EXCEEDED))) {
             SourcePlanRegistry prepReg = new SourcePlanRegistry(4);
             prepReg.register(OP_ID, approved);
-            TargetPlatform failingLinux = new RecordingPlatform(TargetOs.LINUX, (src, args, w, r, e) -> {
+            TargetPlatform failingLinux = new RecordingPlatform(TargetOs.LINUX, (_, _, _, _, _) -> {
                 throw failure;
             });
             SourceOperationRunner prepRunner = new SourceOperationRunner(
-                (e, s, c) -> new ExecutionReport(ExecutionOutcome.exited(0, List.of()), ExecutionTimeline.empty()),
-                id -> new TargetLookup.Found(linux),
+                (_, _, _) -> new ExecutionReport(ExecutionOutcome.exited(0, List.of()), ExecutionTimeline.empty()),
+                _ -> new TargetLookup.Found(linux),
                 new TargetPlatformRegistry(List.of(failingLinux, winPlatform)),
                 outputWriter(new FakeManifestStore(false), new FakePayloadStore(digester)),
                 ExecutionLimits.defaults(), prepReg, digester, json);
@@ -470,9 +470,9 @@ class SourceOperationRunnerTest {
     }
 
     private SourceOperationRunner runner(ResolvedTarget resolved, SourcePlanRegistry registry, RemoteExecutor executor, FakeManifestStore manifests, FakePayloadStore payloads) {
-        TargetPlatform linux = new RecordingPlatform(TargetOs.LINUX, (src, args, w, r, e) ->
+        TargetPlatform linux = new RecordingPlatform(TargetOs.LINUX, (src, _, _, _, _) ->
             new PreparedCommand("linux-src", new StdinBytes(src.value().getBytes(StandardCharsets.UTF_8)), CommandKind.SOURCE));
-        TargetPlatform windows = new RecordingPlatform(TargetOs.WINDOWS, (src, args, w, r, e) ->
+        TargetPlatform windows = new RecordingPlatform(TargetOs.WINDOWS, (src, _, _, _, _) ->
             new PreparedCommand("win-src", new StdinBytes(src.value().getBytes(StandardCharsets.UTF_8)), CommandKind.SOURCE));
         TargetSource targets = id -> id.equals(resolved.target().id()) ? new TargetLookup.Found(resolved) : new TargetLookup.NotRegistered(id);
         return new SourceOperationRunner(executor, targets, new TargetPlatformRegistry(List.of(linux, windows)), outputWriter(manifests, payloads),

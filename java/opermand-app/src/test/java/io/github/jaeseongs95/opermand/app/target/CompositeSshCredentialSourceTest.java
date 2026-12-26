@@ -76,7 +76,7 @@ class CompositeSshCredentialSourceTest {
         LiveTargetRegistry registry = new LiveTargetRegistry(
             new ManagedTargetSnapshot(1L, NOW, List.of(pwRec), List.of()), new Sha256Digester());
 
-        SshCredentialSource fallback = (a, p) -> new CredentialLookup.Resolved(new SshCredential.PrivateKey(
+        SshCredentialSource fallback = (_, _) -> new CredentialLookup.Resolved(new SshCredential.PrivateKey(
             SecretValue.of("fallback-pem"), Setting.unset(), Setting.given("cert-pub")));
         CompositeSshCredentialSource source = new CompositeSshCredentialSource(registry, fallback, secrets);
 
@@ -180,7 +180,7 @@ class CompositeSshCredentialSourceTest {
         CredentialLookup expectedMissing = new CredentialLookup.Missing(List.of(
             new io.github.jaeseongs95.opermand.app.remote.CredentialMiss(CredentialPart.PRIVATE_KEY, "fallback-empty")));
         AtomicInteger fallbackCalls = new AtomicInteger();
-        SshCredentialSource missingFallback = (a, p) -> {
+        SshCredentialSource missingFallback = (_, _) -> {
             fallbackCalls.incrementAndGet();
             return expectedMissing;
         };

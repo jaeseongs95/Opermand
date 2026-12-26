@@ -43,7 +43,7 @@ final class MigrationTestSupport {
     /** The history rows as {@code version/attempt/OUTCOME}, in key order. */
     static List<String> history(JdbcTemplate jdbc, Phase phase) {
         return jdbc.query("SELECT version, attempt, outcome FROM " + phase.table() + " ORDER BY version, attempt",
-            (rows, number) -> rows.getLong("version") + "/" + rows.getInt("attempt") + "/" + rows.getString("outcome"));
+            (rows, _) -> rows.getLong("version") + "/" + rows.getInt("attempt") + "/" + rows.getString("outcome"));
     }
 
     static long count(JdbcTemplate jdbc, String sql, Object... parameters) {

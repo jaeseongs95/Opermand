@@ -54,10 +54,6 @@ final class McpToolFingerprintCalculator {
     private final Path mainJavaRoot;
     private final Path mainResourcesRoot;
 
-    McpToolFingerprintCalculator(JsonMapper jsonMapper, Path mainJavaRoot) {
-        this(jsonMapper, mainJavaRoot, mainJavaRoot.getParent().resolve("resources"));
-    }
-
     McpToolFingerprintCalculator(JsonMapper jsonMapper, Path mainJavaRoot, Path mainResourcesRoot) {
         this.jsonMapper = Objects.requireNonNull(jsonMapper, "jsonMapper");
         this.mainJavaRoot = Objects.requireNonNull(mainJavaRoot, "mainJavaRoot");

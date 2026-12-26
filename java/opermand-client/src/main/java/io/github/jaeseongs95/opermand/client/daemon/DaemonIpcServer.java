@@ -137,10 +137,6 @@ public final class DaemonIpcServer implements Closeable {
         return transport.wireValue();
     }
 
-    public DaemonIpcTransport transportKind() {
-        return transport;
-    }
-
     public Path endpointFile() {
         return endpointFile;
     }

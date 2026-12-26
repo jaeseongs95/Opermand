@@ -491,9 +491,9 @@ public final class TestStorage {
         return io.github.jaeseongs95.opermand.testing.TestFsLinks.createNtfsJunction(link, target);
     }
 
-    private static void rejectCmdMetacharacters(String value, String label) {
+    private static void rejectCmdSystemRootMetacharacters(String value) {
         if (CMD_META_PATTERN.matcher(value).find()) {
-            throw new IllegalArgumentException("Refusing to pass cmd.exe metacharacter in junction " + label + " path: " + value);
+            throw new IllegalArgumentException("Refusing to pass cmd.exe metacharacter in junction SystemRoot path: " + value);
         }
     }
 
@@ -501,7 +501,7 @@ public final class TestStorage {
         if (systemRoot == null || systemRoot.isBlank()) {
             throw new IOException("SystemRoot environment variable is unset; refusing PATH lookup for cmd.exe");
         }
-        rejectCmdMetacharacters(systemRoot, "SystemRoot");
+        rejectCmdSystemRootMetacharacters(systemRoot);
         Path rootPath = Path.of(systemRoot);
         if (!rootPath.isAbsolute()) {
             throw new IOException("SystemRoot environment variable must be an absolute path: " + systemRoot);
@@ -509,17 +509,7 @@ public final class TestStorage {
         return io.github.jaeseongs95.opermand.testing.TestFsLinks.resolveWindowsCmdExe(systemRoot);
     }
 
-    private static final class StreamCollector {
-        private final Thread thread;
-        private final AtomicReference<String> value;
-        private final AtomicReference<RuntimeException> error;
-
-        private StreamCollector(Thread thread, AtomicReference<String> value, AtomicReference<RuntimeException> error) {
-            this.thread = thread;
-            this.value = value;
-            this.error = error;
-        }
-
+    private record StreamCollector(Thread thread, AtomicReference<String> value, AtomicReference<RuntimeException> error) {
         String await(String streamLabel) {
             try {
                 thread.join(2_000L);
@@ -537,22 +527,6 @@ public final class TestStorage {
                 throw new IllegalStateException("Failed reading " + streamLabel, failure);
             }
             return value.get();
-        }
-
-        String awaitBestEffort() {
-            try {
-                thread.join(2_000L);
-            } catch (InterruptedException e) {
-                thread.interrupt();
-                Thread.currentThread().interrupt();
-                return "<interrupted>";
-            }
-            if (thread.isAlive()) {
-                thread.interrupt();
-                return "<stream-read-timeout>";
-            }
-            RuntimeException failure = error.get();
-            return failure != null ? "<unavailable: " + failure.getClass().getSimpleName() + ">" : value.get();
         }
 
         void cancelAndJoin() {

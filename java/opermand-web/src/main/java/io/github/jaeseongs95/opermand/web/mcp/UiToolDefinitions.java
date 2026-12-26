@@ -83,7 +83,7 @@ public class UiToolDefinitions {
         return tools.stream()
             .map(tool -> SyncToolSpecification.builder()
                 .tool(catalog.toolSpec(tool.toolName(), mcpJson))
-                .callHandler((exchange, request) -> tool.execute(request))
+                .callHandler((_, request) -> tool.execute(request))
                 .build())
             .toList();
     }

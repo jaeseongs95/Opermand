@@ -46,7 +46,7 @@ class WindowsServiceEntryTest {
     @DisplayName("procrun start(args) blocks until stop(args), sets Windows service active state, and closes handle cleanly")
     void procrunStartBlocksUntilStopAndClosesHandle() throws InterruptedException, ExecutionException, TimeoutException {
         AtomicBoolean closed = new AtomicBoolean(false);
-        WindowsServiceEntry entry = new WindowsServiceEntry(args -> () -> closed.set(true));
+        WindowsServiceEntry entry = new WindowsServiceEntry(_ -> () -> closed.set(true));
         WindowsServiceEntry.registerActive(entry);
 
         try (ExecutorService pool = Executors.newSingleThreadExecutor()) {
@@ -121,7 +121,7 @@ class WindowsServiceEntryTest {
         WindowsServiceEntry.registerActive(null);
         WindowsServiceEntry.stop(new String[0]); // no-op when unregistered
 
-        WindowsServiceEntry failingClose = new WindowsServiceEntry(args -> () -> {
+        WindowsServiceEntry failingClose = new WindowsServiceEntry(_ -> () -> {
             throw new IllegalStateException("close failure");
         });
         failingClose.signalStop();
@@ -137,7 +137,7 @@ class WindowsServiceEntryTest {
         CountDownLatch portalStarted = new CountDownLatch(1);
         AtomicReference<Map<String, Object>> capturedParentProps = new AtomicReference<>();
         AtomicBoolean handleClosed = new AtomicBoolean(false);
-        WindowsServiceEntry.setPortalStarterForTest((args, parentProps, mcpProps, adminProps) -> {
+        WindowsServiceEntry.setPortalStarterForTest((_, parentProps, _, _) -> {
             capturedParentProps.set(Map.copyOf(parentProps));
             portalStarted.countDown();
             return () -> handleClosed.set(true);

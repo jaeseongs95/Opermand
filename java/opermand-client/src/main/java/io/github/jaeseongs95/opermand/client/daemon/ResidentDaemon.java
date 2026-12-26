@@ -304,7 +304,7 @@ public final class ResidentDaemon implements Closeable {
 
     private static Duration boundedExponentialBackoff(int failures) {
         long baseMs = INITIAL_ROUTE_BACKOFF.toMillis();
-        long shift = Math.min(Math.max(failures - 1, 0), 6);
+        long shift = Math.clamp(failures - 1, 0, 6);
         long delayMs = Math.min(baseMs << shift, MAX_ROUTE_BACKOFF.toMillis());
         return Duration.ofMillis(delayMs);
     }

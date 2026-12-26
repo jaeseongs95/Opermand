@@ -115,9 +115,9 @@ public final class OpenOutput implements OutputSink {
                 throw new IllegalStateException("The rendering of the output is larger than its reservation");
             }
             StreamInfo.CompleteStream stream = completeStream(outcome);
-            writeTx.executeWithoutResult(status -> manifests.recordStream(id, stream));
+            writeTx.executeWithoutResult(_ -> manifests.recordStream(id, stream));
             OutputFormats formats = payloads.finish(id, rendered.json(), rendered.text());
-            writeTx.executeWithoutResult(status -> manifests.markReady(id, formats, size));
+            writeTx.executeWithoutResult(_ -> manifests.markReady(id, formats, size));
             return outcome;
         } catch (RuntimeException e) {
             LOG.error("The output of an executed command could not be stored; it is unavailable", e);
@@ -130,7 +130,7 @@ public final class OpenOutput implements OutputSink {
     public synchronized void abandon() {
         try {
             RetainedBytes retained = measureRetained();
-            writeTx.executeWithoutResult(status -> manifests.markUnavailable(id, clock.instant().plus(RETENTION), retained));
+            writeTx.executeWithoutResult(_ -> manifests.markUnavailable(id, clock.instant().plus(RETENTION), retained));
         } catch (RuntimeException e) {
             LOG.error("An unused output could not be marked unavailable", e);
         }

@@ -12,12 +12,12 @@ import java.util.regex.Pattern;
 public record DeviceTokenSecretDigest(String hex) {
 
     public static final int HEX_LENGTH = 64;
-    public static final Pattern PATTERN = Pattern.compile("^[a-f0-9]{64}$");
+    public static final Pattern PATTERN = Pattern.compile("^[a-f0-9]{" + HEX_LENGTH + "}$");
 
     public DeviceTokenSecretDigest {
         Objects.requireNonNull(hex, "hex");
         if (!PATTERN.matcher(hex).matches()) {
-            throw new IllegalArgumentException("DeviceTokenSecretDigest must be 64 lowercase hex characters");
+            throw new IllegalArgumentException("DeviceTokenSecretDigest must be " + HEX_LENGTH + " lowercase hex characters");
         }
     }
 

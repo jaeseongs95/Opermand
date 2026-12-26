@@ -82,9 +82,8 @@ class ObserveResultTest {
         ObserveResult base = new ObserveResult(snap1, "sess-1:1", 800, 600, 1L, pngA);
         ObserveResult equalCopy = new ObserveResult(snap1, "sess-1:1", 800, 600, 1L, pngA.clone());
 
-        Object sameRef = base;
-        assertThat(base.equals(sameRef)).isTrue();
         assertThat(base)
+            .isEqualTo(base)
             .isEqualTo(equalCopy)
             .hasSameHashCodeAs(equalCopy)
             .isNotEqualTo(null)

@@ -25,7 +25,7 @@ class ClientCliConfiguration {
         Clock clientClock,
         ObjectProvider<ClientCliRunner.Invocation> invocationProvider
     ) {
-        return args -> {
+        return _ -> {
             ClientCliRunner.Invocation invocation = invocationProvider.getObject();
             ClientCommand command = new ClientCommand(environment, jsonMapper, clientClock, invocation.out(), invocation.err(), invocation.in());
             int code = command.run(invocation.rawArgs());

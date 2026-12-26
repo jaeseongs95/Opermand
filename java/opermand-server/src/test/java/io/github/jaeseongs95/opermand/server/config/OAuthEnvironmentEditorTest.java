@@ -49,7 +49,7 @@ class OAuthEnvironmentEditorTest {
             new EnvironmentFileEditor.StorageLocations(envFile, backupDir, SettingsKeys.loadDefault(), storages),
             new EnvironmentFileEditor.LifecycleHooks(
                 guard,
-                reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
+                _ -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
                 clock,
                 new PortalMessages(PortalMessages.defaultMessageSource())
             )
@@ -241,7 +241,7 @@ class OAuthEnvironmentEditorTest {
             new EnvironmentFileEditor.StorageLocations(envFile, backupDir, SettingsKeys.loadDefault(), storages),
             new EnvironmentFileEditor.LifecycleHooks(
                 new StartupFailureGuard(tmp.resolve("pending2.json")),
-                reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
+                _ -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
                 clock,
                 new PortalMessages(PortalMessages.defaultMessageSource())
             )
@@ -288,7 +288,7 @@ class OAuthEnvironmentEditorTest {
             new EnvironmentFileEditor.StorageLocations(envCross, tmp.resolve("backups-cross"), SettingsKeys.loadDefault(), storages),
             new EnvironmentFileEditor.LifecycleHooks(
                 isolatedGuard,
-                reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
+                _ -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
                 clock,
                 new PortalMessages(PortalMessages.defaultMessageSource())
             )
@@ -322,7 +322,7 @@ class OAuthEnvironmentEditorTest {
             new EnvironmentFileEditor.StorageLocations(env3, tmp.resolve("backups3"), SettingsKeys.loadDefault(), storages),
             new EnvironmentFileEditor.LifecycleHooks(
                 freshGuard,
-                reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
+                _ -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
                 clock,
                 new PortalMessages(PortalMessages.defaultMessageSource())
             )
@@ -336,11 +336,11 @@ class OAuthEnvironmentEditorTest {
             new EnvironmentFileEditor.StorageLocations(env3, tmp.resolve("backups-fail"), SettingsKeys.loadDefault(), storages),
             new EnvironmentFileEditor.LifecycleHooks(
                 rollbackGuard,
-                reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
+                _ -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
                 clock,
                 new PortalMessages(PortalMessages.defaultMessageSource())
             ),
-            (src, dst) -> { throw new java.io.IOException("simulated replace failure"); }
+            (_, _) -> { throw new java.io.IOException("simulated replace failure"); }
         );
         assertThatThrownBy(() -> failingEditor.persistPolicy(OAuthRuntimePolicy.defaults()))
             .isInstanceOf(RuntimeException.class);
@@ -356,7 +356,7 @@ class OAuthEnvironmentEditorTest {
             new EnvironmentFileEditor.StorageLocations(env4, tmp.resolve("backups4"), SettingsKeys.loadDefault(), storages),
             new EnvironmentFileEditor.LifecycleHooks(
                 new StartupFailureGuard(tmp.resolve("pending4.json")),
-                reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
+                _ -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
                 clock,
                 new PortalMessages(PortalMessages.defaultMessageSource())
             ),
@@ -446,7 +446,7 @@ class OAuthEnvironmentEditorTest {
             new EnvironmentFileEditor.StorageLocations(envBadPolicy, tmp.resolve("backups-bad-policy"), SettingsKeys.loadDefault(), storages),
             new EnvironmentFileEditor.LifecycleHooks(
                 new StartupFailureGuard(tmp.resolve("pending-bad-policy.json")),
-                reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
+                _ -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
                 Clock.fixed(Instant.parse("2026-12-09T12:00:00Z"), ZoneOffset.UTC),
                 new PortalMessages(PortalMessages.defaultMessageSource())
             )
@@ -472,7 +472,7 @@ class OAuthEnvironmentEditorTest {
             new EnvironmentFileEditor.StorageLocations(envFile, tmp.resolve("backups-invalid-hosts"), SettingsKeys.loadDefault(), storages),
             new EnvironmentFileEditor.LifecycleHooks(
                 new StartupFailureGuard(tmp.resolve("pending-invalid-hosts")),
-                reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
+                _ -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
                 Clock.fixed(Instant.parse("2026-12-09T12:00:00Z"), ZoneOffset.UTC),
                 new PortalMessages(PortalMessages.defaultMessageSource())
             )

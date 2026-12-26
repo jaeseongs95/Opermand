@@ -232,7 +232,7 @@ class SftpComponentsBoundaryTest {
     void spaceProbeHandlesExtensionPresenceValuesAndErrors() {
         SpaceProbe probe = new SpaceProbe();
 
-        SftpClient noExt = sftpProxy((p, m, a) -> "getServerExtensions".equals(m.getName()) ? new java.util.TreeMap<String, byte[]>() : null);
+        SftpClient noExt = sftpProxy((_, m, _) -> "getServerExtensions".equals(m.getName()) ? new java.util.TreeMap<String, byte[]>() : null);
         assertThat(probe.exhausted(noExt, "/tmp")).isFalse();
 
         for (long avail : new long[] {0L, 42L}) {
@@ -249,7 +249,7 @@ class SftpComponentsBoundaryTest {
                         yield info;
                     }
                 });
-            SftpClient withExt = sftpProxy((p, m, a) -> switch (m.getName()) {
+            SftpClient withExt = sftpProxy((_, m, _) -> switch (m.getName()) {
                 case "getServerExtensions" -> new java.util.TreeMap<>(Map.of(StatVfsExtensionParser.NAME, new byte[0]));
                 case "getExtension" -> statExt;
                 default -> null;
@@ -266,7 +266,7 @@ class SftpComponentsBoundaryTest {
                 case "toString" -> "stub-failing-stat-ext";
                 default -> throw new IOException("statvfs failed");
             });
-        SftpClient failClient = sftpProxy((p, m, a) -> switch (m.getName()) {
+        SftpClient failClient = sftpProxy((_, m, _) -> switch (m.getName()) {
             case "getServerExtensions" -> new java.util.TreeMap<>(Map.of(StatVfsExtensionParser.NAME, new byte[0]));
             case "getExtension" -> failingExt;
             default -> null;
@@ -352,7 +352,7 @@ class SftpComponentsBoundaryTest {
         channels.closeAndAwaitQuietly(null, null);
 
         // Client with null channel
-        SftpClient nullChClient = sftpProxy((p, m, a) -> null);
+        SftpClient nullChClient = sftpProxy((_, _, _) -> null);
         channels.closeAndAwaitQuietly(nullChClient, null);
 
         // Client with channel where isClosing=true and await throws InterruptedIOException, then IOException
@@ -379,7 +379,7 @@ class SftpComponentsBoundaryTest {
                     case "toString" -> "stub-closing-channel";
                     default -> null;
                 });
-            SftpClient client = sftpProxy((p, m, a) -> "getClientChannel".equals(m.getName()) ? closingChannel : null);
+            SftpClient client = sftpProxy((_, m, _) -> "getClientChannel".equals(m.getName()) ? closingChannel : null);
             try (TransferWatch watch = new TransferWatch(immediateScheduler(), FIXED_CLOCK, Duration.ofMillis(500), new CancelSource())) {
                 channels.closeAndAwaitQuietly(client, watch);
                 if (err instanceof InterruptedIOException) {
@@ -407,16 +407,16 @@ class SftpComponentsBoundaryTest {
         ResolvedTarget resolvedTarget = new ResolvedTarget(linuxTarget, reader, writer, TARGET.revision(), TargetConnection.of(writer, List.of(), new Sha256Digester()));
 
         ElevationRequest notSupported = new ElevationRequest(TARGET, new ElevationPlan.NotSupported(), ExecutionLimits.defaults());
-        ElevationProbe foundProbe = new ElevationProbe((r, s, c) -> { throw new AssertionError(); },
-            id -> new TargetLookup.Found(resolvedTarget));
+        ElevationProbe foundProbe = new ElevationProbe((_, _, _) -> { throw new AssertionError(); },
+            _ -> new TargetLookup.Found(resolvedTarget));
         assertThat(foundProbe.check(notSupported, new ExecutionControl(new CancelSource(), () -> { })))
             .isEqualTo(new ElevationResult.NotApplicable(TargetOs.LINUX));
 
-        ElevationProbe notRegProbe = new ElevationProbe((r, s, c) -> { throw new AssertionError(); }, TargetLookup.NotRegistered::new);
+        ElevationProbe notRegProbe = new ElevationProbe((_, _, _) -> { throw new AssertionError(); }, TargetLookup.NotRegistered::new);
         assertThat(notRegProbe.check(notSupported, new ExecutionControl(new CancelSource(), () -> { })))
             .isEqualTo(new ElevationResult.Unavailable(TransferFailureCause.CONNECT_FAILED));
 
-        ElevationProbe disabledProbe = new ElevationProbe((r, s, c) -> { throw new AssertionError(); }, TargetLookup.Disabled::new);
+        ElevationProbe disabledProbe = new ElevationProbe((_, _, _) -> { throw new AssertionError(); }, TargetLookup.Disabled::new);
         assertThat(disabledProbe.check(notSupported, new ExecutionControl(new CancelSource(), () -> { })))
             .isEqualTo(new ElevationResult.Unavailable(TransferFailureCause.CONNECT_FAILED));
 
@@ -440,7 +440,7 @@ class SftpComponentsBoundaryTest {
                 new ElevationResult.Unavailable(TransferFailureCause.TRANSPORT_LOST))
         );
         for (var entry : cases) {
-            RemoteExecutor exec = (r, s, c) -> new ExecutionReport(entry.getKey(), ExecutionTimeline.empty());
+            RemoteExecutor exec = (_, _, _) -> new ExecutionReport(entry.getKey(), ExecutionTimeline.empty());
             ElevationProbe probe = new ElevationProbe(exec, TargetLookup.NotRegistered::new);
             assertThat(probe.check(winCheck, new ExecutionControl(new CancelSource(), () -> { }))).isEqualTo(entry.getValue());
         }
@@ -491,7 +491,7 @@ class SftpComponentsBoundaryTest {
         }
 
         // 2. serverProgram throws IOException while watch fired & session open -> ChannelFailed(false); and without watch -> Lost
-        SftpClient ioErrLook = sftpProxy((p, m, a) -> {
+        SftpClient ioErrLook = sftpProxy((_, m, _) -> {
             if ("stat".equals(m.getName())) {
                 throw new IOException("eof");
             }
@@ -499,14 +499,14 @@ class SftpComponentsBoundaryTest {
         });
         SudoSftpChannels sudo2 = new SudoSftpChannels(new SftpChannels() {
             @Override public SftpClient open(ClientSession session) { return ioErrLook; }
-        }, classifier, target -> List.of(new SftpServerPath("/usr/lib/sftp-server")));
+        }, classifier, _ -> List.of(new SftpServerPath("/usr/lib/sftp-server")));
         assertThat(sudo2.open(stubSession(true), TARGET)).isInstanceOf(SudoSftpChannels.Opening.Lost.class);
         try (TransferWatch firedWatch = new TransferWatch(immediateScheduler(), FIXED_CLOCK, Duration.ofSeconds(5), cancelled)) {
             assertThat(sudo2.open(stubSession(true), TARGET, firedWatch)).isEqualTo(new SudoSftpChannels.Opening.ChannelFailed(false));
         }
 
         // 3. serverProgram skips directory, skips NO_SUCH_FILE, finds regular file, then stopRequested before exec -> ChannelFailed(false)
-        SftpClient mixedLook = sftpProxy((p, m, a) -> {
+        SftpClient mixedLook = sftpProxy((_, m, a) -> {
             if ("stat".equals(m.getName())) {
                 String path = (String) a[0];
                 if (path.equals("/dir")) {
@@ -521,7 +521,7 @@ class SftpComponentsBoundaryTest {
         });
         SudoSftpChannels sudo3 = new SudoSftpChannels(new SftpChannels() {
             @Override public SftpClient open(ClientSession session) { return mixedLook; }
-        }, classifier, target -> List.of(new SftpServerPath("/dir"), new SftpServerPath("/missing"), new SftpServerPath("/usr/lib/sftp-server")));
+        }, classifier, _ -> List.of(new SftpServerPath("/dir"), new SftpServerPath("/missing"), new SftpServerPath("/usr/lib/sftp-server")));
         try (TransferWatch firedWatch = new TransferWatch(immediateScheduler(), FIXED_CLOCK, Duration.ofSeconds(5), cancelled)) {
             assertThat(sudo3.open(stubSession(true), TARGET, firedWatch)).isEqualTo(new SudoSftpChannels.Opening.ChannelFailed(false));
         }
@@ -549,7 +549,7 @@ class SftpComponentsBoundaryTest {
     @DisplayName("SftpDownloader covers fstat non-regular/oversize, Windows sameFile comparison, size shrink, mid-pump stop, and post-read changes")
     void sftpDownloaderBoundaryCases() {
         SftpFailureClassifier classifier = new SftpFailureClassifier();
-        RemotePathChecker checker = new RemotePathChecker((id, p) -> new PathPolicyDecision.NotApplicable(), classifier);
+        RemotePathChecker checker = new RemotePathChecker((_, _) -> new PathPolicyDecision.NotApplicable(), classifier);
         SftpDownloader downloader = new SftpDownloader(checker, classifier, new SftpChannels());
         AtomicInteger discards = new AtomicInteger();
         SessionLease lease = stubLease(discards);
@@ -559,11 +559,11 @@ class SftpComponentsBoundaryTest {
         DownloadRequest winReq = new DownloadRequest(TARGET, new WindowsRemotePath("C:/work/data.bin"), new FileAccess.Direct(),
             new PathPolicyBinding.NoRootPolicy(), new TransferLimits(Duration.ofSeconds(10), DataSize.ofBytes(10)));
 
-        PayloadSink acceptingSink = chunk -> new SinkResult.Accepted();
+        PayloadSink acceptingSink = _ -> new SinkResult.Accepted();
 
         try (TransferWatch watch = new TransferWatch(immediateScheduler(), FIXED_CLOCK, Duration.ofSeconds(10), new CancelSource())) {
             // 1. fstat returns directory -> UNSAFE_PATH
-            SftpClient fstatDir = sftpProxy((p, m, a) -> switch (m.getName()) {
+            SftpClient fstatDir = sftpProxy((_, m, a) -> switch (m.getName()) {
                 case "lstat" -> ((String) a[0]).endsWith("data.bin") ? regularAttrs(5, 1000, 0x1A4) : dirAttrs();
                 case "open" -> dummyHandle("/work/data.bin");
                 case "stat" -> dirAttrs();
@@ -573,7 +573,7 @@ class SftpComponentsBoundaryTest {
                 .isInstanceOfSatisfying(DownloadResult.Refused.class, r -> assertThat(r.code()).isEqualTo(TransferErrorCode.UNSAFE_PATH));
 
             // 2. fstat returns size > limit -> TooLarge
-            SftpClient fstatHuge = sftpProxy((p, m, a) -> switch (m.getName()) {
+            SftpClient fstatHuge = sftpProxy((_, m, a) -> switch (m.getName()) {
                 case "lstat" -> ((String) a[0]).endsWith("data.bin") ? regularAttrs(5, 1000, 0x1A4) : dirAttrs();
                 case "open" -> dummyHandle("/work/data.bin");
                 case "stat" -> regularAttrs(50, 1000, 0x1A4);
@@ -584,7 +584,7 @@ class SftpComponentsBoundaryTest {
 
             // 3. Windows path: same size & mtime (different mode bits) succeeds, then post-read lstat shows Absent -> FILE_CHANGED
             AtomicInteger winLstatCalls = new AtomicInteger();
-            SftpClient winClient = sftpProxy((p, m, a) -> switch (m.getName()) {
+            SftpClient winClient = sftpProxy((_, m, a) -> switch (m.getName()) {
                 case "lstat" -> {
                     String path = (String) a[0];
                     if (path.endsWith("data.bin")) {
@@ -612,7 +612,7 @@ class SftpComponentsBoundaryTest {
                 .isInstanceOfSatisfying(DownloadResult.Refused.class, r -> assertThat(r.code()).isEqualTo(TransferErrorCode.FILE_CHANGED));
 
             // 4. Windows path with different mtime -> FILE_CHANGED
-            SftpClient winMtimeDiff = sftpProxy((p, m, a) -> switch (m.getName()) {
+            SftpClient winMtimeDiff = sftpProxy((_, m, a) -> switch (m.getName()) {
                 case "lstat" -> ((String) a[0]).endsWith("data.bin") ? regularAttrs(3, 5000, 0x1A4) : dirAttrs();
                 case "open" -> dummyHandle("/C:/work/data.bin");
                 case "stat" -> regularAttrs(3, 9999, 0x1A4);
@@ -622,7 +622,7 @@ class SftpComponentsBoundaryTest {
                 .isInstanceOfSatisfying(DownloadResult.Refused.class, r -> assertThat(r.code()).isEqualTo(TransferErrorCode.FILE_CHANGED));
 
             // 5. Digest count != announced size (file shrank to 1 byte) -> FILE_CHANGED
-            SftpClient shrank = sftpProxy((p, m, a) -> switch (m.getName()) {
+            SftpClient shrank = sftpProxy((_, m, a) -> switch (m.getName()) {
                 case "lstat" -> ((String) a[0]).endsWith("data.bin") ? regularAttrs(5, 1000, 0x1A4) : dirAttrs();
                 case "open" -> dummyHandle("/work/data.bin");
                 case "stat" -> regularAttrs(5, 1000, 0x1A4);
@@ -634,7 +634,7 @@ class SftpComponentsBoundaryTest {
 
             // 6. Post-read handle fstat changed -> FILE_CHANGED
             AtomicInteger statCalls = new AtomicInteger();
-            SftpClient postHandleChanged = sftpProxy((p, m, a) -> switch (m.getName()) {
+            SftpClient postHandleChanged = sftpProxy((_, m, a) -> switch (m.getName()) {
                 case "lstat" -> ((String) a[0]).endsWith("data.bin") ? regularAttrs(2, 1000, 0x1A4) : dirAttrs();
                 case "open" -> dummyHandle("/work/data.bin");
                 case "stat" -> statCalls.incrementAndGet() == 1 ? regularAttrs(2, 1000, 0x1A4) : regularAttrs(2, 2000, 0x1A4);
@@ -646,7 +646,7 @@ class SftpComponentsBoundaryTest {
 
             // 7. Post-read checker.inspect returns Refused -> DownloadResult.Refused
             AtomicInteger lstatForRefuse = new AtomicInteger();
-            SftpClient postRefused = sftpProxy((p, m, a) -> switch (m.getName()) {
+            SftpClient postRefused = sftpProxy((_, m, a) -> switch (m.getName()) {
                 case "lstat" -> {
                     String path = (String) a[0];
                     if (path.endsWith("data.bin")) {
@@ -669,7 +669,7 @@ class SftpComponentsBoundaryTest {
         // 8. Mid-pump cancel -> Failed(CANCELLED)
         CancelSource midCancel = new CancelSource();
         try (TransferWatch watch = new TransferWatch(immediateScheduler(), FIXED_CLOCK, Duration.ofSeconds(10), midCancel)) {
-            SftpClient cancelOnRead = sftpProxy((p, m, a) -> switch (m.getName()) {
+            SftpClient cancelOnRead = sftpProxy((_, m, a) -> switch (m.getName()) {
                 case "lstat" -> ((String) a[0]).endsWith("data.bin") ? regularAttrs(5, 1000, 0x1A4) : dirAttrs();
                 case "open" -> dummyHandle("/work/data.bin");
                 case "stat" -> regularAttrs(5, 1000, 0x1A4);
@@ -691,14 +691,14 @@ class SftpComponentsBoundaryTest {
     @DisplayName("SftpUploader covers pre-write stop, payload size/IO errors, readBack stop/IO errors, inheritMode fallbacks, and NoSpace detection")
     void sftpUploaderBoundaryCases() {
         SftpFailureClassifier classifier = new SftpFailureClassifier();
-        RemotePathChecker checker = new RemotePathChecker((id, p) -> new PathPolicyDecision.NotApplicable(), classifier);
+        RemotePathChecker checker = new RemotePathChecker((_, _) -> new PathPolicyDecision.NotApplicable(), classifier);
         AtomicReplacer replacer = new AtomicReplacer(checker, classifier, new SecureRandom(), FIXED_CLOCK);
         SpaceProbe fullSpace = new SpaceProbe() {
             @Override public boolean exhausted(SftpClient client, String directory) { return true; }
         };
         SftpChannels stubChannels = new SftpChannels() {
             @Override public SftpClient open(ClientSession session) {
-                return sftpProxy((p, m, a) -> null);
+                return sftpProxy((_, _, _) -> null);
             }
         };
         SftpUploader uploader = new SftpUploader(checker, replacer, classifier, stubChannels, fullSpace);
@@ -715,7 +715,7 @@ class SftpComponentsBoundaryTest {
         CancelSource preCancel = new CancelSource();
         preCancel.cancel();
         try (TransferWatch stoppedWatch = new TransferWatch(immediateScheduler(), FIXED_CLOCK, Duration.ofSeconds(10), preCancel)) {
-            SftpClient absentClient = sftpProxy((p, m, a) -> {
+            SftpClient absentClient = sftpProxy((_, m, a) -> {
                 if ("lstat".equals(m.getName())) {
                     if (((String) a[0]).endsWith("out.bin")) {
                         throw new SftpException(SftpConstants.SSH_FX_NO_SUCH_FILE, "absent");
@@ -729,7 +729,7 @@ class SftpComponentsBoundaryTest {
         }
 
         try (TransferWatch watch = new TransferWatch(immediateScheduler(), FIXED_CLOCK, Duration.ofSeconds(10), new CancelSource())) {
-            SftpClient stagingClient = sftpProxy((p, m, a) -> switch (m.getName()) {
+            SftpClient stagingClient = sftpProxy((_, m, a) -> switch (m.getName()) {
                 case "lstat" -> {
                     if (((String) a[0]).endsWith("out.bin")) {
                         throw new SftpException(SftpConstants.SSH_FX_NO_SUCH_FILE, "absent");
@@ -760,7 +760,7 @@ class SftpComponentsBoundaryTest {
                 .isEqualTo(new UploadResult.NotDispatched(TransferFailureCause.LOCAL_IO_FAILED));
 
             // 5. write throws PLAIN_FAILURE + spaceProbe.exhausted() == true -> STAGING_UNAVAILABLE with NoSpace
-            SftpClient noSpaceClient = sftpProxy((p, m, a) -> switch (m.getName()) {
+            SftpClient noSpaceClient = sftpProxy((_, m, a) -> switch (m.getName()) {
                 case "lstat" -> {
                     if (((String) a[0]).endsWith("out.bin")) {
                         throw new SftpException(SftpConstants.SSH_FX_NO_SUCH_FILE, "absent");
@@ -776,7 +776,7 @@ class SftpComponentsBoundaryTest {
 
             // 6. inheritMode: setStat throws PERMISSION_DENIED on 2nd setStat -> Refused(PERMISSION_DENIED)
             AtomicInteger setStatCount = new AtomicInteger();
-            SftpClient inheritDenied = sftpProxy((p, m, a) -> switch (m.getName()) {
+            SftpClient inheritDenied = sftpProxy((_, m, a) -> switch (m.getName()) {
                 case "lstat" -> ((String) a[0]).endsWith("out.bin") ? regularAttrs(3, 1000, 0x1A4) : dirAttrs();
                 case "open" -> dummyHandle((String) a[0]);
                 case "setStat" -> {
@@ -801,7 +801,7 @@ class SftpComponentsBoundaryTest {
             // 6b. inheritMode: PLAIN_FAILURE and OTHER are tolerated (logs warning, proceeds to replace)
             for (int status : new int[] {SftpConstants.SSH_FX_FAILURE, SftpConstants.SSH_FX_OP_UNSUPPORTED}) {
                 AtomicInteger ssCount = new AtomicInteger();
-                SftpClient inheritWarn = sftpProxy((p, m, a) -> switch (m.getName()) {
+                SftpClient inheritWarn = sftpProxy((_, m, a) -> switch (m.getName()) {
                     case "lstat" -> ((String) a[0]).endsWith("out.bin") ? regularAttrs(3, 1000, 0x1A4) : dirAttrs();
                     case "open" -> dummyHandle((String) a[0]);
                     case "setStat" -> {
@@ -828,7 +828,7 @@ class SftpComponentsBoundaryTest {
             // 6c. WindowsRemotePath skips protect() and inheritMode()
             UploadRequest winUpload = new UploadRequest(TARGET, new WindowsRemotePath("C:/work/out.bin"), data.length, digest,
                 OverwriteMode.REPLACE, new FileAccess.Direct(), new PathPolicyBinding.NoRootPolicy(), TransferLimits.defaults());
-            SftpClient winUploadClient = sftpProxy((p, m, a) -> switch (m.getName()) {
+            SftpClient winUploadClient = sftpProxy((_, m, a) -> switch (m.getName()) {
                 case "lstat" -> ((String) a[0]).endsWith("out.bin") ? regularAttrs(3, 1000, 0x1A4) : dirAttrs();
                 case "open" -> dummyHandle((String) a[0]);
                 case "read" -> {
@@ -846,7 +846,7 @@ class SftpComponentsBoundaryTest {
             assertThat(uploader.upload(winUploadClient, lease, watch, winUpload, okSource)).isInstanceOf(UploadResult.Published.class);
 
             // 7. readBack throws IOException -> Unconfirmed(TransportLost)
-            SftpClient readBackFail = sftpProxy((p, m, a) -> switch (m.getName()) {
+            SftpClient readBackFail = sftpProxy((_, m, a) -> switch (m.getName()) {
                 case "lstat" -> {
                     if (((String) a[0]).endsWith("out.bin")) {
                         throw new SftpException(SftpConstants.SSH_FX_NO_SUCH_FILE, "absent");
@@ -865,7 +865,7 @@ class SftpComponentsBoundaryTest {
         // 8. Mid-readBack cancel -> NotDispatched(CANCELLED)
         CancelSource cancelInReadBack = new CancelSource();
         try (TransferWatch watch = new TransferWatch(immediateScheduler(), FIXED_CLOCK, Duration.ofSeconds(10), cancelInReadBack)) {
-            SftpClient readBackCancel = sftpProxy((p, m, a) -> switch (m.getName()) {
+            SftpClient readBackCancel = sftpProxy((_, m, a) -> switch (m.getName()) {
                 case "lstat" -> {
                     if (((String) a[0]).endsWith("out.bin")) {
                         throw new SftpException(SftpConstants.SSH_FX_NO_SUCH_FILE, "absent");
@@ -887,7 +887,7 @@ class SftpComponentsBoundaryTest {
         AtomicInteger plainOpened = new AtomicInteger();
         AtomicInteger sudoOpened = new AtomicInteger();
         AtomicInteger removedOnClient = new AtomicInteger();
-        SftpClient cleanupClient = sftpProxy((p, m, a) -> {
+        SftpClient cleanupClient = sftpProxy((_, m, _) -> {
             if ("remove".equals(m.getName())) {
                 removedOnClient.incrementAndGet();
             }
@@ -912,7 +912,7 @@ class SftpComponentsBoundaryTest {
             new PathPolicyBinding.NoRootPolicy(), new TransferLimits(Duration.ofSeconds(10), DataSize.ofMegabytes(1)));
         CancelSource elevatedCancel = new CancelSource();
         try (TransferWatch watch = new TransferWatch(immediateScheduler(), FIXED_CLOCK, Duration.ofSeconds(10), elevatedCancel)) {
-            SftpClient stopClient = sftpProxy((p, m, a) -> switch (m.getName()) {
+            SftpClient stopClient = sftpProxy((_, m, a) -> switch (m.getName()) {
                 case "lstat" -> {
                     if (((String) a[0]).endsWith("out.bin")) {
                         throw new SftpException(SftpConstants.SSH_FX_NO_SUCH_FILE, "absent");
@@ -936,7 +936,7 @@ class SftpComponentsBoundaryTest {
         // LocalFailure reuses open client directly without opening a second SFTP channel
         AtomicInteger localFailRemovedOnSameClient = new AtomicInteger();
         try (TransferWatch watch = new TransferWatch(immediateScheduler(), FIXED_CLOCK, Duration.ofSeconds(10), new CancelSource())) {
-            SftpClient sameClient = sftpProxy((p, m, a) -> switch (m.getName()) {
+            SftpClient sameClient = sftpProxy((_, m, a) -> switch (m.getName()) {
                 case "lstat" -> {
                     if (((String) a[0]).endsWith("out.bin")) {
                         throw new SftpException(SftpConstants.SSH_FX_NO_SUCH_FILE, "absent");
@@ -987,7 +987,7 @@ class SftpComponentsBoundaryTest {
     @DisplayName("SftpUploader aborts before replacement and cleans up via fresh channel when watch fires between staging and disarm")
     void sftpUploaderAbortsBeforeReplaceWhenWatchFiresBeforeDisarm() {
         SftpFailureClassifier classifier = new SftpFailureClassifier();
-        RemotePathChecker checker = new RemotePathChecker((id, p) -> new PathPolicyDecision.NotApplicable(), classifier);
+        RemotePathChecker checker = new RemotePathChecker((_, _) -> new PathPolicyDecision.NotApplicable(), classifier);
         AtomicReplacer replacer = new AtomicReplacer(checker, classifier, new SecureRandom(), FIXED_CLOCK);
         SpaceProbe spaceProbe = new SpaceProbe();
         byte[] data = "abc".getBytes(StandardCharsets.UTF_8);
@@ -996,7 +996,7 @@ class SftpComponentsBoundaryTest {
 
         AtomicInteger freshOpened = new AtomicInteger();
         AtomicInteger freshRemoved = new AtomicInteger();
-        SftpClient cleanupClient = sftpProxy((p, m, a) -> {
+        SftpClient cleanupClient = sftpProxy((_, m, _) -> {
             if ("remove".equals(m.getName())) {
                 freshRemoved.incrementAndGet();
             }
@@ -1023,7 +1023,7 @@ class SftpComponentsBoundaryTest {
         AtomicInteger targetLstatCount = new AtomicInteger();
         AtomicInteger readCalls = new AtomicInteger();
         try (TransferWatch watch = new TransferWatch(immediateScheduler(), FIXED_CLOCK, Duration.ofSeconds(10), cancel)) {
-            SftpClient stagingClient = sftpProxy((p, m, a) -> switch (m.getName()) {
+            SftpClient stagingClient = sftpProxy((_, m, a) -> switch (m.getName()) {
                 case "lstat" -> {
                     if (((String) a[0]).endsWith("out.bin")) {
                         targetLstatCount.incrementAndGet();
@@ -1069,7 +1069,7 @@ class SftpComponentsBoundaryTest {
     @DisplayName("SftpUploader handles cancellation at read-back EOF, Windows elevated cleanup fallback, and every elevated cleanup open failure")
     void sftpUploaderReadBackEofCancelAndElevatedCleanupFailureBoundaries() {
         SftpFailureClassifier classifier = new SftpFailureClassifier();
-        RemotePathChecker checker = new RemotePathChecker((id, p) -> new PathPolicyDecision.NotApplicable(), classifier);
+        RemotePathChecker checker = new RemotePathChecker((_, _) -> new PathPolicyDecision.NotApplicable(), classifier);
         AtomicReplacer replacer = new AtomicReplacer(checker, classifier, new SecureRandom(), FIXED_CLOCK);
         SpaceProbe spaceProbe = new SpaceProbe();
         byte[] data = "abc".getBytes(StandardCharsets.UTF_8);
@@ -1078,7 +1078,7 @@ class SftpComponentsBoundaryTest {
 
         AtomicInteger plainOpened = new AtomicInteger();
         AtomicInteger plainRemoved = new AtomicInteger();
-        SftpClient plainCleanupClient = sftpProxy((p, m, a) -> {
+        SftpClient plainCleanupClient = sftpProxy((_, m, _) -> {
             if ("remove".equals(m.getName())) {
                 plainRemoved.incrementAndGet();
             }
@@ -1107,7 +1107,7 @@ class SftpComponentsBoundaryTest {
             OverwriteMode.FAIL_IF_EXISTS, new FileAccess.Direct(), new PathPolicyBinding.NoRootPolicy(), TransferLimits.defaults());
         CancelSource eofCancel = new CancelSource();
         try (TransferWatch watch = new TransferWatch(immediateScheduler(), FIXED_CLOCK, Duration.ofSeconds(10), eofCancel)) {
-            SftpClient cancelAtEofClient = sftpProxy((p, m, a) -> switch (m.getName()) {
+            SftpClient cancelAtEofClient = sftpProxy((_, m, a) -> switch (m.getName()) {
                 case "lstat" -> {
                     if (((String) a[0]).endsWith("out.bin")) {
                         throw new SftpException(SftpConstants.SSH_FX_NO_SUCH_FILE, "absent");
@@ -1140,7 +1140,7 @@ class SftpComponentsBoundaryTest {
             new PathPolicyBinding.NoRootPolicy(), TransferLimits.defaults());
         CancelSource winCancel = new CancelSource();
         try (TransferWatch watch = new TransferWatch(immediateScheduler(), FIXED_CLOCK, Duration.ofSeconds(10), winCancel)) {
-            SftpClient stopOnWrite = sftpProxy((p, m, a) -> switch (m.getName()) {
+            SftpClient stopOnWrite = sftpProxy((_, m, a) -> switch (m.getName()) {
                 case "lstat" -> {
                     if (((String) a[0]).endsWith("out.bin")) {
                         throw new SftpException(SftpConstants.SSH_FX_NO_SUCH_FILE, "absent");
@@ -1169,7 +1169,7 @@ class SftpComponentsBoundaryTest {
         sudoOpening.set(new SudoSftpChannels.Opening.Lost(new IOException("transport dropped")));
         CancelSource lostCancel = new CancelSource();
         try (TransferWatch watch = new TransferWatch(immediateScheduler(), FIXED_CLOCK, Duration.ofSeconds(10), lostCancel)) {
-            SftpClient stopOnWrite = sftpProxy((p, m, a) -> switch (m.getName()) {
+            SftpClient stopOnWrite = sftpProxy((_, m, a) -> switch (m.getName()) {
                 case "lstat" -> {
                     if (((String) a[0]).endsWith("out.bin")) {
                         throw new SftpException(SftpConstants.SSH_FX_NO_SUCH_FILE, "absent");
@@ -1202,7 +1202,7 @@ class SftpComponentsBoundaryTest {
             sudoOpening.set(opening);
             CancelSource failCancel = new CancelSource();
             try (TransferWatch watch = new TransferWatch(immediateScheduler(), FIXED_CLOCK, Duration.ofSeconds(10), failCancel)) {
-                SftpClient stopOnWrite = sftpProxy((p, m, a) -> switch (m.getName()) {
+                SftpClient stopOnWrite = sftpProxy((_, m, a) -> switch (m.getName()) {
                     case "lstat" -> {
                         if (((String) a[0]).endsWith("out.bin")) {
                             throw new SftpException(SftpConstants.SSH_FX_NO_SUCH_FILE, "absent");
@@ -1235,7 +1235,7 @@ class SftpComponentsBoundaryTest {
         SftpUploader failingPlainUploader = new SftpUploader(checker, replacer, classifier, failingPlain, spaceProbe, stubSudo);
         CancelSource plainOpenFailCancel = new CancelSource();
         try (TransferWatch watch = new TransferWatch(immediateScheduler(), FIXED_CLOCK, Duration.ofSeconds(10), plainOpenFailCancel)) {
-            SftpClient stopOnWrite = sftpProxy((p, m, a) -> switch (m.getName()) {
+            SftpClient stopOnWrite = sftpProxy((_, m, a) -> switch (m.getName()) {
                 case "lstat" -> {
                     if (((String) a[0]).endsWith("out.bin")) {
                         throw new SftpException(SftpConstants.SSH_FX_NO_SUCH_FILE, "absent");

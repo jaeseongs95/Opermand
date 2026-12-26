@@ -55,7 +55,6 @@ import org.springframework.security.authentication.TestingAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
-import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
@@ -290,25 +289,7 @@ class AdminControllersCoverageTest {
         CapacityService capacityService = newCapacityService(maintStore, ct);
 
         AtomicReference<PolicySnapshot> policyRef = new AtomicReference<>(new PolicySnapshot(0L, CommandPolicyDocument.empty()));
-        CommandPolicyStore policyStore = new CommandPolicyStore() {
-            @Override
-            public PolicySnapshot current() {
-                return policyRef.get();
-            }
-
-            @Override
-            public TargetPolicy targetPolicy(TargetId targetId) {
-                return TargetPolicy.none();
-            }
-
-            @Override
-            public PolicySnapshot replace(CommandPolicyDocument next, long expectedRevision) {
-                PolicySnapshot updated = new PolicySnapshot(expectedRevision + 1L, next);
-                policyRef.set(updated);
-                return updated;
-            }
-        };
-        CommandPolicyService policyService = new CommandPolicyService(policyStore, maintStore, DIGESTER);
+        CommandPolicyService policyService = newInMemoryPolicyService(policyRef, maintStore);
 
         List<Operation> metricsOps = new ArrayList<>();
         int seq = 0;
@@ -1538,25 +1519,7 @@ class AdminControllersCoverageTest {
         InMemoryMaintenanceStore maintStore = new InMemoryMaintenanceStore();
         CapacityService capacityService = newCapacityService(maintStore, ct);
         AtomicReference<PolicySnapshot> policyRef = new AtomicReference<>(new PolicySnapshot(0L, CommandPolicyDocument.empty()));
-        CommandPolicyStore policyStore = new CommandPolicyStore() {
-            @Override
-            public PolicySnapshot current() {
-                return policyRef.get();
-            }
-
-            @Override
-            public TargetPolicy targetPolicy(TargetId targetId) {
-                return TargetPolicy.none();
-            }
-
-            @Override
-            public PolicySnapshot replace(CommandPolicyDocument next, long expectedRevision) {
-                PolicySnapshot updated = new PolicySnapshot(expectedRevision + 1L, next);
-                policyRef.set(updated);
-                return updated;
-            }
-        };
-        CommandPolicyService policyService = new CommandPolicyService(policyStore, maintStore, DIGESTER);
+        CommandPolicyService policyService = newInMemoryPolicyService(policyRef, maintStore);
         OperationQueueView queueView = new OperationQueueView() {
             @Override
             public StateCounts counts() {
@@ -2216,6 +2179,31 @@ class AdminControllersCoverageTest {
             new DecisionRecord.NoDecision(), settlement, RecoveryReason.NONE, cancel,
             target.target().writeProfile(), AuditState.NONE, null
         ));
+    }
+
+    private static CommandPolicyService newInMemoryPolicyService(
+        AtomicReference<PolicySnapshot> policyRef,
+        InMemoryMaintenanceStore maintStore
+    ) {
+        CommandPolicyStore policyStore = new CommandPolicyStore() {
+            @Override
+            public PolicySnapshot current() {
+                return policyRef.get();
+            }
+
+            @Override
+            public TargetPolicy targetPolicy(TargetId targetId) {
+                return TargetPolicy.none();
+            }
+
+            @Override
+            public PolicySnapshot replace(CommandPolicyDocument next, long expectedRevision) {
+                PolicySnapshot updated = new PolicySnapshot(expectedRevision + 1L, next);
+                policyRef.set(updated);
+                return updated;
+            }
+        };
+        return new CommandPolicyService(policyStore, maintStore, DIGESTER);
     }
 
     private static CapacityService newCapacityService(MaintenanceStore maintStore, ConfiguredTargets ct) {

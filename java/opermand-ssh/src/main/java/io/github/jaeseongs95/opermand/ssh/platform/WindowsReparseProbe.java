@@ -80,7 +80,7 @@ public final class WindowsReparseProbe implements HiddenLinkProbe {
         String encoded = Base64.getEncoder().encodeToString(path.value().getBytes(StandardCharsets.UTF_8));
         PreparedCommand command = wrapper.prepare(new CommandText(SCRIPT.replace(PLACEHOLDER, encoded)), new WorkingDirectory.Default());
         ExecutionLimits executionLimits = new ExecutionLimits(limits.deadline(), ExecutionLimits.DEFAULT_STOP_GRACE, DataSize.ofKilobytes(16));
-        ExecutionOutcome outcome = executor.run(new RemoteExecution(target, command, executionLimits, ExecReply.NOT_AWAITED), frame -> new SinkResult.Accepted(), control).outcome();
+        ExecutionOutcome outcome = executor.run(new RemoteExecution(target, command, executionLimits, ExecReply.NOT_AWAITED), _ -> new SinkResult.Accepted(), control).outcome();
         if (outcome.reason() == ExecutionReason.EXIT && outcome.exit() instanceof ExitStatus.Exited(int code) && outcome.failure().code() != ExecutionErrorCode.SSH_CONNECT_FAILED) {
             return switch (code) {
                 case 0 -> new Clear();

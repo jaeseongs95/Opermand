@@ -41,7 +41,7 @@ public final class HttpUploadTransport implements UploadTransport {
     private final Duration requestTimeout;
 
     public HttpUploadTransport(HttpClient httpClient, JsonMapper jsonMapper) {
-        this(httpClient, jsonMapper, origin -> Map.of(), DEFAULT_REQUEST_TIMEOUT);
+        this(httpClient, jsonMapper, _ -> Map.of(), DEFAULT_REQUEST_TIMEOUT);
     }
 
     public HttpUploadTransport(

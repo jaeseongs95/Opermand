@@ -154,7 +154,7 @@ class ExecutionDispatcherTest {
     @DisplayName("drain catches runtime failures, caps MAX_STEPS per round, and re-schedules when woken during finally")
     void drainHandlesRuntimeErrorsMaxStepsAndConcurrentWake() {
         AtomicInteger calls = new AtomicInteger();
-        when(scheduler.select(any())).thenAnswer(inv -> {
+        when(scheduler.select(any())).thenAnswer(_ -> {
             int n = calls.incrementAndGet();
             if (n <= 1001) {
                 return new SchedulingDecision.Claim(OP_1, 1L);
@@ -169,7 +169,7 @@ class ExecutionDispatcherTest {
 
         AtomicReference<ExecutionDispatcher> ref = new AtomicReference<>();
         AtomicInteger selectCount = new AtomicInteger();
-        when(scheduler.select(any())).thenAnswer(inv -> {
+        when(scheduler.select(any())).thenAnswer(_ -> {
             int n = selectCount.incrementAndGet();
             if (n == 1) {
                 ref.get().wake();
@@ -286,7 +286,7 @@ class ExecutionDispatcherTest {
     void coversLimitsSourceMidDrainCloseAndShutdownDrainInterruptions() throws Exception {
         // 1. ConcurrencyLimitsSource overload + mid-drain close prevents claim from executing
         AtomicReference<ExecutionDispatcher> midDrainRef = new AtomicReference<>();
-        when(scheduler.select(any())).thenAnswer(inv -> {
+        when(scheduler.select(any())).thenAnswer(_ -> {
             midDrainRef.get().closeAndDrain(Duration.ZERO);
             return new SchedulingDecision.Claim(OP_1, 1L);
         });
@@ -311,7 +311,7 @@ class ExecutionDispatcherTest {
         // 3. closeAndDrain interrupted while waiting for an active drain round restores interrupt status and returns false
         CountDownLatch enteredDrain = new CountDownLatch(1);
         CountDownLatch releaseDrain = new CountDownLatch(1);
-        when(scheduler.select(any())).thenAnswer(inv -> {
+        when(scheduler.select(any())).thenAnswer(_ -> {
             enteredDrain.countDown();
             if (!releaseDrain.await(5, TimeUnit.SECONDS)) {
                 throw new IllegalStateException("Drain wait timed out");

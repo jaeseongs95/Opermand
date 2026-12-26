@@ -680,7 +680,7 @@ class EnvironmentCredentialSourceTest {
         Path config = Files.writeString(directory.resolve("config-jump.toml"), "[[profiles]]\nname = \"aws-local\"\nhost = \"h\"\nuser = \"u\"\n");
         ProfileCatalog catalog = loader.load(config);
         ProfileEntry entry = catalog.entries().getFirst();
-        ProxyJumpResolver resolver = new ProxyJumpResolver(alias -> new ProfileLookup.Found(entry.connection()),
+        ProxyJumpResolver resolver = new ProxyJumpResolver(_ -> new ProfileLookup.Found(entry.connection()),
             new EnvironmentCredentialSource(environment(Map.of("SSH_MCP_AWS_LOCAL_KEY", key.toString())), catalog));
 
         JumpResolution resolution = resolver.resolve(entry.alias());
@@ -696,7 +696,7 @@ class EnvironmentCredentialSourceTest {
         Path config = Files.writeString(directory.resolve("config-missing-jump.toml"), "[[profiles]]\nname = \"aws-local\"\nhost = \"h\"\nuser = \"u\"\nauth = \"password\"\n");
         ProfileCatalog catalog = loader.load(config);
         ProfileEntry entry = catalog.entries().getFirst();
-        ProxyJumpResolver resolver = new ProxyJumpResolver(alias -> new ProfileLookup.Found(entry.connection()),
+        ProxyJumpResolver resolver = new ProxyJumpResolver(_ -> new ProfileLookup.Found(entry.connection()),
             new EnvironmentCredentialSource(environment(Map.of()), catalog));
 
         Logger logger = (Logger) LoggerFactory.getLogger(ProxyJumpResolver.class);

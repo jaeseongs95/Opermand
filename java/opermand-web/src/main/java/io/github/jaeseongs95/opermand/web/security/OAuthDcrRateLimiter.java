@@ -34,7 +34,7 @@ public final class OAuthDcrRateLimiter {
         Objects.requireNonNull(key, "key");
         long nowSec = clock.instant().getEpochSecond();
         long windowStart = (nowSec / windowSeconds) * windowSeconds;
-        WindowBucket existing = buckets.computeIfPresent(key, (k, cur) -> advanceOrReset(cur, windowStart));
+        WindowBucket existing = buckets.computeIfPresent(key, (_, cur) -> advanceOrReset(cur, windowStart));
         if (existing != null) {
             return existing.count.get() > maxRequestsPerWindow ? retryAfterSeconds(windowStart, nowSec) : 0L;
         }
@@ -47,7 +47,7 @@ public final class OAuthDcrRateLimiter {
             }
             WindowBucket bucket = buckets.compute(
                 key,
-                (k, cur) -> cur == null ? new WindowBucket(windowStart, new AtomicInteger(1)) : advanceOrReset(cur, windowStart)
+                (_, cur) -> cur == null ? new WindowBucket(windowStart, new AtomicInteger(1)) : advanceOrReset(cur, windowStart)
             );
             return bucket.count.get() > maxRequestsPerWindow ? retryAfterSeconds(windowStart, nowSec) : 0L;
         }

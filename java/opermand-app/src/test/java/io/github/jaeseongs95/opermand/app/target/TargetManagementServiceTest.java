@@ -1809,7 +1809,7 @@ class TargetManagementServiceTest {
         );
         svc.run();
 
-        for (String bad : List.of("/srv/\u3164app", "/srv/\u034Fapp", "/srv/\uFFA0app", "/srv/\u115Fapp", "/srv/\uD800app", "\0/srv/app\n")) {
+        for (String bad : List.of("/srv/" + (char) 0x3164 + "app", "/srv/\u034Fapp", "/srv/" + (char) 0xFFA0 + "app", "/srv/" + (char) 0x115F + "app", "/srv/\uD800app", "\0/srv/app\n")) {
             TargetManagementPort.AttachTargetCommand badWorkdir = new TargetManagementPort.AttachTargetCommand(
                 1L, "node01", "Node 01", TargetOs.LINUX, true, ProfileMode.DIRECT,
                 "10.0.0.10", 22, "ops", PIN, null, AuthMethod.AGENT,
@@ -1847,7 +1847,7 @@ class TargetManagementServiceTest {
             .isEqualTo(TargetManagementError.INVALID_CONFIG);
 
         // Actor containing invisible filler or lone surrogate is dropped from audit correlationKey
-        svc.attach(directAttach("node02", "10.0.0.12", "bastion", SecretValue.of("pw-2")), "owner\u3164spoof");
+        svc.attach(directAttach("node02", "10.0.0.12", "bastion", SecretValue.of("pw-2")), "owner" + (char) 0x3164 + "spoof");
         assertThat(audits.getLast().correlationKey()).isNull();
         svc.testConnection(new TargetId("node02"), "owner\uD800spoof");
         assertThat(audits.getLast().correlationKey()).isNull();
@@ -1964,7 +1964,7 @@ class TargetManagementServiceTest {
         );
         svc.run();
 
-        List<String> hiddenValues = List.of("\n\r\t", "\u200B", "\u202E", "\uFEFF", "\u3164", "\u034F", "\uFFA0", "\uDB40\uDC20", "\uD800");
+        List<String> hiddenValues = List.of("\n\r\t", "\u200B", "\u202E", "\uFEFF", Character.toString(0x3164), "\u034F", Character.toString(0xFFA0), "\uDB40\uDC20", "\uD800");
         for (String bad : hiddenValues) {
             assertInvalidFieldMessage(svc, "targetId", new TargetManagementPort.AttachTargetCommand(
                 1L, bad, "Node", TargetOs.LINUX, true, ProfileMode.DIRECT,

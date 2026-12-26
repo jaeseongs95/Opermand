@@ -260,7 +260,7 @@ class TwoPortContextTest {
         if (authorization != null) {
             req = req.header(HttpHeaders.AUTHORIZATION, authorization);
         }
-        return req.exchange((request, response) -> new Reply(
+        return req.exchange((_, response) -> new Reply(
             response.getStatusCode().value(),
             response.getHeaders(),
             new String(response.getBody().readAllBytes(), StandardCharsets.UTF_8)
@@ -274,7 +274,7 @@ class TwoPortContextTest {
         if (authorization != null) {
             req = req.header(HttpHeaders.AUTHORIZATION, authorization);
         }
-        return req.body(body).exchange((request, response) -> new Reply(
+        return req.body(body).exchange((_, response) -> new Reply(
             response.getStatusCode().value(),
             response.getHeaders(),
             new String(response.getBody().readAllBytes(), StandardCharsets.UTF_8)

@@ -32,7 +32,7 @@ import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * The POSIX command-line name grammar, against the cases of 2.x test/command-line.test.mjs, test/command-limits.test.mjs and test/multiline-commands.test.mjs.
- * The four checks of {@code CommandLineGrammarContract} are written out here (the contract class is not on the classpath of this module's tests): a complete
+ * The four grammar contract checks are written out here: a complete
  * line names its programs and every name is a comparison key, an unknown construct is incomplete and not an exception, the answer depends on the text only, and a
  * name is accepted or refused as an answer.
  */
@@ -67,7 +67,7 @@ class PosixCommandLineGrammarTest {
         }
     }
 
-    // ---- the four checks of CommandLineGrammarContract ----
+    // ---- the four grammar contract checks ----
 
     @VeridgerCase("SSH_PORTAL-TC-SEC-0668")
     @Test

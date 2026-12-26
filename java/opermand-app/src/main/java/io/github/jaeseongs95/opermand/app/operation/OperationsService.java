@@ -99,7 +99,7 @@ public class OperationsService {
             pending.cancel(false);
             return CompletableFuture.completedStage(observed(again, seen));
         }
-        return pending.thenApply(result -> observed(require(id), seen));
+        return pending.thenApply(_ -> observed(require(id), seen));
     }
 
     /**
@@ -177,7 +177,7 @@ public class OperationsService {
     }
 
     private Operation require(OperationId id) {
-        Supplier<Optional<Operation>> fetched = Objects.requireNonNull(readTx.execute(status -> journal.fetch(id)), "fetched");
+        Supplier<Optional<Operation>> fetched = Objects.requireNonNull(readTx.execute(_ -> journal.fetch(id)), "fetched");
         return fetched.get().orElseThrow(() -> new RequestRefusedException(RequestErrorCode.OPERATION_NOT_FOUND));
     }
 }

@@ -143,7 +143,7 @@ class MaintenanceServiceTest {
             e -> assertThat(e.code()).isEqualTo(RequestErrorCode.INVALID_OPERATION_INPUT));
         assertThatThrownBy(() -> service.reserve("o".repeat(129))).isInstanceOfSatisfying(RequestRefusedException.class,
             e -> assertThat(e.code()).isEqualTo(RequestErrorCode.INVALID_OPERATION_INPUT));
-        for (String hiddenOwner : List.of("\0alice\n", "alice\u3164", "alice\u202E", "alice\uD800")) {
+        for (String hiddenOwner : List.of("\0alice\n", "alice" + (char) 0x3164, "alice\u202E", "alice\uD800")) {
             assertThatThrownBy(() -> service.reserve(hiddenOwner)).isInstanceOfSatisfying(RequestRefusedException.class,
                 e -> assertThat(e.code()).isEqualTo(RequestErrorCode.INVALID_OPERATION_INPUT));
         }

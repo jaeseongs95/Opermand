@@ -117,7 +117,7 @@ public final class OAuthKeyBootstrapService implements StartupStep {
             // Read latest committed DB state first, then load disk keys outside any DB transaction.
             // Because replacement keys are persisted before DB commit and retired key files are removed only after
             // publication, DB-then-disk under keyRingLock keeps active keys present and prevents retired key resurrection.
-            List<SigningKeyRow> latestRows = readTx.execute(status -> repository.listSigningKeys());
+            List<SigningKeyRow> latestRows = readTx.execute(_ -> repository.listSigningKeys());
             Map<String, LoadedSigningKey> onDisk = keyStore.loadAllKeys(keyDir);
             publishSnapshotLocked(latestRows == null ? List.of() : latestRows, onDisk);
         } finally {
@@ -131,7 +131,7 @@ public final class OAuthKeyBootstrapService implements StartupStep {
         Map<String, LoadedSigningKey> onDisk = new LinkedHashMap<>(keyStore.loadAllKeys(keyDir));
 
         // Phase 2 (short read DB tx): inspect persisted key metadata.
-        List<SigningKeyRow> dbRows = readTx.execute(status -> repository.listSigningKeys());
+        List<SigningKeyRow> dbRows = readTx.execute(_ -> repository.listSigningKeys());
         SigningKeyRow activeDbRow = dbRows == null ? null : dbRows.stream()
             .filter(r -> r.state() == OAuthKeyState.ACTIVE)
             .findFirst()
@@ -152,7 +152,7 @@ public final class OAuthKeyBootstrapService implements StartupStep {
         LoadedSigningKey toInsert = newlyGenerated;
         List<SigningKeyRow> finalRows;
         try {
-            finalRows = tx.execute(status -> {
+            finalRows = tx.execute(_ -> {
                 if (toInsert != null) {
                     Instant now = clock.instant();
                     repository.insertSigningKey(new SigningKeyRow(

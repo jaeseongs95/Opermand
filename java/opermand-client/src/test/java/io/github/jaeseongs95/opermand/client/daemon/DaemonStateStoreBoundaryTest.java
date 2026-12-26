@@ -306,13 +306,13 @@ class DaemonStateStoreBoundaryTest {
                 });
 
             // Null walChannel is rejected with IllegalStateException instead of NPE
-            store.wrapWalChannelForTest(ch -> null);
+            store.wrapWalChannelForTest(_ -> null);
             assertThatThrownBy(() -> store.registerWatch("prod", "codex", SESSION_A, OP_ID_A, null, "srv-1"))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("closed");
 
             // Restore real WAL channel so try-with-resources close succeeds cleanly
-            store.wrapWalChannelForTest(ch -> realWalRef.get());
+            store.wrapWalChannelForTest(_ -> realWalRef.get());
         }
 
         // 2. walChannel.close() failure during compactNow() wraps in UncheckedIOException

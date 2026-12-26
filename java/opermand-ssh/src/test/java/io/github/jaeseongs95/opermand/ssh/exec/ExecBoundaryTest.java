@@ -270,7 +270,7 @@ class ExecBoundaryTest {
             new ExecutionLimits(Duration.ofSeconds(5), Duration.ofMillis(100), DataSize.ofKilobytes(64)),
             ExecReply.AWAITED);
         ExecSupervisor sup = new ExecSupervisor(
-            req, f -> new SinkResult.Accepted(), new ExecutionControl(new CancelSource(), () -> { }),
+            req, _ -> new SinkResult.Accepted(), new ExecutionControl(new CancelSource(), () -> { }),
             handle.lease(), new TimelineRecorder(FIXED_CLOCK), new RecordingScheduler(new ArrayList<>()),
             Runnable::run, FIXED_CLOCK, new ChannelSignals(), AdapterFixture.defaultSettings(), new ExecOutcomes());
 
@@ -302,7 +302,7 @@ class ExecBoundaryTest {
         ExecSupervisor sup1 = new ExecSupervisor(
             new RemoteExecution(TARGET, new PreparedCommand("echo 1", StdinBytes.none(), CommandKind.COMMAND),
                 new ExecutionLimits(Duration.ofSeconds(5), Duration.ofMillis(100), DataSize.ofKilobytes(64)), ExecReply.AWAITED),
-            f -> new SinkResult.Accepted(), new ExecutionControl(new CancelSource(), () -> { }),
+            _ -> new SinkResult.Accepted(), new ExecutionControl(new CancelSource(), () -> { }),
             h1.lease(), new TimelineRecorder(FIXED_CLOCK), new RecordingScheduler(scheduled1), Runnable::run, FIXED_CLOCK,
             new ChannelSignals(), AdapterFixture.defaultSettings(), new ExecOutcomes());
 
@@ -322,7 +322,7 @@ class ExecBoundaryTest {
         ExecSupervisor sup2 = new ExecSupervisor(
             new RemoteExecution(TARGET, new PreparedCommand("echo 2", StdinBytes.none(), CommandKind.COMMAND),
                 new ExecutionLimits(Duration.ofSeconds(5), Duration.ofMillis(100), DataSize.ofKilobytes(64)), ExecReply.NOT_AWAITED),
-            f -> new SinkResult.Accepted(), new ExecutionControl(new CancelSource(), () -> { }),
+            _ -> new SinkResult.Accepted(), new ExecutionControl(new CancelSource(), () -> { }),
             h2.lease(), new TimelineRecorder(FIXED_CLOCK), new RecordingScheduler(new ArrayList<>()), Runnable::run, FIXED_CLOCK,
             new ChannelSignals(), AdapterFixture.defaultSettings(), new ExecOutcomes());
         sup2.supervisedChannel().markRequestStarted();
@@ -331,7 +331,7 @@ class ExecBoundaryTest {
 
         // 3. requestWritten with rejecting executor + ProcessTreeKill + replyTimedOut + signalLater + forceClose + settleIfRunning
         List<Runnable> scheduled = new CopyOnWriteArrayList<>();
-        TaskExecutor rejecting = task -> {
+        TaskExecutor rejecting = _ -> {
             throw new RejectedExecutionException("full");
         };
         RemoteExecution treeReq = new RemoteExecution(
@@ -342,7 +342,7 @@ class ExecBoundaryTest {
             new RemoteStopPolicy.ProcessTreeKill(new PreparedCommand("kill-tree", StdinBytes.none(), CommandKind.COMMAND)));
         TestChannelLeases.Handle h3 = TestChannelLeases.create(liveSession, false, 3, FIXED_CLOCK);
         ExecSupervisor sup3 = new ExecSupervisor(
-            treeReq, f -> new SinkResult.Accepted(), new ExecutionControl(new CancelSource(), () -> { }),
+            treeReq, _ -> new SinkResult.Accepted(), new ExecutionControl(new CancelSource(), () -> { }),
             h3.lease(), new TimelineRecorder(FIXED_CLOCK), new RecordingScheduler(scheduled), rejecting, FIXED_CLOCK,
             new ChannelSignals(), AdapterFixture.defaultSettings(), new ExecOutcomes());
         sup3.requestWritten();
@@ -368,7 +368,7 @@ class ExecBoundaryTest {
         ExecSupervisor sup4 = new ExecSupervisor(
             new RemoteExecution(TARGET, new PreparedCommand("echo 4", StdinBytes.none(), CommandKind.COMMAND),
                 new ExecutionLimits(Duration.ofSeconds(5), Duration.ofMillis(90), DataSize.ofKilobytes(64)), ExecReply.NOT_AWAITED),
-            f -> new SinkResult.Accepted(), new ExecutionControl(new CancelSource(), () -> { }),
+            _ -> new SinkResult.Accepted(), new ExecutionControl(new CancelSource(), () -> { }),
             h4.lease(), new TimelineRecorder(FIXED_CLOCK), new RecordingScheduler(new ArrayList<>()), Runnable::run, FIXED_CLOCK,
             new ChannelSignals(), AdapterFixture.defaultSettings(), new ExecOutcomes());
         sup4.requestStop(StopReason.DEADLINE);
@@ -401,7 +401,7 @@ class ExecBoundaryTest {
         ExecSupervisor supPreCancel = new ExecSupervisor(
             new RemoteExecution(TARGET, new PreparedCommand("echo 5", StdinBytes.none(), CommandKind.COMMAND),
                 new ExecutionLimits(Duration.ofSeconds(5), Duration.ofMillis(50), DataSize.ofKilobytes(64)), ExecReply.NOT_AWAITED),
-            f -> new SinkResult.Accepted(), new ExecutionControl(preCancel, () -> { }),
+            _ -> new SinkResult.Accepted(), new ExecutionControl(preCancel, () -> { }),
             TestChannelLeases.create(preCancelSess, false, 3, FIXED_CLOCK).lease(), new TimelineRecorder(FIXED_CLOCK),
             new RecordingScheduler(new ArrayList<>()), Runnable::run, FIXED_CLOCK,
             new ChannelSignals(), AdapterFixture.defaultSettings(), new ExecOutcomes());
@@ -412,9 +412,9 @@ class ExecBoundaryTest {
         ExecSupervisor supReplied = new ExecSupervisor(
             new RemoteExecution(TARGET, new PreparedCommand("echo 6", StdinBytes.none(), CommandKind.COMMAND),
                 new ExecutionLimits(Duration.ofSeconds(5), Duration.ofMillis(50), DataSize.ofKilobytes(64)), ExecReply.AWAITED),
-            f -> new SinkResult.Accepted(), new ExecutionControl(new CancelSource(), () -> { }),
+            _ -> new SinkResult.Accepted(), new ExecutionControl(new CancelSource(), () -> { }),
             TestChannelLeases.create(liveSession, false, 3, FIXED_CLOCK).lease(), new TimelineRecorder(FIXED_CLOCK),
-            new RecordingScheduler(repliedScheduled), task -> { }, FIXED_CLOCK,
+            new RecordingScheduler(repliedScheduled), _ -> { }, FIXED_CLOCK,
             new ChannelSignals(), AdapterFixture.defaultSettings(), new ExecOutcomes());
         supReplied.requestWritten();
         int timersBeforeTimeout = repliedScheduled.size();
@@ -455,7 +455,7 @@ class ExecBoundaryTest {
             RemoteExecution req = new RemoteExecution(TARGET, new PreparedCommand("cmd", StdinBytes.none(), CommandKind.COMMAND),
                 new ExecutionLimits(Duration.ofSeconds(5), Duration.ofMillis(50), DataSize.ofKilobytes(64)),
                 ExecReply.NOT_AWAITED, new RemoteStopPolicy.ProcessTreeKill(cleanupCmd));
-            ExecSupervisor sup = new ExecSupervisor(req, f -> new SinkResult.Accepted(), new ExecutionControl(new CancelSource(), () -> { }),
+            ExecSupervisor sup = new ExecSupervisor(req, _ -> new SinkResult.Accepted(), new ExecutionControl(new CancelSource(), () -> { }),
                 TestChannelLeases.create(sess, false, 3, FIXED_CLOCK).lease(), new TimelineRecorder(FIXED_CLOCK),
                 new RecordingScheduler(new ArrayList<>()), Runnable::run, FIXED_CLOCK,
                 new ChannelSignals(), AdapterFixture.defaultSettings(), new ExecOutcomes());
@@ -470,7 +470,7 @@ class ExecBoundaryTest {
         RemoteExecution req = new RemoteExecution(TARGET, new PreparedCommand("cmd", StdinBytes.none(), CommandKind.COMMAND),
             new ExecutionLimits(Duration.ofSeconds(5), Duration.ofMillis(50), DataSize.ofKilobytes(64)),
             ExecReply.NOT_AWAITED, new RemoteStopPolicy.ProcessTreeKill(cleanupCmd));
-        ExecSupervisor sup = new ExecSupervisor(req, f -> new SinkResult.Accepted(), new ExecutionControl(new CancelSource(), () -> { }),
+        ExecSupervisor sup = new ExecSupervisor(req, _ -> new SinkResult.Accepted(), new ExecutionControl(new CancelSource(), () -> { }),
             TestChannelLeases.create(failingSess, false, 3, FIXED_CLOCK).lease(), new TimelineRecorder(FIXED_CLOCK),
             new RecordingScheduler(new ArrayList<>()), Runnable::run, FIXED_CLOCK,
             new ChannelSignals(), AdapterFixture.defaultSettings(), new ExecOutcomes());
@@ -497,7 +497,7 @@ class ExecBoundaryTest {
                 new RemoteStopPolicy.ProcessTreeKill(new PreparedCommand("taskkill", StdinBytes.none(), CommandKind.COMMAND)));
 
             long startNanos = System.nanoTime();
-            var report = adapter.executor().run(exec, f -> new SinkResult.Accepted(), new ExecutionControl(new CancelSource(), () -> { }));
+            var report = adapter.executor().run(exec, _ -> new SinkResult.Accepted(), new ExecutionControl(new CancelSource(), () -> { }));
             Duration elapsed = Duration.ofNanos(System.nanoTime() - startNanos);
 
             assertThat(report.outcome().reason()).isEqualTo(ExecutionReason.EXIT);
@@ -562,7 +562,7 @@ class ExecBoundaryTest {
             ExecReply.NOT_AWAITED, new RemoteStopPolicy.ProcessTreeKill(cleanupCmd));
         var trackExec = Executors.newVirtualThreadPerTaskExecutor();
         try {
-            ExecSupervisor singleSup = new ExecSupervisor(singleReq, f -> new SinkResult.Accepted(), new ExecutionControl(new CancelSource(), () -> { }),
+            ExecSupervisor singleSup = new ExecSupervisor(singleReq, _ -> new SinkResult.Accepted(), new ExecutionControl(new CancelSource(), () -> { }),
                 singleHandle.lease(), new TimelineRecorder(FIXED_CLOCK), new RecordingScheduler(new ArrayList<>()), trackExec::execute, FIXED_CLOCK,
                 new ChannelSignals(), AdapterFixture.defaultSettings(), new ExecOutcomes());
             CoreModuleProperties.CHANNEL_CLOSE_TIMEOUT.set(singleSup.supervisedChannel(), Duration.ofMillis(40));
@@ -572,7 +572,7 @@ class ExecBoundaryTest {
 
             // Single-permit session whose main channel is already closed proceeds with cleanup and confirms exit 0
             TestChannelLeases.Handle closedMainHandle = TestChannelLeases.create(singlePermitSess, false, 1, 1, FIXED_CLOCK);
-            ExecSupervisor closedMainSup = new ExecSupervisor(singleReq, f -> new SinkResult.Accepted(), new ExecutionControl(new CancelSource(), () -> { }),
+            ExecSupervisor closedMainSup = new ExecSupervisor(singleReq, _ -> new SinkResult.Accepted(), new ExecutionControl(new CancelSource(), () -> { }),
                 closedMainHandle.lease(), new TimelineRecorder(FIXED_CLOCK), new RecordingScheduler(new ArrayList<>()), trackExec::execute, FIXED_CLOCK,
                 new ChannelSignals(), AdapterFixture.defaultSettings(), new ExecOutcomes());
             closedMainSup.supervisedChannel().close(true).await(Duration.ofSeconds(5));
@@ -592,7 +592,7 @@ class ExecBoundaryTest {
                 @Override public @NonNull ScheduledFuture<?> scheduleWithFixedDelay(@NonNull Runnable task, @NonNull Instant startTime, @NonNull Duration delay) { throw new UnsupportedOperationException(); }
                 @Override public @NonNull ScheduledFuture<?> scheduleWithFixedDelay(@NonNull Runnable task, @NonNull Duration delay) { throw new UnsupportedOperationException(); }
             };
-            ExecSupervisor doneSup = new ExecSupervisor(singleReq, f -> new SinkResult.Accepted(), new ExecutionControl(new CancelSource(), () -> { }),
+            ExecSupervisor doneSup = new ExecSupervisor(singleReq, _ -> new SinkResult.Accepted(), new ExecutionControl(new CancelSource(), () -> { }),
                 TestChannelLeases.create(singlePermitSess, false, 3, FIXED_CLOCK).lease(), new TimelineRecorder(FIXED_CLOCK),
                 trackingScheduler, Runnable::run, FIXED_CLOCK, new ChannelSignals(), AdapterFixture.defaultSettings(), new ExecOutcomes());
             doneSup.settle(ExecutionOutcome.exited(0, List.of()));
@@ -699,7 +699,7 @@ class ExecBoundaryTest {
             CancelSource cancel = new CancelSource();
             ExecSupervisor sup = new ExecSupervisor(
                 exec,
-                frame -> {
+                _ -> {
                     firstOutput.countDown();
                     return new SinkResult.Accepted();
                 },
@@ -807,7 +807,7 @@ class ExecBoundaryTest {
             CancelSource cancel = new CancelSource();
             ExecSupervisor sup = new ExecSupervisor(
                 exec,
-                f -> new SinkResult.Accepted(),
+                _ -> new SinkResult.Accepted(),
                 new ExecutionControl(cancel, () -> { }),
                 leaseHandle.lease(),
                 new TimelineRecorder(Clock.systemUTC()),

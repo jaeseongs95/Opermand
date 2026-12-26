@@ -182,7 +182,7 @@ class UploadTest {
     @ValueSource(booleans = {false, true})
     @DisplayName("a replacement that was read back and confirmed stays published when the read handle cannot be closed afterwards: the file is there and no rollback happened")
     void aFailingCloseOfTheConfirmingHandleDoesNotUndoTheReplacement(boolean replacingAnExistingFile) throws IOException {
-        try (TransferBed testBed = startWith(client -> new SftpDoubles().failingToCloseTheReadHandle(client, "/out.bin"))) {
+        try (TransferBed testBed = startWith(client -> new SftpDoubles().failingToCloseOutBinReadHandle(client))) {
             if (replacingAnExistingFile) {
                 Files.write(root.resolve("out.bin"), OLD);
             }
@@ -227,7 +227,7 @@ class UploadTest {
                 }
                 return new SftpDoubles().channelEndingAtTheTemporaryFile(super.open(session), cancel::cancel);
             }
-        }, ScriptedExecutor.everythingSucceeds(), (target, path) -> new PathPolicyDecision.NotApplicable())) {
+        }, ScriptedExecutor.everythingSucceeds(), (_, _) -> new PathPolicyDecision.NotApplicable())) {
             byte[] content = pattern(1024);
 
             UploadResult result = testBed.transfer().upload(testBed.upload("/out.bin", content, OverwriteMode.FAIL_IF_EXISTS), TransferBed.source(content), testBed.control(cancel));
@@ -255,7 +255,7 @@ class UploadTest {
     @Test
     @DisplayName("replacing an existing file stages the temporary file exclusively over its pinned handle without path-based write, read, or setStat")
     void stagingNeverUsesPathBasedWriteReadOrSetStatOnTemporaryFile() throws IOException {
-        try (TransferBed testBed = startWith(client -> new SftpDoubles().forbiddingPathOperationsOn(client, ".part"))) {
+        try (TransferBed testBed = startWith(client -> new SftpDoubles().forbiddingPathOperationsOnPart(client))) {
             Files.write(root.resolve("existing.bin"), OLD);
             byte[] content = pattern(4096);
 
@@ -417,7 +417,7 @@ class UploadTest {
     @DisplayName("S3-SF-05 (b) a flush that is tried and fails after the replacement: Unconfirmed(DurabilityUnconfirmed), never Published; the file stays in place")
     void failedFlushIsUnconfirmed() throws IOException {
         FlushRefusingChannels channels = new FlushRefusingChannels();
-        try (TransferBed testBed = TransferBed.start(root, true, channels, ScriptedExecutor.everythingSucceeds(), (target, path) -> new io.github.jaeseongs95.opermand.app.remote.PathPolicyDecision.NotApplicable())) {
+        try (TransferBed testBed = TransferBed.start(root, true, channels, ScriptedExecutor.everythingSucceeds(), (_, _) -> new io.github.jaeseongs95.opermand.app.remote.PathPolicyDecision.NotApplicable())) {
             byte[] content = pattern(4096);
 
             UploadResult result = testBed.transfer().upload(testBed.upload("/flush.bin", content, OverwriteMode.FAIL_IF_EXISTS), TransferBed.source(content), testBed.control());
@@ -433,7 +433,7 @@ class UploadTest {
     @DisplayName("S3-SF-05 a server that does not offer the flush is no reason for doubt: Published, and no flush is tried")
     void aFlushThatIsNotOfferedIsNotTried() throws IOException {
         FlushRefusingChannels channels = new FlushRefusingChannels(false);
-        try (TransferBed testBed = TransferBed.start(root, true, channels, ScriptedExecutor.everythingSucceeds(), (target, path) -> new io.github.jaeseongs95.opermand.app.remote.PathPolicyDecision.NotApplicable())) {
+        try (TransferBed testBed = TransferBed.start(root, true, channels, ScriptedExecutor.everythingSucceeds(), (_, _) -> new io.github.jaeseongs95.opermand.app.remote.PathPolicyDecision.NotApplicable())) {
             byte[] content = pattern(4096);
 
             UploadResult result = testBed.transfer().upload(testBed.upload("/noflush.bin", content, OverwriteMode.FAIL_IF_EXISTS), TransferBed.source(content), testBed.control());
@@ -641,7 +641,7 @@ class UploadTest {
     }
 
     private static SftpClient reportingSymbolicLinks(SftpClient real, Set<String> symlinkPaths) {
-        return (SftpClient) Proxy.newProxyInstance(SftpClient.class.getClassLoader(), new Class<?>[] {SftpClient.class}, (proxy, method, args) -> {
+        return (SftpClient) Proxy.newProxyInstance(SftpClient.class.getClassLoader(), new Class<?>[] {SftpClient.class}, (_, method, args) -> {
             if ("lstat".equals(method.getName()) && args != null && args.length == 1 && args[0] instanceof String path && symlinkPaths.contains(path)) {
                 SftpClient.Attributes attrs = new SftpClient.Attributes();
                 attrs.setType(SftpConstants.SSH_FILEXFER_TYPE_SYMLINK);
@@ -672,7 +672,7 @@ class UploadTest {
     @DisplayName("S3-SF-20 a byte changed on the server's side is found when the temporary file is read back: FILE_CHANGED, the target is unchanged, the temporary file is removed")
     void tamperedTemporaryFile() throws IOException {
         TamperingChannels channels = new TamperingChannels();
-        try (TransferBed testBed = TransferBed.start(root, true, channels, ScriptedExecutor.everythingSucceeds(), (target, path) -> new io.github.jaeseongs95.opermand.app.remote.PathPolicyDecision.NotApplicable())) {
+        try (TransferBed testBed = TransferBed.start(root, true, channels, ScriptedExecutor.everythingSucceeds(), (_, _) -> new io.github.jaeseongs95.opermand.app.remote.PathPolicyDecision.NotApplicable())) {
             Files.write(root.resolve("out.bin"), OLD);
             byte[] content = pattern(4096);
 
@@ -778,7 +778,7 @@ class UploadTest {
         for (boolean posixRename : new boolean[] {true, false}) {
             Path directory = Files.createTempDirectory(root, "v3-");
             try (TransferBed versionThree = TransferBed.start(directory, posixRename, new VersionThreeChannels(), ScriptedExecutor.everythingSucceeds(),
-                (target, path) -> new io.github.jaeseongs95.opermand.app.remote.PathPolicyDecision.NotApplicable())) {
+                (_, _) -> new io.github.jaeseongs95.opermand.app.remote.PathPolicyDecision.NotApplicable())) {
                 byte[] first = pattern(5000);
                 byte[] second = pattern(6000);
 
@@ -901,7 +901,7 @@ class UploadTest {
     // Cancellation that ends the channel before the initial path lookup ----
 
     private TransferBed startWith(UnaryOperator<SftpClient> fault) throws IOException {
-        return TransferBed.start(root, true, new SftpDoubles.FaultyChannels(fault), ScriptedExecutor.everythingSucceeds(), (target, path) -> new PathPolicyDecision.NotApplicable());
+        return TransferBed.start(root, true, new SftpDoubles.FaultyChannels(fault), ScriptedExecutor.everythingSucceeds(), (_, _) -> new PathPolicyDecision.NotApplicable());
     }
 
     private List<String> entries() throws IOException {
@@ -1047,7 +1047,7 @@ class UploadTest {
 
         @Override
         public SftpClient open(org.apache.sshd.client.session.ClientSession session) throws IOException {
-            return doubles.tamperingWhenReading(super.open(session), ".part");
+            return doubles.tamperingWhenReadingPart(super.open(session));
         }
     }
 
@@ -1111,7 +1111,7 @@ class UploadTest {
             // Flush failure when fsync@openssh.com is offered -> Unconfirmed(DurabilityUnconfirmed)
             FlushRefusingChannels flushChannels = new FlushRefusingChannels(true);
             try (TransferBed flushBed = TransferBed.start(root, true, flushChannels, ScriptedExecutor.everythingSucceeds(),
-                (target, path) -> new PathPolicyDecision.NotApplicable())) {
+                (_, _) -> new PathPolicyDecision.NotApplicable())) {
                 UploadResult unconfirmedFlush = flushBed.transfer().upload(
                     flushBed.upload("/flush-fail.bin", content, OverwriteMode.FAIL_IF_EXISTS), TransferBed.source(content), flushBed.control());
                 assertThat(unconfirmedFlush).isInstanceOf(UploadResult.Unconfirmed.class);

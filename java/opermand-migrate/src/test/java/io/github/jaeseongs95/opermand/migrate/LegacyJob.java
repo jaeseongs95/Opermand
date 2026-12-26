@@ -104,11 +104,11 @@ final class LegacyJob {
         return this;
     }
 
-    LegacyJob times(long created, Long started, Long finished) {
-        this.createdAt = created;
+    LegacyJob times(Long started, Long finished) {
+        this.createdAt = T0;
         this.startedAt = started;
         this.finishedAt = finished;
-        this.expiresAt = created + 3_600_000L;
+        this.expiresAt = T0 + 3_600_000L;
         return this;
     }
 

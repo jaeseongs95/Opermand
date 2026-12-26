@@ -116,7 +116,7 @@ class FullAssemblyApplication {
     @Bean
     @Primary
     FilePathPolicy testServerPathPolicy() {
-        return (target, path) -> new PathPolicyDecision.Bypass();
+        return (_, _) -> new PathPolicyDecision.Bypass();
     }
 
     private static String profileFile(EmbeddedSshServer server) {

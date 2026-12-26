@@ -672,8 +672,6 @@ public final class McpSecurityConfiguration {
      * and bounded streaming reads before JSON-RPC deserialization.
      */
     static final class McpRequestBodyLimitFilter extends OncePerRequestFilter {
-        private static final int READ_BUFFER_SIZE = 8_192;
-
         private final long maxBytes;
 
         McpRequestBodyLimitFilter(long maxBytes) {

@@ -147,14 +147,14 @@ class UtcJdbcConversionsTest {
             assertThat(conn.createStatement()).isNotNull();
 
             ResultSet rs = call.executeQuery();
-            assertThat(conn.equals(conn)).isTrue();
+            assertThat(conn).isEqualTo(conn);
             assertThat(conn.equals(delegateConn)).isFalse();
             assertThat(conn.hashCode()).isEqualTo(System.identityHashCode(conn));
             assertThat(conn.toString()).isEqualTo(delegateConn.toString());
-            assertThat(call.equals(call)).isTrue();
+            assertThat(call).isEqualTo(call);
             assertThat(call.hashCode()).isEqualTo(System.identityHashCode(call));
             assertThat(call.getConnection()).isSameAs(conn);
-            assertThat(rs.equals(rs)).isTrue();
+            assertThat(rs).isEqualTo(rs);
             assertThat(rs.hashCode()).isEqualTo(System.identityHashCode(rs));
             assertThat(rs.getStatement()).isSameAs(call);
             assertThat(rs.getObject(1)).isEqualTo(createdAt);

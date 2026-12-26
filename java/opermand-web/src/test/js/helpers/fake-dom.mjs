@@ -246,3 +246,19 @@ export class FakeElement {
     return parts.join(' ');
   }
 }
+
+/**
+ * Wraps global {@code setTimeout} so timers >= 1s are unref'd and restores it on {@code testModule.after}.
+ * @param {{ after: (fn: () => void) => void }} testModule
+ */
+export function installUnrefSetTimeout(testModule) {
+  const rawSetTimeout = globalThis.setTimeout;
+  globalThis.setTimeout = (fn, ms, ...args) => {
+    const handle = rawSetTimeout(fn, ms, ...args);
+    if (typeof ms === 'number' && ms >= 1000) handle.unref?.();
+    return handle;
+  };
+  testModule.after(() => {
+    globalThis.setTimeout = rawSetTimeout;
+  });
+}

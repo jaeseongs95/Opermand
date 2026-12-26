@@ -92,7 +92,7 @@ class ArtifactRetainedBudgetTest {
         actions.deleteAll();
         chunks.deleteAll();
         artifacts.deleteAll();
-        tx.executeWithoutResult(status -> registry.reconcileBudget());
+        tx.executeWithoutResult(_ -> registry.reconcileBudget());
         try {
             FileSystemUtils.deleteRecursively(roots.artifacts());
         } catch (IOException e) {

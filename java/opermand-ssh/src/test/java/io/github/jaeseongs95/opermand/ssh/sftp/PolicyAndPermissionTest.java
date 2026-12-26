@@ -199,7 +199,7 @@ class PolicyAndPermissionTest {
     @Test
     @DisplayName("S3-SF-11 a target that cannot set permission bits (Windows SFTP has no chmod) answers Unsupported with the reason, calls SFTP zero times and throws nothing")
     void windowsCannotChmod() throws IOException {
-        try (TransferBed testBed = startWith((target, path) -> new PathPolicyDecision.NotApplicable())) {
+        try (TransferBed testBed = startWith((_, _) -> new PathPolicyDecision.NotApplicable())) {
             Files.write(root.resolve("a.bin"), CONTENT);
 
             PermissionResult result = testBed.transfer().applyPermissions(permission("/a.bin", 0x180, new PermissionSupport.Unsupported(UnsupportedReason.WINDOWS_SFTP_CHMOD)),
@@ -214,7 +214,7 @@ class PolicyAndPermissionTest {
     @Test
     @DisplayName("S3-SF-12 a POSIX target sets the bits and reads them back; where the file system has no POSIX modes the server ignores the request and the read-back says so")
     void linuxChmod() throws IOException {
-        try (TransferBed testBed = startWith((target, path) -> new PathPolicyDecision.NotApplicable())) {
+        try (TransferBed testBed = startWith((_, _) -> new PathPolicyDecision.NotApplicable())) {
             Path file = root.resolve("a.bin");
             Files.write(file, CONTENT);
 
@@ -252,7 +252,7 @@ class PolicyAndPermissionTest {
     @DisplayName("a cancel that came before the change was sent sends nothing: NotDispatched(CANCELLED)")
     void aCancelBeforeTheModeChangeSendsNothing() throws IOException {
         CancelSource cancel = new CancelSource();
-        try (TransferBed testBed = startWith((target, path) -> new PathPolicyDecision.NotApplicable())) {
+        try (TransferBed testBed = startWith((_, _) -> new PathPolicyDecision.NotApplicable())) {
             Path file = root.resolve("a.bin");
             Files.write(file, CONTENT);
             cancel.cancel();
@@ -293,7 +293,7 @@ class PolicyAndPermissionTest {
     }
 
     private TransferBed startWithFault(UnaryOperator<SftpClient> fault) throws IOException {
-        return TransferBed.start(root, true, new SftpDoubles.FaultyChannels(fault), ScriptedExecutor.everythingSucceeds(), (target, path) -> new PathPolicyDecision.NotApplicable());
+        return TransferBed.start(root, true, new SftpDoubles.FaultyChannels(fault), ScriptedExecutor.everythingSucceeds(), (_, _) -> new PathPolicyDecision.NotApplicable());
     }
 
     @VeridgerCase("SSH_PORTAL-TC-SEC-0915")
@@ -338,7 +338,7 @@ class PolicyAndPermissionTest {
     @Test
     @DisplayName("S3-SF-12 permission bits of a file that is not there are FILE_NOT_FOUND, of a directory UNSAFE_PATH")
     void chmodOfMissingAndDirectory() throws IOException {
-        try (TransferBed testBed = startWith((target, path) -> new PathPolicyDecision.NotApplicable())) {
+        try (TransferBed testBed = startWith((_, _) -> new PathPolicyDecision.NotApplicable())) {
             Files.createDirectory(root.resolve("folder"));
 
             PermissionResult missing = testBed.transfer().applyPermissions(permission("/missing.bin", 0x180, new PermissionSupport.Supported()), testBed.control());
@@ -353,7 +353,7 @@ class PolicyAndPermissionTest {
     @Test
     @DisplayName("Rejects WindowsAdministratorCheck for applyPermissions and NotSupported at FileAccess.Elevated construction")
     void rejectsUnsupportedElevationPlansForPermissions() throws IOException {
-        try (TransferBed testBed = startWith((target, path) -> new PathPolicyDecision.NotApplicable())) {
+        try (TransferBed testBed = startWith((_, _) -> new PathPolicyDecision.NotApplicable())) {
             Files.write(root.resolve("p.bin"), CONTENT);
 
             PermissionRequest winAdmin = new PermissionRequest(

@@ -32,7 +32,6 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Predicate;
@@ -907,13 +906,6 @@ final class PortalRules {
      * injection annotations on members (declared or inherited).
      */
     static List<ArchRule> explicitWiring(ModuleTable table) {
-        String[] pureModules = {
-            table.packageOf("domain") + "..",
-            table.packageOf("app") + "..",
-            table.packageOf("ssh") + "..",
-            table.packageOf("desktop") + "..",
-            table.packageOf("migrate") + ".."
-        };
         String storePkg = table.packageOf("store") + "..";
         String springComponent = "org.springframework.stereotype.Component";
         String springRepository = "org.springframework.stereotype.Repository";

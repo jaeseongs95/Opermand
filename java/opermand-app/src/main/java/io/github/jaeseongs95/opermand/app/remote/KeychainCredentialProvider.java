@@ -5,7 +5,7 @@ package io.github.jaeseongs95.opermand.app.remote;
  */
 public interface KeychainCredentialProvider {
 
-    KeychainCredentialProvider UNAVAILABLE = (service, account) ->
+    KeychainCredentialProvider UNAVAILABLE = (_, _) ->
         new KeychainLookupResult.Unavailable("No OS keychain credential provider is configured");
 
     /** Looks up a secret stored under {@code service} and {@code account}. Never throws for missing entries or unavailable daemons. */

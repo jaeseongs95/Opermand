@@ -78,7 +78,7 @@ class JdbcClaimStoreConcurrencyTest {
             Operation a = fx.queued(journal, fx.command("a" + round, "alpha", "echo a", new ConflictKey.None()));
             Operation b = fx.queued(journal, fx.command("b" + round, "beta", "echo b", new ConflictKey.None()));
 
-            List<ClaimResult> results = raceTwoClaimsWithLockWait(a, b, ONE_AT_A_TIME);
+            List<ClaimResult> results = raceTwoClaimsWithLockWait(a, b);
 
             assertThat(results.stream().filter(ClaimResult.Claimed.class::isInstance).count()).as("round " + round).isEqualTo(1);
             assertThat(results.stream().filter(result -> !(result instanceof ClaimResult.Claimed)).toList()).as("the loser of round " + round)
@@ -95,7 +95,7 @@ class JdbcClaimStoreConcurrencyTest {
         for (int round = 0; round < ROUNDS; round++) {
             Operation queued = fx.queued(journal, fx.command("same" + round, "alpha", "echo", new ConflictKey.None()));
 
-            List<ClaimResult> results = raceTwoClaimsWithLockWait(queued, queued, ONE_AT_A_TIME);
+            List<ClaimResult> results = raceTwoClaimsWithLockWait(queued, queued);
 
             assertThat(results.stream().filter(ClaimResult.Claimed.class::isInstance).count()).as("round " + round).isEqualTo(1);
             assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM operation_slot WHERE scope = 'GLOBAL'", Long.class)).as("round " + round).isEqualTo(1);
@@ -127,19 +127,16 @@ class JdbcClaimStoreConcurrencyTest {
         removeTheRows();
     }
 
-    private List<ClaimResult> raceTwoClaimsWithLockWait(Operation first, Operation second, ConcurrencyLimits limits)
-            throws InterruptedException, ExecutionException, TimeoutException {
-        return raceTwoClaimsWithLockWait(first, second, limits, "operation_slot");
-    }
-
-    private List<ClaimResult> raceTwoClaimsWithLockWait(Operation first, Operation second, ConcurrencyLimits limits, String waitedTable)
+    private List<ClaimResult> raceTwoClaimsWithLockWait(Operation first, Operation second)
             throws InterruptedException, ExecutionException, TimeoutException {
         CountDownLatch holderReady = new CountDownLatch(1);
         CountDownLatch releaseHolder = new CountDownLatch(1);
         AtomicLong holderSession = new AtomicLong(-1L);
+        ConcurrencyLimits limits = ONE_AT_A_TIME;
+        String waitedTable = "operation_slot";
         try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
             try {
-                Future<ClaimResult> firstFuture = pool.submit(() -> tx.execute(status -> {
+                Future<ClaimResult> firstFuture = pool.submit(() -> tx.execute(_ -> {
                     ClaimResult claimed = claims.claim(first.id(), first.version(), limits, JournalFixture.NOW.plusSeconds(10));
                     holderSession.set(H2LockWaits.currentSessionId(jdbc));
                     holderReady.countDown();
@@ -149,7 +146,7 @@ class JdbcClaimStoreConcurrencyTest {
                 assertThat(holderReady.await(H2LockWaits.DEADLINE.toSeconds(), TimeUnit.SECONDS)).isTrue();
                 Future<ClaimResult> secondFuture = pool.submit(() -> {
                     try {
-                        return tx.execute(status -> claims.claim(second.id(), second.version(), limits, JournalFixture.NOW.plusSeconds(10)));
+                        return tx.execute(_ -> claims.claim(second.id(), second.version(), limits, JournalFixture.NOW.plusSeconds(10)));
                     } catch (DuplicateKeyException e) {
                         return new ClaimResult.Contended();
                     } catch (RequestRefusedException e) {
@@ -185,7 +182,7 @@ class JdbcClaimStoreConcurrencyTest {
     private Object accept(String key, int number, Runnable beforeInsert) {
         io.github.jaeseongs95.opermand.domain.operation.NewOperation spec = fx.command(key, "alpha", "touch " + key, new io.github.jaeseongs95.opermand.domain.operation.ConflictKey.None());
         try {
-            return tx.execute(status -> journal.accept(spec, QUEUED, id(number), JournalFixture.NOW, beforeInsert));
+            return tx.execute(_ -> journal.accept(spec, QUEUED, id(number), JournalFixture.NOW, beforeInsert));
         } catch (DuplicateKeyException e) {
             return new RequestRefusedException(OperationErrorCode.OPERATION_VERSION_CONFLICT, true, ExecutionAttempt.NOT_ATTEMPTED, e);
         } catch (RequestRefusedException refused) {
@@ -290,7 +287,7 @@ class JdbcClaimStoreConcurrencyTest {
             try {
                 Future<Object> approval = pool.submit(() -> {
                     try {
-                        return tx.execute(status -> journal.save(pending.enqueue(new io.github.jaeseongs95.opermand.domain.operation.StartAuthority.Owner(), JournalFixture.NOW.plusSeconds(1)), pending.version(), () -> {
+                        return tx.execute(_ -> journal.save(pending.enqueue(new io.github.jaeseongs95.opermand.domain.operation.StartAuthority.Owner(), JournalFixture.NOW.plusSeconds(1)), pending.version(), () -> {
                             roomOfOne.run();
                             counted.countDown();
                             try {
