@@ -88,10 +88,24 @@ class PathLockTableTest {
         }
 
         assertThat(reclaimed).as("weak lock referent must be reclaimed by GC").isTrue();
+        // Verify expunging occurs before reacquiring by polling an unrelated lookup so stale entry is dropped.
+        Path unrelated = tempDir.resolve("unrelated.lock");
+        boolean expungedBeforeReacquire = false;
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+        while (System.nanoTime() < deadline) {
+            table.get(unrelated);
+            if (table.approximateSize() == 1) {
+                expungedBeforeReacquire = true;
+                break;
+            }
+            System.gc();
+            java.util.concurrent.locks.LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(10L));
+        }
+        assertThat(expungedBeforeReacquire).as("stale weak entry must be expunged before reacquiring the same key").isTrue();
         ReentrantLock replacement = table.get(key);
         assertThat(replacement).isNotNull();
         assertThat(table.get(key)).isSameAs(replacement);
-        assertThat(table.approximateSize()).isEqualTo(1);
+        assertThat(table.approximateSize()).isEqualTo(2);
     }
 
     private static WeakReference<ReentrantLock> acquireWeakly(PathLockTable table, Path key) {

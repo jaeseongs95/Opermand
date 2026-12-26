@@ -18,6 +18,9 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.Flow;
 import java.util.function.Function;
+import tools.jackson.core.StreamReadFeature;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
  * Shared HTTP origin validation, bounded response body reading, and safe extra-header application
@@ -43,38 +46,68 @@ public final class ClientHttpSupport {
     public ClientHttpSupport() {
     }
 
+    /** Returns a copy of {@code base} configured to reject duplicate JSON keys and trailing tokens. */
+    public static JsonMapper strictJsonMapper(JsonMapper base) {
+        return (base != null ? base : JsonMapper.shared()).rebuild()
+            .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
+            .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+            .build();
+    }
+
     /** Parses and strictly validates an HTTP(S) origin string without echoing credentials on failure. */
     public URI parseHttpOrigin(String rawOrigin) {
         Objects.requireNonNull(rawOrigin, "origin");
+        if (rawOrigin.isBlank()) {
+            throw new IllegalArgumentException("Origin must not be blank");
+        }
+        int first = rawOrigin.codePointAt(0);
+        int last = Character.codePointBefore(rawOrigin, rawOrigin.length());
+        if (Character.isWhitespace(first) || Character.isSpaceChar(first) || first == '\ufeff'
+            || Character.isWhitespace(last) || Character.isSpaceChar(last) || last == '\ufeff') {
+            throw new IllegalArgumentException("Origin must not have leading or trailing whitespace");
+        }
+        rawOrigin.codePoints().forEach(cp -> {
+            int type = Character.getType(cp);
+            if (Character.isISOControl(cp) || type == Character.FORMAT || type == Character.LINE_SEPARATOR || type == Character.PARAGRAPH_SEPARATOR) {
+                throw new IllegalArgumentException("Origin must not contain control or hidden characters");
+            }
+        });
         URI uri;
         try {
-            uri = URI.create(rawOrigin.trim());
+            uri = URI.create(rawOrigin);
         } catch (IllegalArgumentException ex) {
             throw new IllegalArgumentException("Origin is not a valid URI");
         }
         return requireHttpOrigin(uri);
     }
 
-    /** Validates an already-parsed HTTP(S) origin URI, rejecting userinfo, query, fragment, missing host, and non-loopback HTTP. */
+    /** Validates an already-parsed HTTP(S) origin URI, rejecting userinfo, path, query, fragment, missing host, and non-loopback HTTP. */
     public URI requireHttpOrigin(URI origin) {
         Objects.requireNonNull(origin, "adminOrigin");
         if (origin.getUserInfo() != null || origin.getQuery() != null || origin.getFragment() != null) {
             throw new IllegalArgumentException("Origin must not contain userinfo, query, or fragment");
         }
         String scheme = origin.getScheme();
+        String host = origin.getHost();
         if ("https".equalsIgnoreCase(scheme)) {
-            if (origin.getHost() == null || origin.getHost().isBlank()) {
+            if (host == null || host.isBlank()) {
                 throw new IllegalArgumentException("Origin must include a host");
             }
-            return origin;
-        }
-        if ("http".equalsIgnoreCase(scheme)) {
-            if (isLoopbackHost(origin.getHost())) {
-                return origin;
+        } else if ("http".equalsIgnoreCase(scheme)) {
+            if (host == null || host.isBlank()) {
+                throw new IllegalArgumentException("Origin must include a host");
             }
-            throw new IllegalArgumentException("Non-loopback origins must use https");
+            if (!isLoopbackHost(host)) {
+                throw new IllegalArgumentException("Non-loopback origins must use https");
+            }
+        } else {
+            throw new IllegalArgumentException("Origin must use https (or http for loopback)");
         }
-        throw new IllegalArgumentException("Origin must use https (or http for loopback)");
+        String rawPath = origin.getRawPath();
+        if (rawPath != null && !rawPath.isEmpty() && !"/".equals(rawPath)) {
+            throw new IllegalArgumentException("Origin must not contain a path");
+        }
+        return origin;
     }
 
     private static boolean isLoopbackHost(String host) {

@@ -134,7 +134,7 @@ class DaemonStateStoreAndIpcTest {
 
     @VeridgerCase("SSH_PORTAL-TC-INT-0451")
     @Test
-    @DisplayName("DaemonIpcServer falls back to loopback when AF_UNIX path is too long or blocked, isolates handler exceptions, and drops bad frames")
+    @DisplayName("DaemonIpcServer falls back to loopback when AF_UNIX path is too long, isolates handler exceptions, and drops bad frames")
     void ipcLoopbackFallbackFrameGuardsAndFilesystemBoundaries(@TempDir Path dir) throws Exception {
         // SafeFilesystem type mismatch & regular-file checks
         Path subDir = fs.ensureOwnerDirectory(dir.resolve("sub"));
@@ -373,37 +373,65 @@ class DaemonStateStoreAndIpcTest {
         Clock clock = Clock.systemUTC();
         Path stateDir = dir.resolve("close-wake-state");
         DaemonStateStore store = DaemonStateStore.tryOpen(stateDir, json, clock, fs).orElseThrow();
+        try (java.util.concurrent.ExecutorService waiters = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+            java.util.concurrent.atomic.AtomicReference<Thread> claimThreadRef = new java.util.concurrent.atomic.AtomicReference<>();
+            java.util.concurrent.atomic.AtomicReference<Thread> pendingThreadRef = new java.util.concurrent.atomic.AtomicReference<>();
+            java.util.concurrent.CountDownLatch claimEntered = new java.util.concurrent.CountDownLatch(1);
+            java.util.concurrent.CountDownLatch pendingEntered = new java.util.concurrent.CountDownLatch(1);
+            java.util.concurrent.CompletableFuture<Optional<DaemonStateStore.NoticeEntry>> claimWaiter =
+                java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+                    claimThreadRef.set(Thread.currentThread());
+                    claimEntered.countDown();
+                    return store.claimNextWake("antigravity", 5_000L, 15_000L);
+                }, waiters);
+            java.util.concurrent.CompletableFuture<List<DaemonStateStore.NoticeEntry>> pendingWaiter =
+                java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+                    pendingThreadRef.set(Thread.currentThread());
+                    pendingEntered.countDown();
+                    return store.waitForPendingAfter("claude-code", SESSION_A, 0L, 15_000L);
+                }, waiters);
 
-        java.util.concurrent.CompletableFuture<Optional<DaemonStateStore.NoticeEntry>> claimWaiter =
-            java.util.concurrent.CompletableFuture.supplyAsync(() -> store.claimNextWake("antigravity", 5_000L, 15_000L));
-        java.util.concurrent.CompletableFuture<List<DaemonStateStore.NoticeEntry>> pendingWaiter =
-            java.util.concurrent.CompletableFuture.supplyAsync(() -> store.waitForPendingAfter("claude-code", SESSION_A, 0L, 15_000L));
+            assertThat(claimEntered.await(2, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            assertThat(pendingEntered.await(2, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            long waitDeadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(2);
+            while (System.nanoTime() < waitDeadline) {
+                Thread.State cs = claimThreadRef.get().getState();
+                Thread.State ps = pendingThreadRef.get().getState();
+                if ((cs == Thread.State.WAITING || cs == Thread.State.TIMED_WAITING)
+                    && (ps == Thread.State.WAITING || ps == Thread.State.TIMED_WAITING)) {
+                    break;
+                }
+                java.util.concurrent.locks.LockSupport.parkNanos(java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(5L));
+            }
+            assertThat(claimThreadRef.get().getState()).isIn(Thread.State.WAITING, Thread.State.TIMED_WAITING);
+            assertThat(pendingThreadRef.get().getState()).isIn(Thread.State.WAITING, Thread.State.TIMED_WAITING);
+            long t0 = System.nanoTime();
+            store.close();
+            Optional<DaemonStateStore.NoticeEntry> claimRes = claimWaiter.get(2, java.util.concurrent.TimeUnit.SECONDS);
+            List<DaemonStateStore.NoticeEntry> pendingRes = pendingWaiter.get(2, java.util.concurrent.TimeUnit.SECONDS);
+            long elapsedMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - t0);
 
-        Thread.sleep(60L);
-        long t0 = System.nanoTime();
-        store.close();
-        Optional<DaemonStateStore.NoticeEntry> claimRes = claimWaiter.get(2, java.util.concurrent.TimeUnit.SECONDS);
-        List<DaemonStateStore.NoticeEntry> pendingRes = pendingWaiter.get(2, java.util.concurrent.TimeUnit.SECONDS);
-        long elapsedMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - t0);
+            assertThat(claimRes).isEmpty();
+            assertThat(pendingRes).isEmpty();
+            assertThat(elapsedMs).isLessThan(1_000L);
 
-        assertThat(claimRes).isEmpty();
-        assertThat(pendingRes).isEmpty();
-        assertThat(elapsedMs).isLessThan(1_000L);
-
-        // Post-close calls return empty for readers and throw IllegalStateException (never NPE) for mutators
-        assertThat(store.claimNextWake("antigravity", 5_000L, 1_000L)).isEmpty();
-        assertThat(store.waitForPendingAfter("claude-code", SESSION_A, 0L, 1_000L)).isEmpty();
-        assertThat(store.releaseWakeLease("missing", 0L, "CLOSED")).isEmpty();
-        assertThat(store.reportWakeResult("missing", "REQUESTED", null)).isEmpty();
-        assertThatThrownBy(() -> store.registerWatch("prod", "codex", SESSION_A, OP_ID, null, "srv-1"))
-            .isInstanceOf(IllegalStateException.class);
-        assertThatThrownBy(() -> store.recordTerminalNotice("prod", "codex", SESSION_A, OP_ID, OP_KEY, "srv-1", "COMPLETED", 0))
-            .isInstanceOf(IllegalStateException.class);
-        assertThatThrownBy(() -> store.ack("codex", SESSION_A, "rcpt", "claim"))
-            .isInstanceOf(IllegalStateException.class);
-        // Post-close compactNow and repeated close are safe no-ops without NPE
-        store.compactNow();
-        store.close();
+            // Post-close calls return empty for readers and throw IllegalStateException (never NPE) for mutators
+            assertThat(store.claimNextWake("antigravity", 5_000L, 1_000L)).isEmpty();
+            assertThat(store.waitForPendingAfter("claude-code", SESSION_A, 0L, 1_000L)).isEmpty();
+            assertThat(store.releaseWakeLease("missing", 0L, "CLOSED")).isEmpty();
+            assertThat(store.reportWakeResult("missing", "REQUESTED", null)).isEmpty();
+            assertThatThrownBy(() -> store.registerWatch("prod", "codex", SESSION_A, OP_ID, null, "srv-1"))
+                .isInstanceOf(IllegalStateException.class);
+            assertThatThrownBy(() -> store.recordTerminalNotice("prod", "codex", SESSION_A, OP_ID, OP_KEY, "srv-1", "COMPLETED", 0))
+                .isInstanceOf(IllegalStateException.class);
+            assertThatThrownBy(() -> store.ack("codex", SESSION_A, "rcpt", "claim"))
+                .isInstanceOf(IllegalStateException.class);
+            // Post-close compactNow and repeated close are safe no-ops without NPE
+            store.compactNow();
+            store.close();
+        } finally {
+            store.close();
+        }
     }
 
     @VeridgerCase("SSH_PORTAL-TC-INT-0455")
@@ -436,10 +464,17 @@ class DaemonStateStoreAndIpcTest {
                     sc.connect(addr);
                     idleSockets.add(sc);
                 }
-                // Wait just past the 200ms server read timeout so idle slots are forcibly reaped
-                Thread.sleep(350L);
+                // Wait until the 200ms server read timeout reaps idle slots and IPC responds again.
                 DaemonIpcClient client = new DaemonIpcClient(stateDir, json, fs);
-                Optional<JsonNode> status = client.send("status", Map.of());
+                Optional<JsonNode> status = Optional.empty();
+                long pollDeadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(3);
+                while (System.nanoTime() < pollDeadline) {
+                    status = client.send("status", Map.of());
+                    if (status.isPresent()) {
+                        break;
+                    }
+                    java.util.concurrent.locks.LockSupport.parkNanos(java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(25L));
+                }
                 assertThat(status).isPresent();
                 assertThat(status.orElseThrow().path("ok").asBoolean()).isTrue();
                 assertThat(status.orElseThrow().path("pong").asBoolean()).isTrue();
@@ -464,23 +499,25 @@ class DaemonStateStoreAndIpcTest {
                 hungDir.resolve("daemon.endpoint"),
                 "{\"transport\":\"loopback\",\"host\":\"127.0.0.1\",\"port\":" + port + ",\"nonce\":\"deadbeef\"}\n"
             );
-            java.util.concurrent.CompletableFuture<java.nio.channels.SocketChannel> accepted =
-                java.util.concurrent.CompletableFuture.supplyAsync(() -> {
-                    try {
-                        return silentServer.accept();
-                    } catch (java.io.IOException ex) {
-                        return null;
-                    }
-                });
-            DaemonIpcClient boundedClient = new DaemonIpcClient(hungDir, json, fs, 200L);
-            long t0 = System.nanoTime();
-            Optional<JsonNode> hungReply = boundedClient.send("status", Map.of());
-            long elapsedMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - t0);
-            assertThat(hungReply).isEmpty();
-            assertThat(elapsedMs).isLessThan(1_500L);
-            java.nio.channels.SocketChannel peer = accepted.get(1, java.util.concurrent.TimeUnit.SECONDS);
-            if (peer != null) {
-                peer.close();
+            try (java.util.concurrent.ExecutorService acceptExec = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+                java.util.concurrent.CompletableFuture<java.nio.channels.SocketChannel> accepted =
+                    java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+                        try {
+                            return silentServer.accept();
+                        } catch (java.io.IOException ex) {
+                            return null;
+                        }
+                    }, acceptExec);
+                DaemonIpcClient boundedClient = new DaemonIpcClient(hungDir, json, fs, 200L);
+                long t0 = System.nanoTime();
+                Optional<JsonNode> hungReply = boundedClient.send("status", Map.of());
+                long elapsedMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - t0);
+                assertThat(hungReply).isEmpty();
+                assertThat(elapsedMs).isLessThan(1_500L);
+                java.nio.channels.SocketChannel peer = accepted.get(1, java.util.concurrent.TimeUnit.SECONDS);
+                if (peer != null) {
+                    peer.close();
+                }
             }
         }
     }
@@ -603,16 +640,18 @@ class DaemonStateStoreAndIpcTest {
                 nonObjDir.resolve("daemon.endpoint"),
                 "{\"transport\":\"loopback\",\"host\":\"127.0.0.1\",\"port\":" + port + ",\"nonce\":\"abc\"}\n"
             );
-            java.util.concurrent.CompletableFuture<Void> responder = java.util.concurrent.CompletableFuture.runAsync(() -> {
-                try (java.nio.channels.SocketChannel peer = rawSrv.accept()) {
-                    DaemonIpcServer.readFrame(peer, 1_000L);
-                    DaemonIpcServer.writeFrame(peer, "[1,2,3]".getBytes(StandardCharsets.UTF_8), 1_000L);
-                } catch (java.io.IOException ex) {
-                    LOG.debug("Ignoring peer responder socket close failure during non-object reply test", ex);
-                }
-            });
-            assertThat(new DaemonIpcClient(nonObjDir, json, fs).send("status", null)).isEmpty();
-            responder.get(2, java.util.concurrent.TimeUnit.SECONDS);
+            try (java.util.concurrent.ExecutorService respExec = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+                java.util.concurrent.CompletableFuture<Void> responder = java.util.concurrent.CompletableFuture.runAsync(() -> {
+                    try (java.nio.channels.SocketChannel peer = rawSrv.accept()) {
+                        DaemonIpcServer.readFrame(peer, 1_000L);
+                        DaemonIpcServer.writeFrame(peer, "[1,2,3]".getBytes(StandardCharsets.UTF_8), 1_000L);
+                    } catch (java.io.IOException ex) {
+                        LOG.debug("Ignoring peer responder socket close failure during non-object reply test", ex);
+                    }
+                }, respExec);
+                assertThat(new DaemonIpcClient(nonObjDir, json, fs).send("status", null)).isEmpty();
+                responder.get(2, java.util.concurrent.TimeUnit.SECONDS);
+            }
         }
     }
 

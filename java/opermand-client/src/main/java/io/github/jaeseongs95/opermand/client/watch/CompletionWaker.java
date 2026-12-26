@@ -74,9 +74,9 @@ public final class CompletionWaker {
     }
 
     private WakeResult wakeAntigravity(String sessionId, String marker, String explicitExecutable) {
-        String rawExe = trimToNull(explicitExecutable);
+        String rawExe = nonBlankOrNull(explicitExecutable);
         if (rawExe == null) {
-            rawExe = trimToNull(environment.getProperty("ANTIGRAVITY_AGENTAPI_EXE"));
+            rawExe = nonBlankOrNull(environment.getProperty("ANTIGRAVITY_AGENTAPI_EXE"));
         }
         Path exe = validateExecutableFile(rawExe).orElse(null);
         if (exe == null) {
@@ -134,14 +134,14 @@ public final class CompletionWaker {
     }
 
     private Optional<List<String>> resolveCodexCommandPrefix(String explicitExecutable) {
-        String explicit = trimToNull(explicitExecutable);
+        String explicit = nonBlankOrNull(explicitExecutable);
         if (explicit == null) {
-            explicit = trimToNull(environment.getProperty("OPERMAND_WAKE_EXECUTABLE"));
+            explicit = nonBlankOrNull(environment.getProperty("OPERMAND_WAKE_EXECUTABLE"));
         }
         if (explicit != null) {
             return validateExecutableFile(explicit).map(exe -> List.of(exe.toString()));
         }
-        String managedRoot = trimToNull(environment.getProperty("CODEX_MANAGED_PACKAGE_ROOT"));
+        String managedRoot = nonBlankOrNull(environment.getProperty("CODEX_MANAGED_PACKAGE_ROOT"));
         if (managedRoot != null) {
             try {
                 Path safeRoot = SAFE_FS.validateSafePath(managedRoot);
@@ -161,9 +161,9 @@ public final class CompletionWaker {
     }
 
     private Path resolveAnyFromPath(List<String> binaryNames) {
-        String pathEnv = trimToNull(environment.getProperty("PATH"));
+        String pathEnv = nonBlankOrNull(environment.getProperty("PATH"));
         if (pathEnv == null) {
-            pathEnv = trimToNull(environment.getProperty("Path"));
+            pathEnv = nonBlankOrNull(environment.getProperty("Path"));
         }
         if (pathEnv == null) {
             return null;
@@ -195,9 +195,9 @@ public final class CompletionWaker {
         String[] raw = pathEnv.split(Pattern.quote(delimiter));
         List<String> entries = new ArrayList<>(raw.length);
         for (String part : raw) {
-            String trimmed = trimToNull(part);
-            if (trimmed != null) {
-                entries.add(trimmed);
+            String nonBlank = nonBlankOrNull(part);
+            if (nonBlank != null) {
+                entries.add(nonBlank);
             }
         }
         return entries;
@@ -221,7 +221,7 @@ public final class CompletionWaker {
             return Optional.empty();
         }
         try {
-            return Optional.of(SAFE_FS.validateExecutableFile(rawPath.trim()));
+            return Optional.of(SAFE_FS.validateExecutableFile(rawPath));
         } catch (IllegalArgumentException | IllegalStateException ex) {
             return Optional.empty();
         }
@@ -246,6 +246,13 @@ public final class CompletionWaker {
             }
         }
         return false;
+    }
+
+    private static String nonBlankOrNull(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        return value;
     }
 
     private static String trimToNull(String value) {

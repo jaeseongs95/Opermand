@@ -3,7 +3,6 @@ package io.github.jaeseongs95.opermand.client.watch;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import java.io.File;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.net.SocketTimeoutException;
@@ -85,7 +84,7 @@ class CompletionWakerTest {
             @Override public long spawnDetached(List<String> command, Path workingDirectory) { throw new AssertionError(); }
         };
         CompletionWaker waker = new CompletionWaker(
-            envOf(Map.of("PATH", extendedDir, "path.separator", File.pathSeparator)),
+            envOf(Map.of("PATH", extendedDir, "path.separator", ";")),
             JSON,
             failIfCalled
         );
@@ -93,6 +92,32 @@ class CompletionWakerTest {
         assertThat(Files.isRegularFile(fakeCodexUnix)).isTrue();
         assertThat(waker.wake("codex", SESSION_UUID, RECEIPT_UUID, null))
             .isEqualTo(CompletionWaker.WakeResult.unavailable("CODEX_EXECUTABLE_MISSING"));
+
+        // Reject extended prefixes, NUL, newlines, and outer whitespace across all path env vars
+        for (String badPath : List.of(
+            "\\\\?\\" + tempDir.toAbsolutePath().resolve("codex.exe"),
+            "\0" + fakeCodex,
+            fakeCodex + "\n",
+            " " + fakeCodex,
+            "\\\\?\\" + tempDir.toAbsolutePath()
+        )) {
+            CompletionWaker badCodexWaker = new CompletionWaker(
+                envOf(Map.of("OPERMAND_WAKE_EXECUTABLE", badPath, "CODEX_MANAGED_PACKAGE_ROOT", badPath)),
+                JSON,
+                failIfCalled
+            );
+            assertThat(badCodexWaker.wake("codex", SESSION_UUID, RECEIPT_UUID, null))
+                .as("bad codex path: %s", badPath)
+                .isEqualTo(CompletionWaker.WakeResult.unavailable("CODEX_EXECUTABLE_MISSING"));
+            CompletionWaker badAgyWaker = new CompletionWaker(
+                envOf(Map.of("ANTIGRAVITY_AGENTAPI_EXE", badPath, "ANTIGRAVITY_LS_ADDRESS", "127.0.0.1:1234", "ANTIGRAVITY_CSRF_TOKEN", "tok")),
+                JSON,
+                failIfCalled
+            );
+            assertThat(badAgyWaker.wake("antigravity", SESSION_UUID, RECEIPT_UUID, null))
+                .as("bad agy path: %s", badPath)
+                .isEqualTo(CompletionWaker.WakeResult.unavailable("ANTIGRAVITY_AGENTAPI_UNAVAILABLE"));
+        }
     }
 
     @VeridgerCase("SSH_PORTAL-TC-CLI-0100")
@@ -171,7 +196,7 @@ class CompletionWakerTest {
         };
 
         // 1. PATH discovery
-        StandardEnvironment pathEnv = envOf(Map.of("PATH", binDir + File.pathSeparator + tempDir));
+        StandardEnvironment pathEnv = envOf(Map.of("PATH", binDir + ";" + tempDir));
         CompletionWaker.WakeResult res = new CompletionWaker(pathEnv, JSON, okRunner).wake("codex", SESSION_UUID, RECEIPT_UUID, null);
         assertThat(res).isEqualTo(CompletionWaker.WakeResult.requested());
         assertThat(calls.getFirst()).containsExactly(
@@ -270,7 +295,7 @@ class CompletionWakerTest {
         assertThat(new CompletionWaker(envOf(Map.of("Path", tempDir.toString())), JSON,
             fixedRun(new CommandRunner.CommandResult(0, "", ""))).wake("codex", SESSION_UUID, RECEIPT_UUID, null))
             .isEqualTo(CompletionWaker.WakeResult.requested());
-        assertThat(new CompletionWaker(envOf(Map.of("PATH", tempDir.toString(), "path.separator", File.pathSeparator)), JSON,
+        assertThat(new CompletionWaker(envOf(Map.of("PATH", tempDir.toString(), "path.separator", ";")), JSON,
             fixedRun(new CommandRunner.CommandResult(0, "", ""))).wake("codex", SESSION_UUID, RECEIPT_UUID, null))
             .isEqualTo(CompletionWaker.WakeResult.requested());
         // Invalid managed root containing traversal segment falls closed
@@ -330,15 +355,26 @@ class CompletionWakerTest {
         )), JSON, fixedRun(new CommandRunner.CommandResult(0, "", ""))).wake("codex", SESSION_UUID, RECEIPT_UUID, null))
             .isEqualTo(CompletionWaker.WakeResult.unavailable("CODEX_EXECUTABLE_MISSING"));
 
-        // Colon-separated PATH with blank/nonexistent segments and null-message runtime failure / null stderr
+        // Colon-separated PATH with empty, whitespace-only, and nonexistent segments and null-message runtime failure / null stderr
         Path posixBin = tempDir.resolve("posix-bin");
         Files.createDirectories(posixBin);
         Files.writeString(posixBin.resolve("codex"), "bin", StandardCharsets.UTF_8);
         assertThat(new CompletionWaker(envOf(Map.of(
-            "PATH", " : /no/such/opermand/dir : " + posixBin,
+            "PATH", ": :/no/such/opermand/dir:" + posixBin,
             "path.separator", ":"
         )), JSON, fixedRun(new CommandRunner.CommandResult(1, "", null))).wake("codex", SESSION_UUID, RECEIPT_UUID, null))
             .isEqualTo(CompletionWaker.WakeResult.unknown("CODEX_QUEUE_EXIT_NONZERO"));
+        // Leading/trailing whitespace around a PATH segment must NOT be trimmed silently.
+        assertThat(new CompletionWaker(envOf(Map.of(
+            "PATH", " " + posixBin,
+            "path.separator", ";"
+        )), JSON, fixedRun(new CommandRunner.CommandResult(0, "", ""))).wake("codex", SESSION_UUID, RECEIPT_UUID, null))
+            .isEqualTo(CompletionWaker.WakeResult.unavailable("CODEX_EXECUTABLE_MISSING"));
+        assertThat(new CompletionWaker(envOf(Map.of(
+            "PATH", posixBin + " ",
+            "path.separator", ";"
+        )), JSON, fixedRun(new CommandRunner.CommandResult(0, "", ""))).wake("codex", SESSION_UUID, RECEIPT_UUID, null))
+            .isEqualTo(CompletionWaker.WakeResult.unavailable("CODEX_EXECUTABLE_MISSING"));
         assertThat(new CompletionWaker(envOf(Map.of("OPERMAND_WAKE_EXECUTABLE", codexExe.toString())), JSON,
             throwingRun(new IllegalStateException((String) null))).wake("codex", SESSION_UUID, RECEIPT_UUID, null))
             .isEqualTo(CompletionWaker.WakeResult.unknown("CODEX_QUEUE_EXEC_FAILED"));

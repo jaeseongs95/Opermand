@@ -510,18 +510,20 @@ class ResidentDaemonAndRelayTest {
             assertThat(daemon.store().hasActiveWatchesForSession("claude-code", CLAUDE_SESSION)).isTrue();
 
             // 3. Multi-slice wait_next: slice=25ms, total wait=1500ms; record terminal notice after ~90ms (> 3 slices)
-            java.util.concurrent.CompletableFuture<CliOutput> waiterFuture = java.util.concurrent.CompletableFuture.supplyAsync(() ->
-                runCliWithSlice(
-                    new String[]{"--host", "claude-code", "--session", CLAUDE_SESSION, "--wait", "--wait-timeout-ms", "1500",
-                        "--inbox", inboxFile.toString(), "--state-dir", stateDir.toString()},
-                    "", env, noopRunner, 25L
-                )
-            );
-            Thread.sleep(90L);
-            daemon.store().recordTerminalNotice("test", "claude-code", CLAUDE_SESSION, "c".repeat(48), "claude_mcp_meta_key_0001", "srv-1", "COMPLETED", 0);
-            CliOutput woken = waiterFuture.get(5, TimeUnit.SECONDS);
-            assertThat(woken.exitCode()).isEqualTo(2);
-            assertThat(woken.stderr()).contains("[Opermand completion notice]", "c".repeat(48));
+            try (java.util.concurrent.ExecutorService waitExec = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+                java.util.concurrent.CompletableFuture<CliOutput> waiterFuture = java.util.concurrent.CompletableFuture.supplyAsync(() ->
+                    runCliWithSlice(
+                        new String[]{"--host", "claude-code", "--session", CLAUDE_SESSION, "--wait", "--wait-timeout-ms", "1500",
+                            "--inbox", inboxFile.toString(), "--state-dir", stateDir.toString()},
+                        "", env, noopRunner, 25L
+                    ), waitExec
+                );
+                awaitCondition(() -> !waiterFuture.isDone(), 1_000L);
+                daemon.store().recordTerminalNotice("test", "claude-code", CLAUDE_SESSION, "c".repeat(48), "claude_mcp_meta_key_0001", "srv-1", "COMPLETED", 0);
+                CliOutput woken = waiterFuture.get(5, TimeUnit.SECONDS);
+                assertThat(woken.exitCode()).isEqualTo(2);
+                assertThat(woken.stderr()).contains("[Opermand completion notice]", "c".repeat(48));
+            }
 
             // While ResidentDaemon is running, SessionStart must NOT spawn a duplicate daemon
             List<List<String>> spawnedWhenRunning = new java.util.ArrayList<>();
@@ -556,11 +558,10 @@ class ResidentDaemonAndRelayTest {
         };
         Path fakeJar2 = dir.resolve("opermand-client-2.jar");
         Files.writeString(fakeJar2, "jar", StandardCharsets.UTF_8);
-        StandardEnvironment stoppedEnv = new StandardEnvironment();
-        stoppedEnv.getPropertySources().addFirst(new MapPropertySource("stoppedTest", Map.of(
+        StandardEnvironment stoppedEnv = envOf(Map.of(
             "OPERMAND_STATE_DIR", stateDir.toString(),
             "OPERMAND_CLIENT_JAR", fakeJar2.toString()
-        )));
+        ));
         CliOutput sessionStartStopped = runCli(
             new String[]{"--state-dir", stateDir.toString(), "--inbox", inboxFile.toString(), "--watch-config", watchConfigFile.toString(), "--host", "antigravity", "--event", "SessionStart"},
             "{\"conversationId\":\"" + AGY_SESSION + "\",\"hookEventName\":\"SessionStart\"}",
@@ -625,13 +626,18 @@ class ResidentDaemonAndRelayTest {
 
             // 1. Long-polling claimNextWake wakes immediately (< 500ms) even with 15s waitMs
             long t0 = System.nanoTime();
-            java.util.concurrent.CompletableFuture<java.util.Optional<DaemonStateStore.NoticeEntry>> claimFuture =
-                java.util.concurrent.CompletableFuture.supplyAsync(() -> daemon.store().claimNextWake("antigravity", 8_000L, 15_000L));
-            Thread.sleep(60L);
-            DaemonStateStore.RecordOutcome rec1 = daemon.store().recordTerminalNotice(
-                "test", "antigravity", AGY_SESSION, "d".repeat(48), "fast_wake_key_0001", "default", "COMPLETED", 0
-            );
-            java.util.Optional<DaemonStateStore.NoticeEntry> fastClaimed = claimFuture.get(2, TimeUnit.SECONDS);
+            DaemonStateStore.RecordOutcome rec1;
+            java.util.Optional<DaemonStateStore.NoticeEntry> fastClaimed;
+            try (java.util.concurrent.ExecutorService claimExec = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+                java.util.concurrent.CompletableFuture<java.util.Optional<DaemonStateStore.NoticeEntry>> claimFuture =
+                    java.util.concurrent.CompletableFuture.supplyAsync(() -> daemon.store().claimNextWake("antigravity", 8_000L, 15_000L), claimExec);
+                awaitCondition(() -> !claimFuture.isDone(), 1_000L);
+                java.util.concurrent.locks.LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(40L));
+                rec1 = daemon.store().recordTerminalNotice(
+                    "test", "antigravity", AGY_SESSION, "d".repeat(48), "fast_wake_key_0001", "default", "COMPLETED", 0
+                );
+                fastClaimed = claimFuture.get(2, TimeUnit.SECONDS);
+            }
             long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - t0);
             assertThat(fastClaimed).isPresent();
             assertThat(elapsedMs).isLessThan(1_500L);
@@ -639,10 +645,8 @@ class ResidentDaemonAndRelayTest {
 
             // 2. Relay attempt #1 throws LinkageError -> releases lease (500ms), attempt #2 gets exitCode=1 -> retries (1500ms), attempt #3 succeeds!
             org.assertj.core.api.Assertions.assertThatThrownBy(relay::pollOnce).isInstanceOf(LinkageError.class);
-            Thread.sleep(550L);
-            assertThat(relay.pollOnce()).isTrue(); // attempt #2: transient exitCode=1 -> schedules 1.5s retry
-            Thread.sleep(1_550L);
-            assertThat(relay.pollOnce()).isTrue(); // attempt #3: exitCode=0 -> REQUESTED!
+            awaitCondition(relay::pollOnce, 2_000L); // attempt #2: transient exitCode=1 -> schedules 1.5s retry
+            awaitCondition(relay::pollOnce, 3_000L); // attempt #3: exitCode=0 -> REQUESTED!
             assertThat(sendCalls.get()).isEqualTo(3);
 
             JsonNode lastWake = JSON.readTree(Files.readString(stateDir.resolve("watchers").resolve("last-wake.json"), StandardCharsets.UTF_8));
@@ -749,11 +753,12 @@ class ResidentDaemonAndRelayTest {
         AntigravitySidecarRelay offlineRelay = new AntigravitySidecarRelay(disconnectedClient, waker, null);
         assertThat(offlineRelay.pollOnce()).isFalse();
         java.util.concurrent.CountDownLatch offlineStop = new java.util.concurrent.CountDownLatch(1);
-        java.util.concurrent.CompletableFuture<Void> offlineLoop =
-            java.util.concurrent.CompletableFuture.runAsync(() -> offlineRelay.runUntilStopped(offlineStop, 120L));
-        Thread.sleep(80L);
-        offlineStop.countDown();
-        offlineLoop.get(3, TimeUnit.SECONDS);
+        try (java.util.concurrent.ExecutorService loopExec = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+            java.util.concurrent.CompletableFuture<Void> offlineLoop =
+                java.util.concurrent.CompletableFuture.runAsync(() -> offlineRelay.runUntilStopped(offlineStop, 120L), loopExec);
+            offlineStop.countDown();
+            offlineLoop.get(3, TimeUnit.SECONDS);
+        }
 
         Path watchCfg = dir.resolve("bounds-watch.json");
         Files.writeString(watchCfg, """
@@ -831,11 +836,13 @@ class ResidentDaemonAndRelayTest {
 
             // Run connected relay loop briefly and stop cleanly
             java.util.concurrent.CountDownLatch connectedStop = new java.util.concurrent.CountDownLatch(1);
-            java.util.concurrent.CompletableFuture<Void> connectedLoop =
-                java.util.concurrent.CompletableFuture.runAsync(() -> connectedRelay.runUntilStopped(connectedStop, 100L));
-            Thread.sleep(130L);
-            connectedStop.countDown();
-            connectedLoop.get(3, TimeUnit.SECONDS);
+            try (java.util.concurrent.ExecutorService loopExec = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+                java.util.concurrent.CompletableFuture<Void> connectedLoop =
+                    java.util.concurrent.CompletableFuture.runAsync(() -> connectedRelay.runUntilStopped(connectedStop, 100L), loopExec);
+                awaitCondition(() -> !connectedLoop.isDone(), 1_000L);
+                connectedStop.countDown();
+                connectedLoop.get(3, TimeUnit.SECONDS);
+            }
 
             // Direct store releaseWakeLease exhaustion at MAX_WAKE_ATTEMPTS=4, interrupted claimNextWake, and UNAVAILABLE report_wake
             DaemonStateStore.RecordOutcome rec2 = daemon.store().recordTerminalNotice(
@@ -980,11 +987,13 @@ class ResidentDaemonAndRelayTest {
 
             // awaitShutdown unblocks via external stopLatch first, then via IPC shutdown
             java.util.concurrent.CountDownLatch externalStopFirst = new java.util.concurrent.CountDownLatch(1);
-            java.util.concurrent.CompletableFuture<Void> extFut =
-                java.util.concurrent.CompletableFuture.runAsync(() -> daemon.awaitShutdown(externalStopFirst));
-            Thread.sleep(40L);
-            externalStopFirst.countDown();
-            extFut.get(3, TimeUnit.SECONDS);
+            try (java.util.concurrent.ExecutorService stopExec = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+                java.util.concurrent.CompletableFuture<Void> extFut =
+                    java.util.concurrent.CompletableFuture.runAsync(() -> daemon.awaitShutdown(externalStopFirst), stopExec);
+                awaitCondition(() -> !extFut.isDone(), 1_000L);
+                externalStopFirst.countDown();
+                extFut.get(3, TimeUnit.SECONDS);
+            }
 
             // Wait across an active 1s lease so claimNextWake computes untilMs and reclaims upon expiry
             DaemonStateStore.RecordOutcome rec3 = daemon.store().recordTerminalNotice(
@@ -1000,11 +1009,13 @@ class ResidentDaemonAndRelayTest {
 
             // awaitShutdown unblocks cleanly when shutdown IPC is received
             java.util.concurrent.CountDownLatch externalStop = new java.util.concurrent.CountDownLatch(1);
-            java.util.concurrent.CompletableFuture<Void> awaitFut =
-                java.util.concurrent.CompletableFuture.runAsync(() -> daemon.awaitShutdown(externalStop));
-            Thread.sleep(60L);
-            ipcClient.send("shutdown", Map.of());
-            awaitFut.get(3, TimeUnit.SECONDS);
+            try (java.util.concurrent.ExecutorService stopExec = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+                java.util.concurrent.CompletableFuture<Void> awaitFut =
+                    java.util.concurrent.CompletableFuture.runAsync(() -> daemon.awaitShutdown(externalStop), stopExec);
+                awaitCondition(() -> !awaitFut.isDone(), 1_000L);
+                ipcClient.send("shutdown", Map.of());
+                awaitFut.get(3, TimeUnit.SECONDS);
+            }
         }
 
         // SessionStart when daemon is offline and spawnDetached throws emits DAEMON_AUTOSTART_FAILED without aborting hook
@@ -1087,18 +1098,19 @@ class ResidentDaemonAndRelayTest {
 
         // Default relay host ("antigravity"), explicit --poll-wait-ms, and pollIntervalMs=0 exit cleanly on interrupt/stop
         java.util.concurrent.CountDownLatch zeroPollStop = new java.util.concurrent.CountDownLatch(1);
-        java.util.concurrent.CompletableFuture<Void> zeroPollLoop =
-            java.util.concurrent.CompletableFuture.runAsync(() -> offlineRelay.runUntilStopped(zeroPollStop, 0L));
-        Thread.sleep(60L);
-        zeroPollStop.countDown();
-        zeroPollLoop.get(3, TimeUnit.SECONDS);
+        try (java.util.concurrent.ExecutorService loopExec = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+            java.util.concurrent.CompletableFuture<Void> zeroPollLoop =
+                java.util.concurrent.CompletableFuture.runAsync(() -> offlineRelay.runUntilStopped(zeroPollStop, 0L), loopExec);
+            zeroPollStop.countDown();
+            zeroPollLoop.get(3, TimeUnit.SECONDS);
+        }
 
         Thread relayThread = new Thread(() -> runCli(
             new String[]{"relay", "--poll-wait-ms", "120", "--state-dir", dir.resolve("offline-relay-default").toString(), "--inbox", inboxFile.toString()},
             "", env, alwaysNonZeroRunner
         ));
         relayThread.start();
-        Thread.sleep(80L);
+        awaitCondition(relayThread::isAlive, 1_000L);
         relayThread.interrupt();
         relayThread.join(3_000L);
         Thread relayThreadDefaultPoll = new Thread(() -> runCli(
@@ -1106,7 +1118,7 @@ class ResidentDaemonAndRelayTest {
             "", env, alwaysNonZeroRunner
         ));
         relayThreadDefaultPoll.start();
-        Thread.sleep(80L);
+        awaitCondition(relayThreadDefaultPoll::isAlive, 1_000L);
         relayThreadDefaultPoll.interrupt();
         relayThreadDefaultPoll.join(3_000L);
         assertThat(relayThreadDefaultPoll.isAlive()).isFalse();
@@ -1174,7 +1186,7 @@ class ResidentDaemonAndRelayTest {
             @Override public CommandResult run(List<String> command) { return new CommandResult(0, "", ""); }
             @Override public long spawnDetached(List<String> command, Path workingDirectory) { return 1L; }
         };
-        StandardEnvironment env = new StandardEnvironment();
+        StandardEnvironment env = envOf(Map.of());
         SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("starve-test-");
         try (ResidentDaemon daemon = ResidentDaemon.tryStart(
             stateDir, routeConfig, chunkObserver,
@@ -1207,15 +1219,19 @@ class ResidentDaemonAndRelayTest {
         ), null);
 
         String idDone = "1".repeat(48);
-        String idForbidden = "2".repeat(48);
+        String idAuthFailed = "2".repeat(48);
         String idRunning = "3".repeat(48);
+        String idPermanentBadRequest = "5".repeat(48);
         String opKeyLegacy = "legacy_op_key_000001";
 
         OperationObserver legacyObserver = new OperationObserver() {
             @Override
             public ObservedOperation observeById(URI adminOrigin, String authorizationHeader, String requestId, long waitMs) {
-                if (idForbidden.equals(requestId)) {
+                if (idAuthFailed.equals(requestId)) {
                     throw new OperationObserveException(401, "UNAUTHORIZED", false, "bad token");
+                }
+                if (idPermanentBadRequest.equals(requestId)) {
+                    throw new OperationObserveException(400, "INVALID_REQUEST", false, "bad request");
                 }
                 if (idRunning.equals(requestId)) {
                     return new ObservedOperation(requestId, null, "srv-1", "RUNNING", null, null, null, true);
@@ -1249,7 +1265,7 @@ class ResidentDaemonAndRelayTest {
             }
         };
 
-        StandardEnvironment env = new StandardEnvironment();
+        StandardEnvironment env = envOf(Map.of());
         env.getPropertySources().remove(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME);
         env.getPropertySources().remove(StandardEnvironment.SYSTEM_PROPERTIES_PROPERTY_SOURCE_NAME);
         env.getPropertySources().addFirst(new MapPropertySource("test-global-tok", Map.of(
@@ -1286,19 +1302,20 @@ class ResidentDaemonAndRelayTest {
 
             // sidecar_heartbeat and has_active_watches
             assertThat(ipc.send("sidecar_heartbeat", Map.of()).orElseThrow().path("sidecarRelayConnected").asBoolean()).isTrue();
-            assertThat(ipc.send("has_active_watches", Map.of("host", "codex", "sessionId", "s-leg")).orElseThrow().path("active").asBoolean()).isFalse();
+            assertThat(ipc.send("has_active_watches", Map.of("host", "codex", "sessionId", CODEX_SESSION)).orElseThrow().path("active").asBoolean()).isFalse();
 
-            // Register watches exercising observeById (terminal FAILED, 401 ABANDONED, RUNNING) and observeByKey (COMPLETED)
-            daemon.store().registerWatch("global-fallback", "codex", "s-leg", idDone, null, "srv-1");
-            daemon.store().registerWatch("global-fallback", "codex", "s-leg", idForbidden, null, "srv-1");
-            daemon.store().registerWatch("global-fallback", "codex", "s-leg", idRunning, null, "srv-1");
-            daemon.store().registerWatch("global-fallback", "codex", "s-leg", null, opKeyLegacy, "srv-2");
-            assertThat(ipc.send("has_active_watches", Map.of("host", "codex", "sessionId", "s-leg")).orElseThrow().path("active").asBoolean()).isTrue();
+            // Register watches exercising observeById (terminal FAILED, 401 stays ACTIVE, 400 ABANDONED, RUNNING) and observeByKey (COMPLETED)
+            daemon.store().registerWatch("global-fallback", "codex", CODEX_SESSION, idDone, null, "srv-1");
+            daemon.store().registerWatch("global-fallback", "codex", CODEX_SESSION, idAuthFailed, null, "srv-1");
+            daemon.store().registerWatch("global-fallback", "codex", CODEX_SESSION, idPermanentBadRequest, null, "srv-1");
+            daemon.store().registerWatch("global-fallback", "codex", CODEX_SESSION, idRunning, null, "srv-1");
+            daemon.store().registerWatch("global-fallback", "codex", CODEX_SESSION, null, opKeyLegacy, "srv-2");
+            assertThat(ipc.send("has_active_watches", Map.of("host", "codex", "sessionId", CODEX_SESSION)).orElseThrow().path("active").asBoolean()).isTrue();
 
             daemon.pollOnce(50L);
 
-            // idDone (FAILED -> exitCode -1) and opKeyLegacy (COMPLETED -> exitCode 0) recorded; idForbidden abandoned; idRunning still active
-            List<DaemonStateStore.NoticeEntry> notices = daemon.store().listPending("codex", "s-leg", 0L);
+            // idDone (FAILED -> exitCode -1) and opKeyLegacy (COMPLETED -> exitCode 0) recorded; 401 remains ACTIVE; 400 abandoned; idRunning still active
+            List<DaemonStateStore.NoticeEntry> notices = daemon.store().listPending("codex", CODEX_SESSION, 0L);
             assertThat(notices).hasSize(2);
             assertThat(notices).anySatisfy(n -> {
                 assertThat(n.requestId()).isEqualTo(idDone);
@@ -1308,9 +1325,19 @@ class ResidentDaemonAndRelayTest {
                 assertThat(n.operationKey()).isEqualTo(opKeyLegacy);
                 assertThat(n.exitCode()).isZero();
             });
-            assertThat(daemon.store().activeWatches()).extracting(DaemonStateStore.WatchEntry::requestId).containsExactly(idRunning);
+            assertThat(daemon.store().activeWatches()).extracting(DaemonStateStore.WatchEntry::requestId)
+                .containsExactlyInAnyOrder(idAuthFailed, idRunning);
 
-            // Advance clock 25h so idRunning expires and is pruned in pollOnce
+            // Verify Codex wake dispatch transitions through retry -> REQUESTED using wakeRunner
+            daemon.drainPendingCodexWakes();
+            awaitCondition(() -> wakeMode.get() >= 1, 2_000L);
+            String codexNoticeReceipt = notices.getFirst().receipt();
+            daemon.store().releaseWakeLease(codexNoticeReceipt, 0L, "TEST_RETRY");
+            daemon.drainPendingCodexWakes();
+            awaitCondition(() -> wakeMode.get() >= 2, 2_000L);
+            assertThat(wakeMode.get()).isGreaterThanOrEqualTo(2);
+
+            // Advance clock 25h so active watches expire and are pruned in pollOnce
             clockRef.set(clockRef.get().plusSeconds(25L * 3600L));
             daemon.pollOnce(50L);
             assertThat(daemon.store().activeWatches()).isEmpty();
@@ -1360,12 +1387,14 @@ class ResidentDaemonAndRelayTest {
             java.util.Objects.requireNonNull(srv);
             AntigravitySidecarRelay relay = new AntigravitySidecarRelay(new DaemonIpcClient(errIpcDir, JSON, fs), waker, null, 80L);
             java.util.concurrent.CountDownLatch stop = new java.util.concurrent.CountDownLatch(1);
-            java.util.concurrent.CompletableFuture<Void> fut =
-                java.util.concurrent.CompletableFuture.runAsync(() -> relay.runUntilStopped(stop, 500L));
-            Thread.sleep(260L);
-            stop.countDown();
-            fut.get(2, TimeUnit.SECONDS);
-            assertThat(errCalls.get()).isBetween(1, 6);
+            try (java.util.concurrent.ExecutorService loopExec = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+                java.util.concurrent.CompletableFuture<Void> fut =
+                    java.util.concurrent.CompletableFuture.runAsync(() -> relay.runUntilStopped(stop, 500L), loopExec);
+                awaitCondition(() -> errCalls.get() >= 2, 1_500L);
+                stop.countDown();
+                fut.get(2, TimeUnit.SECONDS);
+            }
+            assertThat(errCalls.get()).isBetween(2, 6);
         }
 
         // 2. Server returns ok=true, hasNotice=false in <1ms during waitMs=500 -> abnormal fast-empty triggers backoff
@@ -1378,12 +1407,14 @@ class ResidentDaemonAndRelayTest {
             java.util.Objects.requireNonNull(srv);
             AntigravitySidecarRelay relay = new AntigravitySidecarRelay(new DaemonIpcClient(fastEmptyDir, JSON, fs), waker, null, 80L);
             java.util.concurrent.CountDownLatch stop = new java.util.concurrent.CountDownLatch(1);
-            java.util.concurrent.CompletableFuture<Void> fut =
-                java.util.concurrent.CompletableFuture.runAsync(() -> relay.runUntilStopped(stop, 500L));
-            Thread.sleep(260L);
-            stop.countDown();
-            fut.get(2, TimeUnit.SECONDS);
-            assertThat(emptyCalls.get()).isBetween(1, 6);
+            try (java.util.concurrent.ExecutorService loopExec = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+                java.util.concurrent.CompletableFuture<Void> fut =
+                    java.util.concurrent.CompletableFuture.runAsync(() -> relay.runUntilStopped(stop, 500L), loopExec);
+                awaitCondition(() -> emptyCalls.get() >= 2, 1_500L);
+                stop.countDown();
+                fut.get(2, TimeUnit.SECONDS);
+            }
+            assertThat(emptyCalls.get()).isBetween(2, 6);
         }
     }
 
@@ -2470,11 +2501,15 @@ class ResidentDaemonAndRelayTest {
     }
 
     private static void awaitCondition(java.util.function.BooleanSupplier condition) throws InterruptedException {
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3L);
+        awaitCondition(condition, 3_000L);
+    }
+
+    private static void awaitCondition(java.util.function.BooleanSupplier condition, long timeoutMs) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs);
         while (!condition.getAsBoolean()) {
             long remainingNanos = deadline - System.nanoTime();
             if (remainingNanos <= 0L) {
-                throw new AssertionError("Condition not met within 3s");
+                throw new AssertionError("Condition not met within " + timeoutMs + "ms");
             }
             LockSupport.parkNanos(Math.min(remainingNanos, TimeUnit.MILLISECONDS.toNanos(15L)));
             if (Thread.interrupted()) {
@@ -2560,7 +2595,7 @@ class ResidentDaemonAndRelayTest {
 
         SafeFilesystem fs = new SafeFilesystem();
         WatchRouteConfig routeConfig = WatchRouteConfig.load(watchCfg, JSON);
-        StandardEnvironment env = new StandardEnvironment();
+        StandardEnvironment env = envOf(Map.of());
         java.util.concurrent.CountDownLatch loopGate = new java.util.concurrent.CountDownLatch(1);
         org.springframework.core.task.TaskExecutor gatedExec = createGatedVirtualExecutor("rd-backoff-", loopGate);
         CommandRunner noopRunner = new CommandRunner() {

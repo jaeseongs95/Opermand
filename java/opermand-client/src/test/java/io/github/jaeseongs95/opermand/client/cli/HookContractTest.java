@@ -78,9 +78,10 @@ class HookContractTest {
         assertThat(agyPostTool.path("hooks").get(0).path("command").stringValue())
             .contains("opermand-client.jar", "--host antigravity --event PostToolUse");
 
-        assertThat(JSON.readTree(readResource("/hooks/claude-plugin.json")).path("version").stringValue()).isEqualTo("4.5.4");
+        String expectedVersion = readGradleVersion();
+        assertThat(JSON.readTree(readResource("/hooks/claude-plugin.json")).path("version").stringValue()).isEqualTo(expectedVersion);
         JsonNode codexPlugin = JSON.readTree(readResource("/hooks/codex-plugin.json"));
-        assertThat(codexPlugin.path("version").stringValue()).isEqualTo("4.5.4");
+        assertThat(codexPlugin.path("version").stringValue()).isEqualTo(expectedVersion);
         assertThat(codexPlugin.path("extensions").path("com.openai").path("hooks").stringValue()).isEqualTo("./hooks/codex.json");
 
         JsonNode agySidecar = JSON.readTree(readResource("/hooks/antigravity-sidecar.json"));
@@ -122,6 +123,16 @@ class HookContractTest {
             assertThat(in).as("resource exists: %s", path).isNotNull();
             return new String(in.readAllBytes(), StandardCharsets.UTF_8);
         }
+    }
+
+    private static String readGradleVersion() throws IOException {
+        Path props = findRepoRoot().resolve("java/gradle.properties");
+        for (String line : Files.readAllLines(props, StandardCharsets.UTF_8)) {
+            if (line.startsWith("version=")) {
+                return line.substring("version=".length()).trim();
+            }
+        }
+        throw new IllegalStateException("version missing from " + props);
     }
 
     private static Path findRepoRoot() {

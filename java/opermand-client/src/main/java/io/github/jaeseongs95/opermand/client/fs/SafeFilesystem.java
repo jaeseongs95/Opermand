@@ -94,7 +94,7 @@ public final class SafeFilesystem {
 
     public Path validateSafePath(String rawPath) {
         validatePathSyntax(rawPath);
-        return validateSafePath(Path.of(rawPath.trim()));
+        return validateSafePath(Path.of(rawPath));
     }
 
     /**
@@ -107,9 +107,33 @@ public final class SafeFilesystem {
         if (rawPath.isBlank()) {
             throw new IllegalArgumentException("Path must not be blank");
         }
-        String trimmed = rawPath.trim();
-        rejectUnsafeRawPrefix(trimmed);
-        rejectParentTraversalSegments(trimmed);
+        rejectControlOrOuterWhitespace(rawPath, "Path");
+        rejectUnsafeRawPrefix(rawPath);
+        rejectParentTraversalSegments(rawPath);
+    }
+
+    private static void rejectControlOrOuterWhitespace(String value, String label) {
+        int first = value.codePointAt(0);
+        int last = Character.codePointBefore(value, value.length());
+        if (isSpaceLikeCodePoint(first) || isSpaceLikeCodePoint(last)) {
+            throw new IllegalArgumentException(label + " must not have leading or trailing whitespace");
+        }
+        value.codePoints().forEach(cp -> {
+            if (cp == 0) {
+                throw new IllegalArgumentException(label + " must not contain NUL byte");
+            }
+            int type = Character.getType(cp);
+            if (Character.isISOControl(cp)
+                || type == Character.FORMAT
+                || type == Character.LINE_SEPARATOR
+                || type == Character.PARAGRAPH_SEPARATOR) {
+                throw new IllegalArgumentException(label + " must not contain control or hidden characters");
+            }
+        });
+    }
+
+    private static boolean isSpaceLikeCodePoint(int cp) {
+        return Character.isWhitespace(cp) || Character.isSpaceChar(cp) || cp == '\ufeff';
     }
 
     /**
@@ -154,7 +178,7 @@ public final class SafeFilesystem {
         if (rawPath == null || rawPath.isBlank()) {
             throw new IllegalArgumentException("Executable path must not be blank");
         }
-        return validateExecutableFile(validateSafePath(rawPath.trim()));
+        return validateExecutableFile(validateSafePath(rawPath));
     }
 
     public Path validateExecutableFile(Path path) {
@@ -518,7 +542,9 @@ public final class SafeFilesystem {
                 try {
                     retryWaiter.accept(ATOMIC_MOVE_RETRY_BASE_MS * attempt);
                 } catch (UncheckedIOException wrapped) {
-                    throw wrapped.getCause();
+                    throw wrapped.getCause() != null
+                        ? wrapped.getCause()
+                        : new IOException("Interrupted during atomic move retry", wrapped);
                 }
             }
         }
@@ -529,8 +555,10 @@ public final class SafeFilesystem {
         try {
             BasicFileAttributes attrs = Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
             return attrs.isRegularFile() && !attrs.isSymbolicLink() && !attrs.isOther();
-        } catch (IOException ex) {
+        } catch (NoSuchFileException missing) {
             return false;
+        } catch (IOException ex) {
+            throw new UncheckedIOException("Failed inspecting file attributes: " + file, ex);
         }
     }
 

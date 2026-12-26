@@ -341,7 +341,7 @@ class ResidentDaemonBoundaryTest {
 
     @VeridgerCase("SSH_PORTAL-TC-INT-0486")
     @Test
-    @DisplayName("ResidentDaemon legacy observe retains ACTIVE watches on retryable, 404, and 409 errors and abandons on non-retryable 403")
+    @DisplayName("ResidentDaemon legacy observe retains ACTIVE watches on retryable, 403, 404, and 409 errors and abandons on non-retryable 400")
     void legacyPollErrorClassificationBoundaries(@TempDir Path dir) throws Exception {
         Path stateDir = dir.resolve("legacy-err-state");
         WatchRouteConfig cfg = new WatchRouteConfig(List.of(
@@ -353,6 +353,7 @@ class ResidentDaemonBoundaryTest {
         String id404 = "2".repeat(48);
         String id409 = "3".repeat(48);
         String id403 = "4".repeat(48);
+        String id400 = "5".repeat(48);
 
         OperationObserver legacyErrObserver = new OperationObserver() {
             @Override
@@ -366,7 +367,10 @@ class ResidentDaemonBoundaryTest {
                 if (id409.equals(id)) {
                     throw new OperationObserveException(409, "CONFLICT", false, "conflict");
                 }
-                throw new OperationObserveException(403, "FORBIDDEN", false, "forbidden");
+                if (id403.equals(id)) {
+                    throw new OperationObserveException(403, "FORBIDDEN", false, "forbidden");
+                }
+                throw new OperationObserveException(400, "INVALID_REQUEST", false, "bad request");
             }
             @Override public ObservedOperation observeByKey(URI o, String a, String k, long w) { throw new AssertionError(); }
         };
@@ -381,12 +385,13 @@ class ResidentDaemonBoundaryTest {
             daemon.store().registerWatch("leg", "codex", SESSION_ID, id503, null, "srv");
             daemon.store().registerWatch("leg", "codex", SESSION_ID, id404, null, "srv");
             daemon.store().registerWatch("leg", "codex", SESSION_ID, id409, null, "srv");
+            daemon.store().registerWatch("leg", "codex", SESSION_ID, id400, null, "srv");
             daemon.store().registerWatch("leg", "codex", SESSION_ID, id403, null, "srv");
 
             daemon.pollOnce(10L);
             assertThat(daemon.store().activeWatches())
                 .extracting(DaemonStateStore.WatchEntry::requestId)
-                .containsExactlyInAnyOrder(id503, id404, id409);
+                .containsExactlyInAnyOrder(id503, id404, id409, id403);
         }
     }
 

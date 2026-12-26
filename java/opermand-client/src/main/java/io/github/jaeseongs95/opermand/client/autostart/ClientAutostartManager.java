@@ -113,9 +113,14 @@ public final class ClientAutostartManager {
     }
 
     String resolveWindowsRegExe() {
-        String root = systemRoot != null && !systemRoot.isBlank() ? systemRoot.trim() : "C:\\Windows";
+        String root = systemRoot != null && !systemRoot.isBlank() ? systemRoot : "C:\\Windows";
         if (hasControlChars(root)) {
             throw new IllegalArgumentException("SystemRoot contains control characters");
+        }
+        int firstCp = root.codePointAt(0);
+        int lastCpRoot = Character.codePointBefore(root, root.length());
+        if (isSpaceLike(firstCp) || isSpaceLike(lastCpRoot)) {
+            throw new IllegalArgumentException("SystemRoot must not have leading or trailing whitespace");
         }
         String normalized = root.replace('/', '\\');
         while (normalized.endsWith("\\") && normalized.length() > 3) {
@@ -186,7 +191,7 @@ public final class ClientAutostartManager {
         if (raw.isEmpty()) {
             throw new IllegalArgumentException("Systemd WorkingDirectory must not be empty");
         }
-        if (Character.isWhitespace(raw.charAt(0)) || Character.isWhitespace(raw.charAt(raw.length() - 1))) {
+        if (isSpaceLike(raw.codePointAt(0)) || isSpaceLike(Character.codePointBefore(raw, raw.length()))) {
             throw new IllegalArgumentException("Systemd WorkingDirectory must not have leading or trailing whitespace");
         }
         char first = raw.charAt(0);
@@ -288,6 +293,10 @@ public final class ClientAutostartManager {
             || type == Character.FORMAT
             || type == Character.LINE_SEPARATOR
             || type == Character.PARAGRAPH_SEPARATOR;
+    }
+
+    private static boolean isSpaceLike(int cp) {
+        return Character.isWhitespace(cp) || Character.isSpaceChar(cp) || cp == '\ufeff';
     }
 
     public record Registration(ClientPlatform platform, String location, String definition) {

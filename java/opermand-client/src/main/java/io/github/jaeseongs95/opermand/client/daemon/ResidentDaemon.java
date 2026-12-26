@@ -507,11 +507,14 @@ public final class ResidentDaemon implements Closeable {
             handleObservedOperation(routeName, watch, obs, watch.lastSeenVersion() + 1L);
             return RoutePollOutcome.OK;
         } catch (OperationObserver.OperationObserveException ex) {
+            if (isAuthOrAccessFailure(ex)) {
+                return RoutePollOutcome.AUTH_OR_CONFIG_FAILURE;
+            }
             if (!ex.retryable() && ex.statusCode() != 404 && ex.statusCode() != 409) {
                 store.updateWatchProgress(watch.watchId(), watch.requestId(), watch.operationKey(), watch.target(), watch.lastSeenVersion(), WatchState.ABANDONED);
-                return isAuthOrAccessFailure(ex) ? RoutePollOutcome.AUTH_OR_CONFIG_FAILURE : RoutePollOutcome.OK;
+                return RoutePollOutcome.OK;
             }
-            return isAuthOrAccessFailure(ex) ? RoutePollOutcome.AUTH_OR_CONFIG_FAILURE : RoutePollOutcome.TRANSIENT_FAILURE;
+            return RoutePollOutcome.TRANSIENT_FAILURE;
         }
     }
 
@@ -611,7 +614,11 @@ public final class ResidentDaemon implements Closeable {
         try {
             res = waker.wake(HostKind.CODEX, target.sessionId(), target.receipt(), null);
         } catch (Throwable err) {
-            store.releaseWakeLease(target.receipt(), 500L, err.getClass().getSimpleName());
+            try {
+                store.releaseWakeLease(target.receipt(), 500L, err.getClass().getSimpleName());
+            } catch (Throwable releaseErr) {
+                err.addSuppressed(releaseErr);
+            }
             throw err;
         }
         if (res.state() == WakeOutcome.UNKNOWN && target.wakeAttempts() < MAX_TRANSIENT_WAKE_ATTEMPTS) {

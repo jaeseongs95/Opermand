@@ -11,6 +11,7 @@ import org.springframework.boot.WebApplicationType;
 import org.springframework.context.ApplicationContextInitializer;
 import org.springframework.context.support.GenericApplicationContext;
 import org.springframework.core.env.StandardEnvironment;
+import io.github.jaeseongs95.opermand.client.ClientHttpSupport;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
@@ -31,7 +32,7 @@ final class ClientCliRunner {
 
     int run(String[] args) {
         if (ClientCommand.isFastHookInvocation(args)) {
-            return new ClientCommand(new StandardEnvironment(), JsonMapper.shared(), Clock.systemUTC(), out, err, in)
+            return new ClientCommand(new StandardEnvironment(), ClientHttpSupport.strictJsonMapper(JsonMapper.shared()), Clock.systemUTC(), out, err, in)
                 .run(args);
         }
         Invocation invocation = new Invocation(args, out, err, in);

@@ -186,7 +186,8 @@ class SafeFilesystemTest {
     @ParameterizedTest
     @ValueSource(strings = {
         "run.cmd", "RUN.BAT", "script.ps1", "hook.Vbs", "cli.js", "job.wsf", "ui.hta", "legacy.com", "screen.SCR",
-        "a.pif", "b.cpl", "c.vbe", "d.jse", "e.wsh", "f.sct", "g.msi", "h.msp", "i.msc", "j.lnk"
+        "a.pif", "b.cpl", "c.vbe", "d.jse", "e.wsh", "f.sct", "g.msi", "h.msp", "i.msc", "j.lnk",
+        "k.psm1", "l.psd1", "m.reg"
     })
     @DisplayName("validateExecutableFile and rejectForbiddenScriptExtension reject script wrapper extensions")
     void rejectsForbiddenScriptExtensions(String fileName, @TempDir Path tempDir) throws IOException {

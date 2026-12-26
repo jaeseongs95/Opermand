@@ -20,6 +20,8 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -153,18 +155,20 @@ class ClientCommandBoundaryTest {
             new PrintStream(err1, true, StandardCharsets.UTF_8),
             InputStream.nullInputStream()
         );
-        CompletableFuture<Integer> exit1 = CompletableFuture.supplyAsync(() -> fgCmd1.run(new String[] {
-            "daemon", "--state-dir", stateDir1.toString(), "--inbox", inbox1.toString(), "--watch-config", watchCfg.toString()
-        }));
+        try (ExecutorService daemonExec = Executors.newVirtualThreadPerTaskExecutor()) {
+            CompletableFuture<Integer> exit1 = CompletableFuture.supplyAsync(() -> fgCmd1.run(new String[] {
+                "daemon", "--state-dir", stateDir1.toString(), "--inbox", inbox1.toString(), "--watch-config", watchCfg.toString()
+            }), daemonExec);
 
-        DaemonIpcClient ipc1 = new DaemonIpcClient(stateDir1, JSON, fs);
-        JsonNode liveStatus = awaitDaemonStatus(ipc1);
-        assertThat(liveStatus.path("ok").asBoolean()).isTrue();
-
-        Optional<JsonNode> shut1 = ipc1.send("shutdown", Map.of());
-        assertThat(shut1).isPresent();
-        assertThat(shut1.orElseThrow().path("stopping").asBoolean()).isTrue();
-        assertThat(exit1.get(5, TimeUnit.SECONDS)).isZero();
+            DaemonIpcClient ipc1 = new DaemonIpcClient(stateDir1, JSON, fs);
+            try {
+                JsonNode liveStatus = awaitDaemonStatus(ipc1);
+                assertThat(liveStatus.path("ok").asBoolean()).isTrue();
+            } finally {
+                ipc1.send("shutdown", Map.of());
+                assertThat(exit1.get(5, TimeUnit.SECONDS)).isZero();
+            }
+        }
 
         JsonNode startedJson = JSON.readTree(out1.toString(StandardCharsets.UTF_8));
         assertThat(startedJson.path("ok").asBoolean()).isTrue();
@@ -189,14 +193,19 @@ class ClientCommandBoundaryTest {
             noopRunner(),
             _ -> {}
         );
-        CompletableFuture<Integer> exit2 = CompletableFuture.supplyAsync(() -> fgCmd2.run(new String[] {
-            "daemon", "--state-dir", stateDir2.toString(), "--inbox", inbox2.toString()
-        }));
+        try (ExecutorService daemonExec = Executors.newVirtualThreadPerTaskExecutor()) {
+            CompletableFuture<Integer> exit2 = CompletableFuture.supplyAsync(() -> fgCmd2.run(new String[] {
+                "daemon", "--state-dir", stateDir2.toString(), "--inbox", inbox2.toString()
+            }), daemonExec);
 
-        DaemonIpcClient ipc2 = new DaemonIpcClient(stateDir2, JSON, fs);
-        assertThat(awaitDaemonStatus(ipc2).path("ok").asBoolean()).isTrue();
-        assertThat(ipc2.send("shutdown", Map.of())).isPresent();
-        assertThat(exit2.get(5, TimeUnit.SECONDS)).isZero();
+            DaemonIpcClient ipc2 = new DaemonIpcClient(stateDir2, JSON, fs);
+            try {
+                assertThat(awaitDaemonStatus(ipc2).path("ok").asBoolean()).isTrue();
+            } finally {
+                ipc2.send("shutdown", Map.of());
+                assertThat(exit2.get(5, TimeUnit.SECONDS)).isZero();
+            }
+        }
         assertThat(out2.toString(StandardCharsets.UTF_8)).contains("\"started\":true");
     }
 
@@ -268,25 +277,27 @@ class ClientCommandBoundaryTest {
                 new PrintStream(err1, true, StandardCharsets.UTF_8),
                 InputStream.nullInputStream()
             );
-            CompletableFuture<Integer> exit1 = CompletableFuture.supplyAsync(() -> cmd1.run(new String[] {
-                "daemon", "--state-dir", stateDir1.toString(), "--inbox", inbox1.toString(), "--watch-config", watchCfg.toString()
-            }));
-            DaemonIpcClient ipc1 = new DaemonIpcClient(stateDir1, JSON, fs);
-            try {
-                assertThat(awaitDaemonStatus(ipc1).path("ok").asBoolean()).isTrue();
-                assertThat(ipc1.send("register_watch", Map.of(
-                    "routeName", "default-cf", "host", "codex", "sessionId", "s-obs", "requestId", reqDefaultId
-                )).orElseThrow().path("ok").asBoolean()).isTrue();
-                assertThat(ipc1.send("register_watch", Map.of(
-                    "routeName", "override-cf", "host", "codex", "sessionId", "s-obs", "requestId", reqOverrideId
-                )).orElseThrow().path("ok").asBoolean()).isTrue();
+            try (ExecutorService daemonExec = Executors.newVirtualThreadPerTaskExecutor()) {
+                CompletableFuture<Integer> exit1 = CompletableFuture.supplyAsync(() -> cmd1.run(new String[] {
+                    "daemon", "--state-dir", stateDir1.toString(), "--inbox", inbox1.toString(), "--watch-config", watchCfg.toString()
+                }), daemonExec);
+                DaemonIpcClient ipc1 = new DaemonIpcClient(stateDir1, JSON, fs);
+                try {
+                    assertThat(awaitDaemonStatus(ipc1).path("ok").asBoolean()).isTrue();
+                    assertThat(ipc1.send("register_watch", Map.of(
+                        "routeName", "default-cf", "host", "codex", "sessionId", "s-obs", "requestId", reqDefaultId
+                    )).orElseThrow().path("ok").asBoolean()).isTrue();
+                    assertThat(ipc1.send("register_watch", Map.of(
+                        "routeName", "override-cf", "host", "codex", "sessionId", "s-obs", "requestId", reqOverrideId
+                    )).orElseThrow().path("ok").asBoolean()).isTrue();
 
-                JsonNode pending1 = awaitPendingCount(ipc1, "s-obs", 2);
-                assertThat(pending1.path("pending")).hasSize(2);
-            } finally {
-                ipc1.send("shutdown", Map.of());
+                    JsonNode pending1 = awaitPendingCount(ipc1, "s-obs", 2);
+                    assertThat(pending1.path("pending")).hasSize(2);
+                } finally {
+                    ipc1.send("shutdown", Map.of());
+                }
+                assertThat(exit1.get(5, TimeUnit.SECONDS)).isZero();
             }
-            assertThat(exit1.get(5, TimeUnit.SECONDS)).isZero();
 
             // 2. Custom observer constructor (customOperationObserver=true) routes directly to injected OperationObserver
             Path stateDir2 = dir.resolve("obs-daemon-2");
@@ -317,23 +328,25 @@ class ClientCommandBoundaryTest {
                 noopRunner(),
                 _ -> {}
             );
-            CompletableFuture<Integer> exit2 = CompletableFuture.supplyAsync(() -> cmd2.run(new String[] {
-                "daemon", "--state-dir", stateDir2.toString(), "--inbox", inbox2.toString(), "--watch-config", watchCfg.toString()
-            }));
-            DaemonIpcClient ipc2 = new DaemonIpcClient(stateDir2, JSON, fs);
-            try {
-                assertThat(awaitDaemonStatus(ipc2).path("ok").asBoolean()).isTrue();
-                assertThat(ipc2.send("register_watch", Map.of(
-                    "routeName", "default-cf", "host", "codex", "sessionId", "s-custom", "requestId", reqCustomId
-                )).orElseThrow().path("ok").asBoolean()).isTrue();
+            try (ExecutorService daemonExec = Executors.newVirtualThreadPerTaskExecutor()) {
+                CompletableFuture<Integer> exit2 = CompletableFuture.supplyAsync(() -> cmd2.run(new String[] {
+                    "daemon", "--state-dir", stateDir2.toString(), "--inbox", inbox2.toString(), "--watch-config", watchCfg.toString()
+                }), daemonExec);
+                DaemonIpcClient ipc2 = new DaemonIpcClient(stateDir2, JSON, fs);
+                try {
+                    assertThat(awaitDaemonStatus(ipc2).path("ok").asBoolean()).isTrue();
+                    assertThat(ipc2.send("register_watch", Map.of(
+                        "routeName", "default-cf", "host", "codex", "sessionId", "s-custom", "requestId", reqCustomId
+                    )).orElseThrow().path("ok").asBoolean()).isTrue();
 
-                JsonNode pending2 = awaitPendingCount(ipc2, "s-custom", 1);
-                assertThat(pending2.path("pending")).hasSize(1);
-                assertThat(pending2.path("pending").get(0).path("requestId").asString()).isEqualTo(reqCustomId);
-            } finally {
-                ipc2.send("shutdown", Map.of());
+                    JsonNode pending2 = awaitPendingCount(ipc2, "s-custom", 1);
+                    assertThat(pending2.path("pending")).hasSize(1);
+                    assertThat(pending2.path("pending").get(0).path("requestId").asString()).isEqualTo(reqCustomId);
+                } finally {
+                    ipc2.send("shutdown", Map.of());
+                }
+                assertThat(exit2.get(5, TimeUnit.SECONDS)).isZero();
             }
-            assertThat(exit2.get(5, TimeUnit.SECONDS)).isZero();
         } finally {
             server.stop(0);
         }
@@ -1112,7 +1125,7 @@ class ClientCommandBoundaryTest {
         assertThat(capturedEnvSets).hasSize(2);
         assertThat(capturedEnvSets.get(1)).contains("OPERMAND_DEV_DEVICE_TOKEN");
 
-        // Direct buildPreservedDaemonEnvKeys validation: trims valid custom keys, ignores null/blank/unsafe/forbidden keys
+        // Direct buildPreservedDaemonEnvKeys validation: rejects padded/unsafe/forbidden keys while keeping allowed exact keys
         List<String> forbiddenTokenEnvs = List.of(
             "OPERMAND_MASTERKEY_ROUTE_TOKEN",
             "OPERMAND_CUSTOM_ROUTE_TOKEN",
@@ -1158,10 +1171,8 @@ class ClientCommandBoundaryTest {
             .contains("OPERMAND_PROD_ROUTE_TOKEN", "OPERMAND_DEVICE_TOKEN", "BRIDGE_DEVICE_TOKEN", "CF_ACCESS_CLIENT_SECRET")
             .doesNotContain(
                 " OPERMAND_EXTRA_ROUTE_TOKEN ", "OPERMAND_EXTRA_ROUTE_TOKEN",
-                "OPERMAND_CUSTOM_ROUTE_TOKEN", "OPERMAND_MASTERKEY_ROUTE_TOKEN",
-                "OPERMAND_MASTERKEY_ROUTE_TOKEN",
-            "OPERMAND_CUSTOM_ROUTE_TOKEN",
-            "LD_PRELOAD", "JAVA_TOOL_OPTIONS", "BRIDGE_ADMIN_TOKEN", "BRIDGE_UI_TICKET_KEY",
+                "OPERMAND_MASTERKEY_ROUTE_TOKEN", "OPERMAND_CUSTOM_ROUTE_TOKEN",
+                "LD_PRELOAD", "JAVA_TOOL_OPTIONS", "BRIDGE_ADMIN_TOKEN", "BRIDGE_UI_TICKET_KEY",
                 "BRIDGE_OIDC_CLIENT_SECRET", "ANTIGRAVITY_CSRF_TOKEN", "CLASSPATH", "OPENSSL_CONF",
                 "SHELLOPTS", "GLIBC_TUNABLES", "GCONV_PATH", "PS4", "NODE_PATH", "DOTNET_STARTUP_HOOKS",
                 "PATH", "HOME", "USER", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "bad-name", "BAD KEY"

@@ -90,11 +90,11 @@ public final class DaemonIpcClient {
                 return Optional.empty();
             }
             Map<String, Object> request = new LinkedHashMap<>();
-            request.put("nonce", nonce);
-            request.put("command", command);
             if (fields != null) {
                 request.putAll(fields);
             }
+            request.put("nonce", nonce);
+            request.put("command", command);
             byte[] payload = jsonMapper.writeValueAsString(request).getBytes(StandardCharsets.UTF_8);
             long readTimeoutMs = computeReadTimeoutMs(fields);
 

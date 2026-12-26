@@ -14,6 +14,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import io.github.jaeseongs95.opermand.client.ClientEnvPolicy;
+import io.github.jaeseongs95.opermand.client.ClientHttpSupport;
 import io.github.jaeseongs95.opermand.client.fs.SafeFilesystem;
 import io.github.jaeseongs95.opermand.client.inbox.CompletionInbox;
 
@@ -47,12 +48,13 @@ public record WatchRouteConfig(List<Route> routes, String defaultCloudflared) {
             throw new IllegalArgumentException("Watch config file not found: " + safe);
         }
         String raw = readBoundedConfig(safe);
+        JsonMapper strictMapper = ClientHttpSupport.strictJsonMapper(jsonMapper);
         try {
-            JsonNode root = jsonMapper.readTree(raw);
+            JsonNode root = strictMapper.readTree(raw);
             if (root == null || !root.isObject() || !root.path("routes").isArray()) {
                 throw new IllegalArgumentException("Watch config must be a JSON object with a 'routes' array");
             }
-            String topCloudflared = textOrNull(root, "cloudflared");
+            String topCloudflared = rawTextOrNull(root, "cloudflared");
             if (topCloudflared != null) {
                 CompletionInbox.validateSafePath(topCloudflared);
             }
@@ -67,7 +69,7 @@ public record WatchRouteConfig(List<Route> routes, String defaultCloudflared) {
                     || item.has("accessToken") || item.has("cfAccessClientSecret")) {
                     throw new IllegalArgumentException("Watch config must not store literal tokens; use tokenFile or tokenEnv");
                 }
-                String origin = textOrNull(item, "origin");
+                String origin = rawTextOrNull(item, "origin");
                 if (origin == null) {
                     throw new IllegalArgumentException("Watch route #" + idx + " missing required 'origin'");
                 }
@@ -75,7 +77,7 @@ public record WatchRouteConfig(List<Route> routes, String defaultCloudflared) {
                 if (name == null) {
                     name = "route-" + idx;
                 }
-                String tokenFile = textOrNull(item, "tokenFile");
+                String tokenFile = rawTextOrNull(item, "tokenFile");
                 if (tokenFile != null) {
                     CompletionInbox.validateSafePath(tokenFile);
                 }
@@ -87,7 +89,7 @@ public record WatchRouteConfig(List<Route> routes, String defaultCloudflared) {
                     }
                     tokenEnv = rawTokenEnv;
                 }
-                String routeCloudflared = textOrNull(item, "cloudflared");
+                String routeCloudflared = rawTextOrNull(item, "cloudflared");
                 if (routeCloudflared != null) {
                     CompletionInbox.validateSafePath(routeCloudflared);
                 }
@@ -301,6 +303,11 @@ public record WatchRouteConfig(List<Route> routes, String defaultCloudflared) {
         return child != null && child.isString() && !child.stringValue().isBlank() ? child.stringValue() : null;
     }
 
+    private static String rawTextOrNull(JsonNode node, String field) {
+        JsonNode child = node.get(field);
+        return child != null && child.isString() && !child.stringValue().isBlank() ? child.stringValue() : null;
+    }
+
     private static String textOrNull(JsonNode node, String field) {
         JsonNode child = node.get(field);
         return child != null && child.isString() && !child.stringValue().isBlank() ? child.stringValue().trim() : null;
@@ -315,9 +322,12 @@ public record WatchRouteConfig(List<Route> routes, String defaultCloudflared) {
         List<String> servers,
         List<String> tools
     ) {
+        private static final ClientHttpSupport HTTP_SUPPORT = new ClientHttpSupport();
+
         public Route {
             name = Objects.requireNonNull(name, "name").trim();
-            origin = Objects.requireNonNull(origin, "origin").trim();
+            origin = Objects.requireNonNull(origin, "origin");
+            HTTP_SUPPORT.parseHttpOrigin(origin);
             if (tokenEnv != null && !tokenEnv.isBlank()) {
                 if (!ClientEnvPolicy.defaultPolicy().isAllowedTokenEnvKey(tokenEnv)) {
                     throw new IllegalArgumentException("Invalid tokenEnv name in watch route '" + name + "'");

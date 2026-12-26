@@ -29,6 +29,7 @@ public record AutostartConfig(
             throw new IllegalArgumentException("Invalid autostart entry name");
         }
         SAFE_FS.validatePathSyntax(executablePath);
+        SAFE_FS.rejectForbiddenScriptExtension(executablePath);
         SAFE_FS.validatePathSyntax(userHomeDir);
         SAFE_FS.validatePathSyntax(workingDirectory);
         if (!executablePath.isAbsolute()) {

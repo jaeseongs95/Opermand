@@ -98,7 +98,7 @@ public final class DaemonIpcServer implements Closeable {
     ) {
         Path resolvedStateDir = fs.ensureOwnerDirectory(Objects.requireNonNull(stateDir, "stateDir"));
         this.endpointFile = resolvedStateDir.resolve("daemon.endpoint");
-        this.jsonMapper = Objects.requireNonNull(jsonMapper, "jsonMapper");
+        this.jsonMapper = io.github.jaeseongs95.opermand.client.ClientHttpSupport.strictJsonMapper(Objects.requireNonNull(jsonMapper, "jsonMapper"));
         this.fs = Objects.requireNonNull(fs, "fs");
         this.executor = Objects.requireNonNull(executor, "executor");
         this.handler = Objects.requireNonNull(handler, "handler");

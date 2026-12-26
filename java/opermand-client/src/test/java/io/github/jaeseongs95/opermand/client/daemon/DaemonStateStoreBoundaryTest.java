@@ -175,13 +175,13 @@ class DaemonStateStoreBoundaryTest {
             assertThat(store.activeWatches()).isEmpty();
         }
 
-        // 2. Directory occupying latest state.4.snap is skipped by isSafeRegularFile check
+        // 2. Directory occupying latest state.4.snap fails closed instead of silently resetting state
         Path dirSnapState = dir.resolve("dir-snap");
         fs.ensureOwnerDirectory(dirSnapState);
         Files.createDirectories(dirSnapState.resolve("state.4.snap"));
-        try (DaemonStateStore store = DaemonStateStore.tryOpen(dirSnapState, json, fixedClock, fs).orElseThrow()) {
-            assertThat(store.currentSeq()).isZero();
-        }
+        assertThatThrownBy(() -> DaemonStateStore.tryOpen(dirSnapState, json, fixedClock, fs))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("not a safe regular file");
 
         // 3. WAL with unknown op (valid CRC32C) + valid watch record + oversized length header (>256 KiB)
         Path unknownOpDir = dir.resolve("wal-unknown-op");
@@ -382,7 +382,8 @@ class DaemonStateStoreBoundaryTest {
             () -> { throw lockChErr; }
         )).isSameAs(lockChErr);
 
-        DaemonStateStore.closeHandles(null, null, null);
+        org.assertj.core.api.Assertions.assertThatCode(() -> DaemonStateStore.closeHandles(null, null, null))
+            .doesNotThrowAnyException();
     }
 
     @VeridgerCase("SSH_PORTAL-TC-UNIT-3913")

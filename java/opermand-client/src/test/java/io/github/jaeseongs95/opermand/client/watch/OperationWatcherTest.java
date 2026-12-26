@@ -332,7 +332,7 @@ class OperationWatcherTest {
         assertThat(failedCompleted.notice().operationKey()).isEqualTo(OP_KEY);
         assertThat(failedCompleted.notice().target()).isEqualTo("fallback-tgt");
 
-        // 3. Post-deadline probe after retryable error jumps clock past deadline -> single final probe -> TIMEOUT
+        // 3a. Clock advancing past deadline inside a "running" probe returns TIMEOUT immediately (1 probe)
         AtomicInteger probeCalls = new AtomicInteger();
         OperationObserver postDeadlineStillPending = createPostDeadlineStillPendingObserver(clock, probeCalls);
         OperationWatcher.WatchOutcome afterJump = new OperationWatcher(postDeadlineStillPending, clock, clock::advanceMillis, () -> TimeUnit.MILLISECONDS.toNanos(clock.millis()))
@@ -342,6 +342,30 @@ class OperationWatcherTest {
             );
         assertThat(afterJump.reachedTerminal()).isFalse();
         assertThat(afterJump.stopReason()).isEqualTo("TIMEOUT");
+        assertThat(probeCalls.get()).isEqualTo(1);
+
+        // 3b. Clock jumping past deadline during sleep (simulating PC sleep) performs one final post-deadline probe (2 probes)
+        AtomicInteger sleepProbeCalls = new AtomicInteger();
+        OperationObserver stillRunningObserver = new OperationObserver() {
+            @Override
+            public ObservedOperation observeById(URI o, String a, String id, long waitMs) {
+                sleepProbeCalls.incrementAndGet();
+                return new ObservedOperation(id, null, null, "running", null, null, null, true);
+            }
+            @Override public ObservedOperation observeByKey(URI o, String a, String k, long w) { return observeById(o, a, OP_ID, w); }
+        };
+        OperationWatcher.WatchOutcome afterSleepJump = new OperationWatcher(
+            stillRunningObserver,
+            clock,
+            _ -> clock.advanceMillis(2_000L),
+            () -> TimeUnit.MILLISECONDS.toNanos(clock.millis())
+        ).watchUntilTerminal(
+            new OperationWatcher.WatchRequest(origin, "Bearer tok", "codex", "s-sleep-jump", OP_ID, null, null, null, null, 200L, 500L),
+            inbox
+        );
+        assertThat(afterSleepJump.reachedTerminal()).isFalse();
+        assertThat(afterSleepJump.stopReason()).isEqualTo("TIMEOUT");
+        assertThat(sleepProbeCalls.get()).isEqualTo(2);
 
         // 4. Retryable error at/past deadline returns TIMEOUT without sleeping
         OperationObserver retryAtDeadline = new OperationObserver() {
@@ -457,12 +481,13 @@ class OperationWatcherTest {
         assertThat(calls.get()).isEqualTo(2);
 
         // 3-arg constructor must also use monotonic System.nanoTime() rather than wallClock::millis
+        // (both backward and forward wall-clock jumps must not affect the monotonic deadline).
         MutableClock threeArgWallClock = new MutableClock(Instant.parse("2026-12-03T10:00:00Z"));
         AtomicInteger threeArgCalls = new AtomicInteger();
         OperationObserver threeArgObserver = new OperationObserver() {
             @Override
             public ObservedOperation observeById(URI o, String a, String id, long w) {
-                threeArgWallClock.advanceMillis(-3_600_000L);
+                threeArgWallClock.advanceMillis(3_600_000L);
                 if (threeArgCalls.incrementAndGet() >= 2) {
                     return new ObservedOperation(id, OP_KEY, "default", "completed", false, null, 0, false);
                 }

@@ -1584,8 +1584,7 @@ class ClientMainTest {
         java.nio.channels.FileLock heldLock = lockCh.lock();
         java.util.concurrent.atomic.AtomicReference<io.github.jaeseongs95.opermand.client.daemon.DaemonIpcServer> srvRef =
             new java.util.concurrent.atomic.AtomicReference<>();
-        try {
-            io.github.jaeseongs95.opermand.client.daemon.DaemonIpcServer oneShotSrv =
+        try (io.github.jaeseongs95.opermand.client.daemon.DaemonIpcServer oneShotSrv =
                 new io.github.jaeseongs95.opermand.client.daemon.DaemonIpcServer(lockStateDir, JSON, fs, exec, req -> {
                     if ("shutdown".equals(req.path("command").asString(""))) {
                         exec.execute(() -> {
@@ -1598,7 +1597,7 @@ class ClientMainTest {
                         return Map.of("ok", true, "stopping", true, "pid", 999_999_999L);
                     }
                     return Map.of("ok", true);
-                });
+                })) {
             srvRef.set(oneShotSrv);
             java.util.concurrent.atomic.AtomicInteger polls = new java.util.concurrent.atomic.AtomicInteger();
             ByteArrayOutputStream lockStopOut = new ByteArrayOutputStream();
@@ -1621,7 +1620,7 @@ class ClientMainTest {
                             LOG.debug("Ignoring daemon lock release error during stop test", ex);
                         }
                     }
-                    Thread.sleep(10L);
+                    java.util.concurrent.locks.LockSupport.parkNanos(java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(10L));
                 }, 50L, System::nanoTime
             );
             assertThat(lockStopCmd.run(new String[]{
@@ -1640,24 +1639,25 @@ class ClientMainTest {
         fs.ensureOwnerDirectory(noLockDir);
         java.util.concurrent.atomic.AtomicReference<io.github.jaeseongs95.opermand.client.daemon.DaemonIpcServer> noLockSrvRef =
             new java.util.concurrent.atomic.AtomicReference<>();
-        io.github.jaeseongs95.opermand.client.daemon.DaemonIpcServer noLockSrv =
-            new io.github.jaeseongs95.opermand.client.daemon.DaemonIpcServer(noLockDir, JSON, fs, exec, req -> {
-                if ("shutdown".equals(req.path("command").asString(""))) {
-                    exec.execute(() -> {
-                        try {
-                            noLockSrvRef.get().close();
-                        } catch (java.io.IOException ex) {
-                            LOG.debug("Ignoring IPC server close error during missing-lock stop test", ex);
-                        }
-                    });
-                    return Map.of("ok", true, "stopping", true, "pid", -1L);
-                }
-                return Map.of("ok", true);
-            });
-        noLockSrvRef.set(noLockSrv);
-        assertThat(invoke(testEnv(Map.of()), InputStream.nullInputStream(), new StubTransport(),
-            "daemon", "--stop", "--state-dir", noLockDir.toString(), "--inbox", noLockDir.resolve("inbox.jsonl").toString()
-        ).exitCode).isZero();
+        try (io.github.jaeseongs95.opermand.client.daemon.DaemonIpcServer noLockSrv =
+                new io.github.jaeseongs95.opermand.client.daemon.DaemonIpcServer(noLockDir, JSON, fs, exec, req -> {
+                    if ("shutdown".equals(req.path("command").asString(""))) {
+                        exec.execute(() -> {
+                            try {
+                                noLockSrvRef.get().close();
+                            } catch (java.io.IOException ex) {
+                                LOG.debug("Ignoring IPC server close error during missing-lock stop test", ex);
+                            }
+                        });
+                        return Map.of("ok", true, "stopping", true, "pid", -1L);
+                    }
+                    return Map.of("ok", true);
+                })) {
+            noLockSrvRef.set(noLockSrv);
+            assertThat(invoke(testEnv(Map.of()), InputStream.nullInputStream(), new StubTransport(),
+                "daemon", "--stop", "--state-dir", noLockDir.toString(), "--inbox", noLockDir.resolve("inbox.jsonl").toString()
+            ).exitCode).isZero();
+        }
 
         String nonObjCallTool = "{\"conversationId\":\"c1\",\"hookEventName\":\"PostToolUse\",\"tool_name\":\"call_mcp_tool\",\"tool_input\":\"not-json-obj\"}";
         assertThat(invoke(testEnv(Map.of()), new ByteArrayInputStream(nonObjCallTool.getBytes(StandardCharsets.UTF_8)),
@@ -1739,41 +1739,42 @@ class ClientMainTest {
         Files.createDirectories(dirLockStop.resolve("daemon.lock"));
         java.util.concurrent.atomic.AtomicReference<io.github.jaeseongs95.opermand.client.daemon.DaemonIpcServer> dirLockSrvRef =
             new java.util.concurrent.atomic.AtomicReference<>();
-        io.github.jaeseongs95.opermand.client.daemon.DaemonIpcServer dirLockSrv =
-            new io.github.jaeseongs95.opermand.client.daemon.DaemonIpcServer(dirLockStop, JSON, fs, exec, req -> {
-                if ("shutdown".equals(req.path("command").asString(""))) {
-                    exec.execute(() -> {
-                        try {
-                            dirLockSrvRef.get().close();
-                        } catch (java.io.IOException ex) {
-                            LOG.debug("Ignoring IPC server close error during directory-lock stop test", ex);
-                        }
-                    });
-                    return Map.of("ok", true, "stopping", true, "pid", -1L);
-                }
-                return Map.of("ok", true);
-            });
-        dirLockSrvRef.set(dirLockSrv);
-        java.util.concurrent.atomic.AtomicLong dirLockNanos = new java.util.concurrent.atomic.AtomicLong(0L);
-        ByteArrayOutputStream dirLockOut = new ByteArrayOutputStream();
-        ClientCommand dirLockCmd = new ClientCommand(
-            testEnv(Map.of()), JSON, FIXED_CLOCK,
-            new PrintStream(dirLockOut, true, StandardCharsets.UTF_8),
-            new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8),
-            InputStream.nullInputStream(), new StubTransport(),
-            new io.github.jaeseongs95.opermand.client.watch.OperationObserver() {
-                @Override public ObservedOperation observeById(URI o, String a, String id, long w) { throw new AssertionError(); }
-                @Override public ObservedOperation observeByKey(URI o, String a, String k, long w) { throw new AssertionError(); }
-            },
-            new Sha256Digester(), new io.github.jaeseongs95.opermand.client.autostart.ProcessCommandRunner(),
-            _ -> dirLockNanos.addAndGet(java.util.concurrent.TimeUnit.SECONDS.toNanos(6L)), 50L, dirLockNanos::get
-        );
-        assertThat(dirLockCmd.run(new String[]{
-            "daemon", "--stop", "--state-dir", dirLockStop.toString(), "--inbox", dirLockStop.resolve("inbox.jsonl").toString()
-        })).isEqualTo(1);
-        JsonNode dirLockJson = JSON.readTree(dirLockOut.toString(StandardCharsets.UTF_8));
-        assertThat(dirLockJson.path("ok").asBoolean()).isFalse();
-        assertThat(dirLockJson.path("timedOut").asBoolean()).isTrue();
+        try (io.github.jaeseongs95.opermand.client.daemon.DaemonIpcServer dirLockSrv =
+                new io.github.jaeseongs95.opermand.client.daemon.DaemonIpcServer(dirLockStop, JSON, fs, exec, req -> {
+                    if ("shutdown".equals(req.path("command").asString(""))) {
+                        exec.execute(() -> {
+                            try {
+                                dirLockSrvRef.get().close();
+                            } catch (java.io.IOException ex) {
+                                LOG.debug("Ignoring IPC server close error during directory-lock stop test", ex);
+                            }
+                        });
+                        return Map.of("ok", true, "stopping", true, "pid", -1L);
+                    }
+                    return Map.of("ok", true);
+                })) {
+            dirLockSrvRef.set(dirLockSrv);
+            java.util.concurrent.atomic.AtomicLong dirLockNanos = new java.util.concurrent.atomic.AtomicLong(0L);
+            ByteArrayOutputStream dirLockOut = new ByteArrayOutputStream();
+            ClientCommand dirLockCmd = new ClientCommand(
+                testEnv(Map.of()), JSON, FIXED_CLOCK,
+                new PrintStream(dirLockOut, true, StandardCharsets.UTF_8),
+                new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8),
+                InputStream.nullInputStream(), new StubTransport(),
+                new io.github.jaeseongs95.opermand.client.watch.OperationObserver() {
+                    @Override public ObservedOperation observeById(URI o, String a, String id, long w) { throw new AssertionError(); }
+                    @Override public ObservedOperation observeByKey(URI o, String a, String k, long w) { throw new AssertionError(); }
+                },
+                new Sha256Digester(), new io.github.jaeseongs95.opermand.client.autostart.ProcessCommandRunner(),
+                _ -> dirLockNanos.addAndGet(java.util.concurrent.TimeUnit.SECONDS.toNanos(6L)), 50L, dirLockNanos::get
+            );
+            assertThat(dirLockCmd.run(new String[]{
+                "daemon", "--stop", "--state-dir", dirLockStop.toString(), "--inbox", dirLockStop.resolve("inbox.jsonl").toString()
+            })).isEqualTo(1);
+            JsonNode dirLockJson = JSON.readTree(dirLockOut.toString(StandardCharsets.UTF_8));
+            assertThat(dirLockJson.path("ok").asBoolean()).isFalse();
+            assertThat(dirLockJson.path("timedOut").asBoolean()).isTrue();
+        }
     }
 
     @VeridgerCase("SSH_PORTAL-TC-CLI-0093")

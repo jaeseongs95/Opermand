@@ -121,11 +121,6 @@ class HookLauncherTest {
             new CommandRunner() {
                 @Override public CommandResult run(List<String> command) { return new CommandResult(0, "", ""); }
                 @Override public long spawnDetached(List<String> command, Path workingDirectory) {
-                    try {
-                        Thread.sleep(25L);
-                    } catch (InterruptedException ie) {
-                        Thread.currentThread().interrupt();
-                    }
                     return 8000L + concSpawns.incrementAndGet();
                 }
             },
@@ -345,8 +340,11 @@ class HookLauncherTest {
             @Override public FileLock tryLock(long position, long size, boolean shared) { return null; }
             @Override protected void implCloseChannel() throws IOException { throw new IOException("simulated close failure"); }
         };
-        HookLauncher.closeLockQuietly(null, failingCloseChannel);
-        HookLauncher.closeLockQuietly(null, null);
+        org.assertj.core.api.Assertions.assertThatCode(() -> {
+            HookLauncher.closeLockQuietly(null, failingCloseChannel);
+            HookLauncher.closeLockQuietly(null, null);
+        }).doesNotThrowAnyException();
+        assertThat(failingCloseChannel.isOpen()).isFalse();
 
         // On Windows filesystems, real created lock/PID files receive single owner-only NTFS ACL entry
         Path realAlive = tempDir.resolve("acl-real/watch.alive");

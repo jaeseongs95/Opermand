@@ -10,8 +10,10 @@ import java.nio.channels.OverlappingFileLockException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
@@ -670,7 +672,7 @@ public final class DaemonStateStore implements Closeable {
         long latestGen = findLatestSnapshotGeneration();
         if (latestGen > 0L) {
             Path snapPath = stateDir.resolve("state." + latestGen + ".snap");
-            if (fs.isSafeRegularFile(snapPath)) {
+            if (isSnapshotRegularFileOrMissing(snapPath)) {
                 loadSnapshot(snapPath);
             }
             this.generation = latestGen;
@@ -684,6 +686,19 @@ public final class DaemonStateStore implements Closeable {
         replayAndTruncateTornWal(this.walChannel);
     }
 
+    private boolean isSnapshotRegularFileOrMissing(Path snapPath) throws IOException {
+        fs.validatePathSyntax(snapPath);
+        try {
+            BasicFileAttributes attrs = Files.readAttributes(snapPath, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            if (!attrs.isRegularFile() || attrs.isSymbolicLink() || attrs.isOther()) {
+                throw new IllegalStateException("Daemon snapshot path is not a safe regular file: " + snapPath);
+            }
+            return true;
+        } catch (NoSuchFileException missing) {
+            return false;
+        }
+    }
+
     private long findLatestSnapshotGeneration() throws IOException {
         long maxGen = 0L;
         try (Stream<Path> files = Files.list(stateDir)) {
@@ -691,7 +706,11 @@ public final class DaemonStateStore implements Closeable {
                 Matcher m = SNAP_PATTERN.matcher(p.getFileName().toString());
                 if (m.matches()) {
                     try {
-                        long gen = Long.parseLong(m.group(1));
+                        String digits = m.group(1);
+                        long gen = Long.parseLong(digits);
+                        if (!Long.toString(gen).equals(digits)) {
+                            continue;
+                        }
                         if (gen > maxGen) {
                             maxGen = gen;
                         }
@@ -710,18 +729,33 @@ public final class DaemonStateStore implements Closeable {
             return;
         }
         JsonNode root = jsonMapper.readTree(raw);
+        if (root == null || !root.isObject()) {
+            throw new IllegalStateException("Daemon snapshot root must be a JSON object");
+        }
         this.nextSeq = Math.max(this.nextSeq, root.path("nextSeq").asLong(0L));
         JsonNode watchesNode = root.path("watches");
         if (watchesNode.isArray()) {
             for (JsonNode n : watchesNode) {
+                if (n == null || !n.isObject()) {
+                    throw new IllegalStateException("Daemon snapshot watch entry must be a JSON object");
+                }
                 WatchEntry entry = jsonMapper.treeToValue(n, WatchEntry.class);
+                if (entry == null || entry.watchId() == null || entry.watchId().isBlank()) {
+                    throw new IllegalStateException("Daemon snapshot watch entry is missing watchId");
+                }
                 watchesById.put(entry.watchId(), entry);
             }
         }
         JsonNode noticesNode = root.path("notices");
         if (noticesNode.isArray()) {
             for (JsonNode n : noticesNode) {
+                if (n == null || !n.isObject()) {
+                    throw new IllegalStateException("Daemon snapshot notice entry must be a JSON object");
+                }
                 NoticeEntry entry = jsonMapper.treeToValue(n, NoticeEntry.class);
+                if (entry == null || entry.receipt() == null || entry.receipt().isBlank()) {
+                    throw new IllegalStateException("Daemon snapshot notice entry is missing receipt");
+                }
                 indexNotice(entry);
             }
         }
@@ -774,13 +808,22 @@ public final class DaemonStateStore implements Closeable {
             return;
         }
         JsonNode payload = recordNode.path("payload");
+        if (payload == null || !payload.isObject()) {
+            throw new IllegalArgumentException("WAL record payload must be a JSON object");
+        }
         switch (op.orElseThrow()) {
             case UPSERT_WATCH -> {
                 WatchEntry entry = jsonMapper.treeToValue(payload, WatchEntry.class);
+                if (entry == null || entry.watchId() == null || entry.watchId().isBlank()) {
+                    throw new IllegalArgumentException("WAL watch payload is missing watchId");
+                }
                 watchesById.put(entry.watchId(), entry);
             }
             case UPSERT_NOTICE -> {
                 NoticeEntry entry = jsonMapper.treeToValue(payload, NoticeEntry.class);
+                if (entry == null || entry.receipt() == null || entry.receipt().isBlank()) {
+                    throw new IllegalArgumentException("WAL notice payload is missing receipt");
+                }
                 indexNotice(entry);
             }
         }
@@ -847,19 +890,30 @@ public final class DaemonStateStore implements Closeable {
         fs.writeAtomicFsync(nextSnap, snapJson);
 
         long prevGen = generation;
+        FileChannel nextChannel = null;
         try {
-            if (walChannel != null) {
-                walChannel.close();
-            }
             Path nextWal = stateDir.resolve("state." + nextGen + ".wal");
             fs.rejectReparsePoint(nextWal, false);
-            walChannel = FileChannel.open(nextWal, StandardOpenOption.CREATE, StandardOpenOption.READ, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
+            nextChannel = FileChannel.open(nextWal, StandardOpenOption.CREATE, StandardOpenOption.READ, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
             fs.applyOwnerFilePermissions(nextWal);
+            FileChannel previousChannel = walChannel;
+            walChannel = nextChannel;
+            nextChannel = null;
             generation = nextGen;
             walRecordsSinceSnapshot = 0;
+            if (previousChannel != null) {
+                previousChannel.close();
+            }
             Files.deleteIfExists(stateDir.resolve("state." + prevGen + ".wal"));
             Files.deleteIfExists(stateDir.resolve("state." + prevGen + ".snap"));
         } catch (IOException ex) {
+            if (nextChannel != null) {
+                try {
+                    nextChannel.close();
+                } catch (IOException closeEx) {
+                    ex.addSuppressed(closeEx);
+                }
+            }
             throw new UncheckedIOException("Failed rotating daemon WAL generation " + nextGen, ex);
         }
     }
@@ -989,9 +1043,25 @@ public final class DaemonStateStore implements Closeable {
         try {
             return Instant.parse(raw);
         } catch (DateTimeParseException ex) {
-            LOG.warn("Falling back on unparseable timestamp '{}'", raw, ex);
+            LOG.warn("Falling back on unparseable timestamp '{}'", sanitizeForLog(raw), ex);
             return fallback;
         }
+    }
+
+    private static String sanitizeForLog(String value) {
+        StringBuilder out = new StringBuilder(Math.min(value.length(), 128));
+        for (int i = 0; i < value.length() && out.length() < 128; ) {
+            int cp = value.codePointAt(i);
+            i += Character.charCount(cp);
+            int type = Character.getType(cp);
+            if (Character.isISOControl(cp) || type == Character.FORMAT
+                || type == Character.LINE_SEPARATOR || type == Character.PARAGRAPH_SEPARATOR) {
+                out.append('?');
+            } else {
+                out.appendCodePoint(cp);
+            }
+        }
+        return out.toString();
     }
 
     private static String naturalNoticeKey(String host, String sessionId, String routeName, String requestId, String outcome) {

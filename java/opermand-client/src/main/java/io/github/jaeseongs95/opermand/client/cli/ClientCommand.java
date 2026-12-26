@@ -169,7 +169,7 @@ public final class ClientCommand {
 
     public ClientCommand(Environment environment, JsonMapper jsonMapper, Clock clock, PrintStream out, PrintStream err, InputStream in) {
         this.environment = Objects.requireNonNull(environment, "environment");
-        this.jsonMapper = Objects.requireNonNull(jsonMapper, "jsonMapper");
+        this.jsonMapper = ClientHttpSupport.strictJsonMapper(Objects.requireNonNull(jsonMapper, "jsonMapper"));
         this.clock = Objects.requireNonNull(clock, "clock");
         this.out = Objects.requireNonNull(out, "out");
         this.err = Objects.requireNonNull(err, "err");
@@ -300,7 +300,7 @@ public final class ClientCommand {
         LongSupplier nanoClock
     ) {
         this.environment = Objects.requireNonNull(environment, "environment");
-        this.jsonMapper = Objects.requireNonNull(jsonMapper, "jsonMapper");
+        this.jsonMapper = ClientHttpSupport.strictJsonMapper(Objects.requireNonNull(jsonMapper, "jsonMapper"));
         this.clock = Objects.requireNonNull(clock, "clock");
         this.out = Objects.requireNonNull(out, "out");
         this.err = Objects.requireNonNull(err, "err");
@@ -460,12 +460,11 @@ public final class ClientCommand {
             Path parent = inbox.inboxFile().getParent();
             Path workDir = parent != null ? parent : Path.of(".").toAbsolutePath().normalize();
             String hash = digester.digestUtf8(host + "|" + sessionId).hex().substring(0, 24);
-            SafeFilesystem fs = new SafeFilesystem();
-            Path waitersDir = fs.ensureOwnerDirectory(workDir.resolve("waiters"));
+            Path waitersDir = safeFs.ensureOwnerDirectory(workDir.resolve("waiters"));
             Path lockFile = CompletionInbox.validateSafePath(waitersDir.resolve("wait-" + hash + ".lock"));
-            fs.rejectReparsePoint(lockFile, false);
+            safeFs.rejectReparsePoint(lockFile, false);
             ch = FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
-            fs.applyOwnerFilePermissions(lockFile);
+            safeFs.applyOwnerFilePermissions(lockFile);
             FileLock lock = ch.tryLock();
             if (lock == null) {
                 ch.close();
@@ -537,7 +536,7 @@ public final class ClientCommand {
             if (wakeResult.reasonCode() != null) {
                 record.put("reasonCode", wakeResult.reasonCode());
             }
-            new SafeFilesystem().writeAtomicFsync(statusFile, writeJson(record) + "\n");
+            safeFs.writeAtomicFsync(statusFile, writeJson(record) + "\n");
         } catch (RuntimeException ex) {
             writeError("WAKE_STATUS_WRITE_FAILED", ex.getMessage());
         }
@@ -659,7 +658,7 @@ public final class ClientCommand {
                 args.add(op.targetId());
             }
             if (endpoint.tokenFile() != null && !endpoint.tokenFile().isBlank()) {
-                Path safeTokenFile = CompletionInbox.validateSafePath(endpoint.tokenFile().trim());
+                Path safeTokenFile = CompletionInbox.validateSafePath(endpoint.tokenFile());
                 args.add("--token-file");
                 args.add(safeTokenFile.toString());
             } else if (endpoint.tokenEnv() != null && !endpoint.tokenEnv().isBlank()) {
@@ -667,14 +666,14 @@ public final class ClientCommand {
                 args.add(endpoint.tokenEnv().trim());
             }
             if (endpoint.cloudflared() != null && !endpoint.cloudflared().isBlank()) {
-                String cfRaw = endpoint.cloudflared().trim();
+                String cfRaw = endpoint.cloudflared();
                 safeFs.validatePathSyntax(cfRaw);
                 Path safeCloudflared = CloudflareAccessHeaderProvider.validateCloudflaredBinary(Path.of(cfRaw));
                 args.add("--cloudflared");
                 args.add(safeCloudflared.toString());
             }
             if (parsed.wakeExecutable != null && !parsed.wakeExecutable.isBlank()) {
-                Path safeWakeExe = CompletionInbox.validateSafePath(parsed.wakeExecutable.trim());
+                Path safeWakeExe = CompletionInbox.validateSafePath(parsed.wakeExecutable);
                 args.add("--wake-executable");
                 args.add(safeWakeExe.toString());
             }
@@ -752,7 +751,7 @@ public final class ClientCommand {
 
     private static ResolvedWatchEndpoint buildFallbackWatchEndpoint(String origin, ParsedArgs parsed, String cfPath) {
         if (parsed.tokenFile != null && !parsed.tokenFile.isBlank()) {
-            return new ResolvedWatchEndpoint(origin, parsed.tokenFile.trim(), null, cfPath, false);
+            return new ResolvedWatchEndpoint(origin, parsed.tokenFile, null, cfPath, false);
         }
         String normalizedTokenEnv = (parsed.tokenEnv != null && !parsed.tokenEnv.isBlank())
             ? validateTokenEnvName(parsed.tokenEnv, "--token-env")
@@ -886,7 +885,7 @@ public final class ClientCommand {
     Path resolveClientJarPath() {
         String configured = environment.getProperty("OPERMAND_CLIENT_JAR");
         if (configured != null && !configured.isBlank()) {
-            return CompletionInbox.validateSafePath(configured.trim());
+            return CompletionInbox.validateSafePath(configured);
         }
         Path fromHome = resolveJarFromApplicationHome();
         if (fromHome != null) {
@@ -904,8 +903,8 @@ public final class ClientCommand {
             }
         }
         String classpath = environment.getProperty("java.class.path");
-        if (classpath != null && !classpath.isBlank() && classpath.trim().toLowerCase(Locale.ROOT).endsWith(".jar")) {
-            return validateRegularJarCandidate(classpath.trim());
+        if (classpath != null && !classpath.isBlank() && classpath.toLowerCase(Locale.ROOT).endsWith(".jar")) {
+            return validateRegularJarCandidate(classpath);
         }
         return null;
     }
@@ -966,15 +965,14 @@ public final class ClientCommand {
         if (javaHome == null || javaHome.isBlank()) {
             return null;
         }
-        String trimmedHome = javaHome.trim();
         try {
-            SHARED_SAFE_FS.validatePathSyntax(trimmedHome);
+            SHARED_SAFE_FS.validatePathSyntax(javaHome);
         } catch (IllegalArgumentException ex) {
             LOG.debug("Ignoring unsafe java.home path", ex);
             return null;
         }
-        Path javaExe = validateSafeExecutableFile(Path.of(trimmedHome, "bin", "java.exe").toString());
-        return javaExe != null ? javaExe : validateSafeExecutableFile(Path.of(trimmedHome, "bin", "java").toString());
+        Path javaExe = validateSafeExecutableFile(Path.of(javaHome, "bin", "java.exe").toString());
+        return javaExe != null ? javaExe : validateSafeExecutableFile(Path.of(javaHome, "bin", "java").toString());
     }
 
     private Path resolveBackgroundJavaExecutable() {
@@ -1008,7 +1006,7 @@ public final class ClientCommand {
             return null;
         }
         try {
-            return SHARED_SAFE_FS.validateExecutableFile(rawPath.trim());
+            return SHARED_SAFE_FS.validateExecutableFile(rawPath);
         } catch (IllegalArgumentException | UncheckedIOException ex) {
             LOG.debug("Rejected candidate executable path '{}'", rawPath, ex);
             return null;
@@ -1019,8 +1017,7 @@ public final class ClientCommand {
         try {
             Path safeWatchConfig = CompletionInbox.validateSafePath(watchConfigRaw);
             Path stateDir = resolveStateDir(parsed, inbox.inboxFile());
-            SafeFilesystem fs = new SafeFilesystem();
-            DaemonIpcClient ipcClient = new DaemonIpcClient(stateDir, jsonMapper, fs, HOOK_IPC_TIMEOUT_MS);
+            DaemonIpcClient ipcClient = new DaemonIpcClient(stateDir, jsonMapper, safeFs, HOOK_IPC_TIMEOUT_MS);
             Optional<JsonNode> status = ipcClient.send(DaemonIpcCommand.STATUS, Map.of());
             if (status.isPresent() && status.orElseThrow().path("ok").asBoolean(false)) {
                 return;
@@ -1048,12 +1045,12 @@ public final class ClientCommand {
             String cfRaw = resolveCloudflaredPathRaw(parsed, null);
             if (cfRaw != null && !cfRaw.isBlank()) {
                 safeFs.validatePathSyntax(cfRaw);
-                Path safeCf = CloudflareAccessHeaderProvider.validateCloudflaredBinary(Path.of(cfRaw.trim()));
+                Path safeCf = CloudflareAccessHeaderProvider.validateCloudflaredBinary(Path.of(cfRaw));
                 cmd.add("--cloudflared");
                 cmd.add(safeCf.toString());
             }
             cmd.add("daemon");
-            fs.ensureOwnerDirectory(stateDir);
+            safeFs.ensureOwnerDirectory(stateDir);
             List<String> routeTokenEnvs = new ArrayList<>();
             for (WatchRouteConfig.Route route : routeConfig.routes()) {
                 if (route.tokenEnv() != null && !route.tokenEnv().isBlank()) {
@@ -1136,7 +1133,7 @@ public final class ClientCommand {
             report.put("cloudflaredConfigured", true);
         }
         Path stateDir = resolveStateDir(parsed, inboxPath);
-        Optional<JsonNode> daemonStatus = new DaemonIpcClient(stateDir, jsonMapper, new SafeFilesystem()).send(DaemonIpcCommand.STATUS, Map.of());
+        Optional<JsonNode> daemonStatus = new DaemonIpcClient(stateDir, jsonMapper, safeFs).send(DaemonIpcCommand.STATUS, Map.of());
         if (daemonStatus.isPresent() && daemonStatus.orElseThrow().path("ok").asBoolean(false)) {
             JsonNode ds = daemonStatus.orElseThrow();
             report.put("daemonRunning", true);
@@ -1155,8 +1152,7 @@ public final class ClientCommand {
         Path inboxPath = resolveInboxPath(parsed.inbox);
         Path stateDir = resolveStateDir(parsed, inboxPath);
         if (parsed.stop) {
-            SafeFilesystem fs = new SafeFilesystem();
-            DaemonIpcClient ipcClient = new DaemonIpcClient(stateDir, jsonMapper, fs);
+            DaemonIpcClient ipcClient = new DaemonIpcClient(stateDir, jsonMapper, safeFs);
             Optional<JsonNode> stopped = ipcClient.send(DaemonIpcCommand.SHUTDOWN, Map.of());
             boolean wasRunning = stopped.isPresent() && stopped.orElseThrow().path("ok").asBoolean(false);
             if (!wasRunning) {
@@ -1193,6 +1189,7 @@ public final class ClientCommand {
             stateDir, routeConfig, defaultObserver, routeObserverResolver, waker, inbox, environment, clock, safeFs, exec, jsonMapper
         );
         if (started.isEmpty()) {
+            exec.close();
             out.println(writeJson(Map.of("ok", true, "alreadyRunning", true, "stateDir", stateDir.toString())));
             return 0;
         }
@@ -1315,7 +1312,7 @@ public final class ClientCommand {
     }
 
     static boolean isDaemonLockReleased(Path stateDir) {
-        SafeFilesystem fs = new SafeFilesystem();
+        SafeFilesystem fs = SHARED_SAFE_FS;
         try {
             Path normalizedDir = stateDir.toAbsolutePath().normalize();
             fs.rejectSymlinkChain(normalizedDir);
@@ -1349,7 +1346,7 @@ public final class ClientCommand {
         PendingOperation op
     ) {
         Path stateDir = resolveStateDir(parsed, inbox.inboxFile());
-        DaemonIpcClient ipcClient = new DaemonIpcClient(stateDir, jsonMapper, new SafeFilesystem(), HOOK_REGISTER_IPC_TIMEOUT_MS);
+        DaemonIpcClient ipcClient = new DaemonIpcClient(stateDir, jsonMapper, safeFs, HOOK_REGISTER_IPC_TIMEOUT_MS);
         String routeName = parsed.routeName;
         if ((routeName == null || routeName.isBlank()) && routeConfig != null && !routeConfig.routes().isEmpty()) {
             WatchRouteConfig.Route matched = routeConfig.matchTool(context.toolName, context.mcpServerName, context.mcpToolName).orElse(null);
@@ -1391,8 +1388,7 @@ public final class ClientCommand {
             return Optional.empty();
         }
         Path stateDir = resolveStateDir(parsed, inbox.inboxFile());
-        SafeFilesystem fs = new SafeFilesystem();
-        DaemonIpcClient ipcClient = new DaemonIpcClient(stateDir, jsonMapper, fs);
+        DaemonIpcClient ipcClient = new DaemonIpcClient(stateDir, jsonMapper, safeFs);
         long afterSeq = readWaitCursor(inbox, host, sessionId);
         boolean recoveredReset = false;
         while (true) {
@@ -1415,13 +1411,13 @@ public final class ClientCommand {
                 // Daemon state sequence was reset below the client's saved cursor; rewind cursor to 0 and re-query immediately.
                 afterSeq = 0L;
                 recoveredReset = true;
-                writeWaitCursor(inbox, host, sessionId, 0L, fs);
+                writeWaitCursor(inbox, host, sessionId, 0L, safeFs);
                 continue;
             }
             long maxSeq = extractMaxSeq(pendingNode, afterSeq);
             if (maxSeq > afterSeq) {
                 afterSeq = maxSeq;
-                writeWaitCursor(inbox, host, sessionId, afterSeq, fs);
+                writeWaitCursor(inbox, host, sessionId, afterSeq, safeFs);
             }
             if (!notices.isEmpty() || waitMs == 0L || elapsedMillis(startNanos) >= waitMs) {
                 return Optional.of(notices);
@@ -1439,7 +1435,7 @@ public final class ClientCommand {
             return Optional.empty();
         }
         Path stateDir = resolveStateDir(parsed, inbox.inboxFile());
-        DaemonIpcClient ipcClient = new DaemonIpcClient(stateDir, jsonMapper, new SafeFilesystem(), HOOK_IPC_TIMEOUT_MS);
+        DaemonIpcClient ipcClient = new DaemonIpcClient(stateDir, jsonMapper, safeFs, HOOK_IPC_TIMEOUT_MS);
         Map<String, Object> req = new LinkedHashMap<>();
         req.put("host", host);
         req.put("sessionId", sessionId);
@@ -1602,7 +1598,7 @@ public final class ClientCommand {
 
     private int runWatch(ParsedArgs parsed) {
         if (parsed.watcherLock != null && !parsed.watcherLock.isBlank()) {
-            Path lockPath = CompletionInbox.validateSafePath(parsed.watcherLock.trim());
+            Path lockPath = CompletionInbox.validateSafePath(parsed.watcherLock);
             Optional<HookLauncher.WatcherLock> acquired = HookLauncher.tryAcquireWatcherAliveLock(lockPath);
             if (acquired.isEmpty()) {
                 String host = validateHost(requireOption(parsed.host, "--host")).wireValue();
@@ -1633,6 +1629,9 @@ public final class ClientCommand {
         String token = null;
         String routeCloudflared = null;
         if (!syntheticLocalRecord && parsed.routeName != null && !parsed.routeName.isBlank()) {
+            if (parsed.tokenEnv != null && !parsed.tokenEnv.isBlank()) {
+                validateTokenEnvName(parsed.tokenEnv, "--token-env");
+            }
             WatchRouteConfig cfg = loadOptionalWatchConfig(parsed);
             if (cfg == null) {
                 throw new IllegalArgumentException("--route requires --watch-config or OPERMAND_WATCH_CONFIG");
@@ -1755,15 +1754,19 @@ public final class ClientCommand {
         String claim = requireOption(parsed.claim, "--claim");
 
         Path stateDir = resolveStateDir(parsed, inbox.inboxFile());
-        DaemonIpcClient ipcClient = new DaemonIpcClient(stateDir, jsonMapper, new SafeFilesystem());
+        DaemonIpcClient ipcClient = new DaemonIpcClient(stateDir, jsonMapper, safeFs);
         Map<String, Object> req = new LinkedHashMap<>();
         req.put("host", host);
         req.put("sessionId", sessionId);
         req.put("receipt", receipt);
         req.put("claim", claim);
         Optional<JsonNode> daemonAck = ipcClient.send(DaemonIpcCommand.ACK, req);
-        if (daemonAck.isPresent() && daemonAck.orElseThrow().path("ok").asBoolean(false)) {
+        if (daemonAck.isPresent()) {
             JsonNode ackNode = daemonAck.orElseThrow();
+            if (!ackNode.path("ok").isBoolean() || !ackNode.path("ok").booleanValue()) {
+                String errorMsg = ackNode.path("message").asString(ackNode.path("error").asString("Daemon rejected ACK request"));
+                throw new IllegalStateException(errorMsg);
+            }
             try {
                 inbox.ack(host, sessionId, receipt, claim);
             } catch (IllegalArgumentException | IllegalStateException ex) {
@@ -1788,15 +1791,13 @@ public final class ClientCommand {
 
     private int runAutostart(ParsedArgs parsed) {
         AutostartAction action = AutostartAction.parse(parsed.positional.isEmpty() ? null : parsed.positional.getFirst());
-        String rawPlatform = requireOption(parsed.platform, "--platform").toLowerCase(Locale.ROOT);
-        ClientPlatform platform = switch (rawPlatform) {
-            case "windows" -> ClientPlatform.WINDOWS;
-            case "linux" -> ClientPlatform.LINUX;
-            default -> throw new IllegalArgumentException("Unsupported --platform (expected windows or linux): " + rawPlatform);
-        };
+        String rawPlatform = requireOption(parsed.platform, "--platform");
+        ClientPlatform platform = ClientPlatform.fromWireValue(rawPlatform);
         String entryName = firstNonBlank(parsed.autostartName, "opermand-watch");
-        String exeRaw = requireOption(parsed.executable, "--executable");
-        Path exePath = safeFs.validateSafePath(exeRaw);
+        if (parsed.executable == null || parsed.executable.isBlank()) {
+            throw new IllegalArgumentException("Missing required option: --executable");
+        }
+        Path exePath = safeFs.validateSafePath(parsed.executable);
         safeFs.rejectForbiddenScriptExtension(exePath);
         if (Files.exists(exePath, LinkOption.NOFOLLOW_LINKS) && !Files.isRegularFile(exePath, LinkOption.NOFOLLOW_LINKS)) {
             throw new IllegalArgumentException("Autostart executable must be a regular file: " + exePath);
@@ -1804,14 +1805,17 @@ public final class ClientCommand {
         Path workDir = parsed.workdir != null && !parsed.workdir.isBlank()
             ? safeFs.validateSafePath(parsed.workdir)
             : (exePath.getParent() != null ? exePath.getParent() : Path.of(".").toAbsolutePath().normalize());
-        String homeRaw = firstNonBlank(parsed.home, firstNonBlank(environment.getProperty("HOME"), environment.getProperty("USERPROFILE")));
+        String homeRaw = firstNonBlankRaw(parsed.home, firstNonBlankRaw(environment.getProperty("HOME"), environment.getProperty("USERPROFILE")));
         Path homeDir = homeRaw != null ? safeFs.validateSafePath(homeRaw) : workDir;
 
         AutostartConfig config = new AutostartConfig(entryName, exePath, parsed.autostartArgs, homeDir, workDir);
-        ClientAutostartManager manager = new ClientAutostartManager(commandRunner, environment.getProperty("SystemRoot"));
+        ClientAutostartManager manager = new ClientAutostartManager(
+            commandRunner,
+            firstNonBlankRaw(environment.getProperty("SystemRoot"), environment.getProperty("SYSTEMROOT"))
+        );
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("action", action.wire());
-        body.put("platform", platform.name().toLowerCase(Locale.ROOT));
+        body.put("platform", platform.wireValue());
         body.put("name", config.entryName());
         if (action == AutostartAction.REGISTER) {
             ClientAutostartManager.Registration reg = manager.register(platform, config);
@@ -1855,24 +1859,24 @@ public final class ClientCommand {
     }
 
     private Path resolveInboxPath(String explicitInbox) {
-        String candidate = firstNonBlank(explicitInbox, environment.getProperty("OPERMAND_CLIENT_INBOX"));
+        String candidate = firstNonBlankRaw(explicitInbox, environment.getProperty("OPERMAND_CLIENT_INBOX"));
         if (candidate != null) {
             return safeFs.validateSafePath(candidate);
         }
         String localAppData = environment.getProperty("LOCALAPPDATA");
         if (localAppData != null && !localAppData.isBlank()) {
             safeFs.validatePathSyntax(localAppData);
-            return safeFs.validateSafePath(Path.of(localAppData.trim(), "opermand-client", "completion-inbox.jsonl"));
+            return safeFs.validateSafePath(Path.of(localAppData, "opermand-client", "completion-inbox.jsonl"));
         }
         String xdgState = environment.getProperty("XDG_STATE_HOME");
         if (xdgState != null && !xdgState.isBlank()) {
             safeFs.validatePathSyntax(xdgState);
-            return safeFs.validateSafePath(Path.of(xdgState.trim(), "opermand-client", "completion-inbox.jsonl"));
+            return safeFs.validateSafePath(Path.of(xdgState, "opermand-client", "completion-inbox.jsonl"));
         }
-        String home = firstNonBlank(environment.getProperty("HOME"), environment.getProperty("USERPROFILE"));
+        String home = firstNonBlankRaw(environment.getProperty("HOME"), environment.getProperty("USERPROFILE"));
         if (home != null) {
             safeFs.validatePathSyntax(home);
-            return safeFs.validateSafePath(Path.of(home.trim(), ".local", "state", "opermand-client", "completion-inbox.jsonl"));
+            return safeFs.validateSafePath(Path.of(home, ".local", "state", "opermand-client", "completion-inbox.jsonl"));
         }
         throw new IllegalStateException("Unable to determine default completion inbox location; pass --inbox <path>");
     }
@@ -2062,7 +2066,7 @@ public final class ClientCommand {
         if (envelope == null || !envelope.isObject()) {
             return Optional.empty();
         }
-        if (envelope.has("ok") && !envelope.path("ok").booleanValue()) {
+        if (envelope.has("ok") && (!envelope.path("ok").isBoolean() || !envelope.path("ok").booleanValue())) {
             return Optional.empty();
         }
         JsonNode data = envelope.path("data");
@@ -2222,10 +2226,17 @@ public final class ClientCommand {
             return "";
         }
         StringBuilder clean = new StringBuilder(raw.length());
-        for (int i = 0; i < raw.length(); i++) {
-            char c = raw.charAt(i);
-            clean.append(Character.isISOControl(c) ? ' ' : c);
-        }
+        raw.codePoints().forEach(cp -> {
+            int type = Character.getType(cp);
+            if (Character.isISOControl(cp)
+                || type == Character.FORMAT
+                || type == Character.LINE_SEPARATOR
+                || type == Character.PARAGRAPH_SEPARATOR) {
+                clean.append(' ');
+            } else {
+                clean.appendCodePoint(cp);
+            }
+        });
         return clean.toString().trim();
     }
 
@@ -2255,7 +2266,7 @@ public final class ClientCommand {
             ? validateTokenEnvName(parsed.tokenEnv, "--token-env")
             : null;
         if (parsed.tokenFile != null && !parsed.tokenFile.isBlank()) {
-            Path tokenPath = safeFs.validateSafePath(parsed.tokenFile.trim());
+            Path tokenPath = safeFs.validateSafePath(parsed.tokenFile);
             try {
                 String content = BearerTokens.stripTrailingLineEndings(
                     safeFs.readBoundedUtf8File(tokenPath, SafeFilesystem.MAX_TOKEN_FILE_BYTES)
@@ -2309,7 +2320,7 @@ public final class ClientCommand {
 
     private String resolveTokenForEndpoint(ResolvedWatchEndpoint ep, ParsedArgs parsed) {
         if (ep.tokenFile() != null && !ep.tokenFile().isBlank()) {
-            Path safe = CompletionInbox.validateSafePath(ep.tokenFile().trim());
+            Path safe = CompletionInbox.validateSafePath(ep.tokenFile());
             if (Files.isRegularFile(safe, LinkOption.NOFOLLOW_LINKS)) {
                 String content = readOptionalTokenFile(safe);
                 if (content != null) {
@@ -2339,6 +2350,16 @@ public final class ClientCommand {
             throw new IllegalArgumentException("Missing required option: " + flagName);
         }
         return value.trim();
+    }
+
+    private static String firstNonBlankRaw(String primary, String fallback) {
+        if (primary != null && !primary.isBlank()) {
+            return primary;
+        }
+        if (fallback != null && !fallback.isBlank()) {
+            return fallback;
+        }
+        return null;
     }
 
     private static String firstNonBlank(String primary, String fallback) {
