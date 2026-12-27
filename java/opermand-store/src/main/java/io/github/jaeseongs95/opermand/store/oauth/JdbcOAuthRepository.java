@@ -789,8 +789,7 @@ public class JdbcOAuthRepository implements OAuthRepository {
             return List.of();
         }
         params.addValue("limit", limit);
-        String limitedSql = sql + " " + sqlBuilder.generateLimit(":limit");
-        return List.copyOf(jdbc.query(limitedSql, params, mapper));
+        return List.copyOf(jdbc.query(sqlBuilder.applyLimit(sql, ":limit"), params, mapper));
     }
 
     private SigningKeyRow mapSigningKey(ResultSet rs) throws SQLException {

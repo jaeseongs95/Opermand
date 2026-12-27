@@ -15,9 +15,8 @@ import java.util.regex.Pattern;
  */
 public record SemanticVersion(int major, int minor, int patch, List<String> prerelease) implements Comparable<SemanticVersion> {
 
-    private static final int MAX_BUILD_METADATA_LENGTH = 64;
     private static final Pattern SHAPE = Pattern.compile(
-        "v?(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})(?:-([0-9A-Za-z.-]{1,64}))?(?:\\+([0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*))?");
+        "v?(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})(?:-([0-9A-Za-z.-]{1,64}))?(?:\\+([0-9A-Za-z.-]{1,64}))?");
     private static final Pattern NUMERIC = Pattern.compile("[0-9]+");
 
     public SemanticVersion {
@@ -43,8 +42,12 @@ public record SemanticVersion(int major, int minor, int patch, List<String> prer
             return Optional.empty();
         }
         String buildMeta = matcher.group(5);
-        if (buildMeta != null && buildMeta.length() > MAX_BUILD_METADATA_LENGTH) {
-            return Optional.empty();
+        if (buildMeta != null) {
+            for (String segment : buildMeta.split("\\.", -1)) {
+                if (segment.isEmpty()) {
+                    return Optional.empty();
+                }
+            }
         }
         List<String> prerelease = matcher.group(4) == null ? List.of() : List.of(matcher.group(4).split("\\.", -1));
         for (String identifier : prerelease) {

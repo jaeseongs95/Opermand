@@ -419,12 +419,12 @@ class PackagingDeliverablesTest {
             if ($readBack -ne "BRIDGE_MCP_PORT=39124`r`n") {
                 throw "Unexpected atomic env content: $readBack"
             }
-            $aclAfterCreate = Get-Acl -LiteralPath $atomicEnv
+            $aclAfterCreate = [System.IO.File]::GetAccessControl($atomicEnv)
             if (-not $aclAfterCreate.AreAccessRulesProtected) {
                 throw 'CreateEnvFileIfAbsent did not apply protected DACL atomically on open handle'
             }
             [Opermand.ServiceFs]::ApplyPinnedSecurity($atomicEnv, $false, $daclBytes, $null)
-            $aclAfterReapply = Get-Acl -LiteralPath $atomicEnv
+            $aclAfterReapply = [System.IO.File]::GetAccessControl($atomicEnv)
             if (-not $aclAfterReapply.AreAccessRulesProtected) {
                 throw 'ApplyPinnedSecurity did not preserve protected DACL'
             }
