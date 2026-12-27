@@ -73,6 +73,16 @@ class BridgePropertiesValidationTest {
         assertThatThrownBy(() -> new BridgeProperties.Admin.Auth("basic")).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new BridgeProperties.Admin(39125, null, "http://insecure.example", new BridgeProperties.Admin.Auth("token")))
             .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new BridgeProperties.Admin(39125, null, "https://example.com:65536", new BridgeProperties.Admin.Auth("token")))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new BridgeProperties.Admin(39125, null, "https://example.com:99999", new BridgeProperties.Admin.Auth("token")))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new BridgeProperties.Admin(39125, null, "https://[::1]:99999", new BridgeProperties.Admin.Auth("token")))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThat(new BridgeProperties.Admin(39125, null, "https://example.com:65535", new BridgeProperties.Admin.Auth("token")).origin())
+            .isEqualTo("https://example.com:65535");
+        assertThat(new BridgeProperties.Admin(39125, null, "https://[::1]:443", new BridgeProperties.Admin.Auth("token")).origin())
+            .isEqualTo("https://[::1]:443");
         assertThatThrownBy(() -> new BridgeProperties.Host.Key("prompt")).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new BridgeProperties.Transfer(new BridgeProperties.Transfer.Max(200), new BridgeProperties.Transfer.Budget(100)))
             .isInstanceOf(IllegalArgumentException.class);

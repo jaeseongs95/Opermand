@@ -40,21 +40,27 @@ public final class WindowsCredReadKeychain implements KeychainCredentialProvider
     private static final int ERROR_NOT_FOUND = 1168;
     private static final int MAX_CREDENTIAL_BLOB_BYTES = 128 * 1024;
 
-    private static final StructLayout CREDENTIAL_W_LAYOUT = MemoryLayout.structLayout(
-        ValueLayout.JAVA_INT.withName("Flags"),
-        ValueLayout.JAVA_INT.withName("Type"),
-        ValueLayout.ADDRESS.withName("TargetName"),
-        ValueLayout.ADDRESS.withName("Comment"),
-        ValueLayout.JAVA_LONG.withName("LastWritten"),
-        ValueLayout.JAVA_INT.withName("CredentialBlobSize"),
-        MemoryLayout.paddingLayout(4),
-        ValueLayout.ADDRESS.withName("CredentialBlob"),
-        ValueLayout.JAVA_INT.withName("Persist"),
-        ValueLayout.JAVA_INT.withName("AttributeCount"),
-        ValueLayout.ADDRESS.withName("Attributes"),
-        ValueLayout.ADDRESS.withName("TargetAlias"),
-        ValueLayout.ADDRESS.withName("UserName")
-    );
+    private static final StructLayout CREDENTIAL_W_LAYOUT = buildCredentialWLayout();
+
+    private static StructLayout buildCredentialWLayout() {
+        java.util.List<MemoryLayout> fields = new java.util.ArrayList<>();
+        fields.add(ValueLayout.JAVA_INT.withName("Flags"));
+        fields.add(ValueLayout.JAVA_INT.withName("Type"));
+        fields.add(ValueLayout.ADDRESS.withName("TargetName"));
+        fields.add(ValueLayout.ADDRESS.withName("Comment"));
+        fields.add(ValueLayout.JAVA_LONG.withName("LastWritten"));
+        fields.add(ValueLayout.JAVA_INT.withName("CredentialBlobSize"));
+        if (ValueLayout.ADDRESS.byteAlignment() > ValueLayout.JAVA_INT.byteSize()) {
+            fields.add(MemoryLayout.paddingLayout(ValueLayout.ADDRESS.byteAlignment() - ValueLayout.JAVA_INT.byteSize()));
+        }
+        fields.add(ValueLayout.ADDRESS.withName("CredentialBlob"));
+        fields.add(ValueLayout.JAVA_INT.withName("Persist"));
+        fields.add(ValueLayout.JAVA_INT.withName("AttributeCount"));
+        fields.add(ValueLayout.ADDRESS.withName("Attributes"));
+        fields.add(ValueLayout.ADDRESS.withName("TargetAlias"));
+        fields.add(ValueLayout.ADDRESS.withName("UserName"));
+        return MemoryLayout.structLayout(fields.toArray(MemoryLayout[]::new));
+    }
 
     private static final VarHandle BLOB_SIZE_HANDLE =
         CREDENTIAL_W_LAYOUT.varHandle(MemoryLayout.PathElement.groupElement("CredentialBlobSize"));
@@ -172,7 +178,7 @@ public final class WindowsCredReadKeychain implements KeychainCredentialProvider
         }
         for (int i = 0; i < value.length(); i++) {
             char c = value.charAt(i);
-            if (c < 0x20 || c == 0x7f) {
+            if (c < 0x20 || c == 0x7f || c == '/' || c == ':') {
                 return true;
             }
         }

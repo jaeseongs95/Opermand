@@ -65,16 +65,24 @@ public class SecretEnvFileLoader implements EnvironmentPostProcessor, Ordered {
         } catch (IOException | UnsafeStorageException ex) {
             throw new IllegalStateException("Secret environment file link chain is unsafe: " + file, ex);
         }
-        if (!java.nio.file.Files.exists(file, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
-            throw new IllegalStateException("Secret environment file does not exist or is not a regular file: " + file);
-        }
-        try {
-            PrivateFileVault.defaultVault().requireRegularNonLink(file);
+        Map<String, Object> entries;
+        try (var channel = java.nio.channels.FileChannel.open(
+            file, java.nio.file.StandardOpenOption.READ, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
             PrivateFileVault.defaultStorages().requireOwnerOnlyFile(file);
+            if (channel.size() > EnvironmentFileEditor.MAX_ENV_FILE_BYTES) {
+                throw new UnsafeStorageException(file.toString(), "secret environment file exceeds size limit");
+            }
+            byte[] bytes = java.nio.channels.Channels.newInputStream(channel).readNBytes(EnvironmentFileEditor.MAX_ENV_FILE_BYTES + 1);
+            if (bytes.length > EnvironmentFileEditor.MAX_ENV_FILE_BYTES) {
+                throw new UnsafeStorageException(file.toString(), "secret environment file exceeds size limit");
+            }
+            String text = EnvironmentFileEditor.decodeUtf8Strict(bytes);
+            entries = new LinkedHashMap<>(new SystemdEnvCodec().parse(text, true));
+        } catch (java.nio.file.NoSuchFileException ex) {
+            throw new IllegalStateException("Secret environment file does not exist or is not a regular file: " + file, ex);
         } catch (IOException | UnsafeStorageException ex) {
             throw new IllegalStateException("Secret environment file must be owner-only and non-symlink: " + file, ex);
         }
-        Map<String, Object> entries = parseFile(file);
         environment.getPropertySources().addLast(new SystemEnvironmentPropertySource(PROPERTY_SOURCE_NAME, entries));
     }
 

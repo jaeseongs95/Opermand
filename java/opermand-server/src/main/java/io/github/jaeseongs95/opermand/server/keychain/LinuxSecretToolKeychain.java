@@ -159,6 +159,14 @@ public final class LinuxSecretToolKeychain implements KeychainCredentialProvider
         scrubChildEnvironment(pb.environment(), dbusSessionBusAddress);
         pb.redirectError(ProcessBuilder.Redirect.DISCARD);
         Process process = pb.start();
+        return runProcess(process, timeoutSeconds, _ -> { });
+    }
+
+    static CommandOutput runProcess(
+            Process process,
+            long timeoutSeconds,
+            java.util.function.Consumer<CompletableFuture<BoundedOutput>> stdoutFutureObserver)
+            throws IOException, InterruptedException {
         SimpleAsyncTaskExecutor drainExecutor = new SimpleAsyncTaskExecutor("secret-tool-");
         drainExecutor.setVirtualThreads(true);
         CompletableFuture<BoundedOutput> stdoutFuture = null;
@@ -172,6 +180,7 @@ public final class LinuxSecretToolKeychain implements KeychainCredentialProvider
                     throw new CompletionException(e);
                 }
             }, drainExecutor);
+            stdoutFutureObserver.accept(stdoutFuture);
             boolean finished = process.waitFor(timeoutSeconds, TimeUnit.SECONDS);
             if (!finished) {
                 process.destroyForcibly();
@@ -211,6 +220,9 @@ public final class LinuxSecretToolKeychain implements KeychainCredentialProvider
                 throw io;
             }
             throw new IOException("Failed reading secret-tool output", cause);
+        } catch (InterruptedException e) {
+            future.cancel(true);
+            throw e;
         } catch (TimeoutException e) {
             future.cancel(true);
             throw new IOException("Timed out draining secret-tool stdout", e);

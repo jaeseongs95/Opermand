@@ -1,6 +1,7 @@
 package io.github.jaeseongs95.opermand.server.lifecycle.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.Map;
 
@@ -59,6 +60,58 @@ class SystemdUnitFileTest {
             .contains("RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX")
             .contains("ReadWritePaths=/var/lib/opermand")
             .contains("[Install]");
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0124")
+    @Test
+    @DisplayName("rejects CR, LF, NUL, and null values across all seven UnitOptions fields")
+    void rejectsControlCharsAndNullAcrossAllUnitOptionFields() {
+        SystemdEntry.UnitOptions base = SystemdEntry.UnitOptions.standard();
+        for (String bad : new String[] {"bad\rvalue", "bad\nvalue", "bad\0value"}) {
+            assertThatThrownBy(() -> entry.renderUnitFile(new SystemdEntry.UnitOptions(
+                bad, base.user(), base.group(), base.workingDirectory(), base.environmentFile(), base.javaExecutable(), base.jarPath())))
+                .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> entry.renderUnitFile(new SystemdEntry.UnitOptions(
+                base.description(), bad, base.group(), base.workingDirectory(), base.environmentFile(), base.javaExecutable(), base.jarPath())))
+                .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> entry.renderUnitFile(new SystemdEntry.UnitOptions(
+                base.description(), base.user(), bad, base.workingDirectory(), base.environmentFile(), base.javaExecutable(), base.jarPath())))
+                .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> entry.renderUnitFile(new SystemdEntry.UnitOptions(
+                base.description(), base.user(), base.group(), bad, base.environmentFile(), base.javaExecutable(), base.jarPath())))
+                .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> entry.renderUnitFile(new SystemdEntry.UnitOptions(
+                base.description(), base.user(), base.group(), base.workingDirectory(), bad, base.javaExecutable(), base.jarPath())))
+                .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> entry.renderUnitFile(new SystemdEntry.UnitOptions(
+                base.description(), base.user(), base.group(), base.workingDirectory(), base.environmentFile(), bad, base.jarPath())))
+                .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> entry.renderUnitFile(new SystemdEntry.UnitOptions(
+                base.description(), base.user(), base.group(), base.workingDirectory(), base.environmentFile(), base.javaExecutable(), bad)))
+                .isInstanceOf(IllegalArgumentException.class);
+        }
+
+        assertThatThrownBy(() -> entry.renderUnitFile(new SystemdEntry.UnitOptions(
+            null, base.user(), base.group(), base.workingDirectory(), base.environmentFile(), base.javaExecutable(), base.jarPath())))
+            .isInstanceOf(NullPointerException.class);
+        assertThatThrownBy(() -> entry.renderUnitFile(new SystemdEntry.UnitOptions(
+            base.description(), null, base.group(), base.workingDirectory(), base.environmentFile(), base.javaExecutable(), base.jarPath())))
+            .isInstanceOf(NullPointerException.class);
+        assertThatThrownBy(() -> entry.renderUnitFile(new SystemdEntry.UnitOptions(
+            base.description(), base.user(), null, base.workingDirectory(), base.environmentFile(), base.javaExecutable(), base.jarPath())))
+            .isInstanceOf(NullPointerException.class);
+        assertThatThrownBy(() -> entry.renderUnitFile(new SystemdEntry.UnitOptions(
+            base.description(), base.user(), base.group(), null, base.environmentFile(), base.javaExecutable(), base.jarPath())))
+            .isInstanceOf(NullPointerException.class);
+        assertThatThrownBy(() -> entry.renderUnitFile(new SystemdEntry.UnitOptions(
+            base.description(), base.user(), base.group(), base.workingDirectory(), null, base.javaExecutable(), base.jarPath())))
+            .isInstanceOf(NullPointerException.class);
+        assertThatThrownBy(() -> entry.renderUnitFile(new SystemdEntry.UnitOptions(
+            base.description(), base.user(), base.group(), base.workingDirectory(), base.environmentFile(), null, base.jarPath())))
+            .isInstanceOf(NullPointerException.class);
+        assertThatThrownBy(() -> entry.renderUnitFile(new SystemdEntry.UnitOptions(
+            base.description(), base.user(), base.group(), base.workingDirectory(), base.environmentFile(), base.javaExecutable(), null)))
+            .isInstanceOf(NullPointerException.class);
     }
 
     private static StandardEnvironment cleanEnv(Map<String, Object> props) {

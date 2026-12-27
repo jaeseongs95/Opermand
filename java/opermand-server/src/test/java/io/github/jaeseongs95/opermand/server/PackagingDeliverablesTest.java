@@ -394,6 +394,45 @@ class PackagingDeliverablesTest {
             }
             Invoke-NegCase 'pinnedHardlink' { [Opermand.ServiceFs]::AssertPinnedEntry($hlTarget, $false) }
             Invoke-NegCase 'pinnedJunction' { [Opermand.ServiceFs]::AssertPinnedEntry($liveJunction, $true) }
+            $atomicDir = Join-Path (Split-Path -Parent $hlTarget) 'atomic-env-test'
+            New-Item -ItemType Directory -Path $atomicDir -Force | Out-Null
+            $atomicEnv = Join-Path $atomicDir 'opermand.env'
+            $meSid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+            $fsSec = [System.Security.AccessControl.FileSecurity]::new()
+            $fsSec.SetAccessRuleProtection($true, $false)
+            $fsSec.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new(
+                $meSid,
+                [System.Security.AccessControl.FileSystemRights]::FullControl,
+                [System.Security.AccessControl.AccessControlType]::Allow
+            ))
+            $rawSd = [System.Security.AccessControl.RawSecurityDescriptor]::new($fsSec.GetSecurityDescriptorBinaryForm(), 0)
+            $daclBytes = [byte[]]::new($rawSd.DiscretionaryAcl.BinaryLength)
+            $rawSd.DiscretionaryAcl.GetBinaryForm($daclBytes, 0)
+            $payload1 = [Text.Encoding]::UTF8.GetBytes("BRIDGE_MCP_PORT=39124`r`n")
+            $payload2 = [Text.Encoding]::UTF8.GetBytes("OVERWRITE=bad`r`n")
+            $created1 = [Opermand.ServiceFs]::CreateEnvFileIfAbsent($atomicEnv, $payload1, $daclBytes, $null)
+            $created2 = [Opermand.ServiceFs]::CreateEnvFileIfAbsent($atomicEnv, $payload2, $daclBytes, $null)
+            if (-not $created1 -or $created2) {
+                throw "Unexpected CreateEnvFileIfAbsent flags: created1=$created1 created2=$created2"
+            }
+            $readBack = [System.IO.File]::ReadAllText($atomicEnv, [Text.Encoding]::UTF8)
+            if ($readBack -ne "BRIDGE_MCP_PORT=39124`r`n") {
+                throw "Unexpected atomic env content: $readBack"
+            }
+            $aclAfterCreate = Get-Acl -LiteralPath $atomicEnv
+            if (-not $aclAfterCreate.AreAccessRulesProtected) {
+                throw 'CreateEnvFileIfAbsent did not apply protected DACL atomically on open handle'
+            }
+            [Opermand.ServiceFs]::ApplyPinnedSecurity($atomicEnv, $false, $daclBytes, $null)
+            $aclAfterReapply = Get-Acl -LiteralPath $atomicEnv
+            if (-not $aclAfterReapply.AreAccessRulesProtected) {
+                throw 'ApplyPinnedSecurity did not preserve protected DACL'
+            }
+            & $uninstall -ServiceName 'OpermandNonExistentTestSvc' -PrunsrvPath $dummyPrunsrv -PurgeData -DataRoot $atomicDir | Out-Null
+            if (Test-Path -LiteralPath $atomicDir) {
+                throw 'uninstall-service.ps1 -PurgeData did not purge protected owner-only env directory'
+            }
+            $results.Add('atomicEnvLifecycle|0|')
             $results | ForEach-Object { Write-Output $_ }
             """.formatted(
             psLiteral(installScript.toString()),
@@ -445,6 +484,8 @@ class PackagingDeliverablesTest {
         assertThat(Files.exists(safePurgeRoot)).isFalse();
         assertNegCase(cases, "pinnedHardlink", "Refusing hardlinked file");
         assertNegCase(cases, "pinnedJunction", "Refusing reparse point");
+        assertThat(cases.get("atomicEnvLifecycle")).isNotNull();
+        assertThat(cases.get("atomicEnvLifecycle").exitCode()).isZero();
         assertThat(Files.exists(sentinelFile)).isTrue();
     }
 

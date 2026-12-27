@@ -233,6 +233,8 @@ class WindowsCredReadKeychainTest {
         WindowsCredReadKeychain kc = new WindowsCredReadKeychain(null, null);
         assertThat(kc.lookup("svc\0bad", "acct")).isInstanceOf(KeychainLookupResult.Unavailable.class);
         assertThat(kc.lookup("svc", "acct\nbad")).isInstanceOf(KeychainLookupResult.Unavailable.class);
+        assertThat(kc.lookup("svc/evil", "acct")).isInstanceOf(KeychainLookupResult.Unavailable.class);
+        assertThat(kc.lookup("svc", "acct:evil")).isInstanceOf(KeychainLookupResult.Unavailable.class);
         try (Arena arena = Arena.ofConfined()) {
             assertThatThrownBy(() -> WindowsCredReadKeychain.allocateWideString(arena, "a\0b"))
                 .isInstanceOf(IllegalArgumentException.class);

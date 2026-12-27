@@ -39,6 +39,27 @@ namespace Opermand {
         private const uint VOLUME_NAME_DOS = 0x00000000u;
         private const int FileBasicInfo = 0;
         private const int FileDispositionInfo = 4;
+        private const uint TOKEN_ADJUST_PRIVILEGES = 0x00000020u;
+        private const uint TOKEN_QUERY = 0x00000008u;
+        private const uint SE_PRIVILEGE_ENABLED = 0x00000002u;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct LUID {
+            public uint LowPart;
+            public int HighPart;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct LUID_AND_ATTRIBUTES {
+            public LUID Luid;
+            public uint Attributes;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct TOKEN_PRIVILEGES {
+            public uint PrivilegeCount;
+            public LUID_AND_ATTRIBUTES Privileges;
+        }
 
         [StructLayout(LayoutKind.Sequential)]
         private struct FILETIME {
@@ -107,6 +128,56 @@ namespace Opermand {
             IntPtr fileInformation,
             uint bufferSize
         );
+
+        [DllImport("kernel32.dll")]
+        private static extern IntPtr GetCurrentProcess();
+
+        [DllImport("advapi32.dll", SetLastError = true)]
+        private static extern bool OpenProcessToken(
+            IntPtr processHandle,
+            uint desiredAccess,
+            out IntPtr tokenHandle
+        );
+
+        [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        private static extern bool LookupPrivilegeValueW(
+            string lpSystemName,
+            string lpName,
+            out LUID lpLuid
+        );
+
+        [DllImport("advapi32.dll", SetLastError = true)]
+        private static extern bool AdjustTokenPrivileges(
+            IntPtr tokenHandle,
+            bool disableAllPrivileges,
+            ref TOKEN_PRIVILEGES newState,
+            uint bufferLength,
+            IntPtr previousState,
+            IntPtr returnLength
+        );
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool CloseHandle(IntPtr hObject);
+
+        private static void TryEnablePrivilege(string privilegeName) {
+            IntPtr token;
+            if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, out token)) {
+                return;
+            }
+            try {
+                LUID luid;
+                if (!LookupPrivilegeValueW(null, privilegeName, out luid)) {
+                    return;
+                }
+                TOKEN_PRIVILEGES tp = new TOKEN_PRIVILEGES();
+                tp.PrivilegeCount = 1;
+                tp.Privileges.Luid = luid;
+                tp.Privileges.Attributes = SE_PRIVILEGE_ENABLED;
+                AdjustTokenPrivileges(token, false, ref tp, 0, IntPtr.Zero, IntPtr.Zero);
+            } finally {
+                CloseHandle(token);
+            }
+        }
 
         private static string NormalizeDosPath(string path) {
             if (path.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase)) {
@@ -222,6 +293,8 @@ namespace Opermand {
         }
 
         public static void RemovePinnedTree(string rootPath) {
+            TryEnablePrivilege("SeBackupPrivilege");
+            TryEnablePrivilege("SeRestorePrivilege");
             string rootNorm = NormalizeDosPath(Path.GetFullPath(rootPath));
             RemoveEntryPinned(rootNorm, rootNorm, true);
         }

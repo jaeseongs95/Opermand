@@ -62,7 +62,8 @@ class StorageLocationTest {
         });
         assertThatThrownBy(() -> failing.validate(dir))
             .isInstanceOf(UnsafeStorageException.class)
-            .hasMessageContaining("IOException");
+            .hasMessageContaining("IOException")
+            .hasCauseInstanceOf(IOException.class);
     }
 
     @VeridgerCase("SSH_PORTAL-TC-UNIT-4284")

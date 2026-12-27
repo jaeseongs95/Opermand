@@ -60,8 +60,9 @@ static void w64(uint8_t *p, uint64_t v)
 }
 static uint64_t now_ms(void)
 {
-    struct timespec t;
-    clock_gettime(CLOCK_MONOTONIC, &t);
+    struct timespec t = {0};
+    if (clock_gettime(CLOCK_MONOTONIC, &t) != 0)
+        return 0;
     return (uint64_t)t.tv_sec * 1000 + (uint64_t)t.tv_nsec / 1000000;
 }
 static void header(uint8_t *p, uint8_t kind, uint32_t n, uint64_t seq)

@@ -170,6 +170,18 @@ namespace Opermand {
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool CloseHandle(IntPtr hObject);
 
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool WriteFile(
+            SafeFileHandle hFile,
+            byte[] lpBuffer,
+            uint nNumberOfBytesToWrite,
+            out uint lpNumberOfBytesWritten,
+            IntPtr lpOverlapped
+        );
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool FlushFileBuffers(SafeFileHandle hFile);
+
         private static string NormalizeDosPath(string path) {
             if (path.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase)) {
                 throw new InvalidOperationException("Refusing UNC final path: " + path);
@@ -269,47 +281,62 @@ namespace Opermand {
             }
         }
 
+        private static void ApplySecurityToHandle(SafeFileHandle handle, string expectedFullPath, byte[] daclBinary, byte[] ownerSidBinary) {
+            bool setOwner = ownerSidBinary != null && ownerSidBinary.Length > 0;
+            uint secInfo = DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION | (setOwner ? OWNER_SECURITY_INFORMATION : 0u);
+            IntPtr daclPtr = Marshal.AllocHGlobal(daclBinary.Length);
+            IntPtr ownerPtr = IntPtr.Zero;
+            try {
+                Marshal.Copy(daclBinary, 0, daclPtr, daclBinary.Length);
+                if (setOwner) {
+                    ownerPtr = Marshal.AllocHGlobal(ownerSidBinary.Length);
+                    Marshal.Copy(ownerSidBinary, 0, ownerPtr, ownerSidBinary.Length);
+                }
+                uint result = SetSecurityInfo(handle, SE_FILE_OBJECT, secInfo, ownerPtr, IntPtr.Zero, daclPtr, IntPtr.Zero);
+                if (result != 0) {
+                    throw new Win32Exception((int)result, "SetSecurityInfo failed for pinned path: " + expectedFullPath);
+                }
+            } finally {
+                Marshal.FreeHGlobal(daclPtr);
+                if (ownerPtr != IntPtr.Zero) {
+                    Marshal.FreeHGlobal(ownerPtr);
+                }
+            }
+        }
+
         public static void ApplyPinnedSecurity(string expectedFullPath, bool isDirectory, byte[] daclBinary, byte[] ownerSidBinary) {
             if (daclBinary == null || daclBinary.Length == 0) {
                 throw new ArgumentException("daclBinary must not be empty.", "daclBinary");
             }
             bool setOwner = ownerSidBinary != null && ownerSidBinary.Length > 0;
+            TryEnablePrivilege("SeBackupPrivilege");
             if (setOwner) {
                 TryEnablePrivilege("SeTakeOwnershipPrivilege");
                 TryEnablePrivilege("SeRestorePrivilege");
             }
             uint access = READ_CONTROL | WRITE_DAC | (setOwner ? WRITE_OWNER : 0u);
-            uint secInfo = DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION | (setOwner ? OWNER_SECURITY_INFORMATION : 0u);
             using (SafeFileHandle handle = OpenPinnedHandle(expectedFullPath, access, isDirectory)) {
-                IntPtr daclPtr = Marshal.AllocHGlobal(daclBinary.Length);
-                IntPtr ownerPtr = IntPtr.Zero;
-                try {
-                    Marshal.Copy(daclBinary, 0, daclPtr, daclBinary.Length);
-                    if (setOwner) {
-                        ownerPtr = Marshal.AllocHGlobal(ownerSidBinary.Length);
-                        Marshal.Copy(ownerSidBinary, 0, ownerPtr, ownerSidBinary.Length);
-                    }
-                    uint result = SetSecurityInfo(handle, SE_FILE_OBJECT, secInfo, ownerPtr, IntPtr.Zero, daclPtr, IntPtr.Zero);
-                    if (result != 0) {
-                        throw new Win32Exception((int)result, "SetSecurityInfo failed for pinned path: " + expectedFullPath);
-                    }
-                } finally {
-                    Marshal.FreeHGlobal(daclPtr);
-                    if (ownerPtr != IntPtr.Zero) {
-                        Marshal.FreeHGlobal(ownerPtr);
-                    }
-                }
+                ApplySecurityToHandle(handle, expectedFullPath, daclBinary, ownerSidBinary);
             }
         }
 
-        public static bool CreateEnvFileIfAbsent(string expectedFullPath, byte[] utf8Bytes) {
+        public static bool CreateEnvFileIfAbsent(string expectedFullPath, byte[] utf8Bytes, byte[] daclBinary, byte[] ownerSidBinary) {
+            if (daclBinary == null || daclBinary.Length == 0) {
+                throw new ArgumentException("daclBinary must not be empty.", "daclBinary");
+            }
+            bool setOwner = ownerSidBinary != null && ownerSidBinary.Length > 0;
+            TryEnablePrivilege("SeBackupPrivilege");
+            if (setOwner) {
+                TryEnablePrivilege("SeTakeOwnershipPrivilege");
+                TryEnablePrivilege("SeRestorePrivilege");
+            }
             SafeFileHandle handle = CreateFileW(
                 expectedFullPath,
-                GENERIC_WRITE | READ_CONTROL | WRITE_DAC | WRITE_OWNER,
+                GENERIC_WRITE | READ_CONTROL | WRITE_DAC | (setOwner ? WRITE_OWNER : 0u),
                 0u,
                 IntPtr.Zero,
                 CREATE_NEW,
-                FILE_FLAG_OPEN_REPARSE_POINT,
+                FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
                 IntPtr.Zero
             );
             if (handle.IsInvalid) {
@@ -320,20 +347,28 @@ namespace Opermand {
                 }
                 throw new Win32Exception(err, "CreateFileW(CREATE_NEW) failed for: " + expectedFullPath);
             }
-            try {
+            using (handle) {
                 VerifyPinnedHandle(handle, expectedFullPath, false);
-                using (FileStream fs = new FileStream(handle, FileAccess.Write)) {
-                    if (utf8Bytes != null && utf8Bytes.Length > 0) {
-                        fs.Write(utf8Bytes, 0, utf8Bytes.Length);
+                if (utf8Bytes != null && utf8Bytes.Length > 0) {
+                    int offset = 0;
+                    while (offset < utf8Bytes.Length) {
+                        int remaining = utf8Bytes.Length - offset;
+                        byte[] chunk = offset == 0 ? utf8Bytes : new byte[remaining];
+                        if (offset > 0) {
+                            Buffer.BlockCopy(utf8Bytes, offset, chunk, 0, remaining);
+                        }
+                        uint written;
+                        if (!WriteFile(handle, chunk, (uint)chunk.Length, out written, IntPtr.Zero) || written == 0) {
+                            throw new Win32Exception(Marshal.GetLastWin32Error(), "WriteFile failed for: " + expectedFullPath);
+                        }
+                        offset += (int)written;
                     }
-                    fs.Flush();
+                    if (!FlushFileBuffers(handle)) {
+                        throw new Win32Exception(Marshal.GetLastWin32Error(), "FlushFileBuffers failed for: " + expectedFullPath);
+                    }
                 }
+                ApplySecurityToHandle(handle, expectedFullPath, daclBinary, ownerSidBinary);
                 return true;
-            } catch {
-                if (!handle.IsClosed) {
-                    handle.Dispose();
-                }
-                throw;
             }
         }
     }
@@ -494,8 +529,7 @@ function Set-RestrictedSidAcl {
     [Opermand.ServiceFs]::ApplyPinnedSecurity($TargetPath, $IsDirectory, $daclBinary, $null)
 }
 
-function Set-ServiceOwnerOnlyAcl {
-    param([Parameter(Mandatory = $true)][string]$TargetPath)
+function Get-ServiceOwnerOnlySecurity {
     $ownerSid = [System.Security.Principal.SecurityIdentifier]::new($script:ServiceSidString)
     $ownerBytes = [byte[]]::new($ownerSid.BinaryLength)
     $ownerSid.GetBinaryForm($ownerBytes, 0)
@@ -503,7 +537,13 @@ function Set-ServiceOwnerOnlyAcl {
         @{ Sid = $script:ServiceSidString; Rights = [System.Security.AccessControl.FileSystemRights]::FullControl }
     )
     $daclBinary = New-ProtectedDaclBinary -IsDirectory $false -Grants $grants
-    [Opermand.ServiceFs]::ApplyPinnedSecurity($TargetPath, $false, $daclBinary, $ownerBytes)
+    return @{ Dacl = $daclBinary; Owner = $ownerBytes }
+}
+
+function Set-ServiceOwnerOnlyAcl {
+    param([Parameter(Mandatory = $true)][string]$TargetPath)
+    $sec = Get-ServiceOwnerOnlySecurity
+    [Opermand.ServiceFs]::ApplyPinnedSecurity($TargetPath, $false, $sec.Dacl, $sec.Owner)
 }
 
 function Get-FileSha256Hex {
@@ -656,8 +696,11 @@ try {
         "BRIDGE_DATA_DIR=$dataDir"
     )
     $envBytes = [System.Text.Encoding]::UTF8.GetBytes(($envLines -join "`r`n") + "`r`n")
-    [void][Opermand.ServiceFs]::CreateEnvFileIfAbsent($envFile, $envBytes)
-    Set-ServiceOwnerOnlyAcl -TargetPath $envFile
+    $envSec = Get-ServiceOwnerOnlySecurity
+    $envCreated = [Opermand.ServiceFs]::CreateEnvFileIfAbsent($envFile, $envBytes, $envSec.Dacl, $envSec.Owner)
+    if (-not $envCreated) {
+        Set-ServiceOwnerOnlyAcl -TargetPath $envFile
+    }
 
     & $resolvedPrunsrv @prunsrvArgs
     if ($LASTEXITCODE -ne 0) {

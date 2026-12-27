@@ -5,6 +5,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 
+import org.springframework.beans.factory.DisposableBean;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -33,6 +34,20 @@ class AssemblyTestApplication {
         Path base = Files.createTempDirectory("portal-assembly");
         return new StorageSettings(base.resolve("artifacts"), base.resolve("outputs"),
             new ArtifactLimits(100_000L, 10_000L, ArtifactLimits.CHUNK_BYTES, ArtifactLimits.UPLOAD_TTL, 0L), new StagingTimes(Duration.ofMinutes(10), Duration.ofHours(1)));
+    }
+
+    @Bean
+    DisposableBean storageCleanup(StorageSettings settings) {
+        Path base = settings.artifactsFolder().getParent();
+        return () -> {
+            if (base != null && Files.exists(base)) {
+                try (var stream = Files.walk(base)) {
+                    for (Path p : stream.sorted(java.util.Comparator.reverseOrder()).toList()) {
+                        Files.deleteIfExists(p);
+                    }
+                }
+            }
+        };
     }
 
     @Bean

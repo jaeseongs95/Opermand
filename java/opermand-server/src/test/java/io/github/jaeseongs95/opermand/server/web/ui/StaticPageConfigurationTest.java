@@ -325,7 +325,11 @@ class StaticPageConfigurationTest {
     private static String readClasspath(String path) throws IOException {
         try (InputStream in = StaticPageConfigurationTest.class.getClassLoader().getResourceAsStream(path)) {
             assertThat(in).as("classpath resource %s", path).isNotNull();
-            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
+            return StandardCharsets.UTF_8.newDecoder()
+                .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+                .decode(java.nio.ByteBuffer.wrap(in.readAllBytes()))
+                .toString();
         }
     }
 

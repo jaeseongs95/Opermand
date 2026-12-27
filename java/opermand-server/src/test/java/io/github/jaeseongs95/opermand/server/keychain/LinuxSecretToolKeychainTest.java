@@ -222,6 +222,108 @@ class LinuxSecretToolKeychainTest {
             .isSameAs(fatal);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-1025")
+    @Test
+    @DisplayName("awaitStdout and runProcess cancel incomplete stdoutFuture on InterruptedException and lookup restores interrupt status")
+    void interruptsCancelStdoutFutureAndRestoreInterruptFlag() {
+        java.util.concurrent.CompletableFuture<LinuxSecretToolKeychain.BoundedOutput> pending = new java.util.concurrent.CompletableFuture<>();
+        Thread.currentThread().interrupt();
+        try {
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> LinuxSecretToolKeychain.awaitStdout(pending, 5))
+                .isInstanceOf(InterruptedException.class);
+        } finally {
+            Thread.interrupted();
+        }
+        assertThat(pending.isCancelled()).isTrue();
+
+        java.util.concurrent.CountDownLatch unblockRead = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicBoolean destroyed = new java.util.concurrent.atomic.AtomicBoolean();
+        java.util.concurrent.atomic.AtomicReference<java.util.concurrent.CompletableFuture<LinuxSecretToolKeychain.BoundedOutput>> observedFuture =
+            new java.util.concurrent.atomic.AtomicReference<>();
+        Process interruptingProcess = new Process() {
+            @Override
+            public java.io.OutputStream getOutputStream() {
+                return java.io.OutputStream.nullOutputStream();
+            }
+
+            @Override
+            public InputStream getInputStream() {
+                return new InputStream() {
+                    @Override
+                    public int read() throws IOException {
+                        try {
+                            unblockRead.await();
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                            throw new java.io.InterruptedIOException("drain interrupted");
+                        }
+                        return -1;
+                    }
+                };
+            }
+
+            @Override
+            public InputStream getErrorStream() {
+                return InputStream.nullInputStream();
+            }
+
+            @Override
+            public int waitFor() throws InterruptedException {
+                throw new InterruptedException("interrupted waiting for secret-tool");
+            }
+
+            @Override
+            public boolean waitFor(long timeout, java.util.concurrent.TimeUnit unit) throws InterruptedException {
+                throw new InterruptedException("interrupted waiting for secret-tool");
+            }
+
+            @Override
+            public int exitValue() {
+                return -1;
+            }
+
+            @Override
+            public void destroy() {
+                destroyed.set(true);
+                unblockRead.countDown();
+            }
+
+            @Override
+            public Process destroyForcibly() {
+                destroy();
+                return this;
+            }
+
+            @Override
+            public boolean isAlive() {
+                return !destroyed.get();
+            }
+        };
+        try {
+            org.assertj.core.api.Assertions.assertThatThrownBy(
+                () -> LinuxSecretToolKeychain.runProcess(interruptingProcess, 5L, observedFuture::set)
+            ).isInstanceOf(InterruptedException.class);
+        } finally {
+            unblockRead.countDown();
+            Thread.interrupted();
+        }
+        assertThat(destroyed.get()).isTrue();
+        assertThat(observedFuture.get()).isNotNull();
+        assertThat(observedFuture.get().isCancelled()).isTrue();
+
+        MockEnvironment env = new MockEnvironment().withProperty("DBUS_SESSION_BUS_ADDRESS", "unix:path=/run/user/1000/bus");
+        LinuxSecretToolKeychain interruptingKc = new LinuxSecretToolKeychain(env, true, (_, _) -> {
+            throw new InterruptedException("lookup interrupted");
+        });
+        try {
+            KeychainLookupResult res = interruptingKc.lookup("ssh-mcp", "prod");
+            assertThat(res).isInstanceOf(KeychainLookupResult.Unavailable.class);
+            assertThat(Thread.currentThread().isInterrupted()).isTrue();
+        } finally {
+            Thread.interrupted();
+        }
+    }
+
     @VeridgerCase("SSH_PORTAL-TC-SEC-0952")
     @Test
     @DisplayName("WipeableByteBuffer starts with 4 KiB capacity, zeroes prior arrays on resize, and zeroes active array on wipe")

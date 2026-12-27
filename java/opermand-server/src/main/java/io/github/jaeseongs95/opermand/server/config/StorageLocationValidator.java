@@ -82,7 +82,8 @@ public class StorageLocationValidator {
             store = resolver.resolve(anchor);
         } catch (IOException ex) {
             throw new UnsafeStorageException(dataDir.toString(),
-                "cannot inspect file store for BRIDGE_DATA_DIR (" + ex.getClass().getSimpleName() + "); ensure the path or its parent exists and is accessible");
+                "cannot inspect file store for BRIDGE_DATA_DIR (" + ex.getClass().getSimpleName() + "); ensure the path or its parent exists and is accessible",
+                ex);
         }
         return validateStore(dataDir, store);
     }

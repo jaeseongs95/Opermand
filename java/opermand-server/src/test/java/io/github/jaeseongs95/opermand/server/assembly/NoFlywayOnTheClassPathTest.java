@@ -33,7 +33,12 @@ class NoFlywayOnTheClassPathTest {
         assertThat(System.getProperty("java.class.path", "").toLowerCase(Locale.ROOT)).as("class path entries").doesNotContain("flyway");
         for (java.net.URL url : java.util.Collections.list(getClass().getClassLoader().getResources("application.properties"))) {
             try (var in = url.openStream()) {
-                assertThat(new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8).toLowerCase(Locale.ROOT)).as(url.toString()).doesNotContain("flyway");
+                String text = java.nio.charset.StandardCharsets.UTF_8.newDecoder()
+                    .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+                    .decode(java.nio.ByteBuffer.wrap(in.readAllBytes()))
+                    .toString();
+                assertThat(text.toLowerCase(Locale.ROOT)).as(url.toString()).doesNotContain("flyway");
             }
         }
     }

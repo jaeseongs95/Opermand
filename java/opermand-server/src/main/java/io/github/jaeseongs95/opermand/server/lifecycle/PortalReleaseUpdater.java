@@ -250,8 +250,22 @@ public class PortalReleaseUpdater implements ReleaseUpdatePort, AutoCloseable {
 
             Path backupJar = jarDir.resolve(targetJar.getFileName().toString() + ".bak." + clock.instant().getEpochSecond());
             PrivateFileVault.requireNoLinkOrReparseInChain(backupJar);
-            Files.copy(targetJar, backupJar, StandardCopyOption.REPLACE_EXISTING);
-            fsyncFile(backupJar);
+            Path tempBackup = Files.createTempFile(jarDir, ".opermand-bak-", ".jar.tmp");
+            try {
+                try (InputStream in = Files.newInputStream(targetJar, LinkOption.NOFOLLOW_LINKS);
+                     OutputStream out = Files.newOutputStream(tempBackup, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING)) {
+                    in.transferTo(out);
+                }
+                fsyncFile(tempBackup);
+                atomicReplace(tempBackup, backupJar);
+            } catch (IOException backupEx) {
+                try {
+                    Files.deleteIfExists(tempBackup);
+                } catch (IOException cleanupEx) {
+                    backupEx.addSuppressed(cleanupEx);
+                }
+                throw backupEx;
+            }
             failureGuard.writePending(targetJar, backupJar);
             pruneOldBackups(jarDir, targetJar.getFileName().toString(), MAX_RETAINED_BACKUPS, backupJar);
             try {
@@ -262,6 +276,12 @@ public class PortalReleaseUpdater implements ReleaseUpdatePort, AutoCloseable {
                 } catch (IOException cleanupEx) {
                     moveEx.addSuppressed(cleanupEx);
                     LOG.warn("Failed to remove pending marker after aborted JAR swap", cleanupEx);
+                }
+                try {
+                    Files.deleteIfExists(backupJar);
+                } catch (IOException cleanupEx) {
+                    moveEx.addSuppressed(cleanupEx);
+                    LOG.warn("Failed to remove orphan backup JAR after aborted JAR swap", cleanupEx);
                 }
                 throw moveEx;
             }

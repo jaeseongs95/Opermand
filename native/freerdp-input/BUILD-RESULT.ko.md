@@ -8,7 +8,7 @@
 | --- | --- |
 | Upstream 버전 / 커밋 | FreeRDP `3.32.2` / `97eff6ddfbbfaa8e42a126d362686bd001ff8bdc` |
 | Upstream 아카이브 SHA-256 | `e99ebb8bbdd2608fd54fcc8b15c510f89dbc05b166c48339d1b1edea0b30f3c8` |
-| 패치 SHA-256 (`freerdp-input.patch`) | `7db800d0dd4be193d3c1e78597f7fd4187f79eab9108528750ec82e76f175b38` |
+| 패치 SHA-256 (`freerdp-input.patch`) | `02ce615f344bfa94fba492536292dbd9219ec80d450f9be214c56caa59f7d3b1` |
 | 프로토콜 증명 red 영수증 LF SHA-256 (`proof/red.json`) | `3594a1026153ec9b4bff6341a5bf9d777d27099a25543b3dba9f5bb801f2092a` |
 | 프로토콜 증명 green 영수증 LF SHA-256 (`proof/green.json`) | `180a59e541a26990d4edf00e58507a30285713719c434733f1d45c079ca5c9f9` |
 | 프로토콜 테스트 증명 LF SHA-256 (`engineering-test-proof.json`) | `69f50ed577d9422890f04f23300171da72599e94ffd10961b9db53abad8ac185` |
