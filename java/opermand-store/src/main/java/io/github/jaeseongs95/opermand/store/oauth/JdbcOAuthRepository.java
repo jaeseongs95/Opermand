@@ -53,7 +53,7 @@ public class JdbcOAuthRepository implements OAuthRepository {
     private static final int MAX_CLIENTS = 10_000;
     private static final int MAX_ACTIVE_TOKEN_FAMILIES = 10_000;
 
-    private static final String FIND_PRUNABLE_REFRESH_TOKEN_HASHES_SQL = """
+    public static final String FIND_PRUNABLE_REFRESH_TOKEN_HASHES_SQL = """
         SELECT token_hash FROM (
             SELECT r.token_hash
             FROM oauth_refresh_token r
@@ -68,6 +68,11 @@ public class JdbcOAuthRepository implements OAuthRepository {
             SELECT r.token_hash
             FROM oauth_refresh_token r
             JOIN oauth_token_family f ON f.family_id = r.family_id
+            WHERE f.revoked_at IS NOT NULL AND f.revoked_at > :cutoff AND f.expires_at <= :cutoff
+            UNION ALL
+            SELECT r.token_hash
+            FROM oauth_refresh_token r
+            JOIN oauth_token_family f ON f.family_id = r.family_id
             WHERE r.rotated_at IS NOT NULL AND r.rotated_at <= :cutoff
               AND f.revoked_at IS NULL AND f.expires_at > :cutoff
             UNION ALL
@@ -75,12 +80,12 @@ public class JdbcOAuthRepository implements OAuthRepository {
             FROM oauth_refresh_token r
             JOIN oauth_token_family f ON f.family_id = r.family_id
             WHERE r.rotated_at IS NOT NULL AND r.rotated_at <= :cutoff
-              AND f.revoked_at IS NOT NULL AND f.revoked_at > :cutoff
+              AND f.revoked_at IS NOT NULL AND f.revoked_at > :cutoff AND f.expires_at > :cutoff
         ) prunable_rt
         ORDER BY token_hash
         """;
 
-    private static final String FIND_PRUNABLE_TOKEN_FAMILY_IDS_SQL = """
+    public static final String FIND_PRUNABLE_TOKEN_FAMILY_IDS_SQL = """
         SELECT family_id FROM (
             SELECT f.family_id
             FROM oauth_token_family f
@@ -90,6 +95,11 @@ public class JdbcOAuthRepository implements OAuthRepository {
             SELECT f.family_id
             FROM oauth_token_family f
             WHERE f.revoked_at IS NULL AND f.expires_at <= :cutoff
+              AND NOT EXISTS (SELECT 1 FROM oauth_refresh_token r WHERE r.family_id = f.family_id)
+            UNION ALL
+            SELECT f.family_id
+            FROM oauth_token_family f
+            WHERE f.revoked_at IS NOT NULL AND f.revoked_at > :cutoff AND f.expires_at <= :cutoff
               AND NOT EXISTS (SELECT 1 FROM oauth_refresh_token r WHERE r.family_id = f.family_id)
         ) prunable_tfam
         ORDER BY family_id

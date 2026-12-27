@@ -338,8 +338,13 @@ class JdbcAdminSessionStoreTest {
                     && args != null && args.length == 1 && args[0] instanceof String sql
                     && sql.contains("UPDATE admin_session_policy")
                     && forceFirstUpdateZero.compareAndSet(true, false)) {
-                    java.sql.PreparedStatement ps = (java.sql.PreparedStatement) method.invoke(delegate, args);
-                    return (java.sql.PreparedStatement) java.lang.reflect.Proxy.newProxyInstance(
+                    java.sql.PreparedStatement ps;
+                    try {
+                        ps = (java.sql.PreparedStatement) method.invoke(delegate, args);
+                    } catch (java.lang.reflect.InvocationTargetException ex) {
+                        throw ex.getTargetException();
+                    }
+                    return java.lang.reflect.Proxy.newProxyInstance(
                         java.sql.PreparedStatement.class.getClassLoader(),
                         new Class<?>[] {java.sql.PreparedStatement.class},
                         (_, psMethod, psArgs) -> {
@@ -422,6 +427,7 @@ class JdbcAdminSessionStoreTest {
         String expiredOnly = UUID.randomUUID().toString();
         String revokedOnly = UUID.randomUUID().toString();
         String both = UUID.randomUUID().toString();
+        String expiredRecentlyRevoked = UUID.randomUUID().toString();
         String live = UUID.randomUUID().toString();
 
         store.insertFamily(new AdminSessionFamily(expiredOnly, "owner", "token", CFG, CSRF_1, "Chrome", CLIENT_HASH, t0, t0, t0, past, null, null));
@@ -435,19 +441,39 @@ class JdbcAdminSessionStoreTest {
         store.revokeFamily(both, past, AdminSessionRevocationReason.REVOKED);
         store.insertToken(new AdminSessionToken("3".repeat(64), both, t0, null));
 
+        // Expired (expires_at <= cutoff) AND recently revoked (revoked_at > cutoff): must match InMemoryAdminSessionStore
+        store.insertFamily(new AdminSessionFamily(expiredRecentlyRevoked, "owner", "token", CFG, CSRF_1, "Chrome", CLIENT_HASH, t0, t0, t0, past, null, null));
+        store.revokeFamily(expiredRecentlyRevoked, future, AdminSessionRevocationReason.EXPIRED);
+        store.insertToken(new AdminSessionToken("5".repeat(64), expiredRecentlyRevoked, t0, null));
+
         store.insertFamily(new AdminSessionFamily(live, "owner", "token", CFG, CSRF_2, "Chrome", CLIENT_HASH, t0, t0, t0, future, null, null));
         store.insertToken(new AdminSessionToken("4".repeat(64), live, t0, null));
 
-        String plan = String.join("\n", jdbc.queryForList(
-            "EXPLAIN DELETE FROM admin_session_family WHERE revoked_at IS NULL AND expires_at <= ?",
-            String.class, timestamps.write(cutoff)
-        ));
-        assertThat(plan.toUpperCase(java.util.Locale.ROOT)).contains("REVOKED_AT");
+        // Seed 250 active live rows so EXPLAIN evaluates realistic high-selectivity plans rather than tiny-table scans.
+        for (int i = 0; i < 250; i++) {
+            String bulkId = UUID.randomUUID().toString();
+            store.insertFamily(new AdminSessionFamily(bulkId, "owner", "token", CFG, CSRF_2, "Chrome", CLIENT_HASH, t0, t0, t0, future, null, null));
+        }
 
-        assertThat(store.pruneExpired(cutoff)).isEqualTo(3);
+        org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate named =
+            new org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate(jdbc);
+        for (String sql : List.of(
+            JdbcAdminSessionStore.PRUNE_EXPIRED_FAMILIES_SQL,
+            JdbcAdminSessionStore.PRUNE_REVOKED_FAMILIES_SQL,
+            JdbcAdminSessionStore.PRUNE_EXPIRED_RECENTLY_REVOKED_FAMILIES_SQL
+        )) {
+            String plan = String.join("\n", named.queryForList("EXPLAIN " + sql, java.util.Map.of("cutoff", timestamps.write(cutoff)), String.class));
+            assertThat(plan).as("EXPLAIN for %s", sql)
+                .doesNotContain("tableScan")
+                .containsIgnoringCase("IX_ADMIN_SESS_FAM_REV_EXP");
+        }
+
+        assertThat(store.pruneExpired(cutoff)).isEqualTo(4);
         assertThat(store.findFamily(expiredOnly)).isEmpty();
         assertThat(store.findFamily(revokedOnly)).isEmpty();
         assertThat(store.findFamily(both)).isEmpty();
+        assertThat(store.findFamily(expiredRecentlyRevoked)).isEmpty();
+        assertThat(store.findToken("5".repeat(64))).isEmpty();
         assertThat(store.findFamily(live)).isPresent();
         assertThat(store.findToken("4".repeat(64))).isPresent();
     }

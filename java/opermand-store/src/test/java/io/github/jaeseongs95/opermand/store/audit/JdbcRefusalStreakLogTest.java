@@ -17,7 +17,6 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.SingleConnectionDataSource;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Propagation;
@@ -38,13 +37,11 @@ class JdbcRefusalStreakLogTest {
 
     private static final Instant T0 = Instant.parse("2026-11-30T02:00:00Z");
 
-    private final JdbcClient jdbcClient;
     private final JdbcTemplate jdbc;
     private final UtcTimestamps timestamps;
     private final TransactionTemplate tx;
 
-    JdbcRefusalStreakLogTest(JdbcClient jdbcClient, JdbcTemplate jdbc, UtcTimestamps timestamps, PlatformTransactionManager txManager) {
-        this.jdbcClient = jdbcClient;
+    JdbcRefusalStreakLogTest(JdbcTemplate jdbc, UtcTimestamps timestamps, PlatformTransactionManager txManager) {
         this.jdbc = jdbc;
         this.timestamps = timestamps;
         this.tx = new TransactionTemplate(txManager);
@@ -218,6 +215,16 @@ class JdbcRefusalStreakLogTest {
         });
         assertThat(injected).isTrue();
         assertThat(countAfter).isEqualTo(2L);
+
+        // Verify record() persists bounded keys with U+2028/U+2029 line/paragraph separators replaced by U+FFFD.
+        JdbcRefusalStreakLog boundedLog = new JdbcRefusalStreakLog(jdbc, timestamps);
+        boundedLog.record(RefusalStreakKind.ADMIN_LOGIN_REFUSED, "10.0.0.56\u2028hdr", "subj\u2029line", T0.plusSeconds(2));
+        Map<String, Object> sanitizedRow = jdbc.queryForMap(
+            "SELECT source_key, subject_key FROM audit_refusal_streak WHERE source_key = ?",
+            "10.0.0.56\uFFFDhdr"
+        );
+        assertThat(sanitizedRow.get("source_key")).isEqualTo("10.0.0.56\uFFFDhdr");
+        assertThat(sanitizedRow.get("subject_key")).isEqualTo("subj\uFFFDline");
     }
 
     private static final class MockitoJdbcClients {

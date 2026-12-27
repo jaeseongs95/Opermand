@@ -879,46 +879,69 @@ class OAuthStoreIntegrationTest {
         repository.insertRefreshToken(new RefreshTokenRow(rotatedRecentRevTok, recentRevFam, t0, past));
         repository.insertRefreshToken(new RefreshTokenRow(activeRecentRevTok, recentRevFam, t0, null));
 
-        // Empty families for family-pruning equivalence
+        // 4c) Expired AND recently revoked (revoked_at > cutoff, expires_at <= cutoff) with both active and rotated tokens
+        OAuthFamilyId expRecentRevFam = OAuthFamilyId.random();
+        repository.insertTokenFamily(new TokenFamilyRow(expRecentRevFam, client, "oauth:u", "https://mcp.example/mcp", "mcp:tools", "owner", t0, null, past, future, "owner", OAuthRevocationReason.OWNER_REVOKED));
+        String expRecentRevActiveTok = OAuthTokens.sha256Hex("rt-exp-recent-rev-active");
+        String expRecentRevRotatedTok = OAuthTokens.sha256Hex("rt-exp-recent-rev-rotated");
+        repository.insertRefreshToken(new RefreshTokenRow(expRecentRevActiveTok, expRecentRevFam, t0, null));
+        repository.insertRefreshToken(new RefreshTokenRow(expRecentRevRotatedTok, expRecentRevFam, t0, past));
+
+        // Empty families for family-pruning equivalence (full truth table)
         OAuthFamilyId emptyRev = OAuthFamilyId.random();
         OAuthFamilyId emptyExp = OAuthFamilyId.random();
         OAuthFamilyId emptyBoth = OAuthFamilyId.random();
+        OAuthFamilyId emptyExpRecentRev = OAuthFamilyId.random();
+        OAuthFamilyId emptyLiveRecentRev = OAuthFamilyId.random();
         repository.insertTokenFamily(new TokenFamilyRow(emptyRev, client, "oauth:u", "https://mcp.example/mcp", "mcp:tools", "owner", t0, null, future, past, "owner", OAuthRevocationReason.OWNER_REVOKED));
         repository.insertTokenFamily(new TokenFamilyRow(emptyExp, client, "oauth:u", "https://mcp.example/mcp", "mcp:tools", "owner", t0, null, past, null, null, null));
         repository.insertTokenFamily(new TokenFamilyRow(emptyBoth, client, "oauth:u", "https://mcp.example/mcp", "mcp:tools", "owner", t0, null, past, past, "owner", OAuthRevocationReason.OWNER_REVOKED));
+        repository.insertTokenFamily(new TokenFamilyRow(emptyExpRecentRev, client, "oauth:u", "https://mcp.example/mcp", "mcp:tools", "owner", t0, null, past, future, "owner", OAuthRevocationReason.OWNER_REVOKED));
+        repository.insertTokenFamily(new TokenFamilyRow(emptyLiveRecentRev, client, "oauth:u", "https://mcp.example/mcp", "mcp:tools", "owner", t0, null, future, future, "owner", OAuthRevocationReason.OWNER_REVOKED));
 
         List<String> prunableTokens = repository.findPrunableRefreshTokenHashes(cutoff, 100);
-        assertThat(prunableTokens).containsExactlyInAnyOrder(revokedOnlyTok, expiredOnlyTok, bothTok, rotatedLiveTok, rotatedRecentRevTok);
+        assertThat(prunableTokens).containsExactlyInAnyOrder(
+            revokedOnlyTok, expiredOnlyTok, bothTok, rotatedLiveTok, rotatedRecentRevTok,
+            expRecentRevActiveTok, expRecentRevRotatedTok
+        );
         assertThat(prunableTokens).doesNotContain(activeLiveTok, activeRecentRevTok);
 
         List<String> prunableFams = repository.findPrunableTokenFamilyIds(cutoff, 100);
-        assertThat(prunableFams).containsExactlyInAnyOrder(emptyRev.value(), emptyExp.value(), emptyBoth.value());
+        assertThat(prunableFams).containsExactlyInAnyOrder(emptyRev.value(), emptyExp.value(), emptyBoth.value(), emptyExpRecentRev.value());
+        assertThat(prunableFams).doesNotContain(emptyLiveRecentRev.value());
 
-        // EXPLAIN plan check at small volume and larger volume (250+ extra rows): UNION ALL (no UNION duplicate sort)
-        String explainSql = """
-            EXPLAIN SELECT token_hash FROM (
-                SELECT r.token_hash FROM oauth_refresh_token r JOIN oauth_token_family f ON f.family_id = r.family_id
-                WHERE f.revoked_at IS NOT NULL AND f.revoked_at <= :cutoff
-                UNION ALL
-                SELECT r.token_hash FROM oauth_refresh_token r JOIN oauth_token_family f ON f.family_id = r.family_id
-                WHERE f.revoked_at IS NULL AND f.expires_at <= :cutoff
-                UNION ALL
-                SELECT r.token_hash FROM oauth_refresh_token r JOIN oauth_token_family f ON f.family_id = r.family_id
-                WHERE r.rotated_at IS NOT NULL AND r.rotated_at <= :cutoff AND f.revoked_at IS NULL AND f.expires_at > :cutoff
-                UNION ALL
-                SELECT r.token_hash FROM oauth_refresh_token r JOIN oauth_token_family f ON f.family_id = r.family_id
-                WHERE r.rotated_at IS NOT NULL AND r.rotated_at <= :cutoff AND f.revoked_at IS NOT NULL AND f.revoked_at > :cutoff
-            ) prunable_rt ORDER BY token_hash
-            """;
-        String smallPlan = String.join("\n", jdbc.queryForList(explainSql, Map.of("cutoff", timestamps.write(cutoff)), String.class));
-        assertThat(smallPlan).contains("UNION ALL").doesNotContain("DISTINCT");
+        // EXPLAIN plan check against exact production SQL at small volume and high-selectivity larger volume (250+ active live rows)
+        String explainRtSql = "EXPLAIN " + JdbcOAuthRepository.FIND_PRUNABLE_REFRESH_TOKEN_HASHES_SQL;
+        String explainFamSql = "EXPLAIN " + JdbcOAuthRepository.FIND_PRUNABLE_TOKEN_FAMILY_IDS_SQL;
+        String smallPlan = String.join("\n", jdbc.queryForList(explainRtSql, Map.of("cutoff", timestamps.write(cutoff)), String.class));
+        assertThat(smallPlan)
+            .contains("UNION ALL")
+            .doesNotContain("DISTINCT")
+            .doesNotContain("tableScan")
+            .containsIgnoringCase("IX_OAUTH_TFAM_REV_EXP");
+        String smallFamPlan = String.join("\n", jdbc.queryForList(explainFamSql, Map.of("cutoff", timestamps.write(cutoff)), String.class));
+        assertThat(smallFamPlan)
+            .contains("UNION ALL")
+            .doesNotContain("DISTINCT")
+            .doesNotContain("tableScan")
+            .containsIgnoringCase("IX_OAUTH_TFAM_REV_EXP");
 
         for (int i = 0; i < 250; i++) {
             OAuthFamilyId f = OAuthFamilyId.random();
-            repository.insertTokenFamily(new TokenFamilyRow(f, client, "oauth:u", "https://mcp.example/mcp", "mcp:tools", "owner", t0, null, past, null, null, null));
-            repository.insertRefreshToken(new RefreshTokenRow(OAuthTokens.sha256Hex("bulk-rt-" + i), f, t0, null));
+            repository.insertTokenFamily(new TokenFamilyRow(f, client, "oauth:u", "https://mcp.example/mcp", "mcp:tools", "owner", t0, null, future, null, null, null));
+            repository.insertRefreshToken(new RefreshTokenRow(OAuthTokens.sha256Hex("bulk-live-rt-" + i), f, t0, null));
         }
-        String largePlan = String.join("\n", jdbc.queryForList(explainSql, Map.of("cutoff", timestamps.write(cutoff)), String.class));
-        assertThat(largePlan).contains("UNION ALL").doesNotContain("DISTINCT");
+        String largePlan = String.join("\n", jdbc.queryForList(explainRtSql, Map.of("cutoff", timestamps.write(cutoff)), String.class));
+        assertThat(largePlan)
+            .contains("UNION ALL")
+            .doesNotContain("DISTINCT")
+            .doesNotContain("tableScan")
+            .containsIgnoringCase("IX_OAUTH_TFAM_REV_EXP");
+        String largeFamPlan = String.join("\n", jdbc.queryForList(explainFamSql, Map.of("cutoff", timestamps.write(cutoff)), String.class));
+        assertThat(largeFamPlan)
+            .contains("UNION ALL")
+            .doesNotContain("DISTINCT")
+            .doesNotContain("tableScan")
+            .containsIgnoringCase("IX_OAUTH_TFAM_REV_EXP");
     }
 }

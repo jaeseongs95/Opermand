@@ -418,7 +418,7 @@ class PostgresExternalDbmsTest {
         verifyAdminSessionStoreOnPostgres18(appClient, appJdbc, timestamps, tx);
 
         // 10. Verify JdbcRefusalStreakLog (concurrent non-tx race + Savepoint protection inside active tx).
-        verifyRefusalStreakLogOnPostgres18(appClient, appJdbc, timestamps, tx);
+        verifyRefusalStreakLogOnPostgres18(appJdbc, timestamps, tx);
 
         // 11. Verify JdbcOAuthRepository (UNION ALL + EXPLAIN), JdbcManagedTargetStore, and operation_fence PK-leading lookup.
         verifyOAuthTargetAndFenceOnPostgres18(appDataSource, appClient, appJdbc, timestamps, tx, hex64);
@@ -556,7 +556,7 @@ class PostgresExternalDbmsTest {
         assertThat(sessions.findFamily(familyId)).isEmpty();
     }
 
-    private void verifyRefusalStreakLogOnPostgres18(JdbcClient appClient, JdbcTemplate appJdbc, UtcTimestamps timestamps, TransactionTemplate tx) throws Exception {
+    private void verifyRefusalStreakLogOnPostgres18(JdbcTemplate appJdbc, UtcTimestamps timestamps, TransactionTemplate tx) throws Exception {
         // 1. Concurrent 4-thread race outside transaction aggregates cleanly into one OPEN streak.
         JdbcRefusalStreakLog streaks = new JdbcRefusalStreakLog(appJdbc, timestamps);
         CyclicBarrier barrier = new CyclicBarrier(4);
@@ -836,26 +836,50 @@ class PostgresExternalDbmsTest {
         assertThat(oauthRepo.listSigningKeys()).isEmpty();
         assertThat(oauthRepo.listActiveTokenFamilies(FIXED_NOW)).hasSize(1);
         assertThat(oauthRepo.listActiveTokenFamilies(cutoff)).isEmpty();
+        // Seed high-selectivity active rows + ANALYZE so PG18 chooses real index scans rather than tiny-table Seq Scan.
+        for (int i = 0; i < 400; i++) {
+            var bulkFam = io.github.jaeseongs95.opermand.domain.oauth.OAuthFamilyId.random();
+            oauthRepo.insertTokenFamily(new io.github.jaeseongs95.opermand.app.oauth.OAuthRecords.TokenFamilyRow(
+                bulkFam, clientId, "oauth:pg", "https://mcp.example/mcp", "mcp:tools", "owner", FIXED_NOW, null, future, null, null, null
+            ));
+            oauthRepo.insertRefreshToken(new io.github.jaeseongs95.opermand.app.oauth.OAuthRecords.RefreshTokenRow(
+                io.github.jaeseongs95.opermand.app.oauth.OAuthTokens.sha256Hex("pg-live-" + i), bulkFam, FIXED_NOW, null
+            ));
+        }
+        appJdbc.execute("ANALYZE oauth_token_family");
+        appJdbc.execute("ANALYZE oauth_refresh_token");
         String oauthPlan = String.join("\n", namedJdbc.queryForList(
-            "EXPLAIN SELECT token_hash FROM ("
-                + "SELECT r.token_hash FROM oauth_refresh_token r JOIN oauth_token_family f ON f.family_id = r.family_id WHERE f.revoked_at IS NOT NULL AND f.revoked_at <= :cutoff "
-                + "UNION ALL SELECT r.token_hash FROM oauth_refresh_token r JOIN oauth_token_family f ON f.family_id = r.family_id WHERE f.revoked_at IS NULL AND f.expires_at <= :cutoff"
-                + ") q ORDER BY token_hash",
+            "EXPLAIN " + io.github.jaeseongs95.opermand.store.oauth.JdbcOAuthRepository.FIND_PRUNABLE_REFRESH_TOKEN_HASHES_SQL,
             java.util.Map.of("cutoff", timestamps.write(cutoff)), String.class
         ));
-        assertThat(oauthPlan).contains("Append").doesNotContain("Unique");
+        assertThat(oauthPlan)
+            .contains("Append")
+            .doesNotContain("Unique")
+            .containsIgnoringCase("ix_oauth_tfam_rev_exp");
 
         // JdbcManagedTargetStore round-trip on PG18.
         var targetStore = new io.github.jaeseongs95.opermand.store.target.JdbcManagedTargetStore(appClient, appJdbc, timestamps);
         tx.executeWithoutResult(_ -> targetStore.initializeSeed(new io.github.jaeseongs95.opermand.app.target.ManagedTargetSnapshot(1L, FIXED_NOW, List.of(), List.of())));
         assertThat(targetStore.loadAll().version()).isEqualTo(1L);
 
-        // operation_fence PK-leading filter check on PG18.
+        // operation_fence PK-leading index scan check on PG18 with realistic volume + ANALYZE.
+        for (int i = 0; i < 400; i++) {
+            String opId = "op-fence-" + i;
+            String target = "target-" + (i % 50);
+            String digest = io.github.jaeseongs95.opermand.app.oauth.OAuthTokens.sha256Hex("fence-" + i);
+            appJdbc.update(
+                "INSERT INTO operation_fence (target_id, target_revision, conflict_digest, operation_id) VALUES (?, 1, ?, ?)",
+                target, digest, opId
+            );
+        }
+        appJdbc.execute("ANALYZE operation_fence");
         String fencePlan = String.join("\n", appJdbc.queryForList(
             "EXPLAIN SELECT target_id, target_revision, conflict_digest FROM operation_fence WHERE target_id IN ('alpha') AND conflict_digest IN ('" + hex64 + "')",
             String.class
         ));
-        assertThat(fencePlan).contains("target_id");
+        assertThat(fencePlan)
+            .containsIgnoringCase("pk_operation_fence")
+            .doesNotContain("Seq Scan");
     }
 
     private JdbcRefusalStreakLog createRacingRefusalStreakLog(UtcTimestamps timestamps, AtomicBoolean injected) {

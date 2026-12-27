@@ -103,7 +103,11 @@ public final class ImportRunner implements ApplicationRunner {
             if (e instanceof Error error) {
                 throw error;
             }
-            report.error("the migration failed and every write of this run was rolled back: " + e.getClass().getSimpleName() + ": " + e.getMessage());
+            if (committed) {
+                report.error("the migration committed to the database, but post-commit reporting failed: " + e.getClass().getSimpleName() + ": " + e.getMessage());
+            } else {
+                report.error("the migration failed and every write of this run was rolled back: " + e.getClass().getSimpleName() + ": " + e.getMessage());
+            }
         }
     }
 

@@ -2248,5 +2248,31 @@ class TargetManagementServiceTest {
         }
         assertThat(trackingSecrets.stored.size()).isEqualTo(storedBeforeUpd + 2);
         assertThat(deleteCalls.get()).isEqualTo(beforeUpd);
+
+        // 5. Post-commit cleanup on detach propagates fatal Error rather than swallowing it
+        AtomicBoolean throwErrorOnDelete = new AtomicBoolean();
+        TargetSecretStore erroringDeleteSecrets = new TargetSecretStore() {
+            @Override public String store(ProfileAlias alias, TargetSecretKind kind, SecretValue secret) { return trackingSecrets.store(alias, kind, secret); }
+            @Override public SecretResolution resolve(String secretId, ProfileAlias alias, TargetSecretKind kind) { return trackingSecrets.resolve(secretId, alias, kind); }
+            @Override public void deleteIfExists(String secretId) {
+                if (throwErrorOnDelete.get()) {
+                    throw new AssertionError("fatal post-commit secret delete error");
+                }
+                trackingSecrets.deleteIfExists(secretId);
+            }
+        };
+        InMemoryTargetStore detStore = new InMemoryTargetStore();
+        TargetManagementService detSvc = new TargetManagementService(
+            new LiveTargetRegistry(seed, new Sha256Digester()), detStore, erroringDeleteSecrets,
+            _ -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0), _ -> { },
+            _ -> new SshConnectionTester.ConnectionTestResult.Reachable(1L), _ -> { },
+            new InMemoryTxManager(detStore), new Sha256Digester(), Clock.fixed(NOW, ZoneOffset.UTC), seed
+        );
+        detSvc.run();
+        detSvc.attach(directAttach(1L, "deterr", "10.0.0.24", null, SecretValue.of("pw-det")), "owner");
+        throwErrorOnDelete.set(true);
+        assertThatThrownBy(() -> detSvc.detach(new TargetId("deterr"), 2L, "owner"))
+            .isInstanceOf(AssertionError.class)
+            .hasMessageContaining("fatal post-commit secret delete error");
     }
 }

@@ -142,7 +142,7 @@ public class JdbcAdminSessionStore implements AdminSessionStore {
         ORDER BY last_seen_at DESC, family_id DESC
         """;
 
-    private static final String PRUNE_EXPIRED_TOKENS_SQL = """
+    static final String PRUNE_EXPIRED_TOKENS_SQL = """
         DELETE FROM admin_session_token
         WHERE family_id IN (
             SELECT family_id FROM admin_session_family
@@ -150,7 +150,7 @@ public class JdbcAdminSessionStore implements AdminSessionStore {
         )
         """;
 
-    private static final String PRUNE_REVOKED_TOKENS_SQL = """
+    static final String PRUNE_REVOKED_TOKENS_SQL = """
         DELETE FROM admin_session_token
         WHERE family_id IN (
             SELECT family_id FROM admin_session_family
@@ -158,7 +158,15 @@ public class JdbcAdminSessionStore implements AdminSessionStore {
         )
         """;
 
-    private static final String PRUNE_EXPIRED_FAMILIES_SQL = """
+    static final String PRUNE_EXPIRED_RECENTLY_REVOKED_TOKENS_SQL = """
+        DELETE FROM admin_session_token
+        WHERE family_id IN (
+            SELECT family_id FROM admin_session_family
+            WHERE revoked_at IS NOT NULL AND revoked_at > :cutoff AND expires_at <= :cutoff
+        )
+        """;
+
+    static final String PRUNE_EXPIRED_FAMILIES_SQL = """
         DELETE FROM admin_session_family
         WHERE revoked_at IS NULL AND expires_at <= :cutoff
           AND NOT EXISTS (
@@ -166,9 +174,17 @@ public class JdbcAdminSessionStore implements AdminSessionStore {
           )
         """;
 
-    private static final String PRUNE_REVOKED_FAMILIES_SQL = """
+    static final String PRUNE_REVOKED_FAMILIES_SQL = """
         DELETE FROM admin_session_family
         WHERE revoked_at IS NOT NULL AND revoked_at <= :cutoff
+          AND NOT EXISTS (
+              SELECT 1 FROM admin_session_token t WHERE t.family_id = admin_session_family.family_id
+          )
+        """;
+
+    static final String PRUNE_EXPIRED_RECENTLY_REVOKED_FAMILIES_SQL = """
+        DELETE FROM admin_session_family
+        WHERE revoked_at IS NOT NULL AND revoked_at > :cutoff AND expires_at <= :cutoff
           AND NOT EXISTS (
               SELECT 1 FROM admin_session_token t WHERE t.family_id = admin_session_family.family_id
           )
@@ -373,9 +389,11 @@ public class JdbcAdminSessionStore implements AdminSessionStore {
         LocalDateTime cutoffTs = timestamps.write(cutoff);
         jdbc.sql(PRUNE_EXPIRED_TOKENS_SQL).param("cutoff", cutoffTs).update();
         jdbc.sql(PRUNE_REVOKED_TOKENS_SQL).param("cutoff", cutoffTs).update();
+        jdbc.sql(PRUNE_EXPIRED_RECENTLY_REVOKED_TOKENS_SQL).param("cutoff", cutoffTs).update();
         int expired = jdbc.sql(PRUNE_EXPIRED_FAMILIES_SQL).param("cutoff", cutoffTs).update();
         int revoked = jdbc.sql(PRUNE_REVOKED_FAMILIES_SQL).param("cutoff", cutoffTs).update();
-        return expired + revoked;
+        int expiredRecentlyRevoked = jdbc.sql(PRUNE_EXPIRED_RECENTLY_REVOKED_FAMILIES_SQL).param("cutoff", cutoffTs).update();
+        return expired + revoked + expiredRecentlyRevoked;
     }
 
     private AdminSessionFamily mapFamily(ResultSet rs) throws SQLException {

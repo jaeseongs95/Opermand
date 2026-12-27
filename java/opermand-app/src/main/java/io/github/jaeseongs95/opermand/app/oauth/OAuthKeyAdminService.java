@@ -175,22 +175,20 @@ public final class OAuthKeyAdminService {
     }
 
     private void deleteKeyFileSafely(Path keyDir, OAuthKeyId keyId) {
-        deleteKeyFileSafely(keyDir, keyId, null);
-    }
-
-    private void deleteKeyFileSafely(Path keyDir, OAuthKeyId keyId, Throwable primary) {
         try {
             keyStore.deleteKeyFileIfExists(keyDir, keyId);
         } catch (UncheckedIOException | UnsafeStorageException e) {
-            if (primary != null) {
-                primary.addSuppressed(e);
-            }
             LOG.warn("Failed to delete OAuth signing key file {}", keyId.value(), e);
+        }
+    }
+
+    private void deleteKeyFileSafely(Path keyDir, OAuthKeyId keyId, Throwable primary) {
+        Objects.requireNonNull(primary, "primary");
+        try {
+            keyStore.deleteKeyFileIfExists(keyDir, keyId);
         } catch (RuntimeException | Error e) {
-            if (primary != null) {
-                primary.addSuppressed(e);
-            }
-            LOG.warn("Unexpected failure deleting OAuth signing key file {}", keyId.value(), e);
+            primary.addSuppressed(e);
+            LOG.warn("Failed to delete OAuth signing key file {} while unwinding prior failure", keyId.value(), e);
         }
     }
 

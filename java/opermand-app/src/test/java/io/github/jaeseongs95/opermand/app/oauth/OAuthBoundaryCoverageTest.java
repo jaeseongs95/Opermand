@@ -918,6 +918,35 @@ class OAuthBoundaryCoverageTest {
         assertThatThrownBy(() -> failingKeyAdmin.forceRetireKey(kid, "owner")).isInstanceOf(IllegalStateException.class);
         assertThat(disk).hasSize(diskBefore);
 
+        // Post-commit cleanup on forceRetireKey propagates fatal Error and unexpected RuntimeException
+        OAuthKeyId errKeyId = new OAuthKeyId("k_verify_err_1");
+        LoadedSigningKey errKey = trackingStore.generateAndSaveKey(tempDir, errKeyId);
+        repo.keys.put(errKeyId, new SigningKeyRow(errKeyId, errKey.rawPublicKeyBase64Url(), OAuthKeyState.VERIFY_ONLY, T0, T0, null));
+        OAuthKeyId rtKeyId = new OAuthKeyId("k_verify_rt_1");
+        LoadedSigningKey rtKey = trackingStore.generateAndSaveKey(tempDir, rtKeyId);
+        repo.keys.put(rtKeyId, new SigningKeyRow(rtKeyId, rtKey.rawPublicKeyBase64Url(), OAuthKeyState.VERIFY_ONLY, T0, T0, null));
+        OAuthSigningKeyStore throwingDeleteStore = new OAuthSigningKeyStore() {
+            @Override public void ensureSafeDirectory(Path dir) { trackingStore.ensureSafeDirectory(dir); }
+            @Override public Map<String, LoadedSigningKey> loadAllKeys(Path dir) { return trackingStore.loadAllKeys(dir); }
+            @Override public LoadedSigningKey generateAndSaveKey(Path dir, OAuthKeyId id) { return trackingStore.generateAndSaveKey(dir, id); }
+            @Override public void deleteKeyFileIfExists(Path dir, OAuthKeyId id) {
+                if (id.equals(errKeyId)) {
+                    throw new AssertionError("fatal key delete error");
+                }
+                if (id.equals(rtKeyId)) {
+                    throw new IllegalStateException("unexpected runtime delete bug");
+                }
+                trackingStore.deleteKeyFileIfExists(dir, id);
+            }
+        };
+        OAuthKeyAdminService strictCleanupAdmin = new OAuthKeyAdminService(settings, throwingDeleteStore, repo, bs, _ -> {}, noopTxManager(), FIXED_CLOCK);
+        assertThatThrownBy(() -> strictCleanupAdmin.forceRetireKey(errKeyId, "owner"))
+            .isInstanceOf(AssertionError.class)
+            .hasMessageContaining("fatal key delete error");
+        assertThatThrownBy(() -> strictCleanupAdmin.forceRetireKey(rtKeyId, "owner"))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("unexpected runtime delete bug");
+
         // Multi-batch (>=500) loop across all 4 batch deleters + null keyDirectory retirement
         OAuthServerSettings nullDirSettings = new OAuthServerSettings(true, true, "https://mcp.example/mcp", "https://admin.example/oauth/authorize", "https://mcp.example/mcp", null);
         AtomicInteger rtBatch = new AtomicInteger();

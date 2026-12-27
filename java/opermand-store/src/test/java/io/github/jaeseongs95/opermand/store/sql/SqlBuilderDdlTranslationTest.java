@@ -253,8 +253,9 @@ class SqlBuilderDdlTranslationTest {
     void splitsNullableUniqueConstraintsAndHandlesTableClausesAndQuotedColumns() {
         String mixed = """
                 CREATE TABLE t_quoted (
-                  "col_a" INT NOT NULL,
-                  `col_b` INT NOT NULL,
+                  "col_a" INT NOT  NULL,
+                  `col_b` INT NOT
+                  NULL,
                   [col_c] INT NOT NULL,
                   x INT NOT NULL,
                   note VARCHAR(32) DEFAULT 'a,b''c',

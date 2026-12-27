@@ -1021,7 +1021,27 @@ class DirectTransferServiceTest {
         assertThat(outcome.timeout()).isEqualTo(new io.github.jaeseongs95.opermand.domain.operation.TimeoutMs.After(Long.MAX_VALUE));
 
         var running = new io.github.jaeseongs95.opermand.app.operation.RunningExecutions();
-        assertThat(running.awaitEmpty(huge)).isTrue();
+        var activeOp = new io.github.jaeseongs95.opermand.domain.id.OperationId("0".repeat(48));
+        running.register(activeOp);
+        var waiterStarted = new java.util.concurrent.CountDownLatch(1);
+        var waiterDone = new java.util.concurrent.CompletableFuture<Boolean>();
+        Thread waiter = Thread.ofVirtual().start(() -> {
+            waiterStarted.countDown();
+            try {
+                waiterDone.complete(running.awaitEmpty(huge));
+            } catch (Throwable t) {
+                waiterDone.completeExceptionally(t);
+            }
+        });
+        assertThat(waiterStarted.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
+        while (waiter.getState() != Thread.State.TIMED_WAITING && !waiterDone.isDone() && System.nanoTime() < deadline) {
+            Thread.onSpinWait();
+        }
+        running.release(activeOp);
+        assertThat(waiterDone.get(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+        waiter.join(5_000);
+        assertThat(waiter.isAlive()).isFalse();
 
         // 0-byte upload: absent file (ARTIFACT_NOT_FOUND) -> EMPTY_SHA256; non-zero file or UNSAFE -> rejected
         Digest emptyDigest = DIGESTER.digest(new byte[0]);

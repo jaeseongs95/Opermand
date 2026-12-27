@@ -851,10 +851,22 @@ public class TargetManagementService implements TargetManagementPort, StartupSte
     }
 
     private void deleteSecretsBestEffort(List<String> secretIds) {
-        deleteSecretsBestEffort(secretIds, null);
+        if (secretStore == null || secretIds.isEmpty()) {
+            return;
+        }
+        for (String secretId : secretIds) {
+            if (secretId != null && !secretId.isEmpty()) {
+                try {
+                    secretStore.deleteIfExists(secretId);
+                } catch (RuntimeException ex) {
+                    LOG.warn("Best-effort secret cleanup failed after commit; continuing", ex);
+                }
+            }
+        }
     }
 
     private void deleteSecretsBestEffort(List<String> secretIds, Throwable primary) {
+        Objects.requireNonNull(primary, "primary");
         if (secretStore == null || secretIds.isEmpty()) {
             return;
         }
@@ -863,9 +875,7 @@ public class TargetManagementService implements TargetManagementPort, StartupSte
                 try {
                     secretStore.deleteIfExists(secretId);
                 } catch (RuntimeException | Error ex) {
-                    if (primary != null) {
-                        primary.addSuppressed(ex);
-                    }
+                    primary.addSuppressed(ex);
                     LOG.warn("Best-effort secret cleanup failed; continuing without masking prior outcome", ex);
                 }
             }
