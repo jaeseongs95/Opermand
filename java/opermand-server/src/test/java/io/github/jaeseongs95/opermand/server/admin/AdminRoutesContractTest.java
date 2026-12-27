@@ -99,7 +99,7 @@ class AdminRoutesContractTest {
     private record Reply(int status, HttpHeaders headers, String body) {
     }
 
-    @VeridgerCase("SSH_PORTAL-TC-INT-1010")
+    @VeridgerCase({"SSH_PORTAL-TC-INT-1010", "SSH_PORTAL-TC-INT-1185"})
     @Test
     @DisplayName("verifies admin route registration, device scope, OAuth session/step-up contracts, absent optional routes, and read-only GETs")
     void verifiesAdminRoutesContractAndDeviceScope(@TempDir Path root) throws Exception {

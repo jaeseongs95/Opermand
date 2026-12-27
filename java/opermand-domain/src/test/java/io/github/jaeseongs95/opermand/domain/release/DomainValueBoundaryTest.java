@@ -458,11 +458,18 @@ class DomainValueBoundaryTest {
         assertThat(io.github.jaeseongs95.opermand.testing.TestFsLinks.readBoundedUtf8(new java.io.ByteArrayInputStream(utf8)))
             .isEqualTo("ok-한글");
         String nativeEncoding = System.getProperty("native.encoding");
-        if (nativeEncoding != null && java.nio.charset.Charset.isSupported(nativeEncoding)
-            && !java.nio.charset.Charset.forName(nativeEncoding).equals(java.nio.charset.StandardCharsets.UTF_8)) {
-            byte[] nativeBytes = "오류".getBytes(java.nio.charset.Charset.forName(nativeEncoding));
-            assertThat(io.github.jaeseongs95.opermand.testing.TestFsLinks.readBoundedUtf8(new java.io.ByteArrayInputStream(nativeBytes)))
-                .isEqualTo("오류");
+        if (nativeEncoding != null && java.nio.charset.Charset.isSupported(nativeEncoding)) {
+            java.nio.charset.Charset nativeCharset = java.nio.charset.Charset.forName(nativeEncoding);
+            if (!nativeCharset.equals(java.nio.charset.StandardCharsets.UTF_8)) {
+                java.nio.charset.CharsetEncoder encoder = nativeCharset.newEncoder();
+                String sample = encoder.canEncode("오류") ? "오류"
+                    : (encoder.canEncode("caf\u00E9") ? "caf\u00E9" : null);
+                if (sample != null) {
+                    byte[] nativeBytes = sample.getBytes(nativeCharset);
+                    assertThat(io.github.jaeseongs95.opermand.testing.TestFsLinks.readBoundedUtf8(new java.io.ByteArrayInputStream(nativeBytes)))
+                        .isEqualTo(sample);
+                }
+            }
         }
         byte[] nonUtf8 = new byte[]{(byte) 0x80, (byte) 0xFF, 'O', 'K'};
         assertThat(io.github.jaeseongs95.opermand.testing.TestFsLinks.readBoundedUtf8(new java.io.ByteArrayInputStream(nonUtf8)))
