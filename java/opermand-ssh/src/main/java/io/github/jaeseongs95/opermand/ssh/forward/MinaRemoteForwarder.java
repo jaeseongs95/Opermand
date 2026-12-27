@@ -96,6 +96,7 @@ public final class MinaRemoteForwarder implements RemoteForwarder {
             try {
                 channel = session.createDirectTcpipChannel(from, new SshdSocketAddress(request.host(), request.port()));
             } catch (IOException | RuntimeException e) {
+                TransferWatch.restoreIfInterrupted(e);
                 LOG.debug("The session could not register a direct-tcpip channel", e);
                 return notRegistered(session, lease);
             }
@@ -106,6 +107,7 @@ public final class MinaRemoteForwarder implements RemoteForwarder {
             try {
                 asked = channel.open();
             } catch (IOException | RuntimeException e) {
+                TransferWatch.restoreIfInterrupted(e);
                 LOG.debug("The request to open a direct-tcpip channel could not be written", e);
                 channel.close(true);
                 return notRegistered(session, lease);

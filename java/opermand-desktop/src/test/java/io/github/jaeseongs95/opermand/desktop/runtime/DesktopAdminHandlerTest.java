@@ -440,32 +440,36 @@ class DesktopAdminHandlerTest {
 
         @Override
         public boolean closeIfOpen(String sessionId, long expectedVersion, Instant closedAt) {
-            return bySession.computeIfPresent(sessionId, (_, current) -> {
+            java.util.concurrent.atomic.AtomicBoolean updated = new java.util.concurrent.atomic.AtomicBoolean();
+            bySession.computeIfPresent(sessionId, (_, current) -> {
                 if (current.state() != DesktopLeaseState.OPEN || current.version() != expectedVersion) {
                     return current;
                 }
+                updated.set(true);
                 return new DesktopLeaseRecord(
                     current.sessionId(), current.operationKey(), current.inputDigest(), current.targetId(),
                     current.targetRevision(), current.backend(), current.epoch(), DesktopLeaseState.CLOSED,
                     current.openedAt(), current.expiresAt(), closedAt, current.version() + 1L
                 );
-            }) != null && bySession.get(sessionId).state() == DesktopLeaseState.CLOSED
-                && bySession.get(sessionId).version() == expectedVersion + 1L;
+            });
+            return updated.get();
         }
 
         @Override
         public boolean expireIfOpen(String sessionId, long expectedVersion, Instant expiredAt) {
-            return bySession.computeIfPresent(sessionId, (_, current) -> {
+            java.util.concurrent.atomic.AtomicBoolean updated = new java.util.concurrent.atomic.AtomicBoolean();
+            bySession.computeIfPresent(sessionId, (_, current) -> {
                 if (current.state() != DesktopLeaseState.OPEN || current.version() != expectedVersion) {
                     return current;
                 }
+                updated.set(true);
                 return new DesktopLeaseRecord(
                     current.sessionId(), current.operationKey(), current.inputDigest(), current.targetId(),
                     current.targetRevision(), current.backend(), current.epoch(), DesktopLeaseState.EXPIRED,
                     current.openedAt(), current.expiresAt(), expiredAt, current.version() + 1L
                 );
-            }) != null && bySession.get(sessionId).state() == DesktopLeaseState.EXPIRED
-                && bySession.get(sessionId).version() == expectedVersion + 1L;
+            });
+            return updated.get();
         }
 
         @Override

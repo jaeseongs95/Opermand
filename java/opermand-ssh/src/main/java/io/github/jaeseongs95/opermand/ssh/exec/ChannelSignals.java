@@ -3,6 +3,7 @@ package io.github.jaeseongs95.opermand.ssh.exec;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import io.github.jaeseongs95.opermand.domain.operation.SignalDelivery;
+import io.github.jaeseongs95.opermand.ssh.session.MinaClientFactory;
 import java.io.IOException;
 import org.apache.sshd.client.channel.ClientChannel;
 import org.apache.sshd.common.SshConstants;
@@ -40,6 +41,7 @@ public final class ChannelSignals {
             session.writePacket(buffer);
             return SignalDelivery.REQUESTED;
         } catch (IOException | RuntimeException e) {
+            MinaClientFactory.restoreIfInterrupted(e);
             LOG.debug("A signal could not be sent on the channel; the delivery is reported as unsupported", e);
             return SignalDelivery.UNSUPPORTED;
         }

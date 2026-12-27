@@ -101,7 +101,17 @@ public final class VernacularRfbClientFactory implements RfbClientFactory {
                 classifier.classify(DesktopErrorCode.DESKTOP_CLOSED, false, ExecutionAttempt.NOT_ATTEMPTED, "")
             );
         }
-        VernacularRfbClient client = new VernacularRfbClient(classifier, options, targetFramesPerSecond);
+        VernacularRfbClient client;
+        try {
+            client = new VernacularRfbClient(classifier, options, targetFramesPerSecond);
+        } catch (RuntimeException | Error ex) {
+            try {
+                closeQuietly(socket);
+            } catch (RuntimeException | Error closeEx) {
+                ex.addSuppressed(closeEx);
+            }
+            throw ex;
+        }
         try {
             client.connect(socket);
         } catch (RuntimeException | Error ex) {

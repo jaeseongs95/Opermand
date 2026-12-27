@@ -886,5 +886,112 @@ class SftpChannelLeakTest {
             release.complete(null);
             scheduler.shutdown();
         }
+
+        // Verify sibling SFTP/channel paths restore interrupt status on non-timeout InterruptedIOException without discarding healthy sessions.
+        SftpFailureClassifier classifier = new SftpFailureClassifier();
+        SftpChannels plainChannels = new SftpChannels(Duration.ofSeconds(1));
+        SudoSftpChannels sudoChannels = new SudoSftpChannels(plainChannels, classifier);
+        ClientSession liveProxySession = (ClientSession) java.lang.reflect.Proxy.newProxyInstance(
+            ClientSession.class.getClassLoader(),
+            new Class<?>[] {ClientSession.class},
+            (p, m, a) -> switch (m.getName()) {
+                case "isOpen" -> true;
+                case "toString" -> "live-interrupt-session";
+                case "hashCode" -> System.identityHashCode(p);
+                case "equals" -> p == a[0];
+                default -> null;
+            }
+        );
+        // 1. SudoSftpChannels.failedStart with cause==null non-timeout InterruptedIOException restores flag and returns ChannelFailed
+        try {
+            SudoSftpChannels.Opening failedStartRes = sudoChannels.failedStart(liveProxySession, new java.io.InterruptedIOException("bare interrupt"), null);
+            assertThat(failedStartRes).isInstanceOf(SudoSftpChannels.Opening.ChannelFailed.class);
+            assertThat(Thread.currentThread().isInterrupted()).isTrue();
+        } finally {
+            Thread.interrupted();
+        }
+        // 2. SftpClient proxy throwing InterruptedIOException across RemotePathChecker, SpaceProbe, AtomicReplacer, SftpDownloader, SftpUploader
+        Object statExtProxy = java.lang.reflect.Proxy.newProxyInstance(
+            org.apache.sshd.sftp.client.extensions.openssh.OpenSSHStatPathExtension.class.getClassLoader(),
+            new Class<?>[] {org.apache.sshd.sftp.client.extensions.openssh.OpenSSHStatPathExtension.class},
+            (p, m, a) -> switch (m.getName()) {
+                case "stat" -> throw new java.io.InterruptedIOException("statvfs interrupted");
+                case "isSupported" -> true;
+                case "getName" -> org.apache.sshd.sftp.common.extensions.openssh.StatVfsExtensionParser.NAME;
+                case "toString" -> "interrupted-stat-ext";
+                case "hashCode" -> System.identityHashCode(p);
+                case "equals" -> p == a[0];
+                default -> null;
+            }
+        );
+        org.apache.sshd.sftp.client.SftpClient interruptedSftp = (org.apache.sshd.sftp.client.SftpClient) java.lang.reflect.Proxy.newProxyInstance(
+            org.apache.sshd.sftp.client.SftpClient.class.getClassLoader(),
+            new Class<?>[] {org.apache.sshd.sftp.client.SftpClient.class},
+            (p, m, a) -> switch (m.getName()) {
+                case "getServerExtensions" -> new java.util.TreeMap<>(java.util.Map.of(org.apache.sshd.sftp.common.extensions.openssh.StatVfsExtensionParser.NAME, new byte[0]));
+                case "getExtension" -> statExtProxy;
+                case "lstat", "stat", "remove", "open" -> throw new java.io.InterruptedIOException(m.getName() + " interrupted");
+                case "toString" -> "interrupted-sftp-client";
+                case "hashCode" -> System.identityHashCode(p);
+                case "equals" -> p == a[0];
+                default -> null;
+            }
+        );
+        RemotePathChecker checker = new RemotePathChecker((_, _) -> new io.github.jaeseongs95.opermand.app.remote.PathPolicyDecision.NotApplicable(), classifier);
+        try {
+            PathInspection insp = checker.inspect(interruptedSftp, new SftpLocation(new io.github.jaeseongs95.opermand.domain.path.PosixRemotePath("/tmp/a.txt")));
+            assertThat(insp).isInstanceOf(PathInspection.Lost.class);
+            assertThat(Thread.currentThread().isInterrupted()).isTrue();
+        } finally {
+            Thread.interrupted();
+        }
+        try {
+            assertThat(new SpaceProbe().exhausted(interruptedSftp, "/tmp")).isFalse();
+            assertThat(Thread.currentThread().isInterrupted()).isTrue();
+        } finally {
+            Thread.interrupted();
+        }
+        AtomicBoolean discardCalled = new AtomicBoolean();
+        AtomicReplacer replacer = new AtomicReplacer(checker, classifier, new java.security.SecureRandom(), Clock.systemUTC());
+        try {
+            assertThat(replacer.remove(interruptedSftp, "/tmp/a.part", () -> discardCalled.set(true)))
+                .isEqualTo(io.github.jaeseongs95.opermand.domain.operation.CleanupState.INCOMPLETE);
+            assertThat(Thread.currentThread().isInterrupted()).isTrue();
+            assertThat(discardCalled.get()).as("interrupted remove must not discard healthy session").isFalse();
+        } finally {
+            Thread.interrupted();
+        }
+        AtomicBoolean leaseDiscarded = new AtomicBoolean();
+        SessionLease liveLease = new SessionLease() {
+            @Override public ClientSession session() { return liveProxySession; }
+            @Override public void discard() { leaseDiscarded.set(true); }
+            @Override public void close() { }
+        };
+        ThreadPoolTaskScheduler watchSched = new ThreadPoolTaskScheduler();
+        watchSched.setDaemon(true);
+        watchSched.initialize();
+        try (TransferWatch watch = new TransferWatch(watchSched, Clock.systemUTC(), Duration.ofSeconds(30), new CancelSource())) {
+            io.github.jaeseongs95.opermand.app.remote.RemoteTarget target = new io.github.jaeseongs95.opermand.app.remote.RemoteTarget(
+                new io.github.jaeseongs95.opermand.domain.id.TargetId("srv-int"),
+                io.github.jaeseongs95.opermand.domain.target.TargetRevision.of("a".repeat(64)),
+                new io.github.jaeseongs95.opermand.domain.target.ProfileAlias("p"),
+                io.github.jaeseongs95.opermand.domain.target.AccessMode.READ_WRITE
+            );
+            io.github.jaeseongs95.opermand.app.remote.DownloadRequest dlReq = new io.github.jaeseongs95.opermand.app.remote.DownloadRequest(
+                target,
+                new io.github.jaeseongs95.opermand.domain.path.PosixRemotePath("/tmp/a.txt"),
+                new io.github.jaeseongs95.opermand.app.remote.FileAccess.Direct(),
+                new io.github.jaeseongs95.opermand.app.remote.PathPolicyBinding.NoRootPolicy(),
+                io.github.jaeseongs95.opermand.app.remote.TransferLimits.defaults()
+            );
+            io.github.jaeseongs95.opermand.app.remote.DownloadResult dlRes = new SftpDownloader(checker, classifier, plainChannels)
+                .download(interruptedSftp, liveLease, watch, dlReq, block -> new io.github.jaeseongs95.opermand.app.remote.SinkResult.Accepted());
+            assertThat(dlRes).isEqualTo(new io.github.jaeseongs95.opermand.app.remote.DownloadResult.Failed(io.github.jaeseongs95.opermand.app.remote.TransferFailureCause.CANCELLED));
+            assertThat(Thread.currentThread().isInterrupted()).isTrue();
+            assertThat(leaseDiscarded.get()).as("download thread interrupt on live session must not discard session").isFalse();
+        } finally {
+            Thread.interrupted();
+            watchSched.shutdown();
+        }
     }
 }

@@ -44,7 +44,7 @@ public final class HistoryWriter {
         }
     }
 
-    interface StoreAdapter {
+    public interface StoreAdapter {
         default PreparedImportAttachments prepareInput(OperationInput input) {
             return null;
         }
@@ -127,7 +127,7 @@ public final class HistoryWriter {
         });
     }
 
-    HistoryWriter(StoreAdapter store) {
+    public HistoryWriter(StoreAdapter store) {
         this.store = store;
     }
 

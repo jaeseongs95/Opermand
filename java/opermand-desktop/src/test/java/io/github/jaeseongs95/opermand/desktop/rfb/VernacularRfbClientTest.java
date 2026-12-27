@@ -17,7 +17,6 @@ import java.net.Socket;
 import java.net.SocketException;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
-import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -812,6 +811,7 @@ class VernacularRfbClientTest {
             assertOpenFails(factory, "127.0.0.1", srv.getLocalPort(), RfbSessionOptions.defaults(true), new CancelSource(),
                 DesktopErrorCode.DESKTOP_TRANSPORT_FAILED);
             accept.join(2000);
+            assertThat(accept.isAlive()).isFalse();
         }
 
         // 2. Post-init KeyEvent write IOException -> sendInput throws DESKTOP_TRANSPORT_FAILED
@@ -1113,6 +1113,7 @@ class VernacularRfbClientTest {
 
             assertThat(observerDone.await(5, TimeUnit.SECONDS)).isTrue();
             observerThread.join(2000);
+            assertThat(observerThread.isAlive()).isFalse();
             assertThat(observerError.get()).isNull();
             VernacularRfbClient.RawSnapshot snapshot = observedRef.get();
             assertThat(snapshot).isNotNull();
@@ -1171,6 +1172,7 @@ class VernacularRfbClientTest {
                     assertThat(sent2.await(5, TimeUnit.SECONDS)).isTrue();
                     assertThat(liveDone.await(5, TimeUnit.SECONDS)).isTrue();
                     liveObserver.join(2000);
+                    assertThat(liveObserver.isAlive()).isFalse();
                 } finally {
                     resume2.countDown();
                 }
@@ -2144,9 +2146,23 @@ class VernacularRfbClientTest {
             .hasMessage("cancel check boom after socket");
         assertThat(postSocketClosed.get()).isTrue();
 
-        // 4. open() closes client if cancel.requested() throws Error after RFB connect
+        // 4. open() closes client socket (and suppresses secondary close errors) if cancel.requested() throws Error after RFB connect
         try (EmbeddedRfbServer server = new EmbeddedRfbServer(4, 3, false, false, false, false)) {
             server.start();
+            AtomicBoolean postConnectSocketClosed = new AtomicBoolean();
+            VernacularRfbClientFactory trackingFactory = new VernacularRfbClientFactory(classifier, (h, p, _) -> {
+                Socket real = new Socket(h, p);
+                return new Socket() {
+                    @Override public java.io.InputStream getInputStream() throws IOException { return real.getInputStream(); }
+                    @Override public java.io.OutputStream getOutputStream() throws IOException { return real.getOutputStream(); }
+                    @Override public void setSoTimeout(int timeout) throws SocketException { real.setSoTimeout(timeout); }
+                    @Override public boolean isClosed() { return postConnectSocketClosed.get() || real.isClosed(); }
+                    @Override public synchronized void close() throws IOException {
+                        postConnectSocketClosed.set(true);
+                        real.close();
+                    }
+                };
+            });
             java.util.concurrent.atomic.AtomicInteger cancelCalls2 = new java.util.concurrent.atomic.AtomicInteger();
             CancelToken throwOnThirdCancel = new CancelToken() {
                 @Override
@@ -2162,9 +2178,10 @@ class VernacularRfbClientTest {
                     return new java.util.concurrent.CompletableFuture<>();
                 }
             };
-            assertThatThrownBy(() -> factory.open("127.0.0.1", server.port(), RfbSessionOptions.defaults(true), throwOnThirdCancel))
+            assertThatThrownBy(() -> trackingFactory.open("127.0.0.1", server.port(), RfbSessionOptions.defaults(true), throwOnThirdCancel))
                 .isInstanceOf(AssertionError.class)
                 .hasMessage("cancel check boom after client");
+            assertThat(postConnectSocketClosed.get()).isTrue();
         }
 
         // 5. close() preserves primary Error and attaches secondary RuntimeException from socket.close() as suppressed

@@ -264,11 +264,14 @@ public class MinaRemoteFileTransfer implements RemoteFileTransfer {
         PathInspection inspection = checker.inspect(client, location);
         LeafState announced;
         switch (inspection) {
-            case PathInspection.Lost _ -> {
+            case PathInspection.Lost lost -> {
                 // Nothing was sent yet. A time limit or a cancel that fires during the look closes the channel and the look then fails: the cause stays what stopped the
                 // request and the live session is kept; only a loss that nobody caused is a lost connection.
                 if (watch.fired().isPresent()) {
                     return new PermissionResult.NotDispatched(watch.fired().orElseThrow());
+                }
+                if (TransferWatch.restoreIfInterrupted(lost.cause()) && lease.session().isOpen()) {
+                    return new PermissionResult.NotDispatched(TransferFailureCause.CANCELLED);
                 }
                 lease.discard();
                 return new PermissionResult.NotDispatched(TransferFailureCause.TRANSPORT_LOST);
@@ -297,6 +300,7 @@ public class MinaRemoteFileTransfer implements RemoteFileTransfer {
         try {
             client.setStat(location.file(), new SftpClient.Attributes().perms(request.mode().bits()));
         } catch (IOException e) {
+            TransferWatch.restoreIfInterrupted(e);
             return setStatFailed(lease, e);
         }
         return readBackPermissions(client, lease, location, request.mode().bits());
@@ -311,6 +315,7 @@ public class MinaRemoteFileTransfer implements RemoteFileTransfer {
         try {
             handle = client.open(location.file(), EnumSet.of(SftpClient.OpenMode.Read));
         } catch (IOException e) {
+            TransferWatch.restoreIfInterrupted(e);
             return openOrStatFailed(lease, watch, e);
         }
         try {
@@ -318,6 +323,7 @@ public class MinaRemoteFileTransfer implements RemoteFileTransfer {
             try {
                 opened = client.stat(handle);
             } catch (IOException e) {
+                TransferWatch.restoreIfInterrupted(e);
                 return openOrStatFailed(lease, watch, e);
             }
             if (FileKind.of(opened) != FileKind.REGULAR) {
@@ -333,6 +339,7 @@ public class MinaRemoteFileTransfer implements RemoteFileTransfer {
             try {
                 client.setStat(handle, new SftpClient.Attributes().perms(modeBits));
             } catch (IOException e) {
+                TransferWatch.restoreIfInterrupted(e);
                 return setStatFailed(lease, e);
             }
             try {
@@ -341,6 +348,7 @@ public class MinaRemoteFileTransfer implements RemoteFileTransfer {
                     return new PermissionResult.Refused(TransferErrorCode.INVALID_REQUEST, new FileDiagnostic.None());
                 }
             } catch (IOException e) {
+                TransferWatch.restoreIfInterrupted(e);
                 return readBackFailure(lease, e);
             }
         } finally {
@@ -350,8 +358,12 @@ public class MinaRemoteFileTransfer implements RemoteFileTransfer {
     }
 
     private PermissionResult openOrStatFailed(SessionLease lease, TransferWatch watch, IOException e) {
+        boolean interrupted = TransferWatch.restoreIfInterrupted(e);
         if (watch.fired().isPresent()) {
             return new PermissionResult.NotDispatched(watch.fired().orElseThrow());
+        }
+        if (interrupted && lease.session().isOpen()) {
+            return new PermissionResult.NotDispatched(TransferFailureCause.CANCELLED);
         }
         return switch (classifier.verdict(e, SftpFailureClassifier.Site.TARGET_FILE)) {
             case SftpFailureClassifier.Verdict.Refusal refusal -> new PermissionResult.Refused(refusal.code(), refusal.diagnostic());
@@ -363,10 +375,13 @@ public class MinaRemoteFileTransfer implements RemoteFileTransfer {
     }
 
     private PermissionResult setStatFailed(SessionLease lease, IOException e) {
+        boolean interrupted = TransferWatch.restoreIfInterrupted(e);
         return switch (classifier.verdict(e, SftpFailureClassifier.Site.TARGET_FILE)) {
             case SftpFailureClassifier.Verdict.Refusal refusal -> new PermissionResult.Refused(refusal.code(), refusal.diagnostic());
             case SftpFailureClassifier.Verdict.Lost _ -> {
-                lease.discard();
+                if (!interrupted || !lease.session().isOpen()) {
+                    lease.discard();
+                }
                 yield new PermissionResult.Unconfirmed(new UnconfirmedCause.TransportLost());
             }
         };
@@ -383,11 +398,13 @@ public class MinaRemoteFileTransfer implements RemoteFileTransfer {
                 ? new PermissionResult.Applied()
                 : new PermissionResult.Refused(TransferErrorCode.INVALID_REQUEST, new FileDiagnostic.None());
         } catch (IOException e) {
+            TransferWatch.restoreIfInterrupted(e);
             return readBackFailure(lease, e);
         }
     }
 
     private PermissionResult readBackFailure(SessionLease lease, IOException e) {
+        boolean interrupted = TransferWatch.restoreIfInterrupted(e);
         // The mode was set and could not be read back. What the server answered decides: a status that says the file is gone is that, and any
         // other status is an answer of a live server, so the session is kept; only a loss of the connection discards it. The cause is logged, not dropped.
         return switch (classifier.verdict(e, SftpFailureClassifier.Site.TARGET_FILE)) {
@@ -398,8 +415,12 @@ public class MinaRemoteFileTransfer implements RemoteFileTransfer {
                     : new PermissionResult.Unconfirmed(new UnconfirmedCause.TransportLost());
             }
             case SftpFailureClassifier.Verdict.Lost _ -> {
-                LOG.warn("The mode of a file was set and the connection was lost before it was read back; the session is discarded", e);
-                lease.discard();
+                if (!interrupted || !lease.session().isOpen()) {
+                    LOG.warn("The mode of a file was set and the connection was lost before it was read back; the session is discarded", e);
+                    lease.discard();
+                } else {
+                    LOG.debug("The mode of a file was set and reading it back was interrupted while the session remained open", e);
+                }
                 yield new PermissionResult.Unconfirmed(new UnconfirmedCause.TransportLost());
             }
         };

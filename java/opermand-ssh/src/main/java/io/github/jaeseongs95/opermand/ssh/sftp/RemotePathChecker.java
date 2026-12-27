@@ -93,6 +93,7 @@ public class RemotePathChecker {
             try {
                 attributes = client.lstat(directory);
             } catch (IOException e) {
+                TransferWatch.restoreIfInterrupted(e);
                 return failed(classifier.classify(e), e, SftpFailureClassifier.Site.PARENT_DIRECTORY);
             }
             if (FileKind.of(attributes) != FileKind.DIRECTORY) {
@@ -103,6 +104,7 @@ public class RemotePathChecker {
         try {
             attributes = client.lstat(location.file());
         } catch (IOException e) {
+            TransferWatch.restoreIfInterrupted(e);
             SftpFailure failure = classifier.classify(e);
             if (failure.kind() == SftpFailure.Kind.NOT_FOUND) {
                 return new PathInspection.Absent();

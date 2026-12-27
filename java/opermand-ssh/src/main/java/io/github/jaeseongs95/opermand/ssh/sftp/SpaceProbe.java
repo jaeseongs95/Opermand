@@ -43,6 +43,7 @@ public class SpaceProbe {
             OpenSSHStatExtensionInfo information = client.getExtension(OpenSSHStatPathExtension.class).stat(directory);
             return information.f_bavail == 0;
         } catch (IOException e) {
+            TransferWatch.restoreIfInterrupted(e);
             LOG.debug("The server did not answer {} for the directory of the file: the plain status stands", StatVfsExtensionParser.NAME, e);
             return false;
         }

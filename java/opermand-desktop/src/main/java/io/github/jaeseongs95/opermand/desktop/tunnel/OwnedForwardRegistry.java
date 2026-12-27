@@ -148,8 +148,9 @@ public final class OwnedForwardRegistry {
         } catch (RuntimeException | Error ex) {
             ownedFuture.completeExceptionally(ex);
             throw ex;
+        } finally {
+            retainOrEvictClosedReceipt(sessionId);
         }
-        retainOrEvictClosedReceipt(sessionId);
         return receipt;
     }
 

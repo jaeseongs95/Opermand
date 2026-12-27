@@ -3666,8 +3666,8 @@ class DesktopSessionCoordinatorTest {
         AtomicReference<Thread> threadTwoRef = new AtomicReference<>();
         AtomicBoolean threadOneInserted = new AtomicBoolean();
         AtomicBoolean threadTwoFound = new AtomicBoolean();
-        AtomicInteger threadOnePostInsertClockCalls = new AtomicInteger();
-        AtomicInteger threadTwoPostFindClockCalls = new AtomicInteger();
+        AtomicBoolean threadOneGated = new AtomicBoolean();
+        AtomicBoolean threadTwoGated = new AtomicBoolean();
 
         Clock raceClock = new Clock() {
             @Override public ZoneId getZone() { return clock.getZone(); }
@@ -3675,10 +3675,10 @@ class DesktopSessionCoordinatorTest {
             @Override public Instant instant() {
                 Instant now = clock.instant();
                 Thread current = Thread.currentThread();
-                if (current == threadOneRef.get() && threadOneInserted.get() && threadOnePostInsertClockCalls.incrementAndGet() == 1) {
+                if (current == threadOneRef.get() && threadOneInserted.get() && threadOneGated.compareAndSet(false, true)) {
                     threadOnePastSessionsGet.countDown();
                     awaitLatch(allowThreadOneToReserve);
-                } else if (current == threadTwoRef.get() && threadTwoFound.get() && threadTwoPostFindClockCalls.incrementAndGet() == 2) {
+                } else if (current == threadTwoRef.get() && threadTwoFound.get() && threadTwoGated.compareAndSet(false, true)) {
                     threadTwoPastSessionsGet.countDown();
                     awaitLatch(allowThreadTwoToReserve);
                 }
@@ -3707,7 +3707,7 @@ class DesktopSessionCoordinatorTest {
             @Override public long countOpen() { return raceBackingStore.countOpen(); }
         };
         DesktopSessionCoordinator raceCoord = new DesktopSessionCoordinator(
-            new DesktopLeaseService(sameKeyRaceStore, digester, raceClock),
+            new DesktopLeaseService(sameKeyRaceStore, digester, clock),
             targetSource,
             simpleForwarder(43102),
             (_, _, _, _) -> {
@@ -4209,8 +4209,8 @@ class DesktopSessionCoordinatorTest {
         AtomicReference<Thread> keepSecondThread = new AtomicReference<>();
         AtomicBoolean keepFirstInserted = new AtomicBoolean();
         AtomicBoolean keepSecondFound = new AtomicBoolean();
-        AtomicInteger keepFirstClockCalls = new AtomicInteger();
-        AtomicInteger keepSecondClockCalls = new AtomicInteger();
+        AtomicBoolean keepFirstGated = new AtomicBoolean();
+        AtomicBoolean keepSecondGated = new AtomicBoolean();
         CountDownLatch keepFirstPastGet = new CountDownLatch(1);
         CountDownLatch keepAllowFirstReserve = new CountDownLatch(1);
         CountDownLatch keepSecondPastGet = new CountDownLatch(1);
@@ -4223,10 +4223,10 @@ class DesktopSessionCoordinatorTest {
             @Override
             public Instant instant() {
                 Thread current = Thread.currentThread();
-                if (current == keepFirstThread.get() && keepFirstInserted.get() && keepFirstClockCalls.incrementAndGet() == 1) {
+                if (current == keepFirstThread.get() && keepFirstInserted.get() && keepFirstGated.compareAndSet(false, true)) {
                     keepFirstPastGet.countDown();
                     awaitLatch(keepAllowFirstReserve);
-                } else if (current == keepSecondThread.get() && keepSecondFound.get() && keepSecondClockCalls.incrementAndGet() == 2) {
+                } else if (current == keepSecondThread.get() && keepSecondFound.get() && keepSecondGated.compareAndSet(false, true)) {
                     keepSecondPastGet.countDown();
                     awaitLatch(keepAllowSecondResume);
                     return T0.plus(Duration.ofHours(1));
@@ -4258,7 +4258,7 @@ class DesktopSessionCoordinatorTest {
             @Override public long countOpen() { return keepLiveBacking.countOpen(); }
         };
         DesktopSessionCoordinator keepLiveCoord = new DesktopSessionCoordinator(
-            new DesktopLeaseService(keepLiveStore, digester, keepLiveRaceClock),
+            new DesktopLeaseService(keepLiveStore, digester, keepLiveClock),
             targetSource,
             simpleForwarder(43205),
             (_, _, _, _) -> {
@@ -4836,5 +4836,174 @@ class DesktopSessionCoordinatorTest {
         assertThat(coordinator.activeSessionCount()).isZero();
         assertThat(leaseStore.findBySessionId(s2.sessionId()))
             .hasValueSatisfying(rec -> assertThat(rec.state()).isEqualTo(DesktopLeaseState.CLOSED));
+
+        // 3. observe throws DESKTOP_TRANSPORT_CLOSED while live -> disposes session, forward, client, lease CLOSED, and allows immediate reopen.
+        TargetSource rfbTargetSource = _ -> new TargetLookup.Found(rfb);
+        AtomicInteger transportClosedFwdReleases = new AtomicInteger();
+        AtomicBoolean transportClosedClientClosed = new AtomicBoolean();
+        OwnedForwardRegistry tcRegistry = new OwnedForwardRegistry(classifier, clock);
+        InMemoryLeaseStore tcStore = new InMemoryLeaseStore();
+        DesktopSessionCoordinator tcCoord = new DesktopSessionCoordinator(
+            new DesktopLeaseService(tcStore, digester, clock),
+            rfbTargetSource,
+            (_, _) -> new ForwardOpenResult.Opened(new ForwardHandle() {
+                @Override public int localPort() { return 43220; }
+                @Override public CleanupState release() { transportClosedFwdReleases.incrementAndGet(); return CleanupState.COMPLETE; }
+            }),
+            (_, _, _, _) -> {
+                FakeRfbClient delegate = new FakeRfbClient(classifier);
+                return new RfbClientPort() {
+                    @Override public DesktopFrame observe(Duration timeout) {
+                        throw new DesktopFailureException(classifier.classify(DesktopErrorCode.DESKTOP_TRANSPORT_CLOSED, false, ExecutionAttempt.UNKNOWN, ""));
+                    }
+                    @Override public void sendInput(DesktopActions actions) { delegate.sendInput(actions); }
+                    @Override public boolean releaseHeldInputs() { return delegate.releaseHeldInputs(); }
+                    @Override public DesktopReadiness readState(Instant observedAt) { return delegate.readState(observedAt); }
+                    @Override public boolean isClosed() { return delegate.isClosed(); }
+                    @Override public void close() {
+                        transportClosedClientClosed.set(true);
+                        delegate.close();
+                    }
+                };
+            },
+            tcRegistry,
+            new X11PreflightCheck(tmpDir, classifier),
+            classifier,
+            digester,
+            clock,
+            testSettings(tmpDir)
+        );
+        DesktopSessionSnapshot s3 = tcCoord.open(OWNER_1, rfb.target().id(), rfb.revision(), new RequestKey("op-obs-tc-dispose-03"));
+        assertDesktopError(() -> tcCoord.observe(OWNER_1, s3.sessionId(), s3.epoch()), DesktopErrorCode.DESKTOP_TRANSPORT_CLOSED);
+        assertThat(tcCoord.activeSessionCount()).isZero();
+        assertThat(tcRegistry.activeForwardCount(s3.sessionId())).isZero();
+        assertThat(transportClosedFwdReleases.get()).isEqualTo(1);
+        assertThat(transportClosedClientClosed.get()).isTrue();
+        assertThat(tcStore.countOpen()).isZero();
+        DesktopSessionSnapshot reopened = tcCoord.open(OWNER_1, rfb.target().id(), rfb.revision(), new RequestKey("op-obs-tc-reopen-004"));
+        assertThat(tcCoord.activeSessionCount()).isEqualTo(1);
+        tcCoord.close(OWNER_1, reopened.sessionId(), reopened.epoch());
+
+        // 4. All sibling disposeLocked paths (observe DFE, close, reapExpiredSessions 2-session, status->ensureActive, open->cleanupFailedOpen)
+        //    never leak OPEN leases, preserve primary exceptions via addSuppressed, and finish reaping remaining sessions.
+        // 4a. observe DFE + secondary Error in disposeLocked
+        DesktopSessionSnapshot s4a = coordinator.open(OWNER_1, rfb.target().id(), rfb.revision(), new RequestKey("op-obs-dfe-err-0004a"));
+        observeFailure.set(new DesktopFailureException(classifier.classify(DesktopErrorCode.DESKTOP_TRANSPORT_FAILED, false, ExecutionAttempt.UNKNOWN, "")));
+        closeFailure.set(new AssertionError("secondary dfe dispose failure"));
+        assertThatThrownBy(() -> coordinator.observe(OWNER_1, s4a.sessionId(), s4a.epoch()))
+            .isInstanceOfSatisfying(DesktopFailureException.class, dfe -> {
+                assertThat(dfe.errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_TRANSPORT_FAILED);
+                assertThat(dfe.getSuppressed()).hasSize(1);
+                assertThat(dfe.getSuppressed()[0]).isInstanceOf(AssertionError.class).hasMessage("secondary dfe dispose failure");
+            });
+        assertThat(leaseStore.countOpen()).isZero();
+
+        // 4b. close + secondary Error in disposeLocked -> lease still CLOSED
+        DesktopSessionSnapshot s4b = coordinator.open(OWNER_1, rfb.target().id(), rfb.revision(), new RequestKey("op-close-err-000004b"));
+        closeFailure.set(new AssertionError("secondary close failure"));
+        assertThatThrownBy(() -> coordinator.close(OWNER_1, s4b.sessionId(), s4b.epoch()))
+            .isInstanceOf(AssertionError.class).hasMessage("secondary close failure");
+        assertThat(leaseStore.countOpen()).isZero();
+
+        // 4c. reapExpiredSessions with 2 expired sessions where 1st throws Error -> 2nd still reaped & both leases EXPIRED
+        ResolvedTarget rfb2 = resolvedRfbTarget("desktop-rfb-reap-2", 5900, Toggle.ON);
+        TargetSource twoTargets = id -> id.equals(rfb.target().id()) ? new TargetLookup.Found(rfb) : new TargetLookup.Found(rfb2);
+        MutableClock reapClock = new MutableClock();
+        InMemoryLeaseStore reapStore = new InMemoryLeaseStore();
+        AtomicInteger reapCloseIdx = new AtomicInteger();
+        DesktopSessionCoordinator reapCoord = new DesktopSessionCoordinator(
+            new DesktopLeaseService(reapStore, digester, reapClock),
+            twoTargets,
+            simpleForwarder(43221),
+            (_, _, _, _) -> {
+                FakeRfbClient delegate = new FakeRfbClient(classifier);
+                return new RfbClientPort() {
+                    @Override public DesktopFrame observe(Duration timeout) { return delegate.observe(timeout); }
+                    @Override public void sendInput(DesktopActions actions) { delegate.sendInput(actions); }
+                    @Override public boolean releaseHeldInputs() { return delegate.releaseHeldInputs(); }
+                    @Override public DesktopReadiness readState(Instant observedAt) { return delegate.readState(observedAt); }
+                    @Override public boolean isClosed() { return delegate.isClosed(); }
+                    @Override public void close() {
+                        if (reapCloseIdx.incrementAndGet() == 1) {
+                            throw new AssertionError("reap first close boom");
+                        }
+                        delegate.close();
+                    }
+                };
+            },
+            new OwnedForwardRegistry(classifier, reapClock),
+            new X11PreflightCheck(tmpDir, classifier),
+            classifier,
+            digester,
+            reapClock,
+            testSettings(tmpDir)
+        );
+        reapCoord.open(OWNER_1, rfb.target().id(), rfb.revision(), new RequestKey("op-reap-err-sess-001"));
+        reapCoord.open(OWNER_2, rfb2.target().id(), rfb2.revision(), new RequestKey("op-reap-err-sess-002"));
+        reapClock.advance(Duration.ofHours(1));
+        assertThatThrownBy(reapCoord::reapExpiredSessions)
+            .isInstanceOf(AssertionError.class).hasMessage("reap first close boom");
+        assertThat(reapCoord.activeSessionCount()).isZero();
+        assertThat(reapStore.countOpen()).isZero();
+
+        // 4d. status -> ensureActive expired + secondary Error in disposeLocked -> lease still EXPIRED
+        MutableClock statusClock = new MutableClock();
+        InMemoryLeaseStore statusStore = new InMemoryLeaseStore();
+        DesktopSessionCoordinator statusCoord = new DesktopSessionCoordinator(
+            new DesktopLeaseService(statusStore, digester, statusClock),
+            rfbTargetSource,
+            simpleForwarder(43222),
+            (_, _, _, _) -> {
+                FakeRfbClient delegate = new FakeRfbClient(classifier);
+                return new RfbClientPort() {
+                    @Override public DesktopFrame observe(Duration timeout) { return delegate.observe(timeout); }
+                    @Override public void sendInput(DesktopActions actions) { delegate.sendInput(actions); }
+                    @Override public boolean releaseHeldInputs() { return delegate.releaseHeldInputs(); }
+                    @Override public DesktopReadiness readState(Instant observedAt) { return delegate.readState(observedAt); }
+                    @Override public boolean isClosed() { return delegate.isClosed(); }
+                    @Override public void close() {
+                        throw new AssertionError("status ensureActive close boom");
+                    }
+                };
+            },
+            new OwnedForwardRegistry(classifier, statusClock),
+            new X11PreflightCheck(tmpDir, classifier),
+            classifier,
+            digester,
+            statusClock,
+            testSettings(tmpDir)
+        );
+        DesktopSessionSnapshot s4d = statusCoord.open(OWNER_1, rfb.target().id(), rfb.revision(), new RequestKey("op-status-err-00004d"));
+        statusClock.advance(Duration.ofHours(1));
+        assertThatThrownBy(() -> statusCoord.status(OWNER_1, s4d.sessionId(), s4d.epoch()))
+            .isInstanceOf(AssertionError.class).hasMessage("status ensureActive close boom");
+        assertThat(statusStore.countOpen()).isZero();
+
+        // 4e. open -> cleanupFailedOpen with secondary Error -> primary open failure preserved with suppressed error & lease CLOSED
+        InMemoryLeaseStore openErrStore = new InMemoryLeaseStore();
+        OwnedForwardRegistry openErrRegistry = new OwnedForwardRegistry(classifier, clock);
+        DesktopSessionCoordinator openErrCoord = new DesktopSessionCoordinator(
+            new DesktopLeaseService(openErrStore, digester, clock),
+            rfbTargetSource,
+            (_, _) -> new ForwardOpenResult.Opened(new ForwardHandle() {
+                @Override public int localPort() { return 43223; }
+                @Override public CleanupState release() { throw new AssertionError("secondary open cleanup boom"); }
+            }),
+            (_, _, _, _) -> { throw new IllegalStateException("primary open failure"); },
+            openErrRegistry,
+            new X11PreflightCheck(tmpDir, classifier),
+            classifier,
+            digester,
+            clock,
+            testSettings(tmpDir)
+        );
+        assertThatThrownBy(() -> openErrCoord.open(OWNER_1, rfb.target().id(), rfb.revision(), new RequestKey("op-open-clean-err-4e")))
+            .isInstanceOfSatisfying(IllegalStateException.class, ex -> {
+                assertThat(ex).hasMessage("primary open failure");
+                assertThat(ex.getSuppressed()).anySatisfy(sup ->
+                    assertThat(sup).isInstanceOf(AssertionError.class).hasMessage("secondary open cleanup boom"));
+            });
+        assertThat(openErrCoord.activeSessionCount()).isZero();
+        assertThat(openErrStore.countOpen()).isZero();
     }
 }

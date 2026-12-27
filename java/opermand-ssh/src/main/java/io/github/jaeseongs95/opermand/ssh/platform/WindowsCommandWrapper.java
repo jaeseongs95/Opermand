@@ -132,11 +132,12 @@ public final class WindowsCommandWrapper {
             throw new IllegalArgumentException("Invalid Windows process match token");
         }
         String script = "$tok='" + matchToken + "';$killed=0;$failed=0;"
+            + "if([string]::IsNullOrWhiteSpace($env:SystemRoot)){exit 1};"
             + "$tk=[IO.Path]::Combine($env:SystemRoot,'System32','taskkill.exe');"
             + "foreach($p in (Get-WmiObject Win32_Process)){"
             + "if($p.ProcessId -ne $PID -and $p.CommandLine -and $p.CommandLine.IndexOf($tok,[StringComparison]::Ordinal) -ge 0){"
-            + "& $tk /PID $p.ProcessId /T /F *> $null;"
-            + "$rc=$LASTEXITCODE;"
+            + "$prevEap=$ErrorActionPreference;$ErrorActionPreference='Continue';"
+            + "try{& $tk /PID $p.ProcessId /T /F *> $null;$rc=$LASTEXITCODE}finally{$ErrorActionPreference=$prevEap};"
             + "if($rc -eq 0 -or $rc -eq 128){$killed++}else{$failed=1}}};"
             + "if($failed -ne 0){exit 1};if($killed -eq 0){exit 3};exit 0";
         return wrap(script);

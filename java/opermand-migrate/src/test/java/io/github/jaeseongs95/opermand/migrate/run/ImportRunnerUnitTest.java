@@ -379,6 +379,83 @@ class ImportRunnerUnitTest {
             assertThat(err.getSuppressed()).anyMatch(s -> s instanceof java.nio.file.DirectoryNotEmptyException);
         });
         assertThat(realOrphan).doesNotExist();
+
+        // Rollback discardPrepared with 2 PreparedPlans: 1st discard throws Error, 2nd discard still runs,
+        // and 1st discard failure is attached to primary Error via addSuppressed (kills M-DISCARD-SUPPRESSED).
+        Path discardRoot = tempDir.resolve("data-discard-suppressed");
+        StorageRoots discardRoots = new StorageRoots(discardRoot.resolve("artifacts"), discardRoot.resolve("outputs"));
+        Files.createDirectories(discardRoots.attachments());
+        long t0 = java.time.Instant.parse("2026-11-20T00:00:00Z").toEpochMilli();
+        String id1 = String.format("%048x", 101);
+        String id2 = String.format("%048x", 102);
+        String rowBody1 = "{\"id\":\"" + id1 + "\",\"kind\":\"command\",\"state\":\"completed\""
+            + ",\"createdAt\":" + t0 + ",\"startedAt\":" + (t0 + 100) + ",\"finishedAt\":" + (t0 + 200)
+            + ",\"targetId\":\"prod-web-1\",\"targetRevision\":\"" + "a".repeat(64) + "\",\"profile\":\"ops\""
+            + ",\"decision\":{\"decision\":\"approval_required\"},\"operation\":{\"command\":\"uname -a\"}"
+            + ",\"result\":{\"execution\":{\"reason\":\"exit\",\"remoteState\":\"exited\",\"exitCode\":0,\"cleanupComplete\":true}}}";
+        String rowBody2 = rowBody1.replace(id1, id2);
+        io.github.jaeseongs95.opermand.migrate.source.LegacySource twoRowSource = new io.github.jaeseongs95.opermand.migrate.source.LegacySource() {
+            @Override public String fileName() { return "operations.sqlite"; }
+            @Override public void forEachRow(RowSink sink) {
+                sink.accept(new io.github.jaeseongs95.opermand.migrate.source.LegacyRow("operations.sqlite", id1, "req-key-discard-0001-" + id1, rowBody1, null));
+                sink.accept(new io.github.jaeseongs95.opermand.migrate.source.LegacyRow("operations.sqlite", id2, "req-key-discard-0002-" + id2, rowBody2, null));
+            }
+        };
+        java.util.concurrent.atomic.AtomicInteger discardCalls = new java.util.concurrent.atomic.AtomicInteger();
+        io.github.jaeseongs95.opermand.migrate.target.HistoryWriter discardWriter = new io.github.jaeseongs95.opermand.migrate.target.HistoryWriter(
+            new io.github.jaeseongs95.opermand.migrate.target.HistoryWriter.StoreAdapter() {
+                @Override
+                public io.github.jaeseongs95.opermand.store.journal.PreparedImportAttachments prepareInput(io.github.jaeseongs95.opermand.domain.operation.OperationInput in) {
+                    return io.github.jaeseongs95.opermand.store.journal.PreparedImportAttachments.empty();
+                }
+
+                @Override
+                public void discard(io.github.jaeseongs95.opermand.store.journal.PreparedImportAttachments prepared) {
+                    if (discardCalls.incrementAndGet() == 1) {
+                        throw new AssertionError("first discard boom");
+                    }
+                }
+
+                @Override
+                public io.github.jaeseongs95.opermand.domain.operation.Operation accept(
+                    io.github.jaeseongs95.opermand.domain.operation.NewOperation spec,
+                    io.github.jaeseongs95.opermand.domain.operation.Admission admission,
+                    OperationId id,
+                    java.time.Instant at
+                ) {
+                    throw new AssertionError("primary write tx boom");
+                }
+
+                @Override
+                public Optional<io.github.jaeseongs95.opermand.domain.operation.Operation> claim(
+                    OperationId id,
+                    long expectedVersion,
+                    io.github.jaeseongs95.opermand.domain.schedule.ConcurrencyLimits limits,
+                    java.time.Instant at
+                ) {
+                    return Optional.empty();
+                }
+
+                @Override
+                public io.github.jaeseongs95.opermand.domain.operation.Operation save(
+                    io.github.jaeseongs95.opermand.domain.operation.Operation next,
+                    long expectedVersion
+                ) {
+                    return next;
+                }
+            }
+        );
+        MigrationInput discardInput = new MigrationInput(directory, List.of(twoRowSource), translator, List.of(), Map.of(), 10, new MigrationReport(MigrationReport.Mode.IMPORT));
+        PlatformTransactionManager discardTx = writingTxManager(() -> { });
+        org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+            new ImportRunner(discardInput, () -> { }, new EmptyHistory(), discardWriter, discardTx, discardRoots)
+                .run(new DefaultApplicationArguments())
+        ).isInstanceOfSatisfying(AssertionError.class, err -> {
+            assertThat(err).hasMessageContaining("primary write tx boom");
+            assertThat(err.getSuppressed()).anySatisfy(sup ->
+                assertThat(sup).isInstanceOf(AssertionError.class).hasMessage("first discard boom"));
+        });
+        assertThat(discardCalls.get()).isEqualTo(2);
     }
 
     private static ImportRunner createRollbackImportRunner(Path legacyDir, StorageRoots roots, MigrationReport report) {

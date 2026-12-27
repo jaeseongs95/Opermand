@@ -165,11 +165,10 @@ final class VernacularRfbClient implements RfbClientPort {
             throw ex;
         }
         this.socket = guardedSocket;
-        VernacularConfig config = buildVernacularConfig();
-
-        VernacularClient vncClient = new VernacularClient(config);
-        this.client = vncClient;
         try {
+            VernacularConfig config = buildVernacularConfig();
+            VernacularClient vncClient = new VernacularClient(config);
+            this.client = vncClient;
             guardedSocket.setSoTimeout(clampMillis(options.connectTimeout()));
             vncClient.start(guardedSocket);
             DesktopFailure failure = currentFatalFailure();

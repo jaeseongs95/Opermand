@@ -103,13 +103,23 @@ class PlatformBoundaryTest {
             "xargs '`sudo`'",
             "xargs '\"sudo\"'",
             "doas -$X sudo",
-            "pkexec -$X doas"
+            "pkexec -$X doas",
+            "(sudo id)",
+            "cat <<EOF; sudo id",
+            "echo $'x'; sudo id",
+            "cat <(sudo id)",
+            "echo `sudo id",
+            "echo 'sudo id",
+            "echo ok\nsudo id"
         );
         for (String line : lines) {
             CommandLineAnalysis analysis = posix(line);
             assertThat(analysis.isComplete()).as(line).isFalse();
             assertThat(analysis.usesSudo()).as(line).isTrue();
         }
+        CommandLineAnalysis parsedArgThenIncomplete = posix("echo 'sudo'; (id)");
+        assertThat(parsedArgThenIncomplete.isComplete()).isFalse();
+        assertThat(parsedArgThenIncomplete.usesSudo()).isFalse();
     }
 
     @VeridgerCase("SSH_PORTAL-TC-SEC-0660")

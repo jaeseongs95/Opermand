@@ -2,6 +2,7 @@ package io.github.jaeseongs95.opermand.ssh.session;
 
 import io.github.jaeseongs95.opermand.app.remote.SshSettings;
 import io.github.jaeseongs95.opermand.ssh.sftp.TransferWatch;
+import java.io.InterruptedIOException;
 import org.apache.sshd.client.SshClient;
 import org.apache.sshd.client.auth.password.PasswordIdentityProvider;
 import org.apache.sshd.client.config.hosts.HostConfigEntryResolver;

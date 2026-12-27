@@ -639,6 +639,7 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
         private final int nesting;
         private final Set<String> names = new LinkedHashSet<>();
         private int index;
+        private int currentTokenStart;
         private boolean usesSudo;
         private boolean unsafeEffect;
         private boolean incomplete;
@@ -649,8 +650,11 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
         }
 
         Reading read() {
-            if (!withinLimit() || source.isEmpty() || nesting > MAX_NESTING || hasLineBreakOrNul()) {
+            if (!withinLimit() || source.isEmpty() || nesting > MAX_NESTING) {
                 return new Reading(List.of(), false, false);
+            }
+            if (hasLineBreakOrNul()) {
+                return new Reading(List.of(), false, containsPrivilegeWrapper(source));
             }
             line(0, false);
             return new Reading(List.copyOf(names), !incomplete && !unsafeEffect, usesSudo);
@@ -658,6 +662,12 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
 
         private void markIncomplete() {
             incomplete = true;
+            if (!usesSudo) {
+                int scanFrom = Math.min(index, currentTokenStart);
+                if (scanFrom >= 0 && scanFrom < source.length() && containsPrivilegeWrapper(source.substring(scanFrom))) {
+                    usesSudo = true;
+                }
+            }
         }
 
         private void failWithScan(List<Word> words, int fromIndex) {
@@ -1541,9 +1551,6 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                     }
                     // Parameter and arithmetic expansion can itself contain executable syntax.
                     if (at(index + 1) == '{' || at(index + 1) == '(') {
-                        if (containsPrivilegeWrapper(source.substring(index))) {
-                            usesSudo = true;
-                        }
                         markIncomplete();
                         return null;
                     }
@@ -1565,9 +1572,6 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                     }
                     String program = source.substring(index + 1, end);
                     if (program.indexOf('\\') >= 0) {
-                        if (containsPrivilegeWrapper(program)) {
-                            usesSudo = true;
-                        }
                         markIncomplete();
                         return null;
                     }
@@ -1621,6 +1625,7 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                     index++;
                     continue;
                 }
+                currentTokenStart = index;
                 if (c == '#') {
                     index = source.length();
                     break;

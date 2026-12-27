@@ -253,7 +253,7 @@ final class LocalForward implements ForwardHandle {
         try {
             confirmed = channelClose.await(grace);
         } catch (InterruptedIOException e) {
-            Thread.currentThread().interrupt();
+            MinaClientFactory.restoreIfInterrupted(e);
             LOG.warn("The wait for the close of a forward's channel was interrupted", e);
         } catch (IOException e) {
             LOG.warn("The wait for the close of a forward's channel failed", e);

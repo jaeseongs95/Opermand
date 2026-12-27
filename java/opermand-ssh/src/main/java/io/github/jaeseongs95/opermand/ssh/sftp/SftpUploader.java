@@ -120,6 +120,10 @@ public class SftpUploader {
         PathInspection original = checker.inspect(client, location);
         return switch (original) {
             case PathInspection.Lost lost -> watch.fired().<UploadResult>map(UploadResult.NotDispatched::new).orElseGet(() -> {
+                if (TransferWatch.restoreIfInterrupted(lost.cause()) && lease.session().isOpen()) {
+                    LOG.debug("An upload path inspection was interrupted before anything was written while the session remained open", lost.cause());
+                    return new UploadResult.NotDispatched(TransferFailureCause.CANCELLED);
+                }
                 // Nothing was written yet. A time limit or a cancel that fires while the channel is opened or the path is first looked at closes the channel, and the look
                 // then fails as a lost connection: the cause stays what stopped the upload and the live session is kept. Only a loss that nobody caused is a lost connection
                 //.
@@ -189,6 +193,7 @@ public class SftpUploader {
             handle = client.open(tempPath,
                 EnumSet.of(SftpClient.OpenMode.Read, SftpClient.OpenMode.Write, SftpClient.OpenMode.Create, SftpClient.OpenMode.Exclusive));
         } catch (IOException e) {
+            TransferWatch.restoreIfInterrupted(e);
             return new Staging.RemoteError(e, SftpFailureClassifier.Site.NEW_FILE);
         }
         try {
@@ -196,6 +201,7 @@ public class SftpUploader {
                 try {
                     protect(client, handle);
                 } catch (IOException e) {
+                    TransferWatch.restoreIfInterrupted(e);
                     return new Staging.RemoteError(e, SftpFailureClassifier.Site.NEW_FILE);
                 }
             }
@@ -254,6 +260,7 @@ public class SftpUploader {
             client.setStat(handle, attributes);
             return new ModeOutcome.Applied();
         } catch (IOException e) {
+            TransferWatch.restoreIfInterrupted(e);
             SftpFailure.Kind kind = classifier.classify(e).kind();
             if (kind == SftpFailure.Kind.PLAIN_FAILURE || kind == SftpFailure.Kind.OTHER) {
                 // The new file is already private (protect ran first), so what is lost is that the replaced file's wider mode is not given back; the cause is logged, not hidden.
@@ -303,6 +310,7 @@ public class SftpUploader {
             long bytes = digest.count();
             return new Copy.Copied(digest.finishSha256(), bytes);
         } catch (IOException e) {
+            TransferWatch.restoreIfInterrupted(e);
             return new Copy.RemoteFailure(e);
         }
     }
@@ -329,6 +337,7 @@ public class SftpUploader {
             long bytes = digest.count();
             return new Copy.Copied(digest.finishSha256(), bytes);
         } catch (IOException e) {
+            TransferWatch.restoreIfInterrupted(e);
             return new Copy.RemoteFailure(e);
         }
     }
@@ -357,10 +366,15 @@ public class SftpUploader {
      */
     private UploadResult failedRemotely(SftpClient client, SessionLease lease, TransferWatch watch, SftpLocation location, String tempName, String tempPath,
                                         UploadRequest request, IOException cause, SftpFailureClassifier.Site site) {
+        boolean interrupted = TransferWatch.restoreIfInterrupted(cause);
         return watch.fired().map(firedCause -> {
             LOG.debug("The upload was stopped while its temporary file was being made or written", cause);
             return stopped(lease, request, tempName, tempPath, firedCause);
         }).orElseGet(() -> {
+            if (interrupted && lease.session().isOpen()) {
+                LOG.debug("The upload thread was interrupted while the session remained open; keeping the live session", cause);
+                return new UploadResult.Unconfirmed(new UnconfirmedCause.CleanupUnconfirmed(tempName), CleanupState.INCOMPLETE);
+            }
             SftpFailure failure = classifier.classify(cause);
             return switch (classifier.verdict(failure, site)) {
                 case SftpFailureClassifier.Verdict.Lost _ -> {

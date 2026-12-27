@@ -499,9 +499,10 @@ class WindowsCommandWrapperTest {
         String script = decodedScript(kill);
 
         assertThat(script)
+            .contains("if([string]::IsNullOrWhiteSpace($env:SystemRoot)){exit 1};")
             .contains("$tk=[IO.Path]::Combine($env:SystemRoot,'System32','taskkill.exe');")
-            .contains("& $tk /PID $p.ProcessId /T /F *> $null;")
-            .contains("$rc=$LASTEXITCODE;")
+            .contains("$prevEap=$ErrorActionPreference;$ErrorActionPreference='Continue';")
+            .contains("try{& $tk /PID $p.ProcessId /T /F *> $null;$rc=$LASTEXITCODE}finally{$ErrorActionPreference=$prevEap};")
             .contains("if($rc -eq 0 -or $rc -eq 128){$killed++}else{$failed=1}")
             .contains("if($failed -ne 0){exit 1};if($killed -eq 0){exit 3};exit 0")
             .doesNotContain("& taskkill.exe");
@@ -526,11 +527,13 @@ class WindowsCommandWrapperTest {
         for (int[] pair : new int[][] { {5, 1}, {0, 0}, {128, 0} }) {
             int stubRc = pair[0];
             int expected = pair[1];
+            // Emit stderr on non-zero exits just like real taskkill.exe so $ErrorActionPreference='Stop' + *>$null regressions fail immediately.
+            String cmdTail = stubRc == 0 ? "exit 0" : ("echo ERROR: process failed 1>&2 & exit " + stubRc);
             String harness = "$stub=[Text.UTF8Encoding]::new($false,$true).GetString([Convert]::FromBase64String('" + encodedCmd + "'));"
                 + matchProc
                 + script.replace(
                     "$tk=[IO.Path]::Combine($env:SystemRoot,'System32','taskkill.exe');",
-                    "$tk={param($a,$b,$c,$d) & $stub /c ('exit " + stubRc + "')};"
+                    "$tk={param($a,$b,$c,$d) & $stub /c ('" + cmdTail + "')};"
                 );
             String encoded = Base64.getEncoder().encodeToString(harness.getBytes(StandardCharsets.UTF_16LE));
             io.github.jaeseongs95.opermand.ssh.profile.TestFiles.HelperProcessResult res =
@@ -542,6 +545,39 @@ class WindowsCommandWrapperTest {
             assertThat(res.finished()).as("stubRc=%d out=%s", stubRc, res.output()).isTrue();
             assertThat(res.exitCode()).as("stubRc=%d expected=%d out=%s", stubRc, expected, res.output()).isEqualTo(expected);
         }
+        // Multi-process loop: first PID returns stderr + exit 128 (already gone); second PID MUST still be invoked and killed.
+        String multiHarness = "$stub=[Text.UTF8Encoding]::new($false,$true).GetString([Convert]::FromBase64String('" + encodedCmd + "'));"
+            + "$seen=@();"
+            + "function Get-WmiObject($c){@([pscustomobject]@{ProcessId=999998;CommandLine=$tok},[pscustomobject]@{ProcessId=999999;CommandLine=$tok})};"
+            + script.replace(
+                "$tk=[IO.Path]::Combine($env:SystemRoot,'System32','taskkill.exe');",
+                "$tk={param($a,$pidArg,$c,$d) $script:seen+=$pidArg; if($pidArg -eq 999998){ & $stub /c 'echo ERROR: not found 1>&2 & exit 128' } else { & $stub /c 'exit 0' }};"
+            ).replace(
+                "if($failed -ne 0){exit 1};if($killed -eq 0){exit 3};exit 0",
+                "if($seen.Count -ne 2 -or $seen[1] -ne 999999){exit 9};if($failed -ne 0){exit 1};if($killed -ne 2){exit 8};exit 0"
+            );
+        io.github.jaeseongs95.opermand.ssh.profile.TestFiles.HelperProcessResult multiRes =
+            io.github.jaeseongs95.opermand.ssh.profile.TestFiles.runHelperProcess(
+                List.of(psExe, "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand",
+                    Base64.getEncoder().encodeToString(multiHarness.getBytes(StandardCharsets.UTF_16LE))),
+                new byte[0],
+                20
+            );
+        assertThat(multiRes.finished()).as("multi out=%s", multiRes.output()).isTrue();
+        assertThat(multiRes.exitCode()).as("multi out=%s", multiRes.output()).isEqualTo(0);
+
+        // Blank SystemRoot must fail closed with exit 1 instead of falling back to relative System32\taskkill.exe.
+        String blankRootHarness = "$env:SystemRoot='';" + matchProc + script;
+        io.github.jaeseongs95.opermand.ssh.profile.TestFiles.HelperProcessResult blankRootRes =
+            io.github.jaeseongs95.opermand.ssh.profile.TestFiles.runHelperProcess(
+                List.of(psExe, "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand",
+                    Base64.getEncoder().encodeToString(blankRootHarness.getBytes(StandardCharsets.UTF_16LE))),
+                new byte[0],
+                20
+            );
+        assertThat(blankRootRes.finished()).as("blankRoot out=%s", blankRootRes.output()).isTrue();
+        assertThat(blankRootRes.exitCode()).as("blankRoot out=%s", blankRootRes.output()).isEqualTo(1);
+
         String emptyEncoded = Base64.getEncoder().encodeToString((noMatchProc + script).getBytes(StandardCharsets.UTF_16LE));
         io.github.jaeseongs95.opermand.ssh.profile.TestFiles.HelperProcessResult emptyRes =
             io.github.jaeseongs95.opermand.ssh.profile.TestFiles.runHelperProcess(

@@ -125,7 +125,7 @@ public class SftpChannels {
         try {
             channel.close(false).await(wait);
         } catch (InterruptedIOException e) {
-            Thread.currentThread().interrupt();
+            TransferWatch.restoreIfInterrupted(e);
             LOG.debug("Interrupted while waiting for the SFTP channel to finish closing", e);
         } catch (IOException e) {
             LOG.debug("Waiting for the SFTP channel to finish closing failed; continuing", e);

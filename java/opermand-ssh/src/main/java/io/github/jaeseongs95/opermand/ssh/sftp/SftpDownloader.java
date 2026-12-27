@@ -69,7 +69,8 @@ public class SftpDownloader {
         return switch (before) {
             // A time limit or a cancel that fires during the first look closes the channel, and the look then fails: the cause stays what stopped the transfer and the
             // live session is kept, as in the look after the read and in failedReading. Only a loss that nobody caused is a lost connection.
-            case PathInspection.Lost lost -> watch.fired().<DownloadResult>map(DownloadResult.Failed::new).orElseGet(() -> connectionLost(lease, lost.cause()));
+            case PathInspection.Lost lost -> watch.fired().<DownloadResult>map(DownloadResult.Failed::new)
+                .orElseGet(() -> lostOrInterrupted(lease, lost.cause()));
             case PathInspection.Refused refused -> new DownloadResult.Refused(refused.code(), refused.diagnostic());
             case PathInspection.Absent _ -> new DownloadResult.Refused(TransferErrorCode.FILE_NOT_FOUND, new FileDiagnostic.None());
             case PathInspection.Present present -> read(client, lease, watch, request, sink, location, present.state());
@@ -142,7 +143,8 @@ public class SftpDownloader {
             case PathInspection.Refused refused -> new DownloadResult.Refused(refused.code(), refused.diagnostic());
             // A time limit or a cancel that came after the last byte closes the channel, and the look at the file then fails: the cause stays what stopped the transfer
             // (the same order as in failedReading), and only a loss that nobody caused is a lost connection.
-            case PathInspection.Lost lost -> watch.fired().<DownloadResult>map(DownloadResult.Failed::new).orElseGet(() -> connectionLost(lease, lost.cause()));
+            case PathInspection.Lost lost -> watch.fired().<DownloadResult>map(DownloadResult.Failed::new)
+                .orElseGet(() -> lostOrInterrupted(lease, lost.cause()));
         };
     }
 
@@ -177,10 +179,25 @@ public class SftpDownloader {
     }
 
     private DownloadResult failedReading(SessionLease lease, TransferWatch watch, IOException cause) {
-        return watch.fired().<DownloadResult>map(DownloadResult.Failed::new).orElseGet(() -> switch (classifier.verdict(cause, SftpFailureClassifier.Site.TARGET_FILE)) {
-            case SftpFailureClassifier.Verdict.Lost _ -> connectionLost(lease, cause);
-            case SftpFailureClassifier.Verdict.Refusal refusal -> new DownloadResult.Refused(refusal.code(), refusal.diagnostic());
+        boolean interrupted = TransferWatch.restoreIfInterrupted(cause);
+        return watch.fired().<DownloadResult>map(DownloadResult.Failed::new).orElseGet(() -> {
+            if (interrupted && lease.session().isOpen()) {
+                LOG.debug("A download was interrupted while the session remained open; keeping the live session", cause);
+                return new DownloadResult.Failed(TransferFailureCause.CANCELLED);
+            }
+            return switch (classifier.verdict(cause, SftpFailureClassifier.Site.TARGET_FILE)) {
+                case SftpFailureClassifier.Verdict.Lost _ -> connectionLost(lease, cause);
+                case SftpFailureClassifier.Verdict.Refusal refusal -> new DownloadResult.Refused(refusal.code(), refusal.diagnostic());
+            };
         });
+    }
+
+    private DownloadResult lostOrInterrupted(SessionLease lease, IOException cause) {
+        if (TransferWatch.restoreIfInterrupted(cause) && lease.session().isOpen()) {
+            LOG.debug("A download path inspection was interrupted while the session remained open; keeping the live session", cause);
+            return new DownloadResult.Failed(TransferFailureCause.CANCELLED);
+        }
+        return connectionLost(lease, cause);
     }
 
     /**

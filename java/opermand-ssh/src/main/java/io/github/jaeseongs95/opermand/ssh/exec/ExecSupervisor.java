@@ -126,6 +126,7 @@ final class ExecSupervisor implements SupervisedExecChannel.Events {
         try {
             lease.session().getService(ConnectionService.class).registerChannel(channel);
         } catch (IOException | RuntimeException e) {
+            MinaClientFactory.restoreIfInterrupted(e);
             LOG.warn("Failed to register exec channel on SSH session for target {}", request.target().id().value(), e);
             lease.sessionLost();
             return outcomes.channelOpenFailed("The session could not open a channel; the command was not sent.");
@@ -149,6 +150,7 @@ final class ExecSupervisor implements SupervisedExecChannel.Events {
             try {
                 channel.open().addListener(this::openCompleted);
             } catch (IOException | RuntimeException e) {
+                MinaClientFactory.restoreIfInterrupted(e);
                 openFailed(e);
             }
         }
@@ -167,12 +169,8 @@ final class ExecSupervisor implements SupervisedExecChannel.Events {
             try {
                 // The permit goes back only when the channel is closed (or MINA's own close timeout has passed), so the session never has more channels than it permits.
                 channel.close(false).await(closeTimeout);
-            } catch (java.io.InterruptedIOException e) {
-                if (!(e instanceof java.net.SocketTimeoutException)) {
-                    Thread.currentThread().interrupt();
-                }
-                LOG.debug("Waiting for exec channel close was interrupted", e);
             } catch (IOException e) {
+                MinaClientFactory.restoreIfInterrupted(e);
                 LOG.debug("Waiting for exec channel close ended early", e);
             }
         }
@@ -278,6 +276,7 @@ final class ExecSupervisor implements SupervisedExecChannel.Events {
         try {
             future.verify();
         } catch (IOException e) {
+            MinaClientFactory.restoreIfInterrupted(e);
             openFailed(e);
         }
     }
@@ -480,12 +479,8 @@ final class ExecSupervisor implements SupervisedExecChannel.Events {
                     LOG.warn("Remote process-tree cleanup finished without success confirmation (exit status={})", exitStatus);
                 }
             }
-        } catch (java.io.InterruptedIOException e) {
-            if (!(e instanceof java.net.SocketTimeoutException)) {
-                Thread.currentThread().interrupt();
-            }
-            LOG.warn("Remote process-tree cleanup was interrupted", e);
         } catch (IOException | RuntimeException e) {
+            MinaClientFactory.restoreIfInterrupted(e);
             LOG.warn("Remote process-tree cleanup failed", e);
         } finally {
             cleanupDone.complete(null);
