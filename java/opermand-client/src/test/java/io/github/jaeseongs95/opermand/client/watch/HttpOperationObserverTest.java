@@ -36,8 +36,8 @@ import io.github.jaeseongs95.opermand.client.watch.OperationObserver.BatchWatchR
 import io.github.jaeseongs95.opermand.client.watch.OperationObserver.BatchWatchTarget;
 import io.github.jaeseongs95.opermand.client.watch.OperationObserver.ObservedOperation;
 import io.github.jaeseongs95.opermand.client.watch.OperationObserver.OperationObserveException;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 @VeridgerKind("INT")
 class HttpOperationObserverTest {

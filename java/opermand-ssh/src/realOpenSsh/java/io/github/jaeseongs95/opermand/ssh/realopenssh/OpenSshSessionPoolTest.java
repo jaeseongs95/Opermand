@@ -38,8 +38,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * the session pool of the product ({@link SshSessionPool} with its

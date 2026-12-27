@@ -7,8 +7,8 @@ import org.junit.jupiter.api.Test;
 
 import io.github.jaeseongs95.opermand.app.remote.CancelSource;
 import io.github.jaeseongs95.opermand.domain.id.OperationId;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /** The cancel of a running execution (stage 3 design 3.3; cases B-194, B-241). */
 @VeridgerKind("UNIT")

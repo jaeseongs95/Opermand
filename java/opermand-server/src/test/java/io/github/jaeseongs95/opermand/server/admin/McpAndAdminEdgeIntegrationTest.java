@@ -121,8 +121,8 @@ import io.github.jaeseongs95.opermand.web.mcp.UiToolDefinitions;
 import io.github.jaeseongs95.opermand.web.presentation.OperationViewPresenter;
 import io.github.jaeseongs95.opermand.web.security.AdminPrincipal;
 import io.github.jaeseongs95.opermand.web.security.BearerTokenAuthenticationProvider;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * Comprehensive integration test covering all 9 MCP Apps {@code show-*} / {@code ui-*} tools,

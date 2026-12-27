@@ -47,8 +47,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.springframework.util.unit.DataSize;
 import io.github.jaeseongs95.opermand.app.remote.HostKeyMode;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * Cases S3-SS-01 to S3-SS-11 of migration notes: the session pool, the connector, the jump chain and the host key pins

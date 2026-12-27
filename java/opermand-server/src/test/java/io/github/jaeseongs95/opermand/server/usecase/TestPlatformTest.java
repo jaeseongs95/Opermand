@@ -19,8 +19,8 @@ import io.github.jaeseongs95.opermand.domain.target.TargetConnection;
 import io.github.jaeseongs95.opermand.domain.target.TargetOs;
 import io.github.jaeseongs95.opermand.domain.target.Toggle;
 import io.github.jaeseongs95.opermand.domain.text.CommandText;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * The platform of the use case tests answers the deny list as a Linux target does. The intake asks the platform whether the owner's deny list forbids a

@@ -27,8 +27,8 @@ import jakarta.validation.Validation;
 import jakarta.validation.Validator;
 import jakarta.validation.ValidatorFactory;
 import org.junit.jupiter.api.AfterAll;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * The profile file of the SSH adapter (vendor rules PF-01 to PF-28, cases VR-319 to VR-374 of vendor-ssh-mcp-rules.md, section 3.6). The expectations were traced from the

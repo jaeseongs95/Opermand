@@ -19,8 +19,8 @@ import io.github.jaeseongs95.opermand.domain.target.AuthMethod;
 import io.github.jaeseongs95.opermand.domain.target.ProfileAlias;
 import io.github.jaeseongs95.opermand.domain.target.Setting;
 import io.github.jaeseongs95.opermand.domain.target.TargetRevision;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /** The values the ports are made of: commands, secrets, file requests, plans (stage 3 design 2.2, 2.3, 4.6, 6.1). */
 @VeridgerKind("UNIT")

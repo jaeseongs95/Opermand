@@ -33,8 +33,8 @@ import io.github.jaeseongs95.opermand.server.McpWebConfiguration;
 import io.github.jaeseongs95.opermand.server.PortalServerApplication;
 import io.github.jaeseongs95.opermand.ssh.hostkey.HostKeyFingerprint;
 import io.github.jaeseongs95.opermand.ssh.testkit.EmbeddedSshServer;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * Full two-port server integration test for dynamic target management:

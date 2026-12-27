@@ -28,8 +28,8 @@ import org.junit.jupiter.api.io.TempDir;
 import io.github.jaeseongs95.opermand.app.storage.AclPrivateStorage;
 import io.github.jaeseongs95.opermand.app.storage.UnsafeStorageException;
 import io.github.jaeseongs95.opermand.store.TestStorage;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * Tests what the rule makes on a file store with an access control list (an NTFS volume), and that it leaves what exists as it is. The tests change real

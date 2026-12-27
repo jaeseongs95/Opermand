@@ -15,8 +15,8 @@ import org.junit.jupiter.api.Test;
 
 import io.github.jaeseongs95.opermand.app.output.StreamFrame;
 import io.github.jaeseongs95.opermand.app.output.StreamKind;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /** The timeline, the cancel, the guard and the sink of an execution (stage 3 design 2.2, 3.3, 3.4). */
 @VeridgerKind("UNIT")

@@ -16,8 +16,8 @@ import org.junit.jupiter.api.io.TempDir;
 import io.github.jaeseongs95.opermand.desktop.model.DesktopFailureClassifier;
 import io.github.jaeseongs95.opermand.desktop.model.DesktopFailureException;
 import io.github.jaeseongs95.opermand.domain.error.DesktopErrorCode;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 @VeridgerKind("UNIT")
 class X11PreflightCheckTest {

@@ -37,8 +37,8 @@ import io.github.jaeseongs95.opermand.server.PortalServerApplication;
 import io.github.jaeseongs95.opermand.web.security.AdminRouteMatchers;
 import io.github.jaeseongs95.opermand.web.security.AdminSessionCsrfTokenRepository;
 import io.github.jaeseongs95.opermand.web.security.BrowserSessionAdapter;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * Verifies the live Admin child context route table, exact device scope, OAuth 2.1 admin route

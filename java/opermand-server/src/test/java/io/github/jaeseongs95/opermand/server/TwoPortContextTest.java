@@ -29,8 +29,8 @@ import tools.jackson.databind.json.JsonMapper;
 import io.github.jaeseongs95.opermand.app.device.DeviceTokenService;
 import io.github.jaeseongs95.opermand.app.maintenance.MaintenanceStore;
 import io.github.jaeseongs95.opermand.app.operation.ApprovalJudge;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * verifies the real two-port {@link PortalServerApplication}

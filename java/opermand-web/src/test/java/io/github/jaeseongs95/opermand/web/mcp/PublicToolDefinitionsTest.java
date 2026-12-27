@@ -212,8 +212,8 @@ import io.github.jaeseongs95.opermand.web.presentation.HttpStatusTable;
 import io.github.jaeseongs95.opermand.web.presentation.OperationViewPresenter;
 import io.github.jaeseongs95.opermand.web.presentation.ResultPresenter;
 import io.github.jaeseongs95.opermand.web.presentation.SourceOffer;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /** Direct unit tests for all 15 public MCP tools and edge/error branches in {@link PublicToolDefinitions}. */
 @VeridgerKind("INT")

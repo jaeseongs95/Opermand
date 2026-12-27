@@ -30,8 +30,8 @@ import io.github.jaeseongs95.opermand.domain.target.PosixPythonExecutable;
 import io.github.jaeseongs95.opermand.domain.target.WindowsDirectory;
 import io.github.jaeseongs95.opermand.domain.target.WindowsPythonExecutable;
 import io.github.jaeseongs95.opermand.domain.text.SourceText;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * The command line and the standard input of {@link PythonSourceReceiver} (S3-TP-06). The receivers are Python text sent to the target; this machine has no target,

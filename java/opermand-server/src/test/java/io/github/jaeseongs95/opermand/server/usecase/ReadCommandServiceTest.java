@@ -32,8 +32,8 @@ import io.github.jaeseongs95.opermand.domain.operation.RecordedResult;
 import io.github.jaeseongs95.opermand.domain.operation.Settlement;
 import io.github.jaeseongs95.opermand.domain.text.CommandText;
 import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * The read-only command path with the real journal, scheduler and stores (stage 3 design 8.2 group G3: cases A-467 to A-469, B-356, B-358). A read command is a durable

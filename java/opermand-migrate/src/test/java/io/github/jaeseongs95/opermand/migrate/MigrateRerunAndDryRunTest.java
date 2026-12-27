@@ -27,8 +27,8 @@ import io.github.jaeseongs95.opermand.migrate.target.ReadOnlyTargetConfiguration
 import io.github.jaeseongs95.opermand.migrate.target.WritableTargetConfiguration;
 import io.github.jaeseongs95.opermand.store.attachment.AttachmentKeyring;
 import io.github.jaeseongs95.opermand.store.attachment.AttachmentRowRepository;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /** Requirement 4 (rerun) and the dry run of requirement 9; and the 2.x files are never changed by any of them. */
 @VeridgerKind("MIG")

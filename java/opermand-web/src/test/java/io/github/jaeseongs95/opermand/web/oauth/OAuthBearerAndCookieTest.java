@@ -57,8 +57,8 @@ import io.github.jaeseongs95.opermand.web.security.OAuthDcrRateLimiter;
 import io.github.jaeseongs95.opermand.web.security.SourceAddressKey;
 import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
 import java.util.concurrent.atomic.AtomicReference;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 @VeridgerKind("SEC")
 class OAuthBearerAndCookieTest {

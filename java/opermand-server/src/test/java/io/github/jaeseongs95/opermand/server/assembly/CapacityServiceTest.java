@@ -40,8 +40,8 @@ import io.github.jaeseongs95.opermand.domain.schedule.ConcurrencyLimits;
 import io.github.jaeseongs95.opermand.domain.target.CapacityOverride;
 import io.github.jaeseongs95.opermand.domain.text.CommandText;
 import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * The runtime capacity override on the real stores: the first read stores the installation defaults, a change is one compare-and-set under the

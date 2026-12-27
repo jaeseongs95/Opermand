@@ -34,8 +34,8 @@ import io.github.jaeseongs95.opermand.domain.oauth.OAuthKeyState;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthRegistrationKind;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthRevocationReason;
 import io.github.jaeseongs95.opermand.domain.operation.RemoteState;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * S2-DB-02: the CHECK constraints of the enum columns. For each column, the fixture's value is changed to an unlisted value, which must be rejected.

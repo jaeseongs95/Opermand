@@ -12,8 +12,8 @@ import io.github.jaeseongs95.opermand.app.storage.ProtectionCheck;
 import io.github.jaeseongs95.opermand.app.storage.ReapFixtures;
 import io.github.jaeseongs95.opermand.app.storage.StorageArea;
 import io.github.jaeseongs95.opermand.app.storage.StorageProtection;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /** S3-UC-06: the application does not start when the protection of a file store fails, and starts when it holds ({@link StartupSequence} runs the check). */
 @VeridgerKind("INT")

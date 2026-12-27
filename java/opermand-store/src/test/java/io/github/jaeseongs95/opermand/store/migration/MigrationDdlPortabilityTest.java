@@ -16,8 +16,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import io.github.jaeseongs95.opermand.store.migration.MigrationRunner.Phase;
 import io.github.jaeseongs95.opermand.store.sql.SqlBuilder;
 import io.github.jaeseongs95.opermand.store.sql.SqlBuilder.Database;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * Verifies runtime DDL dialect translation in {@link SqlBuilder#translateMigrationDdl} across all seven DBMS products

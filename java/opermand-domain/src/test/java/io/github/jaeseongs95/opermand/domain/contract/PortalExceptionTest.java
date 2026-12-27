@@ -25,8 +25,8 @@ import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /** S2-FA-02 (stage 2 design 4.8, 5.5): the three variants of {@link PortalException} and what an error code implies when a throw site says nothing. */
 @VeridgerKind("UNIT")

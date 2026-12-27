@@ -15,8 +15,8 @@ import io.github.jaeseongs95.opermand.app.lifecycle.StartupStep;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthKeyBootstrapService;
 import io.github.jaeseongs95.opermand.app.recovery.StartupRecovery;
 import io.github.jaeseongs95.opermand.app.target.TargetManagementService;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * The start-up steps of the whole product in the order {@code StartupSequence} runs them: the guard of the stores, then the reconciliation of the file stores

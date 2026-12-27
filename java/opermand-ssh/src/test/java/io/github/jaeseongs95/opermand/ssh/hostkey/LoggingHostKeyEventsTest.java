@@ -23,8 +23,8 @@ import io.github.jaeseongs95.opermand.app.remote.SshSettings;
 import io.github.jaeseongs95.opermand.domain.target.Setting;
 import io.github.jaeseongs95.opermand.ssh.profile.TestFiles;
 import io.github.jaeseongs95.opermand.ssh.testkit.EmbeddedSshServer;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * What the product logs about host keys. The test reads what the logger of {@link ServerKeyPolicy}

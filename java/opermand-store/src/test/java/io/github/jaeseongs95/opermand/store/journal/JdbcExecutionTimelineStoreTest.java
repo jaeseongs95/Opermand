@@ -41,8 +41,8 @@ import io.github.jaeseongs95.opermand.domain.operation.StreamCapture;
 import io.github.jaeseongs95.opermand.domain.operation.TimeoutMs;
 import io.github.jaeseongs95.opermand.domain.schedule.ConcurrencyLimits;
 import io.github.jaeseongs95.opermand.store.TestSavepoints;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * The execution timeline of an operation and the failure code that V7 lets the result store

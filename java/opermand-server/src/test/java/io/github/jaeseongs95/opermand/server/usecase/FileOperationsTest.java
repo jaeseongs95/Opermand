@@ -59,8 +59,8 @@ import io.github.jaeseongs95.opermand.domain.operation.UploadInput;
 import io.github.jaeseongs95.opermand.domain.operation.UploadProtocol;
 import io.github.jaeseongs95.opermand.domain.path.PathSyntax;
 import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * The file operations through the whole use case path with the real journal, artifact registry and payload stores: a copy of a staged file is admitted by

@@ -22,8 +22,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 
 import io.github.jaeseongs95.opermand.store.migration.MigrationException.Reason;
 import io.github.jaeseongs95.opermand.store.migration.MigrationRunner.Phase;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * the history table has no CHECK on {@code outcome} (common format edition 4, section 2: only the runner writes it, and it is checked against the enum when it is read).

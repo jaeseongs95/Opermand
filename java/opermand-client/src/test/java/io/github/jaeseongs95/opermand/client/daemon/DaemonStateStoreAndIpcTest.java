@@ -25,8 +25,8 @@ import org.springframework.core.task.SimpleAsyncTaskExecutor;
 import io.github.jaeseongs95.opermand.client.fs.SafeFilesystem;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 @VeridgerKind("INT")
 class DaemonStateStoreAndIpcTest {

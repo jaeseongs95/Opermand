@@ -24,8 +24,8 @@ import org.apache.sshd.core.CoreModuleProperties;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * Cases S3-RO-01 to S3-RO-03 of migration notes, the real-server counterparts of pilots P3-1 and P3-3 that the MINA test server cannot answer:

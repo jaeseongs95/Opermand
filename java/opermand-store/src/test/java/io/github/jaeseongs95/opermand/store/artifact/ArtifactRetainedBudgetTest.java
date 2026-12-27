@@ -34,8 +34,8 @@ import io.github.jaeseongs95.opermand.app.storage.DiskCheck;
 import io.github.jaeseongs95.opermand.domain.id.ArtifactId;
 import io.github.jaeseongs95.opermand.store.StorageRoots;
 import io.github.jaeseongs95.opermand.store.StoreTest;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * The staging budget with bytes in quarantine (the held bytes of recovered legacy payloads are shown apart and are not charged to the staging budget,

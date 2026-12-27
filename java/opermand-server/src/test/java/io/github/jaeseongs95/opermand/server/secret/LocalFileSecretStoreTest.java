@@ -31,8 +31,8 @@ import io.github.jaeseongs95.opermand.app.storage.PrivateStorage;
 import io.github.jaeseongs95.opermand.app.storage.PrivateStorages;
 import io.github.jaeseongs95.opermand.app.storage.UnsafeStorageException;
 import io.github.jaeseongs95.opermand.domain.target.SecretReference;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 @VeridgerKind("SEC")
 class LocalFileSecretStoreTest {

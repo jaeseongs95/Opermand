@@ -29,8 +29,8 @@ import io.github.jaeseongs95.opermand.app.storage.PrivateStorage;
 import io.github.jaeseongs95.opermand.app.storage.PrivateStorages;
 import io.github.jaeseongs95.opermand.app.storage.UnsafeStorageException;
 import io.github.jaeseongs95.opermand.store.TestStorage;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /** The choice of the rule by what the file store offers, and what is the same for every rule: a path must be a regular file or a folder, nothing else is asked. */
 @VeridgerKind("SEC")

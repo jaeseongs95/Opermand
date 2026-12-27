@@ -82,8 +82,8 @@ import io.github.jaeseongs95.opermand.domain.target.WindowsRuntime;
 import io.github.jaeseongs95.opermand.domain.text.CommandText;
 import io.github.jaeseongs95.opermand.domain.text.SourceText;
 import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * What the judge hands to the rule: (a read-only command runs by rule only on the read profile, and the owner's deny list reaches it),

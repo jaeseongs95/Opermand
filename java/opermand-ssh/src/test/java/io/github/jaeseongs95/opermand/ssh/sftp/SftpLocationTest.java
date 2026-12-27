@@ -6,8 +6,8 @@ import io.github.jaeseongs95.opermand.domain.path.PosixRemotePath;
 import io.github.jaeseongs95.opermand.domain.path.WindowsRemotePath;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /** The SFTP form of a request path: POSIX as written, Windows as {@code /C:/dir/file}; the directories on the way; the names next to the file. */
 @VeridgerKind("UNIT")

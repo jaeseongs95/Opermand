@@ -39,8 +39,8 @@ import io.github.jaeseongs95.opermand.store.StorageRoots;
 import io.github.jaeseongs95.opermand.store.TestStorage;
 import io.github.jaeseongs95.opermand.store.attachment.AttachmentKeyring;
 import io.github.jaeseongs95.opermand.store.attachment.ChunkedAeadCodec;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * Error-path, lock-contention, corruption, and unsafe-storage tests for {@link FileArtifactPayloadStore}.

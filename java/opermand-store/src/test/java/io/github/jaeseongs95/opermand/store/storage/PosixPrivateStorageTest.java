@@ -23,8 +23,8 @@ import org.junit.jupiter.api.io.TempDir;
 import io.github.jaeseongs95.opermand.app.storage.PosixPrivateStorage;
 import io.github.jaeseongs95.opermand.app.storage.UnsafeStorageException;
 import io.github.jaeseongs95.opermand.store.TestStorage;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * What the rule makes on a file store with permission bits (a Linux or macOS volume), that it leaves what exists as it is, and what it does when the file store ignores the

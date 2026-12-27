@@ -31,8 +31,8 @@ import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
 import io.github.jaeseongs95.opermand.domain.id.OperationId;
 import io.github.jaeseongs95.opermand.domain.operation.OperationState;
 import io.github.jaeseongs95.opermand.domain.schedule.ConcurrencyLimits;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /** Waiting for a change of an operation without polling (stage 3 design 8.2 group G2, cases A-142, A-146, A-148, A-154, B-193). */
 @VeridgerKind("UNIT")

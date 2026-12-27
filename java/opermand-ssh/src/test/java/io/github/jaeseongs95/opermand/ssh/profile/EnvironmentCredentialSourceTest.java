@@ -38,8 +38,8 @@ import io.github.jaeseongs95.opermand.ssh.session.ProxyJumpResolver;
 import jakarta.validation.Validation;
 import jakarta.validation.Validator;
 import jakarta.validation.ValidatorFactory;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * The credentials of a profile from the {@code SSH_MCP_*} settings (vendor rules EV-01 to EV-13, cases VR-375 to VR-403 of vendor-ssh-mcp-rules.md, section 4.3). The

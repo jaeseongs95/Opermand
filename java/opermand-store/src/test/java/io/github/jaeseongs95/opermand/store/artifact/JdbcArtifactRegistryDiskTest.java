@@ -14,8 +14,8 @@ import io.github.jaeseongs95.opermand.app.artifact.ArtifactReservation;
 import io.github.jaeseongs95.opermand.app.storage.DiskCheck;
 
 import io.github.jaeseongs95.opermand.store.StoreTest;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * The registry on a disk that is "short" by construction: the margin that must stay free is larger than any real disk, while the budget is the 2.x default and has

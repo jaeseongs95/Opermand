@@ -47,8 +47,8 @@ import io.github.jaeseongs95.opermand.domain.attachment.AttachmentRole;
 import io.github.jaeseongs95.opermand.domain.id.Sha256Digester;
 import io.github.jaeseongs95.opermand.store.StorageRoots;
 import io.github.jaeseongs95.opermand.store.TestStorage;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * Edge-case and error-path tests for {@link Pat1Envelope}, {@link AttachmentKeyring}, {@link AttachmentFiles}, and {@link JdbcAttachmentStore}.

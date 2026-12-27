@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { initCard } from '../../main/js/card-app.mjs';
 
-import { veridgerKind, veridgerCase } from './helpers/veridger-case.mjs';
+import { veridgerKind, veridgerCase } from '@jaeseongs95/veridger-test-adapter/veridger-sdk.js';
 
 veridgerKind('UI');
 

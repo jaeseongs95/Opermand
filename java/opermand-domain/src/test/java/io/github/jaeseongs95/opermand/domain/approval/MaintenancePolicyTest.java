@@ -11,8 +11,8 @@ import io.github.jaeseongs95.opermand.domain.operation.Operation;
 import io.github.jaeseongs95.opermand.domain.operation.OperationState;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 @VeridgerKind("UNIT")
 class MaintenancePolicyTest {

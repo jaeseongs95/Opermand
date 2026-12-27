@@ -82,8 +82,8 @@ import io.github.jaeseongs95.opermand.server.web.mcp.McpSecurityAssembly;
 import io.github.jaeseongs95.opermand.web.security.McpSecurityConfiguration;
 import io.github.jaeseongs95.opermand.web.security.OAuthDcrRateLimiter;
 import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * Embedded Tomcat end-to-end integration tests exercising {@link McpSecurityConfiguration}'s

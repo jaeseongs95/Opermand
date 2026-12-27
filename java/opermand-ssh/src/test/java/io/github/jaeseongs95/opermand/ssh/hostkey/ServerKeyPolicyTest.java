@@ -37,8 +37,8 @@ import io.github.jaeseongs95.opermand.ssh.profile.PrivateFiles;
 import io.github.jaeseongs95.opermand.ssh.profile.TestFiles;
 import io.github.jaeseongs95.opermand.ssh.testkit.EmbeddedSshServer;
 import io.github.jaeseongs95.opermand.ssh.testkit.SshTestClient;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * The host key policy against a real MINA client and the embedded MINA server of the test kit (,; vendor CR-18 to CR-23, cases VR-438 to

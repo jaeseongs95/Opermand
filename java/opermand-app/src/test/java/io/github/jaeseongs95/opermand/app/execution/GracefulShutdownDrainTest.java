@@ -38,8 +38,8 @@ import io.github.jaeseongs95.opermand.domain.id.OperationId;
 import io.github.jaeseongs95.opermand.domain.schedule.ConcurrencyLimits;
 import io.github.jaeseongs95.opermand.domain.schedule.OperationScheduler;
 import io.github.jaeseongs95.opermand.domain.schedule.SchedulingDecision;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 @VeridgerKind("UNIT")
 class GracefulShutdownDrainTest {

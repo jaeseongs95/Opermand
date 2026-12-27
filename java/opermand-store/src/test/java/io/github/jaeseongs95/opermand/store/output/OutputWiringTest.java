@@ -27,8 +27,8 @@ import io.github.jaeseongs95.opermand.store.storage.StorageBudgetRowRepository;
 import io.github.jaeseongs95.opermand.app.output.OutputLookup;
 import io.github.jaeseongs95.opermand.app.output.OutputReservation;
 import io.github.jaeseongs95.opermand.store.StoreTest;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /** The adapters as the product wires them: scanned stereotypes with constructor injection and the limits bean of {@link OutputConfiguration}. */
 @VeridgerKind("INT")

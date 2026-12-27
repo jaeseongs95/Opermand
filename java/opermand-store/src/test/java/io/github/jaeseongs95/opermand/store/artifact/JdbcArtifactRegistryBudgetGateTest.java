@@ -25,8 +25,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 import io.github.jaeseongs95.opermand.app.artifact.ArtifactRegistry;
 import io.github.jaeseongs95.opermand.app.artifact.ArtifactReservation;
 import io.github.jaeseongs95.opermand.store.StoreTest;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * two reservations of the artifact budget that run at the same moment are judged one after the other. The overlap is not assumed from a start barrier: the first

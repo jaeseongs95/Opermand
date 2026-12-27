@@ -54,8 +54,8 @@ import io.github.jaeseongs95.opermand.store.attachment.AttachmentKeyring;
 import io.github.jaeseongs95.opermand.store.attachment.ChunkedAeadCodec;
 import io.github.jaeseongs95.opermand.store.attachment.CorruptedEncryptedPayloadException;
 import io.github.jaeseongs95.opermand.store.output.OutputFiles.PayloadKind;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * Behavioral and error-path tests for {@link OutputMapper}, {@link OutputLimits}, {@link OutputStartupCheck},

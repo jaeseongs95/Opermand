@@ -3,7 +3,7 @@ import test from 'node:test';
 import { FakeElement } from './helpers/fake-dom.mjs';
 import { assertAbortsOnRouteLeave } from './helpers/test-fixtures.mjs';
 
-import { veridgerKind, veridgerCase } from './helpers/veridger-case.mjs';
+import { veridgerKind, veridgerCase } from '@jaeseongs95/veridger-test-adapter/veridger-sdk.js';
 
 veridgerKind('UI');
 

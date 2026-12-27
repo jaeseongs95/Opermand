@@ -15,8 +15,8 @@ import org.apache.sshd.sftp.client.SftpClient;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * Elevation on a real server: pilot P3-4 (the SFTP server of the target started with {@code sudo -n} and spoken to with MINA's own client over an {@code exec} channel) and

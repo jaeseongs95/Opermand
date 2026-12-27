@@ -43,8 +43,8 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /** The two target platforms (S3-TP-01 to S3-TP-03, S3-TP-08, S3-EL-04, S3-SF-11): what they answer, with no operating-system test in the shared code. */
 @VeridgerKind("UNIT")

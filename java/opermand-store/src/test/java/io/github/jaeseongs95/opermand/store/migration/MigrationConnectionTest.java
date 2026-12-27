@@ -18,8 +18,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.datasource.DelegatingDataSource;
 
 import io.github.jaeseongs95.opermand.store.migration.MigrationRunner.Phase;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * a run uses the one connection it opened. An error translator made from the data source ({@code new SQLErrorCodeSQLExceptionTranslator(dataSource)}) opens a connection

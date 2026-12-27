@@ -22,8 +22,8 @@ import io.github.jaeseongs95.opermand.domain.desktop.DesktopOsSessionId.NoOsSess
 import io.github.jaeseongs95.opermand.domain.desktop.DesktopOsSessionId.OsSessionNumber;
 import io.github.jaeseongs95.opermand.domain.desktop.DesktopSessionRef.NoSessionRef;
 import io.github.jaeseongs95.opermand.domain.desktop.DesktopSessionRef.SessionRefName;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /** The status a trusted host adapter reports about a desktop (2.x desktop-state.mjs:7-30). A status is a fact; the lease that uses it belongs to stage 5. */
 @VeridgerKind("UNIT")

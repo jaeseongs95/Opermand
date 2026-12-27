@@ -14,8 +14,8 @@ import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
 import io.github.jaeseongs95.opermand.store.sql.SqlBuilder.Database;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * Behavioral and boundary tests for {@link SqlBuilder#translateMigrationDdl} covering lexical handling of quoted strings,

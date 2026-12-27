@@ -20,8 +20,8 @@ import io.github.jaeseongs95.opermand.domain.error.CapacityErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.ErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
 import io.github.jaeseongs95.opermand.domain.schedule.AdmissionLimits;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /** The entrance of the requests (stage 3 design 8.2 group G6): cases B-372 to B-378. */
 @VeridgerKind("UNIT")

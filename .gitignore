@@ -3,6 +3,7 @@
 **/build/
 **/.sonar/
 **/__pycache__/
+node_modules/
 *.log
 .env
 *.pem

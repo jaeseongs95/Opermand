@@ -16,8 +16,8 @@ import org.junit.jupiter.api.io.TempDir;
 import io.github.jaeseongs95.opermand.domain.operation.CommandInput;
 import io.github.jaeseongs95.opermand.migrate.MigrationKit.Run;
 import io.github.jaeseongs95.opermand.migrate.MigrationKit.Store;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * Requirement 5: the UTF-8 bytes of the command and of its two descriptions are kept as they were, whatever the byte position of a multibyte character is.

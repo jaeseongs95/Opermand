@@ -11,8 +11,8 @@ import org.mockito.Mockito;
 
 import io.github.jaeseongs95.opermand.app.audit.RefusalStreakKind;
 import io.github.jaeseongs95.opermand.store.UtcTimestamps;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * Edge-case unit tests for {@link JdbcRefusalStreakLog}: explicit overflow source pass-through and race retry exhaustion.

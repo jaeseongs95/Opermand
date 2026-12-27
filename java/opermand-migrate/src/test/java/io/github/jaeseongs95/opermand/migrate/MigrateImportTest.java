@@ -25,8 +25,8 @@ import io.github.jaeseongs95.opermand.domain.operation.RecoveryReason;
 import io.github.jaeseongs95.opermand.domain.operation.Settlement;
 import io.github.jaeseongs95.opermand.migrate.MigrationKit.Run;
 import io.github.jaeseongs95.opermand.migrate.MigrationKit.Store;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * Requirements 1 and 2 (the scope) and 7 (unknown operations): a 2.x folder made by the test is moved, and the 3.0 store is read back through the store's own journal and

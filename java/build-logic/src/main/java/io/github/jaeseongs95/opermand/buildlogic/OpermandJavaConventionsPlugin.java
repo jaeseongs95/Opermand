@@ -88,6 +88,7 @@ public final class OpermandJavaConventionsPlugin implements Plugin<Project> {
         }
         deps.add("testImplementation", "org.junit.jupiter:junit-jupiter");
         deps.add("testImplementation", "org.assertj:assertj-core");
+        deps.add("testImplementation", "org.veridger:ledger-test-adapter:18.1.1");
         deps.add("testRuntimeOnly", "org.junit.platform:junit-platform-launcher");
 
         project.getTasks().withType(JavaCompile.class).configureEach(compile -> {

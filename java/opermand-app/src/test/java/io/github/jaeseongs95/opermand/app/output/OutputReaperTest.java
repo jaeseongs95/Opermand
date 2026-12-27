@@ -24,8 +24,8 @@ import io.github.jaeseongs95.opermand.app.storage.ReapReport;
 import io.github.jaeseongs95.opermand.app.storage.StorageArea;
 import io.github.jaeseongs95.opermand.domain.id.Digest;
 import io.github.jaeseongs95.opermand.domain.id.OperationId;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * The reap of the command outputs (S3-UC-06): an expired output is removed with its bytes first and its row second; while a maintenance reservation

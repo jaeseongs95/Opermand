@@ -21,8 +21,8 @@ import io.github.jaeseongs95.opermand.domain.operation.OperationKind;
 import io.github.jaeseongs95.opermand.domain.operation.OperationState;
 import io.github.jaeseongs95.opermand.domain.operation.RecoveryReason;
 import io.github.jaeseongs95.opermand.store.journal.OperationRow;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * Regression tests for UTC timestamps falling on local DST spring-forward nonexistent wall-clock times (e.g. {@code 2026-03-08T02:30:00Z} in

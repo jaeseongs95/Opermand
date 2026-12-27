@@ -13,8 +13,8 @@ import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.env.StandardEnvironment;
 
 import io.github.jaeseongs95.opermand.app.remote.SecretValue;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * The secret environment file that 2.x named by {@code BRIDGE_SECRET_ENV_FILE} and the way its {@code SSH_MCP_*} entries reach the credential source (vendor rules EV 4.2,

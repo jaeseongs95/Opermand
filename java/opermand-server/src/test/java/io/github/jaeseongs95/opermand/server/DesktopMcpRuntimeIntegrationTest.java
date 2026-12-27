@@ -93,8 +93,8 @@ import io.github.jaeseongs95.opermand.domain.target.WindowsRuntime;
 import io.github.jaeseongs95.opermand.web.admin.DesktopAdminController;
 import io.github.jaeseongs95.opermand.web.admin.DesktopAdminPort;
 import io.github.jaeseongs95.opermand.web.desktop.DesktopMcpPort;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 @VeridgerKind("INT")
 class DesktopMcpRuntimeIntegrationTest {

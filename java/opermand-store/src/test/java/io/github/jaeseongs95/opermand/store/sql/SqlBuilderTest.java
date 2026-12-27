@@ -20,8 +20,8 @@ import org.springframework.context.annotation.AnnotationConfigApplicationContext
 import com.zaxxer.hikari.HikariDataSource;
 
 import io.github.jaeseongs95.opermand.store.sql.DatabaseProductException.Reason;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * S-SQLB-01, 02, 05, 07, 08, 09, 21. Verifies dialect SQL generation across the seven supported database products: the seven

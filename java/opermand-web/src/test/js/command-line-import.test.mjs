@@ -10,7 +10,7 @@ import {
 } from '../../main/resources/static/assets/command-line-import.js';
 import { FakeElement as BaseFakeElement } from './helpers/fake-dom.mjs';
 
-import { veridgerKind, veridgerCase } from './helpers/veridger-case.mjs';
+import { veridgerKind, veridgerCase } from '@jaeseongs95/veridger-test-adapter/veridger-sdk.js';
 
 veridgerKind('UNIT');
 

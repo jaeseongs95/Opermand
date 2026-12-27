@@ -45,8 +45,8 @@ import io.github.jaeseongs95.opermand.client.watch.OperationObserver;
 import io.github.jaeseongs95.opermand.client.watch.OperationWatcher;
 import io.github.jaeseongs95.opermand.client.watch.WatchRouteConfig;
 import io.github.jaeseongs95.opermand.domain.id.Sha256Digester;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 @VeridgerKind("INT")
 class ResidentDaemonAndRelayTest {

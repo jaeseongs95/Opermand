@@ -18,8 +18,8 @@ import io.github.jaeseongs95.opermand.domain.error.HistoryErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.OperationErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.TransferErrorCode;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * verifies {@link HttpStatusTable} maps every single {@link ErrorCode} constant across all 8 enums

@@ -23,7 +23,7 @@ import {
   UI_LOCALE,
 } from '../../main/resources/static/assets/i18n.js';
 
-import { veridgerKind, veridgerCase } from './helpers/veridger-case.mjs';
+import { veridgerKind, veridgerCase } from '@jaeseongs95/veridger-test-adapter/veridger-sdk.js';
 
 veridgerKind('UNIT');
 

@@ -27,8 +27,8 @@ import io.github.jaeseongs95.opermand.domain.operation.RecoveryReason;
 import io.github.jaeseongs95.opermand.domain.operation.Settlement;
 import io.github.jaeseongs95.opermand.domain.operation.StartAuthority;
 import io.github.jaeseongs95.opermand.domain.schedule.ConcurrencyLimits;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * What the start does about the operations that were in flight (stage 3 design 8.2 group G8, S3-UC-05; cases B-493 to B-495): what ran or was being evaluated is

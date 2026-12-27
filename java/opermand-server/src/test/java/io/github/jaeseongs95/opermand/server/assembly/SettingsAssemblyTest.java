@@ -47,8 +47,8 @@ import io.github.jaeseongs95.opermand.server.lifecycle.ExitCodeRestartRequester;
 import io.github.jaeseongs95.opermand.server.lifecycle.PortalLifecycle;
 import io.github.jaeseongs95.opermand.server.lifecycle.RestartGate;
 import io.github.jaeseongs95.opermand.server.lifecycle.SupervisorKind;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * verifies {@link SettingsAssembly} binds all {@code BRIDGE_*} properties into the real product beans

@@ -97,8 +97,8 @@ import io.github.jaeseongs95.opermand.domain.id.Digester;
 import io.github.jaeseongs95.opermand.domain.id.OwnerId;
 import io.github.jaeseongs95.opermand.domain.id.Sha256Digester;
 import org.springframework.security.core.context.SecurityContextHolder;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * Direct unit and filter-chain tests for {@link AdminSecurityAssembly}, {@link McpSecurityConfiguration},

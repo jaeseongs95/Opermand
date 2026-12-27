@@ -14,8 +14,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.boot.json.JsonParserFactory;
 
 import io.github.jaeseongs95.opermand.migrate.settings.SettingsContract;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * The table of what becomes of each 2.x setting, held against what the sources say: the 2.4.2 list of accepted keys (a copy of its {@code allowedKeys}, in the test resources) and

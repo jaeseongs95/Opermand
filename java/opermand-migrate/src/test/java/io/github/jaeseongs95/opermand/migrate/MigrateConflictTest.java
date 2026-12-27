@@ -15,8 +15,8 @@ import io.github.jaeseongs95.opermand.domain.operation.OperationEvent;
 import io.github.jaeseongs95.opermand.domain.operation.OperationState;
 import io.github.jaeseongs95.opermand.migrate.MigrationKit.Run;
 import io.github.jaeseongs95.opermand.migrate.MigrationKit.Store;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * Requirement 3: a collision is reported with the 2.x row and the 3.0 operation it collides with, never hidden in an exception, no key is changed to

@@ -8,8 +8,8 @@ import io.github.jaeseongs95.opermand.domain.text.CommandText;
 import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * The rule judgment at intake, decided from values only. The order of a command line is the lead's decision Q2: deny list, read-only, allow

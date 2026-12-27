@@ -11,8 +11,8 @@ import org.junit.jupiter.params.provider.ValueSource;
 import io.github.jaeseongs95.opermand.domain.id.Digest;
 import io.github.jaeseongs95.opermand.domain.id.TargetId;
 import io.github.jaeseongs95.opermand.domain.target.TargetRevision;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /** The owner, target and epoch a desktop lease is bound to (2.x desktop-lease.mjs:6-12). The target id and revision check themselves in their own types. */
 @VeridgerKind("UNIT")

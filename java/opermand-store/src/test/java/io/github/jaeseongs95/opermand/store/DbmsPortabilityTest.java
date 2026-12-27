@@ -27,8 +27,8 @@ import io.github.jaeseongs95.opermand.domain.operation.OperationKind;
 import io.github.jaeseongs95.opermand.domain.operation.OperationState;
 import io.github.jaeseongs95.opermand.domain.operation.RecoveryReason;
 import io.github.jaeseongs95.opermand.store.journal.OperationRow;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * S2-DB-11 to S2-DB-15 and S2-DB-17 (the savepoint helper; the stores that use it are tested with their own cases): what the storage must do on every DBMS the product supports (H2, PostgreSQL, MariaDB, MySQL), written as the part of the behavior that these DBMSs

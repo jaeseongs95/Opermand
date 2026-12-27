@@ -8,17 +8,11 @@ import tarfile
 import tempfile
 import unittest
 
+from veridger_sdk import veridger_case, veridger_kind
+
 spec = importlib.util.spec_from_file_location('builder', Path(__file__).resolve().parent / 'build_freerdp_input.py')
 builder = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(builder)
-
-
-def veridger_kind(_kind):
-    return lambda cls: cls
-
-
-def veridger_case(_case_ids):
-    return lambda fn: fn
 
 
 @veridger_kind('SEC')

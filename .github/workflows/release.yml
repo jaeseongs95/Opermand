@@ -37,6 +37,14 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: '.nvmrc'
+      - name: Configure npm Nexus mirror and install JS test dependencies
+        shell: bash
+        env:
+          NEXUS_MIRROR_URL: ${{ secrets.NEXUS_MIRROR_URL }}
+          NEXUS_NPM_TOKEN: ${{ secrets.NEXUS_NPM_TOKEN }}
+        run: |
+          bash .github/scripts/configure-nexus-npm-mirror.sh
+          npm ci --ignore-scripts --no-audit --no-fund
       - name: Verify release policy, tooling tests, and bilingual release notes
         id: release_gate
         env:

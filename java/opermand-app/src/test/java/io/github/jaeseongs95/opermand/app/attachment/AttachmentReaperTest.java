@@ -25,8 +25,8 @@ import io.github.jaeseongs95.opermand.app.storage.ReapReport;
 import io.github.jaeseongs95.opermand.app.storage.StorageArea;
 import io.github.jaeseongs95.opermand.domain.attachment.AttachmentId;
 import io.github.jaeseongs95.opermand.domain.attachment.AttachmentRole;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * Unit tests for {@link AttachmentReaper}: ReapGate suspension, 1-hour grace window, referenced-attachment immunity, and quarantine fault isolation.

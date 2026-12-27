@@ -18,8 +18,8 @@ import org.apache.sshd.common.util.buffer.Buffer;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * Case S3-RO-05 of migration notes, the real-server half of the session cases of the pool (S3-SS-01, S3-SS-04): what a real OpenSSH server does when a

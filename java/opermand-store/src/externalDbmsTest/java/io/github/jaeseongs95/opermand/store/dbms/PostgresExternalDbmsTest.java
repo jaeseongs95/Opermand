@@ -96,8 +96,8 @@ import io.github.jaeseongs95.opermand.store.device.JdbcDeviceTokenStore;
 import io.github.jaeseongs95.opermand.store.migration.Migrations;
 import io.github.jaeseongs95.opermand.store.session.JdbcAdminSessionStore;
 import io.github.jaeseongs95.opermand.store.sql.SqlBuilder;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * Opt-in integration verification against the local Docker Compose PostgreSQL 18 instance

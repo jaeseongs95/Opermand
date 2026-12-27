@@ -13,8 +13,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import io.github.jaeseongs95.opermand.ssh.testkit.EmbeddedSshServer;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /** The fingerprint of a host key and the pin that is compared with it (vendor CR-18, CR-19; cases VR-436 and VR-437 of vendor-ssh-mcp-rules.md, section 5.6). */
 @VeridgerKind("SEC")

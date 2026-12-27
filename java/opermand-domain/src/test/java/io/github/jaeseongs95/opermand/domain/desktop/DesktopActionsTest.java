@@ -16,8 +16,8 @@ import org.junit.jupiter.params.provider.ValueSource;
 import io.github.jaeseongs95.opermand.domain.desktop.DesktopAction.KeyAction;
 import io.github.jaeseongs95.opermand.domain.desktop.DesktopAction.PointerAction;
 import io.github.jaeseongs95.opermand.domain.desktop.DesktopAction.TextAction;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /** The actions of one desktop input request (2.x desktop-lease.mjs:14-35). The 2.x tests of the lease itself (A-694 to A-714) belong to stage 5. */
 @VeridgerKind("UNIT")

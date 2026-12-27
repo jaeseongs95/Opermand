@@ -30,8 +30,8 @@ import io.github.jaeseongs95.opermand.server.lifecycle.RestartOutcome;
 import io.github.jaeseongs95.opermand.server.lifecycle.RestartReason;
 import io.github.jaeseongs95.opermand.server.lifecycle.ShutdownHandler;
 import io.github.jaeseongs95.opermand.server.lifecycle.SupervisorKind;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 @VeridgerKind("CLI")
 class WindowsServiceEntryTest {

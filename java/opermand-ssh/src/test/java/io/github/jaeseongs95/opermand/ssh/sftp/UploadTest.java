@@ -65,8 +65,8 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.apache.sshd.sftp.common.SftpConstants;
 import org.slf4j.LoggerFactory;
 import org.springframework.core.task.SimpleAsyncTaskExecutor;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * The upload over the embedded SFTP server (S3-SF-01 to S3-SF-05, S3-SF-10, S3-SF-13, S3-SF-16 to S3-SF-18, S3-SF-20). Every test says what

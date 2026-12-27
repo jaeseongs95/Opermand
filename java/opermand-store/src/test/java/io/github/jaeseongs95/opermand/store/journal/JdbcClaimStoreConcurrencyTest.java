@@ -34,8 +34,8 @@ import io.github.jaeseongs95.opermand.domain.operation.Operation;
 import io.github.jaeseongs95.opermand.domain.schedule.ConcurrencyLimits;
 import io.github.jaeseongs95.opermand.domain.schedule.SaturationReason;
 import io.github.jaeseongs95.opermand.store.H2LockWaits;
-import io.github.jaeseongs95.opermand.testing.VeridgerCase;
-import io.github.jaeseongs95.opermand.testing.VeridgerKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * S2-DB-06: claims from two threads. The slice does not wrap these tests in a transaction (each call runs inside a caller-owned transaction via {@link TransactionTemplate},

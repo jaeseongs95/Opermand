@@ -5,12 +5,10 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import { veridgerCase, veridgerKind } from '@jaeseongs95/veridger-test-adapter/veridger-sdk.js';
+
 const THIS_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(THIS_DIR, '..', '..');
-
-// Declares the Veridger TEST_CASE_KIND code and test case markers (no-op at runtime).
-function veridgerKind(_kind) {}
-function veridgerCase(_caseIds, fn) { return fn; }
 
 veridgerKind('SEC');
 const VALIDATE_SEMVER_REL = 'packaging/release/validate-semver.sh';

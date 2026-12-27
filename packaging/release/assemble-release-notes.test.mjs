@@ -20,9 +20,7 @@ import {
     writeOutputFileSafely
 } from './assemble-release-notes.mjs';
 
-// Declares the Veridger TEST_CASE_KIND code and test case markers (no-op at runtime).
-function veridgerKind(_kind) {}
-function veridgerCase(_caseIds, fn) { return fn; }
+import { veridgerCase, veridgerKind } from '@jaeseongs95/veridger-test-adapter/veridger-sdk.js';
 
 veridgerKind('SEC');
 
