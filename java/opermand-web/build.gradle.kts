@@ -1,7 +1,6 @@
 // Web adapter: the MCP server (Spring AI, Streamable HTTP), the admin MVC API, Spring Security/OAuth 2.1, and the MCP Apps card resources.
 import java.io.File
 import java.nio.ByteBuffer
-import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
 

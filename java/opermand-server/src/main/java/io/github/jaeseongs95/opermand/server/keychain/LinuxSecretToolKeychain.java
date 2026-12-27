@@ -167,10 +167,9 @@ public final class LinuxSecretToolKeychain implements KeychainCredentialProvider
             long timeoutSeconds,
             java.util.function.Consumer<CompletableFuture<BoundedOutput>> stdoutFutureObserver)
             throws IOException, InterruptedException {
-        SimpleAsyncTaskExecutor drainExecutor = new SimpleAsyncTaskExecutor("secret-tool-");
-        drainExecutor.setVirtualThreads(true);
         CompletableFuture<BoundedOutput> stdoutFuture = null;
-        try {
+        try (SimpleAsyncTaskExecutor drainExecutor = new SimpleAsyncTaskExecutor("secret-tool-")) {
+            drainExecutor.setVirtualThreads(true);
             process.getOutputStream().close();
             // Drain stdout on a dedicated virtual thread before waitFor so secrets >64 KiB never deadlock the pipe or occupy commonPool.
             stdoutFuture = CompletableFuture.supplyAsync(() -> {

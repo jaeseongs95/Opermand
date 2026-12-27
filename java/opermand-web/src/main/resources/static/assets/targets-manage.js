@@ -328,7 +328,7 @@ export async function renderManagedTargetsPanel(
       );
       const input = multiline
         ? el('textarea', { id, rows: 4, placeholder, className: 'mono' })
-        : el('input', { id, type: 'password', placeholder, autocomplete: 'new-password' });
+        : el('input', { id, type: 'password', placeholder, autocomplete: 'new-password', spellcheck: false });
 
       function syncVisibility() {
         if (isEdit) {
@@ -698,10 +698,7 @@ export async function renderManagedTargetsPanel(
               if (err.code === API_ERROR_CODE.OWNER_REAUTH_REQUIRED) {
                 await showStepUpPrompt(performDetach, [confirmDetachBtn]);
               } else {
-                if (inventory === null) {
-        listSlot.replaceChildren();
-      }
-      showErrorFeedback(feedbackSlot, err.message);
+                showErrorFeedback(feedbackSlot, err.message);
               }
             }
           }
@@ -739,10 +736,7 @@ export async function renderManagedTargetsPanel(
               if (err.code === API_ERROR_CODE.OWNER_REAUTH_REQUIRED) {
                 await showStepUpPrompt(performTest, [testBtn]);
               } else {
-                if (inventory === null) {
-        listSlot.replaceChildren();
-      }
-      showErrorFeedback(feedbackSlot, err.message);
+                showErrorFeedback(feedbackSlot, err.message);
               }
             }
           }
@@ -774,10 +768,7 @@ export async function renderManagedTargetsPanel(
               if (err.code === API_ERROR_CODE.OWNER_REAUTH_REQUIRED) {
                 await showStepUpPrompt(performToggle, [toggleBtn]);
               } else {
-                if (inventory === null) {
-        listSlot.replaceChildren();
-      }
-      showErrorFeedback(feedbackSlot, err.message);
+                showErrorFeedback(feedbackSlot, err.message);
               }
             }
           }

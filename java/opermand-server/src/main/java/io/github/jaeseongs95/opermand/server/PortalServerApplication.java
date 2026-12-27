@@ -351,18 +351,19 @@ public final class PortalServerApplication {
         Throwable primaryFailure
     ) {
         if (admin != null && admin.isActive() && mcp != null && mcp.isActive()) {
-            SimpleAsyncTaskExecutor shutdownExecutor = new SimpleAsyncTaskExecutor("portal-shutdown-");
-            shutdownExecutor.setVirtualThreads(true);
-            CompletableFuture<Throwable> closeAdmin = CompletableFuture.supplyAsync(() -> closeQuietlyReturningFailure(admin), shutdownExecutor);
-            CompletableFuture<Throwable> closeMcp = CompletableFuture.supplyAsync(() -> closeQuietlyReturningFailure(mcp), shutdownExecutor);
-            CompletableFuture.allOf(closeAdmin, closeMcp).join();
-            Throwable adminFailure = closeAdmin.join();
-            if (adminFailure != null && primaryFailure != null) {
-                primaryFailure.addSuppressed(adminFailure);
-            }
-            Throwable mcpFailure = closeMcp.join();
-            if (mcpFailure != null && primaryFailure != null) {
-                primaryFailure.addSuppressed(mcpFailure);
+            try (SimpleAsyncTaskExecutor shutdownExecutor = new SimpleAsyncTaskExecutor("portal-shutdown-")) {
+                shutdownExecutor.setVirtualThreads(true);
+                CompletableFuture<Throwable> closeAdmin = CompletableFuture.supplyAsync(() -> closeQuietlyReturningFailure(admin), shutdownExecutor);
+                CompletableFuture<Throwable> closeMcp = CompletableFuture.supplyAsync(() -> closeQuietlyReturningFailure(mcp), shutdownExecutor);
+                CompletableFuture.allOf(closeAdmin, closeMcp).join();
+                Throwable adminFailure = closeAdmin.join();
+                if (adminFailure != null && primaryFailure != null) {
+                    primaryFailure.addSuppressed(adminFailure);
+                }
+                Throwable mcpFailure = closeMcp.join();
+                if (mcpFailure != null && primaryFailure != null) {
+                    primaryFailure.addSuppressed(mcpFailure);
+                }
             }
         } else {
             closeQuietly(admin, primaryFailure);

@@ -1528,6 +1528,32 @@ test('card.html ignores late ui/initialize reply after dispose() and after host-
   assert.equal(hRaced.parentMessages.some(m => m.msg?.method === 'ui/notifications/initialized'), false);
   assert.equal(hRaced.warnings.length, 0);
   hRaced.dispose();
+
+  // 3. tool-result arriving before ui/initialize resolves must NOT suppress initial hostContext or ui/notifications/initialized
+  const hEarlyToolResult = harness();
+  const initReq3 = hEarlyToolResult.parentMessages.find(m => m.msg?.method === 'ui/initialize');
+  assert.ok(initReq3);
+  hEarlyToolResult.onMessage({
+    source: hEarlyToolResult.parentWin,
+    data: {
+      jsonrpc: '2.0',
+      method: 'ui/notifications/tool-result',
+      params: { structuredContent: { id: 'job-early', kind: 'command', state: 'pending', target: 'alpha' } },
+    },
+  });
+  hEarlyToolResult.onMessage({
+    source: hEarlyToolResult.parentWin,
+    data: {
+      jsonrpc: '2.0',
+      id: initReq3.msg.id,
+      result: { hostContext: { theme: 'dark', locale: 'ko-KR' } },
+    },
+  });
+  await new Promise(r => setTimeout(r, 15));
+  assert.equal(hEarlyToolResult.doc.documentElement.lang, 'ko', 'ui/initialize must still apply hostContext after early tool-result');
+  assert.equal(hEarlyToolResult.parentMessages.some(m => m.msg?.method === 'ui/notifications/initialized'), true);
+  assert.equal(hEarlyToolResult.warnings.length, 0);
+  hEarlyToolResult.dispose();
 }));
 
 test('card.html button.danger and styles.css .btn.danger:hover/.tab-btn meet WCAG 2.2 light/dark contrast targets', veridgerCase('SSH_PORTAL-TC-UI-0266', () => {

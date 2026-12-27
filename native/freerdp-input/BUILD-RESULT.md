@@ -9,9 +9,9 @@ This document summarizes the pinned upstream references and verification boundar
 | Upstream version / commit | FreeRDP `3.32.2` / `97eff6ddfbbfaa8e42a126d362686bd001ff8bdc` |
 | Upstream archive SHA-256 | `e99ebb8bbdd2608fd54fcc8b15c510f89dbc05b166c48339d1b1edea0b30f3c8` |
 | Patch SHA-256 (`freerdp-input.patch`) | `02ce615f344bfa94fba492536292dbd9219ec80d450f9be214c56caa59f7d3b1` |
-| Protocol proof red receipt LF SHA-256 (`proof/red.json`) | `3594a1026153ec9b4bff6341a5bf9d777d27099a25543b3dba9f5bb801f2092a` |
-| Protocol proof green receipt LF SHA-256 (`proof/green.json`) | `180a59e541a26990d4edf00e58507a30285713719c434733f1d45c079ca5c9f9` |
-| Protocol test proof LF SHA-256 (`engineering-test-proof.json`) | `69f50ed577d9422890f04f23300171da72599e94ffd10961b9db53abad8ac185` |
+| Protocol proof red receipt LF SHA-256 (`proof/red.json`) | `af8308714a1b9852f97ae415182e40fcf5748fedaed461a581366a3cedb37d4e` |
+| Protocol proof green receipt LF SHA-256 (`proof/green.json`) | `08b03a046bd7bc01e9ac523d4a520d2d1540bb33136abbec4c155a3c71af3dea` |
+| Protocol test proof LF SHA-256 (`engineering-test-proof.json`) | `e8151e8c6315bbda7e236529dc54e2f9f2c08932e5d2c8c4e9381c533af3c268` |
 
 ## Build and Packaging Contract
 

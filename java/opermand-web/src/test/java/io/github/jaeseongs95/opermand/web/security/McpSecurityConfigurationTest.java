@@ -116,9 +116,7 @@ class McpSecurityConfigurationTest {
 
         filter.doFilter(req, resp, chain);
 
-        assertThat(chain.getRequest()).isNull();
-        assertThat(resp.getStatus()).isEqualTo(403);
-        assertThat(resp.getContentAsString()).isEqualTo("{\"code\":\"ORIGIN_REJECTED\"}");
+        assertFilterRefused(chain, resp, 403, "{\"code\":\"ORIGIN_REJECTED\"}");
     }
 
     @VeridgerCase("SSH_PORTAL-TC-SEC-0318")
@@ -192,9 +190,7 @@ class McpSecurityConfigurationTest {
         MockHttpServletResponse browserResp = new MockHttpServletResponse();
         MockFilterChain browserChain = new MockFilterChain();
         filter.doFilter(browserClient, browserResp, browserChain);
-        assertThat(browserChain.getRequest()).isNull();
-        assertThat(browserResp.getStatus()).isEqualTo(403);
-        assertThat(browserResp.getContentAsString()).isEqualTo("{\"code\":\"ORIGIN_REJECTED\"}");
+        assertFilterRefused(browserChain, browserResp, 403, "{\"code\":\"ORIGIN_REJECTED\"}");
 
         MockHttpServletRequest wrongToken = new MockHttpServletRequest("POST", "/mcp");
         wrongToken.setServletPath("/mcp");
@@ -203,9 +199,7 @@ class McpSecurityConfigurationTest {
         MockHttpServletResponse wrongResp = new MockHttpServletResponse();
         MockFilterChain wrongChain = new MockFilterChain();
         filter.doFilter(wrongToken, wrongResp, wrongChain);
-        assertThat(wrongChain.getRequest()).isNull();
-        assertThat(wrongResp.getStatus()).isEqualTo(403);
-        assertThat(wrongResp.getContentAsString()).isEqualTo("{\"code\":\"ORIGIN_REJECTED\"}");
+        assertFilterRefused(wrongChain, wrongResp, 403, "{\"code\":\"ORIGIN_REJECTED\"}");
 
         MockHttpServletRequest health = new MockHttpServletRequest("GET", "/health");
         health.setServletPath("/health");
@@ -213,11 +207,7 @@ class McpSecurityConfigurationTest {
         MockHttpServletResponse healthResp = new MockHttpServletResponse();
         MockFilterChain healthChain = new MockFilterChain();
         filter.doFilter(health, healthResp, healthChain);
-        assertThat(healthChain.getRequest()).isNull();
-        assertThat(healthResp.getStatus()).isEqualTo(403);
-        assertThat(healthResp.getContentAsString()).isEqualTo("{\"code\":\"ORIGIN_REJECTED\"}");
-        assertThat(healthResp.getHeader(HttpHeaders.CACHE_CONTROL)).isEqualTo("no-store");
-        assertThat(healthResp.getHeader("X-Content-Type-Options")).isEqualTo("nosniff");
+        assertFilterRefused(healthChain, healthResp, 403, "{\"code\":\"ORIGIN_REJECTED\"}");
     }
 
     @VeridgerCase("SSH_PORTAL-TC-SEC-0320")
@@ -237,6 +227,8 @@ class McpSecurityConfigurationTest {
             filter.doFilter(rebindReq, rebindResp, rebindChain);
             assertThat(rebindChain.getRequest()).isNull();
             assertThat(rebindResp.getStatus()).isIn(403, 429);
+            assertThat(rebindResp.getHeader(HttpHeaders.CACHE_CONTROL)).isEqualTo("no-store");
+            assertThat(rebindResp.getHeader("X-Content-Type-Options")).isEqualTo("nosniff");
             if (rebindResp.getStatus() == 429) {
                 sawThrottleOnUnlisted = true;
             }
@@ -320,9 +312,7 @@ class McpSecurityConfigurationTest {
             MockHttpServletResponse resp = new MockHttpServletResponse();
             MockFilterChain chain = new MockFilterChain();
             filter.doFilter(badOrigin, resp, chain);
-            assertThat(chain.getRequest()).isNull();
-            assertThat(resp.getStatus()).isEqualTo(403);
-            assertThat(resp.getContentAsString()).isEqualTo("{\"code\":\"ORIGIN_REJECTED\"}");
+            assertFilterRefused(chain, resp, 403, "{\"code\":\"ORIGIN_REJECTED\"}");
         }
 
         MockHttpServletRequest crossSiteWithToken = new MockHttpServletRequest("POST", "/mcp");
@@ -334,9 +324,7 @@ class McpSecurityConfigurationTest {
         MockHttpServletResponse crossResp = new MockHttpServletResponse();
         MockFilterChain crossChain = new MockFilterChain();
         filter.doFilter(crossSiteWithToken, crossResp, crossChain);
-        assertThat(crossChain.getRequest()).isNull();
-        assertThat(crossResp.getStatus()).isEqualTo(403);
-        assertThat(crossResp.getContentAsString()).isEqualTo("{\"code\":\"ORIGIN_REJECTED\"}");
+        assertFilterRefused(crossChain, crossResp, 403, "{\"code\":\"ORIGIN_REJECTED\"}");
 
         MockHttpServletRequest sameOriginWithToken = mcpPostRequest();
         sameOriginWithToken.addHeader("Sec-Fetch-Site", "same-origin");
@@ -352,18 +340,14 @@ class McpSecurityConfigurationTest {
         MockHttpServletResponse dualOriginResp = new MockHttpServletResponse();
         MockFilterChain dualOriginChain = new MockFilterChain();
         filter.doFilter(dualOriginWithToken, dualOriginResp, dualOriginChain);
-        assertThat(dualOriginChain.getRequest()).isNull();
-        assertThat(dualOriginResp.getStatus()).isEqualTo(403);
-        assertThat(dualOriginResp.getContentAsString()).isEqualTo("{\"code\":\"ORIGIN_REJECTED\"}");
+        assertFilterRefused(dualOriginChain, dualOriginResp, 403, "{\"code\":\"ORIGIN_REJECTED\"}");
 
         MockHttpServletRequest commaOriginWithToken = mcpPostRequest();
         commaOriginWithToken.addHeader(HttpHeaders.ORIGIN, ADMIN_ORIGIN + ", https://evil.example");
         MockHttpServletResponse commaOriginResp = new MockHttpServletResponse();
         MockFilterChain commaOriginChain = new MockFilterChain();
         filter.doFilter(commaOriginWithToken, commaOriginResp, commaOriginChain);
-        assertThat(commaOriginChain.getRequest()).isNull();
-        assertThat(commaOriginResp.getStatus()).isEqualTo(403);
-        assertThat(commaOriginResp.getContentAsString()).isEqualTo("{\"code\":\"ORIGIN_REJECTED\"}");
+        assertFilterRefused(commaOriginChain, commaOriginResp, 403, "{\"code\":\"ORIGIN_REJECTED\"}");
 
         MockHttpServletRequest dualSecFetch = mcpPostRequest();
         dualSecFetch.addHeader("Sec-Fetch-Site", "same-origin");
@@ -371,9 +355,7 @@ class McpSecurityConfigurationTest {
         MockHttpServletResponse dualSecFetchResp = new MockHttpServletResponse();
         MockFilterChain dualSecFetchChain = new MockFilterChain();
         filter.doFilter(dualSecFetch, dualSecFetchResp, dualSecFetchChain);
-        assertThat(dualSecFetchChain.getRequest()).isNull();
-        assertThat(dualSecFetchResp.getStatus()).isEqualTo(403);
-        assertThat(dualSecFetchResp.getContentAsString()).isEqualTo("{\"code\":\"ORIGIN_REJECTED\"}");
+        assertFilterRefused(dualSecFetchChain, dualSecFetchResp, 403, "{\"code\":\"ORIGIN_REJECTED\"}");
     }
 
     @VeridgerCase("SSH_PORTAL-TC-SEC-0323")
@@ -429,9 +411,7 @@ class McpSecurityConfigurationTest {
         MockHttpServletResponse healthResp = new MockHttpServletResponse();
         MockFilterChain healthChain = new MockFilterChain();
         filter.doFilter(healthReq, healthResp, healthChain);
-        assertThat(healthChain.getRequest()).isNull();
-        assertThat(healthResp.getStatus()).isEqualTo(403);
-        assertThat(healthResp.getContentAsString()).isEqualTo("{\"code\":\"ORIGIN_REJECTED\"}");
+        assertFilterRefused(healthChain, healthResp, 403, "{\"code\":\"ORIGIN_REJECTED\"}");
 
         MockHttpServletRequest mcpReq = new MockHttpServletRequest("POST", "/mcp");
         mcpReq.setServletPath("/mcp");
@@ -441,9 +421,7 @@ class McpSecurityConfigurationTest {
         MockHttpServletResponse mcpResp = new MockHttpServletResponse();
         MockFilterChain mcpChain = new MockFilterChain();
         filter.doFilter(mcpReq, mcpResp, mcpChain);
-        assertThat(mcpChain.getRequest()).isNull();
-        assertThat(mcpResp.getStatus()).isEqualTo(403);
-        assertThat(mcpResp.getContentAsString()).isEqualTo("{\"code\":\"ORIGIN_REJECTED\"}");
+        assertFilterRefused(mcpChain, mcpResp, 403, "{\"code\":\"ORIGIN_REJECTED\"}");
     }
 
     @VeridgerCase("SSH_PORTAL-TC-SEC-0325")
@@ -460,9 +438,7 @@ class McpSecurityConfigurationTest {
         MockHttpServletResponse badFallbackResp = new MockHttpServletResponse();
         MockFilterChain badFallbackChain = new MockFilterChain();
         filter.doFilter(nullEnumBadSecFetch, badFallbackResp, badFallbackChain);
-        assertThat(badFallbackChain.getRequest()).isNull();
-        assertThat(badFallbackResp.getStatus()).isEqualTo(403);
-        assertThat(badFallbackResp.getContentAsString()).isEqualTo("{\"code\":\"ORIGIN_REJECTED\"}");
+        assertFilterRefused(badFallbackChain, badFallbackResp, 403, "{\"code\":\"ORIGIN_REJECTED\"}");
 
         HttpServletRequest nullEnumGoodSecFetch = withNullHeaderEnumeration(baseSecFetch, "Sec-Fetch-Site", "same-origin");
         MockFilterChain goodFallbackChain = new MockFilterChain();
@@ -478,9 +454,7 @@ class McpSecurityConfigurationTest {
         MockHttpServletResponse singleNullSecResp = new MockHttpServletResponse();
         MockFilterChain singleNullSecChain = new MockFilterChain();
         filter.doFilter(singleNullElemSecFetch, singleNullSecResp, singleNullSecChain);
-        assertThat(singleNullSecChain.getRequest()).isNull();
-        assertThat(singleNullSecResp.getStatus()).isEqualTo(403);
-        assertThat(singleNullSecResp.getContentAsString()).isEqualTo("{\"code\":\"ORIGIN_REJECTED\"}");
+        assertFilterRefused(singleNullSecChain, singleNullSecResp, 403, "{\"code\":\"ORIGIN_REJECTED\"}");
 
         // Duplicate Host headers (both distinct and identical) and comma-combined Host are rejected fail-closed
         MockHttpServletRequest dupHostReq = new MockHttpServletRequest("GET", "/health");
@@ -490,26 +464,24 @@ class McpSecurityConfigurationTest {
         MockHttpServletResponse dupHostResp = new MockHttpServletResponse();
         MockFilterChain dupHostChain = new MockFilterChain();
         filter.doFilter(dupHostReq, dupHostResp, dupHostChain);
-        assertThat(dupHostChain.getRequest()).isNull();
-        assertThat(dupHostResp.getStatus()).isEqualTo(403);
-        assertThat(dupHostResp.getContentAsString()).isEqualTo("{\"code\":\"ORIGIN_REJECTED\"}");
+        assertFilterRefused(dupHostChain, dupHostResp, 403, "{\"code\":\"ORIGIN_REJECTED\"}");
 
         MockHttpServletRequest dupIdenticalHostReq = new MockHttpServletRequest("GET", "/health");
         dupIdenticalHostReq.setServletPath("/health");
         dupIdenticalHostReq.addHeader(HttpHeaders.HOST, "localhost");
         dupIdenticalHostReq.addHeader(HttpHeaders.HOST, "localhost");
         MockHttpServletResponse dupIdenticalHostResp = new MockHttpServletResponse();
-        filter.doFilter(dupIdenticalHostReq, dupIdenticalHostResp, new MockFilterChain());
-        assertThat(dupIdenticalHostResp.getStatus()).isEqualTo(403);
-        assertThat(dupIdenticalHostResp.getContentAsString()).isEqualTo("{\"code\":\"ORIGIN_REJECTED\"}");
+        MockFilterChain dupIdenticalHostChain = new MockFilterChain();
+        filter.doFilter(dupIdenticalHostReq, dupIdenticalHostResp, dupIdenticalHostChain);
+        assertFilterRefused(dupIdenticalHostChain, dupIdenticalHostResp, 403, "{\"code\":\"ORIGIN_REJECTED\"}");
 
         MockHttpServletRequest commaHostReq = new MockHttpServletRequest("GET", "/health");
         commaHostReq.setServletPath("/health");
         commaHostReq.addHeader(HttpHeaders.HOST, "localhost,evil.example");
         MockHttpServletResponse commaHostResp = new MockHttpServletResponse();
-        filter.doFilter(commaHostReq, commaHostResp, new MockFilterChain());
-        assertThat(commaHostResp.getStatus()).isEqualTo(403);
-        assertThat(commaHostResp.getContentAsString()).isEqualTo("{\"code\":\"ORIGIN_REJECTED\"}");
+        MockFilterChain commaHostChain = new MockFilterChain();
+        filter.doFilter(commaHostReq, commaHostResp, commaHostChain);
+        assertFilterRefused(commaHostChain, commaHostResp, 403, "{\"code\":\"ORIGIN_REJECTED\"}");
 
         MockHttpServletRequest baseHostReq = new MockHttpServletRequest("GET", "/health");
         baseHostReq.setServletPath("/health");
@@ -785,11 +757,8 @@ class McpSecurityConfigurationTest {
         MockHttpServletResponse rawUtf8Resp = new MockHttpServletResponse();
         MockFilterChain rawUtf8Chain = new MockFilterChain();
         bodyLimitFilter.doFilter(rawUtf8Req, rawUtf8Resp, rawUtf8Chain);
-        assertThat(rawUtf8Chain.getRequest()).isNull();
-        assertThat(rawUtf8Resp.getStatus()).isEqualTo(400);
-        assertThat(rawUtf8Resp.getHeader(HttpHeaders.CACHE_CONTROL)).isEqualTo("no-store");
-        assertThat(rawUtf8Resp.getHeader(HttpHeaders.PRAGMA)).isEqualTo("no-cache");
-        assertThat(rawUtf8Resp.getContentAsString()).isEqualTo("{\"error\":\"invalid_request\"}");
+        assertFilterRefused(rawUtf8Chain, rawUtf8Resp, 400, "{\"error\":\"invalid_request\"}");
+        assertRefusalNoCacheHeaders(rawUtf8Resp);
 
         // Non-OAuth path with malformed form body -> 400 INVALID_REQUEST
         MockHttpServletRequest nonOAuthReq = new MockHttpServletRequest("POST", "/mcp");
@@ -799,11 +768,8 @@ class McpSecurityConfigurationTest {
         MockHttpServletResponse nonOAuthResp = new MockHttpServletResponse();
         MockFilterChain nonOAuthChain = new MockFilterChain();
         bodyLimitFilter.doFilter(nonOAuthReq, nonOAuthResp, nonOAuthChain);
-        assertThat(nonOAuthChain.getRequest()).isNull();
-        assertThat(nonOAuthResp.getStatus()).isEqualTo(400);
-        assertThat(nonOAuthResp.getHeader(HttpHeaders.CACHE_CONTROL)).isEqualTo("no-store");
-        assertThat(nonOAuthResp.getHeader(HttpHeaders.PRAGMA)).isEqualTo("no-cache");
-        assertThat(nonOAuthResp.getContentAsString()).isEqualTo("{\"code\":\"INVALID_REQUEST\"}");
+        assertFilterRefused(nonOAuthChain, nonOAuthResp, 400, "{\"code\":\"INVALID_REQUEST\"}");
+        assertRefusalNoCacheHeaders(nonOAuthResp);
 
         // Direct BoundedBodyHttpServletRequest construction fails closed with MalformedFormBodyException
         MockHttpServletRequest directReq = new MockHttpServletRequest("POST", "/oauth/token");
@@ -1017,9 +983,7 @@ class McpSecurityConfigurationTest {
         MockHttpServletResponse chunkedResp = new MockHttpServletResponse();
         MockFilterChain chunkedChain = new MockFilterChain();
         bodyLimitFilter.doFilter(chunkedHuge, chunkedResp, chunkedChain);
-        assertThat(chunkedResp.getStatus()).isEqualTo(413);
-        assertThat(chunkedResp.getContentAsString()).isEqualTo("{\"code\":\"PAYLOAD_TOO_LARGE\"}");
-        assertThat(chunkedChain.getRequest()).isNull();
+        assertFilterRefused(chunkedChain, chunkedResp, 413, "{\"code\":\"PAYLOAD_TOO_LARGE\"}");
         assertThat(chunkedBytesRead.get())
             .isGreaterThan(McpSecurityConfiguration.MAX_MCP_REQUEST_BYTES)
             .isLessThanOrEqualTo(McpSecurityConfiguration.MAX_MCP_REQUEST_BYTES + 8_192L);
@@ -1098,12 +1062,9 @@ class McpSecurityConfigurationTest {
             MockHttpServletResponse badQueryResp = new MockHttpServletResponse();
             MockFilterChain badQueryChain = new MockFilterChain();
             bodyFilter.doFilter(badQueryReq, badQueryResp, badQueryChain);
-            assertThat(badQueryChain.getRequest()).isNull();
-            assertThat(badQueryResp.getStatus()).isEqualTo(400);
+            assertFilterRefused(badQueryChain, badQueryResp, 400, "{\"error\":\"invalid_request\"}");
             assertThat(badQueryResp.getContentType()).startsWith("application/json");
-            assertThat(badQueryResp.getHeader(HttpHeaders.CACHE_CONTROL)).isEqualTo("no-store");
-            assertThat(badQueryResp.getHeader(HttpHeaders.PRAGMA)).isEqualTo("no-cache");
-            assertThat(badQueryResp.getContentAsString()).isEqualTo("{\"error\":\"invalid_request\"}");
+            assertRefusalNoCacheHeaders(badQueryResp);
         }
     }
 
@@ -1247,7 +1208,7 @@ class McpSecurityConfigurationTest {
             if (i > 0) {
                 multiParamHuge.append('&');
             }
-            multiParamHuge.append('p').append(i).append('=').append("a".repeat(8_192));
+            multiParamHuge.append('p').append(i).append('=').repeat('a', 8_192);
         }
         MockHttpServletRequest mcpMultiHugeQuery = new MockHttpServletRequest("POST", "/mcp");
         mcpMultiHugeQuery.setServletPath("/mcp");
@@ -1298,6 +1259,19 @@ class McpSecurityConfigurationTest {
             assertThat(hostResp.getHeader(HttpHeaders.CACHE_CONTROL)).isEqualTo("no-store");
             assertThat(hostResp.getHeader("X-Content-Type-Options")).isEqualTo("nosniff");
         }
+    }
+
+    private static void assertFilterRefused(
+        MockFilterChain chain,
+        MockHttpServletResponse response,
+        int expectedStatus,
+        String expectedBody
+    ) throws Exception {
+        assertThat(chain.getRequest()).isNull();
+        assertThat(response.getStatus()).isEqualTo(expectedStatus);
+        assertThat(response.getContentAsString()).isEqualTo(expectedBody);
+        assertThat(response.getHeader(HttpHeaders.CACHE_CONTROL)).isEqualTo("no-store");
+        assertThat(response.getHeader("X-Content-Type-Options")).isEqualTo("nosniff");
     }
 
     private static void assertRefusalNoCacheHeaders(MockHttpServletResponse response) {
