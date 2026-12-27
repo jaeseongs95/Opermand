@@ -863,13 +863,13 @@ class PostgresExternalDbmsTest {
         assertThat(targetStore.loadAll().version()).isEqualTo(1L);
 
         // operation_fence PK-leading index scan check on PG18 with realistic volume + ANALYZE.
+        String existingOpId = "9".repeat(48);
         for (int i = 0; i < 400; i++) {
-            String opId = "op-fence-" + i;
             String target = "target-" + (i % 50);
             String digest = io.github.jaeseongs95.opermand.app.oauth.OAuthTokens.sha256Hex("fence-" + i);
             appJdbc.update(
-                "INSERT INTO operation_fence (target_id, target_revision, conflict_digest, operation_id) VALUES (?, 1, ?, ?)",
-                target, digest, opId
+                "INSERT INTO operation_fence (target_id, target_revision, conflict_digest, operation_id) VALUES (?, ?, ?, ?)",
+                target, hex64, digest, existingOpId
             );
         }
         appJdbc.execute("ANALYZE operation_fence");
