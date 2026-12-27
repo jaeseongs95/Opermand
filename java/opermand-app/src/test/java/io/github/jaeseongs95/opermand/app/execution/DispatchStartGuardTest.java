@@ -24,6 +24,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import org.springframework.scheduling.TaskScheduler;
@@ -168,11 +169,14 @@ import io.github.jaeseongs95.opermand.domain.target.TtyMode;
 import io.github.jaeseongs95.opermand.domain.target.WindowsRuntime;
 import io.github.jaeseongs95.opermand.domain.text.CommandText;
 import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
- * The per-execution start guard of {@link ExecutionDispatcher} and {@link DispatchChecks} across multi-step operations and post-start refusals (
- *).
+ * The per-execution start guard of {@link ExecutionDispatcher} and {@link DispatchChecks} across multistep operations and post-start refusals.
  */
+@VeridgerKind("INT")
+@ResourceLock("logback")
 class DispatchStartGuardTest {
 
     private static final Instant NOW = Instant.parse("2026-11-17T00:00:00Z");
@@ -211,9 +215,12 @@ class DispatchStartGuardTest {
     @AfterEach
     void detachLogs() {
         dispatcherLogger.detachAppender(dispatcherLogs);
+        dispatcherLogs.stop();
         downloadRunnerLogger.detachAppender(downloadRunnerLogs);
+        downloadRunnerLogs.stop();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0513")
     @Test
     @DisplayName("a an upload with explicit permission bits passes both guard calls (upload and applyPermissions), audits start once, marks RUNNING once and settles COMPLETED")
     void anExplicitPermissionUploadPassesBothGuardCallsAndCompletesOnce() {
@@ -231,9 +238,9 @@ class DispatchStartGuardTest {
             ArtifactState.READY, payload.length, 1, new ContentDigest.Sealed(digest), new ArtifactSubmission.SubmittedAs(id),
             new ArtifactProvenance.NoProvenance(), new ConsumeState.NotConsumed(), 1L, NOW, NOW.plusSeconds(900));
 
-        ArtifactRegistry registry = proxy(ArtifactRegistry.class, (method, args) -> "find".equals(method) ? Optional.of(readyArtifact) : null);
+        ArtifactRegistry registry = proxy(ArtifactRegistry.class, (method, _) -> "find".equals(method) ? Optional.of(readyArtifact) : null);
         ArtifactPayloadStore payloads = proxy(ArtifactPayloadStore.class,
-            (method, args) -> "open".equals(method) ? new PayloadRead(Channels.newChannel(new ByteArrayInputStream(payload)), payload.length) : null);
+            (method, _) -> "open".equals(method) ? new PayloadRead(Channels.newChannel(new ByteArrayInputStream(payload)), payload.length) : null);
 
         AtomicInteger uploadGuards = new AtomicInteger();
         AtomicInteger permissionGuards = new AtomicInteger();
@@ -266,19 +273,7 @@ class DispatchStartGuardTest {
         TransferOutcomes outcomes = new TransferOutcomes();
         UploadService uploads = new UploadService(registry, payloads, transfer, new TransferSupport(platforms()), outcomes, TransferLimits.defaults());
         RunTargets runTargets = new RunTargets(targetSource());
-        OperationRunner explicitUploadRunner = new OperationRunner() {
-            @Override
-            public OperationKind kind() {
-                return OperationKind.UPLOAD;
-            }
-
-            @Override
-            public ExecutionReport run(Operation operation, ExecutionControl control) {
-                UploadJob job = new UploadJob(runTargets.of(operation), operation.targetRevision(), (UploadInput) operation.input(),
-                    new FilePermission.Explicit(new FileMode(0640)));
-                return new ExecutionReport(uploads.upload(job, control), ExecutionTimeline.empty());
-            }
-        };
+        OperationRunner explicitUploadRunner = explicitUploadRunner(runTargets, uploads);
 
         ExecutionDispatcher dispatcher = dispatcher(List.of(explicitUploadRunner));
         dispatcher.open();
@@ -294,6 +289,7 @@ class DispatchStartGuardTest {
         assertThat(audits.stream().map(AuditEvent::action).toList()).containsExactly(AuditAction.APPROVED, AuditAction.COMPLETED);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0514")
     @Test
     @DisplayName("b a first-step guard refusal settles as refused before dispatch, never enters RUNNING, and repeats the exact refusal when called again on the same guard")
     void aFirstStepRefusalLeavesTheTargetUntouchedAndRepeatsOnTheSameGuard() {
@@ -338,6 +334,7 @@ class DispatchStartGuardTest {
         assertThat(audits.stream().map(AuditEvent::action).toList()).containsExactly(AuditAction.FAILED);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0515")
     @Test
     @DisplayName("a DispatchRefusedException thrown after the start guard passed settles a write operation as UNKNOWN both in RUNNING and after cancel moved it to TERMINATING")
     void aPostRunningDispatchRefusalInAWriteRunnerSettlesAsUnknownInsteadOfStayingRunningOrCancelled() {
@@ -373,11 +370,12 @@ class DispatchStartGuardTest {
                 settled -> assertThat(settled.reconciliation()).isEqualTo(Reconciliation.REQUIRED));
             List<ILoggingEvent> errors = dispatcherLogs.list.stream().filter(event -> event.getLevel().isGreaterOrEqual(Level.ERROR)).toList();
             assertThat(errors).hasSize(1);
-            assertThat(errors.get(0).getThrowableProxy()).isNotNull();
-            assertThat(errors.get(0).getThrowableProxy().getClassName()).isEqualTo(DispatchRefusedException.class.getName());
+            assertThat(errors.getFirst().getThrowableProxy()).isNotNull();
+            assertThat(errors.getFirst().getThrowableProxy().getClassName()).isEqualTo(DispatchRefusedException.class.getName());
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0516")
     @Test
     @DisplayName("a DispatchRefusedException or RequestRefusedException thrown after a download started settles as a read-only local failure, discards the artifact and never becomes UNKNOWN or CANCELLED")
     void aPostRunningRefusalInDownloadOperationRunnerSettlesAsReadOnlyLocalFailure() {
@@ -404,7 +402,7 @@ class DispatchStartGuardTest {
                     }
                     return "reserve".equals(method) ? new ArtifactReservation.Reserved(DOWNLOAD_ARTIFACT) : null;
                 });
-                ArtifactPayloadStore payloads = proxy(ArtifactPayloadStore.class, (method, args) -> {
+                ArtifactPayloadStore payloads = proxy(ArtifactPayloadStore.class, (method, _) -> {
                     payloadCalls.add(method);
                     return "usable".equals(method) ? new io.github.jaeseongs95.opermand.app.storage.DiskSpace(Long.MAX_VALUE) : null;
                 });
@@ -452,24 +450,26 @@ class DispatchStartGuardTest {
                         ExecutionOutcome outcome = executed.outcome();
                         assertThat(outcome.remoteState()).isEqualTo(RemoteState.NOT_DISPATCHED);
                         assertThat(outcome.reconciliation()).isEqualTo(Reconciliation.NOT_REQUIRED);
-                        assertThat(outcome.texts().get(0)).startsWith(expectedPrefix);
+                        assertThat(outcome.texts().getFirst()).startsWith(expectedPrefix);
                     });
                 });
                 assertThat(registryCalls).containsSubsequence("reserve", "beginDelete", "release:REFUSED");
                 assertThat(payloadCalls).containsExactly("usable", "delete");
                 List<ILoggingEvent> errors = downloadRunnerLogs.list.stream().filter(event -> event.getLevel().isGreaterOrEqual(Level.ERROR)).toList();
                 assertThat(errors).hasSize(1);
-                assertThat(errors.get(0).getThrowableProxy()).isNotNull();
-                assertThat(errors.get(0).getThrowableProxy().getClassName()).isEqualTo(failure.getClass().getName());
+                assertThat(errors.getFirst().getThrowableProxy()).isNotNull();
+                assertThat(errors.getFirst().getThrowableProxy().getClassName()).isEqualTo(failure.getClass().getName());
                 assertThat(dispatcherLogs.list.stream().filter(event -> event.getLevel().isGreaterOrEqual(Level.ERROR)).toList()).isEmpty();
             }
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0517")
     @Test
     @DisplayName("a refusal before dispatch makes a single write attempt (Principles 4.4 no whole-TX retry): a version conflict is logged as OPERATION_DISPATCH_PERSISTENCE_FAILED and leaves the operation for recovery")
     void aRefusalThatLosesTheRaceEveryTimeIsNotDroppedInSilence() {
-        OperationId won = journal.enqueueOwnerApproved(spec(WRITE_PROFILE, new CommandInput(new CommandText("id"), new Utf8Text(""), new Utf8Text(""))));
+        CommandInput idCommand = new CommandInput(new CommandText("id"), new Utf8Text(""), new Utf8Text(""));
+        OperationId won = journal.enqueueOwnerApproved(spec(WRITE_PROFILE, idCommand));
         journal.conflictOnFailedSaves(0);
 
         dispatcher(List.of()).open();
@@ -478,7 +478,7 @@ class DispatchStartGuardTest {
         assertThat(dispatcherLogs.list.stream().filter(event -> event.getLevel().isGreaterOrEqual(Level.ERROR)).toList()).isEmpty();
         audits.clear();
 
-        OperationId lost = journal.enqueueOwnerApproved(spec(WRITE_PROFILE, new CommandInput(new CommandText("id"), new Utf8Text(""), new Utf8Text(""))));
+        OperationId lost = journal.enqueueOwnerApproved(spec(WRITE_PROFILE, idCommand));
         journal.conflictOnFailedSaves(1);
 
         dispatcher(List.of()).open();
@@ -486,11 +486,12 @@ class DispatchStartGuardTest {
         assertThat(journal.require(lost).state()).as("nothing was stored on conflict (no retry loop), so the operation stays for recovery").isEqualTo(OperationState.STARTING);
         List<ILoggingEvent> errors = dispatcherLogs.list.stream().filter(event -> event.getLevel().isGreaterOrEqual(Level.ERROR)).toList();
         assertThat(errors).as("the failure is told to the log, not swallowed").hasSize(1);
-        assertThat(errors.get(0).getThrowableProxy()).isNotNull();
-        assertThat(errors.get(0).getThrowableProxy().getMessage()).contains(OperationErrorCode.OPERATION_DISPATCH_PERSISTENCE_FAILED.name());
+        assertThat(errors.getFirst().getThrowableProxy()).isNotNull();
+        assertThat(errors.getFirst().getThrowableProxy().getMessage()).contains(OperationErrorCode.OPERATION_DISPATCH_PERSISTENCE_FAILED.name());
         assertThat(audits).as("no outcome was stored, so none is audited").isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0518")
     @Test
     @DisplayName("settle retries CAS on concurrent cancel bumping STARTING to TERMINATING so no TERMINATING zombie or active slot remains")
     void settleRetriesCasWhenConcurrentCancelMovesToTerminating() {
@@ -515,16 +516,32 @@ class DispatchStartGuardTest {
         assertThat(journal.schedulingView(ConcurrencyLimits.defaults(), CLOCK.instant(), 10).activeTotal()).isZero();
     }
 
+    private static OperationRunner explicitUploadRunner(RunTargets runTargets, UploadService uploads) {
+        return new OperationRunner() {
+            @Override
+            public OperationKind kind() {
+                return OperationKind.UPLOAD;
+            }
+
+            @Override
+            public ExecutionReport run(Operation operation, ExecutionControl control) {
+                UploadJob job = new UploadJob(runTargets.of(operation), operation.targetRevision(), (UploadInput) operation.input(),
+                    new FilePermission.Explicit(new FileMode(0x1A0)));
+                return new ExecutionReport(uploads.upload(job, control), ExecutionTimeline.empty());
+            }
+        };
+    }
+
     private ExecutionDispatcher dispatcher(List<OperationRunner> runners) {
-        OperationEvents events = new OperationEvents(event -> { });
+        OperationEvents events = new OperationEvents(_ -> { });
         AuditGate auditGate = new AuditGate(audits::add);
         OutcomeAudit outcomeAudit = new OutcomeAudit(auditGate, journal, CLOCK);
         TerminalNotifier terminal = new TerminalNotifier(new StaticListableBeanFactory().getBeanProvider(TerminalOperationListener.class));
         OperationExpiry expiry = new OperationExpiry(journal, events, terminal, outcomeAudit, CLOCK);
-        TaskScheduler taskScheduler = proxy(TaskScheduler.class, (method, args) -> null);
+        TaskScheduler taskScheduler = proxy(TaskScheduler.class, (_, _) -> null);
         ExpiryTimers timers = new ExpiryTimers(taskScheduler, expiry);
         OperationWrites writes = new OperationWrites(journal, events, terminal, timers);
-        MaintenanceStore maintenanceStore = proxy(MaintenanceStore.class, (method, args) -> "occupied".equals(method) ? Boolean.FALSE : Optional.empty());
+        MaintenanceStore maintenanceStore = proxy(MaintenanceStore.class, (method, _) -> "occupied".equals(method) ? Boolean.FALSE : Optional.empty());
         MaintenanceView maintenance = new MaintenanceView(maintenanceStore);
         CommandPolicyStore policies = new CommandPolicyStore() {
             @Override
@@ -567,11 +584,11 @@ class DispatchStartGuardTest {
     }
 
     private static TargetPlatform platform(TargetOs os) {
-        return proxy(TargetPlatform.class, (method, args) -> switch (method) {
+        return proxy(TargetPlatform.class, (method, _) -> switch (method) {
             case "os" -> os;
             case "pathPolicy" -> new PathPolicyBinding.NoRootPolicy();
             case "permissionSupport" -> os == TargetOs.LINUX ? new PermissionSupport.Supported() : new PermissionSupport.Unsupported(UnsupportedReason.WINDOWS_SFTP_CHMOD);
-            case "elevationPlan" -> os == TargetOs.LINUX ? new ElevationPlan.NotSupported() : new ElevationPlan.NotSupported();
+            case "elevationPlan" -> new ElevationPlan.NotSupported();
             case "classify" -> io.github.jaeseongs95.opermand.domain.classify.CommandClassification.of(io.github.jaeseongs95.opermand.domain.classify.CommandClass.SAFE);
             case "commandLineGrammar" -> new io.github.jaeseongs95.opermand.domain.command.CommandLineGrammar() {
                 @Override

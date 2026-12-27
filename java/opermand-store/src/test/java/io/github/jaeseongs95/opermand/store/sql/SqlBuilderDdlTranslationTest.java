@@ -14,13 +14,17 @@ import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
 import io.github.jaeseongs95.opermand.store.sql.SqlBuilder.Database;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * Behavioral and boundary tests for {@link SqlBuilder#translateMigrationDdl} covering lexical handling of quoted strings,
  * line and block comments, timestamp precision syntax, reserved column quoting, and leading-comment ALTER TABLE rewriting.
  */
+@VeridgerKind("UNIT")
 class SqlBuilderDdlTranslationTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4155")
     @Test
     @DisplayName("Instance translateMigrationDdl resolves the DataSource dialect and rewrites statements")
     void instanceTranslateMigrationDdlUsesConnectedDialect() throws SQLException {
@@ -37,18 +41,20 @@ class SqlBuilderDdlTranslationTest {
         assertThat(translated).isEqualTo("ALTER TABLE demo ADD [scope] DATETIME2(6) NOT NULL");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4156")
     @Test
     @DisplayName("Preserves single-quoted strings, double-quoted identifiers, escaped quotes, and comments untouched")
     void preservesLiteralsEscapedQuotesAndComments() {
-        String sql = "CREATE TABLE _t1 (\n"
-                + "  -- position scope timestamp(6) inside line comment\n"
-                + "  /* block * comment with position and timestamp(6) */\n"
-                + "  note VARCHAR(64) DEFAULT 'it''s a timestamp(6) position',\n"
-                + "  \"quoted\"\"col\" VARCHAR(16),\n"
-                + "  ratio INTEGER CHECK (10 / 2 - 1 > 0),\n"
-                + "  position INTEGER,\n"
-                + "  scope VARCHAR(32)\n"
-                + ")";
+        String sql = """
+                CREATE TABLE _t1 (
+                  -- position scope timestamp(6) inside line comment
+                  /* block * comment with position and timestamp(6) */
+                  note VARCHAR(64) DEFAULT 'it''s a timestamp(6) position',
+                  "quoted""col" VARCHAR(16),
+                  ratio INTEGER CHECK (10 / 2 - 1 > 0),
+                  position INTEGER,
+                  scope VARCHAR(32)
+                )""";
 
         String mysql = SqlBuilder.translateMigrationDdl(Database.MYSQL, sql);
         assertThat(mysql)
@@ -71,6 +77,7 @@ class SqlBuilderDdlTranslationTest {
                 .contains("\"scope\" VARCHAR(32)");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4157")
     @Test
     @DisplayName("Handles unterminated quotes, comments at EOF, and trailing hyphen or slash characters safely")
     void handlesUnterminatedLexicalConstructsAtEndOfInput() {
@@ -88,6 +95,7 @@ class SqlBuilderDdlTranslationTest {
                 .isEqualTo("SELECT 1 /");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4158")
     @Test
     @DisplayName("Translates bare TIMESTAMP and TIMESTAMP(6) while preserving other parenthesized timestamp forms")
     void handlesTimestampPrecisionAndParenthesesBoundaries() {
@@ -109,21 +117,28 @@ class SqlBuilderDdlTranslationTest {
                 .isEqualTo("created_at TIMESTAMP(6)");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4159")
     @Test
     @DisplayName("Rewrites ALTER TABLE ADD COLUMN past leading whitespace, line comments, and block comments")
     void rewritesAlterAddColumnPastLeadingTrivia() {
-        String withTrivia = "  -- leading line comment\n"
-                + "  /* leading * block comment */\n"
-                + "  ALTER TABLE events ADD COLUMN occurred_at TIMESTAMP(6) NOT NULL  ";
+        String withTrivia = """
+                  -- leading line comment
+                  /* leading * block comment */
+                  ALTER TABLE events ADD COLUMN occurred_at TIMESTAMP(6) NOT NULL  \
+                """;
 
         assertThat(SqlBuilder.translateMigrationDdl(Database.ORACLE, withTrivia))
-                .isEqualTo("  -- leading line comment\n"
-                        + "  /* leading * block comment */\n"
-                        + "  ALTER TABLE events ADD (occurred_at TIMESTAMP(6) NOT NULL)");
+                .isEqualTo("""
+                  -- leading line comment
+                  /* leading * block comment */
+                  ALTER TABLE events ADD (occurred_at TIMESTAMP(6) NOT NULL)\
+                """);
         assertThat(SqlBuilder.translateMigrationDdl(Database.SQLSERVER, withTrivia))
-                .isEqualTo("  -- leading line comment\n"
-                        + "  /* leading * block comment */\n"
-                        + "  ALTER TABLE events ADD occurred_at DATETIME2(6) NOT NULL");
+                .isEqualTo("""
+                  -- leading line comment
+                  /* leading * block comment */
+                  ALTER TABLE events ADD occurred_at DATETIME2(6) NOT NULL\
+                """);
         assertThat(SqlBuilder.translateMigrationDdl(Database.H2, withTrivia))
                 .isEqualTo(withTrivia);
 
@@ -155,6 +170,7 @@ class SqlBuilderDdlTranslationTest {
                 .isEqualTo("CHECK (CHARACTER_LENGTH(name USING CODEUNITS32) >= 1)");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4160")
     @Test
     @DisplayName("Generates catalog index-existence queries with two bound placeholders for all seven database dialects")
     void rendersIndexExistsQueryAcrossAllSevenDialects() {
@@ -178,6 +194,7 @@ class SqlBuilderDdlTranslationTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4161")
     @Test
     @DisplayName("Handles VARCHAR length threshold boundaries, whitespace before parens, and nested/quoted/unclosed CHAR_LENGTH calls")
     void handlesVarcharThresholdCharLengthAndParenthesisEdgeCases() {
@@ -230,21 +247,24 @@ class SqlBuilderDdlTranslationTest {
                 .isEqualTo("CHAR_LENGTH('closed-at-eof'");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4162")
     @Test
     @DisplayName("Splits nullable UNIQUE constraints for SQL Server and Db2 across quoted NOT NULL columns, table clauses, and malformed fragments")
     void splitsNullableUniqueConstraintsAndHandlesTableClausesAndQuotedColumns() {
-        String mixed = "CREATE TABLE t_quoted (\n"
-                + "  \"col_a\" INT NOT NULL,\n"
-                + "  `col_b` INT NOT NULL,\n"
-                + "  [col_c] INT NOT NULL,\n"
-                + "  x INT NOT NULL,\n"
-                + "  note VARCHAR(32) DEFAULT 'a,b''c',\n"
-                + "  PRIMARY KEY (x),\n"
-                + "  UNIQUE (note),\n"
-                + "  CHECK (x > 0 AND \"col_a\" > 0),\n"
-                + "  FOREIGN KEY (x) REFERENCES other_tbl (x),\n"
-                + "  CONSTRAINT uq_mixed UNIQUE (\"col_a\", `col_b`, [col_c], x, note)\n"
-                + ")";
+        String mixed = """
+                CREATE TABLE t_quoted (
+                  "col_a" INT NOT  NULL,
+                  `col_b` INT NOT
+                  NULL,
+                  [col_c] INT NOT NULL,
+                  x INT NOT NULL,
+                  note VARCHAR(32) DEFAULT 'a,b''c',
+                  PRIMARY KEY (x),
+                  UNIQUE (note),
+                  CHECK (x > 0 AND "col_a" > 0),
+                  FOREIGN KEY (x) REFERENCES other_tbl (x),
+                  CONSTRAINT uq_mixed UNIQUE ("col_a", `col_b`, [col_c], x, note)
+                )""";
 
         List<String> sqlServer = SqlBuilder.translateMigrationStatements(Database.SQLSERVER, mixed);
         assertThat(sqlServer).hasSize(2);

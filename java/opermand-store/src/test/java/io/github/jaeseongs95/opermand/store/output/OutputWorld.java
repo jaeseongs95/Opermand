@@ -63,8 +63,8 @@ final class OutputWorld {
     /** Reserves and insists that the reservation was accepted. */
     OutputId reserve(OutputBinding binding, long expectedBytes, Instant at) {
         OutputReservation reservation = manifests.reserve(binding, expectedBytes, at, payloads.usable());
-        if (reservation instanceof OutputReservation.Reserved reserved) {
-            return reserved.id();
+        if (reservation instanceof OutputReservation.Reserved(OutputId id)) {
+            return id;
         }
         throw new AssertionError("The reservation was refused: " + reservation);
     }
@@ -90,13 +90,18 @@ final class OutputWorld {
     /** Puts bytes in a payload file the way the store would (owner only, no links), replacing what the file held. */
     void plant(Path file, byte[] content) throws IOException {
         try (FileChannel channel = files.openFresh(file)) {
-            channel.write(ByteBuffer.wrap(content));
+            ByteBuffer buffer = ByteBuffer.wrap(content);
+            while (buffer.hasRemaining()) {
+                if (channel.write(buffer) <= 0) {
+                    throw new IOException("File channel write made no progress");
+                }
+            }
         }
     }
 
-    /** Sets a charge directly, as an older version of the store would have left it, and reconciles the budget ledger to match. */
-    void forceCharge(OutputId id, long chargeBytes) {
-        aggregates.update(row(id).withChargeBytes(chargeBytes));
+    /** Sets a charge of 1024 directly, as an older version of the store would have left it, and reconciles the budget ledger to match. */
+    void forceOvercharge(OutputId id) {
+        aggregates.update(row(id).withChargeBytes(1024));
         manifests.reconcileBudget();
     }
 }

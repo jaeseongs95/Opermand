@@ -1,5 +1,6 @@
 package io.github.jaeseongs95.opermand.web.presentation;
 
+import java.io.Serial;
 import java.util.Objects;
 
 import org.springframework.http.HttpStatus;
@@ -12,6 +13,7 @@ import io.github.jaeseongs95.opermand.domain.error.ExecutionAttempt;
  */
 public final class AdminApiException extends RuntimeException {
 
+    @Serial
     private static final long serialVersionUID = 1L;
 
     private final HttpStatus status;

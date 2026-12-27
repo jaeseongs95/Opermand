@@ -3,7 +3,6 @@ package io.github.jaeseongs95.opermand.app.file;
 import java.util.Objects;
 import java.util.concurrent.CompletionException;
 
-import org.springframework.stereotype.Service;
 
 import io.github.jaeseongs95.opermand.app.admission.AdmissionTicket;
 import io.github.jaeseongs95.opermand.app.admission.RequestAdmission;
@@ -21,7 +20,6 @@ import io.github.jaeseongs95.opermand.domain.operation.OperationKind;
  *
  * <p>The method blocks the calling thread while it waits for a place, for at most the entrance's maximum wait.
  */
-@Service
 public class OperationUploadAdmission implements UploadAdmission {
 
     private final RequestAdmission entrance;
@@ -38,7 +36,7 @@ public class OperationUploadAdmission implements UploadAdmission {
      * @throws IllegalArgumentException when the operation is not an upload
      * @throws io.github.jaeseongs95.opermand.domain.error.RequestRefusedException the entrance or the intake refused, with the code of the limit or the conflict
      * @throws io.github.jaeseongs95.opermand.domain.error.DispatchRefusedException the audit of the new operation did not become durable (DECISION_AUDIT, AUDIT_FAILED), also when the
-     *     judgement is only a review; nothing is stored
+     *     judgment is only a review; nothing is stored
      */
     @Override
     public OperationId admit(NewOperation operation, OperationId id) {

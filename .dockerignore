@@ -1,4 +1,4 @@
-# Exclude version control, local build caches, and docs from Docker build context.
+# Exclude version control, local build caches, secrets, and docs from Docker build context.
 *
 !java/
 java/.gradle/
@@ -7,3 +7,11 @@ java/.sonar/
 java/build/
 java/**/build/
 java/**/build_test/
+*.env
+*.env.*
+java/**/.env
+java/**/.env.*
+*.pem
+*.key
+java/**/*.pem
+java/**/*.key

@@ -7,8 +7,6 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Supplier;
 
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionOperations;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -48,7 +46,6 @@ import io.github.jaeseongs95.opermand.domain.target.TargetLookup;
  * The use case only reads. The size of an entry is the UTF-8 bytes of the texts it carries (the command, its contexts, the paths, the texts of the result) plus a fixed amount
  * for the rest; the answer envelope of stage 4 may measure more exactly, and that measure replaces this one when it exists.
  */
-@Service
 public class HistoryService {
 
     /** The page size of the history (2.x {@code HISTORY_PAGE_SIZE}). */
@@ -61,25 +58,29 @@ public class HistoryService {
      * How many pages of the query one request walks: a bound on the work of one request, not on the history. When the bound is reached before a page is full, the answer
      * is the entries found so far and the cursor of the next position, and the next request goes on from there.
      */
-    private static final int MAX_QUERY_PAGES = 10_000 / PAGE_SIZE;
+    private static final int DEFAULT_MAX_QUERY_PAGES = 10_000 / PAGE_SIZE;
 
     private final HistoryQuery query;
     private final TargetSource targets;
     private final TransactionOperations readTx;
+    private final int maxQueryPages;
 
-    @Autowired
     public HistoryService(HistoryQuery query, TargetSource targets, PlatformTransactionManager transactionManager) {
-        this(query, targets, readOnly(transactionManager));
+        this(query, targets, readOnly(transactionManager), DEFAULT_MAX_QUERY_PAGES);
     }
 
     public HistoryService(HistoryQuery query, TargetSource targets) {
-        this(query, targets, TransactionOperations.withoutTransaction());
+        this(query, targets, TransactionOperations.withoutTransaction(), DEFAULT_MAX_QUERY_PAGES);
     }
 
-    private HistoryService(HistoryQuery query, TargetSource targets, TransactionOperations readTx) {
+    private HistoryService(HistoryQuery query, TargetSource targets, TransactionOperations readTx, int maxQueryPages) {
+        if (maxQueryPages < 1) {
+            throw new IllegalArgumentException("maxQueryPages must be positive");
+        }
         this.query = query;
         this.targets = targets;
         this.readTx = readTx;
+        this.maxQueryPages = maxQueryPages;
     }
 
     private static TransactionOperations readOnly(PlatformTransactionManager transactionManager) {
@@ -116,7 +117,7 @@ public class HistoryService {
     /** One operation with its full public metadata; one that does not exist or is not listed (its target is not registered) is {@code OPERATION_NOT_FOUND}. */
     public HistoryEntry entry(OperationId id) {
         Objects.requireNonNull(id, "id");
-        Supplier<Optional<Operation>> fetched = Objects.requireNonNull(readTx.execute(status -> query.fetchPublicMetadata(id)), "metadata");
+        Supplier<Optional<Operation>> fetched = Objects.requireNonNull(readTx.execute(_ -> query.fetchPublicMetadata(id)), "metadata");
         Operation operation = fetched.get().orElseThrow(() -> new RequestRefusedException(RequestErrorCode.OPERATION_NOT_FOUND));
         HistoryEntry entry = statusOf(operation).map(status -> new HistoryEntry(operation, status))
             .orElseThrow(() -> new RequestRefusedException(RequestErrorCode.OPERATION_NOT_FOUND));
@@ -134,9 +135,9 @@ public class HistoryService {
         List<HistoryEntry> listed = new ArrayList<>();
         HistoryCursor cursor = after;
         HistoryCursor resume = new HistoryCursor.End();
-        for (int pages = 0; pages < MAX_QUERY_PAGES && listed.size() <= PAGE_SIZE; pages++) {
+        for (int pages = 0; pages < maxQueryPages && listed.size() <= PAGE_SIZE; pages++) {
             HistoryCursor currentCursor = cursor;
-            Supplier<HistoryPage> fetched = Objects.requireNonNull(readTx.execute(status -> query.fetchPage(filter, currentCursor, PAGE_SIZE)), "page");
+            Supplier<HistoryPage> fetched = Objects.requireNonNull(readTx.execute(_ -> query.fetchPage(filter, currentCursor, PAGE_SIZE)), "page");
             HistoryPage page = fetched.get();
             for (Operation operation : page.operations()) {
                 statusOf(operation).ifPresent(status -> listed.add(new HistoryEntry(operation, status)));
@@ -161,8 +162,8 @@ public class HistoryService {
     /** {@code Optional} here has the one meaning "not listed": the target is not registered. */
     private Optional<TargetStatus> statusOf(Operation operation) {
         return switch (targets.lookup(operation.targetId())) {
-            case TargetLookup.NotRegistered notRegistered -> Optional.empty();
-            case TargetLookup.Disabled disabled -> Optional.of(TargetStatus.DISABLED);
+            case TargetLookup.NotRegistered _ -> Optional.empty();
+            case TargetLookup.Disabled _ -> Optional.of(TargetStatus.DISABLED);
             case TargetLookup.Found found -> Optional.of(isAsItRan(operation, found.target()) ? TargetStatus.ACTIVE : TargetStatus.CHANGED);
         };
     }
@@ -183,8 +184,8 @@ public class HistoryService {
             case UploadInput upload -> utf8(upload.remotePath().value()) + utf8(upload.fileName().value());
             case DownloadInput download -> utf8(download.remotePath().value()) + utf8(download.callerContext().value()) + utf8(download.displayContext().value());
         };
-        if (operation.settlement() instanceof Settlement.Settled settled && settled.result() instanceof RecordedResult.Executed executed) {
-            for (String text : executed.outcome().texts()) {
+        if (operation.settlement() instanceof Settlement.Settled(RecordedResult.Executed(var outcome), _, _, _)) {
+            for (String text : outcome.texts()) {
                 bytes += utf8(text);
             }
         }

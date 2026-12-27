@@ -3,7 +3,7 @@ package io.github.jaeseongs95.opermand.client.watch;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import java.io.File;
+import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.net.SocketTimeoutException;
 import java.net.http.HttpTimeoutException;
@@ -25,7 +25,11 @@ import tools.jackson.databind.json.JsonMapper;
 import io.github.jaeseongs95.opermand.client.HostKind;
 import io.github.jaeseongs95.opermand.client.autostart.CommandRunner;
 import io.github.jaeseongs95.opermand.client.autostart.CommandTimeoutException;
+import io.github.jaeseongs95.opermand.client.autostart.ProcessCommandRunner;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
+@VeridgerKind("CLI")
 class CompletionWakerTest {
 
     private static final JsonMapper JSON = new JsonMapper();
@@ -40,6 +44,7 @@ class CompletionWakerTest {
         return env;
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0098")
     @Test
     @DisplayName("Validates UUID targets, defers Claude Code to native asyncRewake, and rejects unsupported hosts")
     void validatesTargetsAndDefersClaudeCode() {
@@ -67,6 +72,55 @@ class CompletionWakerTest {
             .isInstanceOf(NullPointerException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0099")
+    @Test
+    @DisplayName("Rejects extended Windows device prefix entries in PATH before Path.of normalization")
+    void rejectsExtendedDevicePrefixInPath(@TempDir Path tempDir) throws Exception {
+        Path fakeCodex = Files.writeString(tempDir.resolve("codex.exe"), "bin", StandardCharsets.UTF_8);
+        Path fakeCodexUnix = Files.writeString(tempDir.resolve("codex"), "bin", StandardCharsets.UTF_8);
+        String extendedDir = "\\\\?\\" + tempDir.toAbsolutePath();
+        CommandRunner failIfCalled = new CommandRunner() {
+            @Override public CommandResult run(List<String> command) { throw new AssertionError("Should not run: " + command); }
+            @Override public long spawnDetached(List<String> command, Path workingDirectory) { throw new AssertionError(); }
+        };
+        CompletionWaker waker = new CompletionWaker(
+            envOf(Map.of("PATH", extendedDir, "path.separator", ";")),
+            JSON,
+            failIfCalled
+        );
+        assertThat(Files.isRegularFile(fakeCodex)).isTrue();
+        assertThat(Files.isRegularFile(fakeCodexUnix)).isTrue();
+        assertThat(waker.wake("codex", SESSION_UUID, RECEIPT_UUID, null))
+            .isEqualTo(CompletionWaker.WakeResult.unavailable("CODEX_EXECUTABLE_MISSING"));
+
+        // Reject extended prefixes, NUL, newlines, and outer whitespace across all path env vars
+        for (String badPath : List.of(
+            "\\\\?\\" + tempDir.toAbsolutePath().resolve("codex.exe"),
+            "\0" + fakeCodex,
+            fakeCodex + "\n",
+            " " + fakeCodex,
+            "\\\\?\\" + tempDir.toAbsolutePath()
+        )) {
+            CompletionWaker badCodexWaker = new CompletionWaker(
+                envOf(Map.of("OPERMAND_WAKE_EXECUTABLE", badPath, "CODEX_MANAGED_PACKAGE_ROOT", badPath)),
+                JSON,
+                failIfCalled
+            );
+            assertThat(badCodexWaker.wake("codex", SESSION_UUID, RECEIPT_UUID, null))
+                .as("bad codex path: %s", badPath)
+                .isEqualTo(CompletionWaker.WakeResult.unavailable("CODEX_EXECUTABLE_MISSING"));
+            CompletionWaker badAgyWaker = new CompletionWaker(
+                envOf(Map.of("ANTIGRAVITY_AGENTAPI_EXE", badPath, "ANTIGRAVITY_LS_ADDRESS", "127.0.0.1:1234", "ANTIGRAVITY_CSRF_TOKEN", "tok")),
+                JSON,
+                failIfCalled
+            );
+            assertThat(badAgyWaker.wake("antigravity", SESSION_UUID, RECEIPT_UUID, null))
+                .as("bad agy path: %s", badPath)
+                .isEqualTo(CompletionWaker.WakeResult.unavailable("ANTIGRAVITY_AGENTAPI_UNAVAILABLE"));
+        }
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0100")
     @Test
     @DisplayName("Wakes idle Antigravity conversation directly via agentapi send-message with explicit env allowlist")
     void wakesAntigravityDirectlyWithAllowlistedEnv(@TempDir Path tempDir) throws Exception {
@@ -74,7 +128,7 @@ class CompletionWakerTest {
         Files.writeString(fakeAgentApi, "bin", StandardCharsets.UTF_8);
 
         List<List<String>> calls = new ArrayList<>();
-        List<java.util.Set<String>> preservedEnvs = new ArrayList<>();
+        List<List<String>> wakeCalls = new ArrayList<>();
         CommandRunner okRunner = new CommandRunner() {
             @Override
             public CommandResult run(List<String> command) {
@@ -82,9 +136,8 @@ class CompletionWakerTest {
                 return new CommandResult(0, "{}", "");
             }
             @Override
-            public CommandResult run(List<String> command, java.util.Set<String> preserveEnvKeys) {
-                calls.add(command);
-                preservedEnvs.add(preserveEnvKeys);
+            public CommandResult runForAntigravityWake(List<String> command) {
+                wakeCalls.add(command);
                 return new CommandResult(0, "{}", "");
             }
             @Override public long spawnDetached(List<String> command, Path workingDirectory) { return 0L; }
@@ -100,13 +153,10 @@ class CompletionWakerTest {
         CompletionWaker waker = new CompletionWaker(env, JSON, okRunner);
         CompletionWaker.WakeResult result = waker.wake("antigravity", SESSION_UUID, RECEIPT_UUID, null);
         assertThat(result).isEqualTo(CompletionWaker.WakeResult.requested());
-        assertThat(calls).hasSize(1);
-        assertThat(calls.get(0)).containsExactly(
+        assertThat(calls).isEmpty();
+        assertThat(wakeCalls).hasSize(1);
+        assertThat(wakeCalls.getFirst()).containsExactly(
             fakeAgentApi.toString(), "agentapi", "send-message", SESSION_UUID, "[opermand:completion:" + RECEIPT_UUID + "]"
-        );
-        assertThat(preservedEnvs).hasSize(1);
-        assertThat(preservedEnvs.get(0)).containsExactlyInAnyOrder(
-            "ANTIGRAVITY_LS_ADDRESS", "ANTIGRAVITY_CSRF_TOKEN", "ANTIGRAVITY_PROJECT_ID", "ANTIGRAVITY_AGENTAPI_EXE"
         );
 
         // Missing executable or forbidden script extensions (.ps1/.cmd/.vbs/.js) fail closed
@@ -126,6 +176,7 @@ class CompletionWakerTest {
             .isEqualTo(CompletionWaker.WakeResult.unavailable("ANTIGRAVITY_LS_CONNECTION_MISSING"));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0101")
     @Test
     @DisplayName("Wakes idle Codex thread via explicit executable, managed root, or PATH and classifies failures")
     void wakesCodexAcrossLaunchersAndClassifiesFailures(@TempDir Path tempDir) throws Exception {
@@ -145,10 +196,10 @@ class CompletionWakerTest {
         };
 
         // 1. PATH discovery
-        StandardEnvironment pathEnv = envOf(Map.of("PATH", binDir.toString() + File.pathSeparator + tempDir));
+        StandardEnvironment pathEnv = envOf(Map.of("PATH", binDir + ";" + tempDir));
         CompletionWaker.WakeResult res = new CompletionWaker(pathEnv, JSON, okRunner).wake("codex", SESSION_UUID, RECEIPT_UUID, null);
         assertThat(res).isEqualTo(CompletionWaker.WakeResult.requested());
-        assertThat(calls.get(0)).containsExactly(
+        assertThat(calls.getFirst()).containsExactly(
             codexBin.toString(), "queue", "--thread", SESSION_UUID, "--message", "[opermand:completion:" + RECEIPT_UUID + "]", "--resume"
         );
 
@@ -166,7 +217,7 @@ class CompletionWakerTest {
         ));
         assertThat(new CompletionWaker(managedEnv, JSON, okRunner).wake("codex", SESSION_UUID, RECEIPT_UUID, null))
             .isEqualTo(CompletionWaker.WakeResult.requested());
-        assertThat(calls.get(0)).containsExactly(
+        assertThat(calls.getFirst()).containsExactly(
             nodeBin.toString(), codexJs.toString(), "queue", "--thread", SESSION_UUID, "--message", "[opermand:completion:" + RECEIPT_UUID + "]", "--resume"
         );
 
@@ -197,6 +248,7 @@ class CompletionWakerTest {
             .isEqualTo(CompletionWaker.WakeResult.unavailable("CODEX_EXECUTABLE_MISSING"));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0102")
     @Test
     @DisplayName("Classifies Antigravity send errors and Codex explicit/PATH/exit boundaries")
     void classifiesAntigravityAndCodexErrorBoundaries(@TempDir Path tempDir) throws Exception {
@@ -243,11 +295,11 @@ class CompletionWakerTest {
         assertThat(new CompletionWaker(envOf(Map.of("Path", tempDir.toString())), JSON,
             fixedRun(new CommandRunner.CommandResult(0, "", ""))).wake("codex", SESSION_UUID, RECEIPT_UUID, null))
             .isEqualTo(CompletionWaker.WakeResult.requested());
-        assertThat(new CompletionWaker(envOf(Map.of("PATH", tempDir.toString(), "path.separator", File.pathSeparator)), JSON,
+        assertThat(new CompletionWaker(envOf(Map.of("PATH", tempDir.toString(), "path.separator", ";")), JSON,
             fixedRun(new CommandRunner.CommandResult(0, "", ""))).wake("codex", SESSION_UUID, RECEIPT_UUID, null))
             .isEqualTo(CompletionWaker.WakeResult.requested());
         // Invalid managed root containing traversal segment falls closed
-        assertThat(new CompletionWaker(envOf(Map.of("CODEX_MANAGED_PACKAGE_ROOT", tempDir.toString() + "/../escape")), JSON,
+        assertThat(new CompletionWaker(envOf(Map.of("CODEX_MANAGED_PACKAGE_ROOT", tempDir + "/../escape")), JSON,
             fixedRun(new CommandRunner.CommandResult(0, "", ""))).wake("codex", SESSION_UUID, RECEIPT_UUID, null))
             .isEqualTo(CompletionWaker.WakeResult.unavailable("CODEX_EXECUTABLE_MISSING"));
 
@@ -270,6 +322,11 @@ class CompletionWakerTest {
             "ANTIGRAVITY_LS_ADDRESS", "127.0.0.1:41234"
         )), JSON, fixedRun(new CommandRunner.CommandResult(0, "", ""))).wake("antigravity", SESSION_UUID, RECEIPT_UUID, null))
             .isEqualTo(CompletionWaker.WakeResult.unavailable("ANTIGRAVITY_LS_CONNECTION_MISSING"));
+        assertThat(new CompletionWaker(envOf(Map.of(
+            "ANTIGRAVITY_AGENTAPI_EXE", fakeExe.toString(),
+            "ANTIGRAVITY_CSRF_TOKEN", "csrf-only"
+        )), JSON, fixedRun(new CommandRunner.CommandResult(0, "", ""))).wake("antigravity", SESSION_UUID, RECEIPT_UUID, null))
+            .isEqualTo(CompletionWaker.WakeResult.unavailable("ANTIGRAVITY_LS_CONNECTION_MISSING"));
 
         // Managed root exists with codex.js but no node in PATH -> falls back to PATH lookup and fails closed when absent
         Path managedNoNode = tempDir.resolve("managed-no-node");
@@ -285,20 +342,50 @@ class CompletionWakerTest {
             fixedRun(new CommandRunner.CommandResult(0, "", ""))).wake("codex", SESSION_UUID, RECEIPT_UUID, null))
             .isEqualTo(CompletionWaker.WakeResult.unavailable("CODEX_EXECUTABLE_MISSING"));
 
-        // Colon-separated PATH with blank/nonexistent segments and null-message runtime failure / null stderr
+        // Managed root whose bin directory is a symlink/junction must be rejected fail-closed.
+        Path realBinDir = tempDir.resolve("real-managed-bin");
+        Files.createDirectories(realBinDir);
+        Files.writeString(realBinDir.resolve("codex.js"), "ok", StandardCharsets.UTF_8);
+        Path linkedManagedRoot = tempDir.resolve("managed-linked");
+        Files.createDirectories(linkedManagedRoot);
+        Path binLink = linkedManagedRoot.resolve("bin");
+        io.github.jaeseongs95.opermand.client.TestClientFsLinks.createDirectoryLink(binLink, realBinDir);
+        try {
+            assertThat(new CompletionWaker(envOf(Map.of(
+                "CODEX_MANAGED_PACKAGE_ROOT", linkedManagedRoot.toString(),
+                "PATH", tempDir.toString()
+            )), JSON, fixedRun(new CommandRunner.CommandResult(0, "", ""))).wake("codex", SESSION_UUID, RECEIPT_UUID, null))
+                .isEqualTo(CompletionWaker.WakeResult.unavailable("CODEX_EXECUTABLE_MISSING"));
+        } finally {
+            Files.deleteIfExists(binLink);
+        }
+
+        // Colon-separated PATH with empty, whitespace-only, and nonexistent segments and null-message runtime failure / null stderr
         Path posixBin = tempDir.resolve("posix-bin");
         Files.createDirectories(posixBin);
         Files.writeString(posixBin.resolve("codex"), "bin", StandardCharsets.UTF_8);
         assertThat(new CompletionWaker(envOf(Map.of(
-            "PATH", " : /no/such/opermand/dir : " + posixBin.toString(),
+            "PATH", ": :/no/such/opermand/dir:" + posixBin,
             "path.separator", ":"
         )), JSON, fixedRun(new CommandRunner.CommandResult(1, "", null))).wake("codex", SESSION_UUID, RECEIPT_UUID, null))
             .isEqualTo(CompletionWaker.WakeResult.unknown("CODEX_QUEUE_EXIT_NONZERO"));
+        // Leading/trailing whitespace around a PATH segment must NOT be trimmed silently.
+        assertThat(new CompletionWaker(envOf(Map.of(
+            "PATH", " " + posixBin,
+            "path.separator", ";"
+        )), JSON, fixedRun(new CommandRunner.CommandResult(0, "", ""))).wake("codex", SESSION_UUID, RECEIPT_UUID, null))
+            .isEqualTo(CompletionWaker.WakeResult.unavailable("CODEX_EXECUTABLE_MISSING"));
+        assertThat(new CompletionWaker(envOf(Map.of(
+            "PATH", posixBin + " ",
+            "path.separator", ";"
+        )), JSON, fixedRun(new CommandRunner.CommandResult(0, "", ""))).wake("codex", SESSION_UUID, RECEIPT_UUID, null))
+            .isEqualTo(CompletionWaker.WakeResult.unavailable("CODEX_EXECUTABLE_MISSING"));
         assertThat(new CompletionWaker(envOf(Map.of("OPERMAND_WAKE_EXECUTABLE", codexExe.toString())), JSON,
             throwingRun(new IllegalStateException((String) null))).wake("codex", SESSION_UUID, RECEIPT_UUID, null))
             .isEqualTo(CompletionWaker.WakeResult.unknown("CODEX_QUEUE_EXEC_FAILED"));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0103")
     @Test
     @DisplayName("Classifies timeout failures by exception type and cause chain rather than message substring matching")
     void classifiesTimeoutsByExceptionTypeNotMessageText(@TempDir Path tempDir) throws Exception {
@@ -336,6 +423,137 @@ class CompletionWakerTest {
         assertThat(new CompletionWaker(agEnv, JSON, throwingRun(misleadingMessage))
             .wake("antigravity", SESSION_UUID, RECEIPT_UUID, null))
             .isEqualTo(CompletionWaker.WakeResult.unknown("ANTIGRAVITY_SEND_EXEC_FAILED"));
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0104")
+    @Test
+    @DisplayName("CompletionWaker integrates with real ProcessCommandRunner so child receives exact 4 Antigravity wake env vars and no untrusted secrets")
+    void wakesAntigravityThroughRealProcessCommandRunnerWithExactAllowlist(@TempDir Path tempDir) throws Exception {
+        String javaExe = ProcessHandle.current().info().command().orElseThrow();
+        String classpath = System.getProperty("java.class.path");
+        Path fakeAgentApi = tempDir.resolve("antigravity-agentapi.exe");
+        Files.writeString(fakeAgentApi, "bin", StandardCharsets.UTF_8);
+        Path dumpFile = tempDir.resolve("wake-env.txt");
+
+        ProcessBuilder parent = new ProcessBuilder(
+            javaExe, "-cp", classpath,
+            WakeIntegrationProbeParent.class.getName(),
+            javaExe, classpath, fakeAgentApi.toString(), dumpFile.toString()
+        );
+        Map<String, String> env = parent.environment();
+        env.put("ANTIGRAVITY_LS_ADDRESS", "127.0.0.1:41234");
+        env.put("ANTIGRAVITY_CSRF_TOKEN", "csrf-waker-val");
+        env.put("ANTIGRAVITY_PROJECT_ID", "proj-waker-val");
+        env.put("ANTIGRAVITY_AGENTAPI_EXE", fakeAgentApi.toString());
+        env.put("ANTIGRAVITY_EXTRA_SECRET", "drop-extra");
+        env.put("OPERMAND_MASTER_KEY", "drop-master");
+        env.put("RUSTC_WRAPPER", "/tmp/drop-rustc");
+        env.put("MALLOC_CONF", "prof:true");
+        env.put("GRADLE_OPTS", "-showversion");
+        env.put("AWS_SECRET_ACCESS_KEY", "drop-aws");
+        env.put("GITHUB_TOKEN", "drop-gh");
+        env.put("OPENAI_API_KEY", "drop-openai");
+        env.put("LC_API_TOKEN", "drop-lc-token");
+        env.put("XDG_SECRET_TOKEN", "drop-xdg-secret");
+        env.put("XDG_CONFIG_HOME", "/tmp/drop-xdg-config");
+        env.put("XDG_DATA_DIRS", "/tmp/drop-xdg-data");
+        parent.redirectErrorStream(true);
+
+        Process started = parent.start();
+        String output;
+        try (InputStream in = started.getInputStream()) {
+            output = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        }
+        assertThat(started.waitFor(15, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+        assertThat(started.exitValue()).as("probe output: %s", output).isZero();
+        assertThat(output.trim()).isEqualTo(
+            "RESULT=REQUESTED,CALLS=1,RUN_CALLS=0,"
+                + "ENV=LS=127.0.0.1:41234,CSRF=csrf-waker-val,PROJ=proj-waker-val,EXE=" + fakeAgentApi
+                + ",EXTRA=null,MASTER=null,RUSTC=null,MALLOC=null,GRADLE=null,AWS=null,GH=null,OPENAI=null"
+                + ",LC_TOK=null,XDG_SEC=null,XDG_CFG=null,XDG_DATA=null"
+        );
+
+        // Also confirm direct unmodified ProcessCommandRunner wiring executes the wake path cleanly.
+        StandardEnvironment directEnv = envOf(Map.of(
+            "ANTIGRAVITY_LS_ADDRESS", "127.0.0.1:41234",
+            "ANTIGRAVITY_CSRF_TOKEN", "csrf-waker-val",
+            "ANTIGRAVITY_PROJECT_ID", "proj-waker-val",
+            "ANTIGRAVITY_AGENTAPI_EXE", javaExe
+        ));
+        CompletionWaker.WakeResult directResult = new CompletionWaker(directEnv, JSON, new ProcessCommandRunner())
+            .wake("antigravity", SESSION_UUID, RECEIPT_UUID, null);
+        assertThat(directResult).isEqualTo(CompletionWaker.WakeResult.unknown("ANTIGRAVITY_SEND_EXIT_NONZERO"));
+    }
+
+    public static final class WakeIntegrationProbeParent {
+        static void main(String[] args) throws Exception {
+            String javaExe = args[0];
+            String classpath = args[1];
+            String fakeAgentApi = args[2];
+            Path dumpFile = Path.of(args[3]);
+            StandardEnvironment env = envOf(Map.of(
+                "ANTIGRAVITY_LS_ADDRESS", System.getenv("ANTIGRAVITY_LS_ADDRESS"),
+                "ANTIGRAVITY_CSRF_TOKEN", System.getenv("ANTIGRAVITY_CSRF_TOKEN"),
+                "ANTIGRAVITY_PROJECT_ID", System.getenv("ANTIGRAVITY_PROJECT_ID"),
+                "ANTIGRAVITY_AGENTAPI_EXE", fakeAgentApi
+            ));
+            ProcessCommandRunner realRunner = new ProcessCommandRunner();
+            List<List<String>> wakeCalls = new ArrayList<>();
+            List<List<String>> plainCalls = new ArrayList<>();
+            CommandRunner delegating = new CommandRunner() {
+                @Override
+                public CommandResult run(List<String> command) {
+                    plainCalls.add(command);
+                    return realRunner.run(List.of(javaExe, "-cp", classpath, WakeEnvDumpChild.class.getName(), dumpFile.toString()));
+                }
+
+                @Override
+                public CommandResult runForAntigravityWake(List<String> command) {
+                    wakeCalls.add(command);
+                    return realRunner.runForAntigravityWake(
+                        List.of(javaExe, "-cp", classpath, WakeEnvDumpChild.class.getName(), dumpFile.toString())
+                    );
+                }
+
+                @Override
+                public long spawnDetached(List<String> command, Path workingDirectory) {
+                    return realRunner.spawnDetached(command, workingDirectory);
+                }
+            };
+            CompletionWaker waker = new CompletionWaker(env, new JsonMapper(), delegating);
+            CompletionWaker.WakeResult res = waker.wake("antigravity", SESSION_UUID, RECEIPT_UUID, null);
+            List<String> expectedArgs = List.of(
+                fakeAgentApi, "agentapi", "send-message", SESSION_UUID, "[opermand:completion:" + RECEIPT_UUID + "]"
+            );
+            if (wakeCalls.size() != 1 || !wakeCalls.getFirst().equals(expectedArgs)) {
+                System.err.println("unexpected wake calls: " + wakeCalls);
+                System.exit(2);
+            }
+            String dumped = Files.readString(dumpFile, StandardCharsets.UTF_8).trim();
+            System.out.println("RESULT=" + res.state() + ",CALLS=" + wakeCalls.size() + ",RUN_CALLS=" + plainCalls.size() + ",ENV=" + dumped);
+        }
+    }
+
+    public static final class WakeEnvDumpChild {
+        static void main(String[] args) throws Exception {
+            String line = "LS=" + System.getenv("ANTIGRAVITY_LS_ADDRESS")
+                + ",CSRF=" + System.getenv("ANTIGRAVITY_CSRF_TOKEN")
+                + ",PROJ=" + System.getenv("ANTIGRAVITY_PROJECT_ID")
+                + ",EXE=" + System.getenv("ANTIGRAVITY_AGENTAPI_EXE")
+                + ",EXTRA=" + System.getenv("ANTIGRAVITY_EXTRA_SECRET")
+                + ",MASTER=" + System.getenv("OPERMAND_MASTER_KEY")
+                + ",RUSTC=" + System.getenv("RUSTC_WRAPPER")
+                + ",MALLOC=" + System.getenv("MALLOC_CONF")
+                + ",GRADLE=" + System.getenv("GRADLE_OPTS")
+                + ",AWS=" + System.getenv("AWS_SECRET_ACCESS_KEY")
+                + ",GH=" + System.getenv("GITHUB_TOKEN")
+                + ",OPENAI=" + System.getenv("OPENAI_API_KEY")
+                + ",LC_TOK=" + System.getenv("LC_API_TOKEN")
+                + ",XDG_SEC=" + System.getenv("XDG_SECRET_TOKEN")
+                + ",XDG_CFG=" + System.getenv("XDG_CONFIG_HOME")
+                + ",XDG_DATA=" + System.getenv("XDG_DATA_DIRS");
+            Files.writeString(Path.of(args[0]), line, StandardCharsets.UTF_8);
+        }
     }
 
     private static CommandRunner fixedRun(CommandRunner.CommandResult result) {

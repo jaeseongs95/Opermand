@@ -21,7 +21,11 @@ public record ClientFingerprint(String family) {
         if (request == null) {
             return "Other / Other";
         }
-        return classifyUserAgent(request.getHeader(HttpHeaders.USER_AGENT));
+        return switch (AdminRequestPolicy.readHeaderValue(request, HttpHeaders.USER_AGENT)) {
+            case AdminRequestPolicy.HeaderValue.Single(String raw) -> classifyUserAgent(raw);
+            case AdminRequestPolicy.HeaderValue.Absent ignored -> "Other / Other";
+            case AdminRequestPolicy.HeaderValue.Duplicate ignored -> "Other / Other";
+        };
     }
 
     public static String classifyUserAgent(String userAgent) {

@@ -4,7 +4,7 @@ import java.util.Objects;
 import java.util.regex.Pattern;
 
 /**
- * A host name that is not an IPv6 address. It applies the rules the URL Standard (https://url.spec.whatwg.org/#host-parsing) adds to a name written with the
+ * A host name that is not an IPv6 address. It applies the rules the URL Standard (<a href="https://url.spec.whatwg.org/#host-parsing">https://url.spec.whatwg.org/#host-parsing</a>) adds to a name written with the
  * characters {@code a-z 0-9 . - _}, which a pattern alone cannot: a name whose last label is a number is an IPv4 address and must be written in the one
  * canonical dotted form ({@code 127.1}, {@code 2130706433} and {@code 0x7f000001} are other spellings of an address and are refused), and an {@code xn--} label
  * must be a canonical Punycode label. 2.x let the WHATWG URL parser of Node decide this; Java has no such parser.

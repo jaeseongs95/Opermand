@@ -21,11 +21,14 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * Where the SFTP server program of a target is looked for. The test target has the program at a place that is in no list of the adapter's
  * defaults, and {@code sudo -n} of the test target starts an SFTP server only for the exact command line the adapter must write: the program as one quoted shell word.
  */
+@VeridgerKind("SEC")
 @Timeout(120)
 class SudoServerPlaceTest {
 
@@ -78,6 +81,7 @@ class SudoServerPlaceTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0919")
     @Test
     @DisplayName("a server program in a place that no default names is not found with the defaults: there is no server, and nothing is run")
     void theDefaultsDoNotKnowThePlace() {
@@ -87,6 +91,7 @@ class SudoServerPlaceTest {
         assertThat(commands).as("no command is run for a program that was not found").isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0920")
     @Test
     @DisplayName("the place an administrator named for the target is looked at before the usual ones, and the program starts under sudo -n with its path as one quoted word")
     void aNamedPlaceIsFoundAndQuoted() throws IOException {
@@ -96,15 +101,17 @@ class SudoServerPlaceTest {
         assertThat(commands).containsExactly("sudo -n '/opt/odd place/sftp-server'");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0921")
     @Test
     @DisplayName("a place with a single quote in it cannot become code: the quote is closed, escaped and opened again")
     void aQuoteInAPlaceIsEscaped() throws IOException {
-        SudoSftpChannels.Opening opening = open(target -> List.of(new SftpServerPath(QUOTE_PLACE)));
+        SudoSftpChannels.Opening opening = open(_ -> List.of(new SftpServerPath(QUOTE_PLACE)));
 
         assertOpened(opening);
         assertThat(commands).containsExactly("sudo -n '/opt/it'\\''s/sftp-server'");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0922")
     @Test
     @DisplayName("the usual places stay after the named ones: the list the adapter asks is the named places first, each place once")
     void theUsualPlacesFollowTheNamedOnes() {
@@ -116,10 +123,19 @@ class SudoServerPlaceTest {
         assertThat(places).startsWith(named, usual).containsAll(DefaultSftpServerPaths.USUAL_PLACES).doesNotHaveDuplicates();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0923")
     @Test
-    @DisplayName("what is no path of a POSIX target is refused when the place is made: relative, empty, with a line break or a NUL, or very long")
+    @DisplayName("what is no path of a POSIX target is refused when the place is made: relative, empty, with control/hidden Unicode, lone surrogates, or very long")
     void aPlaceMustBeAnAbsolutePath() {
-        for (String bad : List.of("", "sftp-server", "usr/lib/sftp-server", "/usr/lib/sftp-server\nrm -rf /", "/usr/lib/\0sftp-server", "/" + "a".repeat(600))) {
+        for (String bad : List.of(
+            "", "sftp-server", "usr/lib/sftp-server",
+            "/usr/lib/sftp-server\nrm -rf /", "/usr/lib/\0sftp-server",
+            "/usr/lib/\u202Esftp-server", "/usr/lib/\u200Bsftp-server",
+            "/usr/lib/" + (char) 0x3164 + "sftp-server", "/usr/lib/\u034Fsftp-server",
+            "/usr/lib/\u2028sftp-server", "/usr/lib/\uD800sftp-server",
+            "/usr/lib/" + new String(Character.toChars(0xE0001)) + "sftp-server",
+            "/" + "a".repeat(600)
+        )) {
             assertThatThrownBy(() -> new SftpServerPath(bad)).as("place %s", bad.length() > 40 ? bad.substring(0, 40) : bad).isInstanceOf(IllegalArgumentException.class);
         }
     }

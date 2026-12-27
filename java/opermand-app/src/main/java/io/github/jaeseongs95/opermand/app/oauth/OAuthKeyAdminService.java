@@ -5,13 +5,11 @@ import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessException;
-import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -31,7 +29,6 @@ import io.github.jaeseongs95.opermand.domain.oauth.OAuthKeyState;
  * and emergency immediate revocation ({@code force-retire} -> {@code RETIRED} with instant cache eviction).
  * Strictly separates file I/O from DB transactions ({@code A-TX-NO-FILE-IO}) and cleans up unused key files on DB failures or races.
  */
-@Service
 public final class OAuthKeyAdminService {
 
     private static final Logger LOG = LoggerFactory.getLogger(OAuthKeyAdminService.class);
@@ -42,6 +39,7 @@ public final class OAuthKeyAdminService {
     private final OAuthKeyBootstrapService bootstrapService;
     private final AuditLog auditLog;
     private final TransactionTemplate tx;
+    private final TransactionTemplate readTx;
     private final Clock clock;
 
     public OAuthKeyAdminService(
@@ -59,11 +57,13 @@ public final class OAuthKeyAdminService {
         this.bootstrapService = Objects.requireNonNull(bootstrapService, "bootstrapService");
         this.auditLog = Objects.requireNonNull(auditLog, "auditLog");
         this.tx = new TransactionTemplate(Objects.requireNonNull(txManager, "txManager"));
+        this.readTx = new TransactionTemplate(txManager);
+        this.readTx.setReadOnly(true);
         this.clock = Objects.requireNonNull(clock, "clock");
     }
 
     public List<SigningKeyRow> listKeys() {
-        List<SigningKeyRow> rows = tx.execute(status -> repository.listSigningKeys());
+        List<SigningKeyRow> rows = readTx.execute(_ -> repository.listSigningKeys());
         return rows == null ? List.of() : rows;
     }
 
@@ -73,8 +73,9 @@ public final class OAuthKeyAdminService {
      */
     public SigningKeyRow retireKey(OAuthKeyId keyId, String actor) {
         Objects.requireNonNull(keyId, "keyId");
+        OAuthAdminService.requireValidActor(actor, "actor");
         Path keyDir = requireKeyDirectory();
-        SigningKeyRow existing = tx.execute(status -> repository.findSigningKey(keyId).orElse(null));
+        SigningKeyRow existing = readTx.execute(_ -> repository.findSigningKey(keyId).orElse(null));
         if (existing == null || existing.state() != OAuthKeyState.ACTIVE) {
             throw new IllegalArgumentException("Signing key is not ACTIVE: " + keyId.value());
         }
@@ -83,7 +84,7 @@ public final class OAuthKeyAdminService {
         Instant now = clock.instant();
         List<SigningKeyRow> updatedRows;
         try {
-            updatedRows = tx.execute(status -> {
+            updatedRows = tx.execute(_ -> {
                 int changed = repository.markSigningKeyVerifyOnly(keyId, now);
                 if (changed != 1) {
                     throw new IllegalStateException("Concurrent state change while retiring key " + keyId.value());
@@ -93,13 +94,12 @@ public final class OAuthKeyAdminService {
                 ));
                 return repository.listSigningKeys();
             });
-        } catch (RuntimeException e) {
-            deleteKeyFileSafely(keyDir, replacement.keyId());
+        } catch (RuntimeException | Error e) {
+            deleteKeyFileSafely(keyDir, replacement.keyId(), e);
             throw e;
         }
         List<SigningKeyRow> safeRows = updatedRows == null ? List.of() : updatedRows;
-        Map<String, LoadedSigningKey> onDisk = keyStore.loadAllKeys(keyDir);
-        bootstrapService.publishSnapshot(safeRows, onDisk);
+        bootstrapService.reloadAndPublishKeyRing();
         appendAuditSafely(AuditAction.OAUTH_KEY_RETIRED, keyId.value(), "Retired OAuth signing key to VERIFY_ONLY; activated " + nextId.value() + " by " + actor);
         return safeRows.stream().filter(r -> r.keyId().equals(keyId)).findFirst().orElseThrow();
     }
@@ -113,8 +113,9 @@ public final class OAuthKeyAdminService {
      */
     public SigningKeyRow forceRetireKey(OAuthKeyId keyId, String actor) {
         Objects.requireNonNull(keyId, "keyId");
+        OAuthAdminService.requireValidActor(actor, "actor");
         Path keyDir = requireKeyDirectory();
-        SigningKeyRow existing = tx.execute(status -> repository.findSigningKey(keyId).orElse(null));
+        SigningKeyRow existing = readTx.execute(_ -> repository.findSigningKey(keyId).orElse(null));
         if (existing == null || existing.state() == OAuthKeyState.RETIRED) {
             throw new IllegalArgumentException("Signing key is missing or already RETIRED: " + keyId.value());
         }
@@ -124,10 +125,10 @@ public final class OAuthKeyAdminService {
         Instant now = clock.instant();
         ForceRetireOutcome outcome;
         try {
-            outcome = tx.execute(status -> executeForceRetireTransaction(keyId, replacement, now));
-        } catch (RuntimeException e) {
+            outcome = tx.execute(_ -> executeForceRetireTransaction(keyId, replacement, now));
+        } catch (RuntimeException | Error e) {
             if (replacement != null) {
-                deleteKeyFileSafely(keyDir, replacement.keyId());
+                deleteKeyFileSafely(keyDir, replacement.keyId(), e);
             }
             throw e;
         }
@@ -135,9 +136,10 @@ public final class OAuthKeyAdminService {
             deleteKeyFileSafely(keyDir, replacement.keyId());
         }
         List<SigningKeyRow> safeRows = outcome == null ? List.of() : outcome.rows();
-        Map<String, LoadedSigningKey> onDisk = keyStore.loadAllKeys(keyDir);
-        bootstrapService.publishSnapshot(safeRows, onDisk);
-        deleteKeyFileSafely(keyDir, keyId);
+        bootstrapService.runWithKeyRingLock(() -> {
+            bootstrapService.reloadAndPublishKeyRing();
+            deleteKeyFileSafely(keyDir, keyId);
+        });
         appendAuditSafely(AuditAction.OAUTH_KEY_FORCE_RETIRED, keyId.value(), "Emergency force-retired OAuth signing key by " + actor);
         return safeRows.stream().filter(r -> r.keyId().equals(keyId)).findFirst().orElseThrow();
     }
@@ -177,6 +179,16 @@ public final class OAuthKeyAdminService {
             keyStore.deleteKeyFileIfExists(keyDir, keyId);
         } catch (UncheckedIOException | UnsafeStorageException e) {
             LOG.warn("Failed to delete OAuth signing key file {}", keyId.value(), e);
+        }
+    }
+
+    private void deleteKeyFileSafely(Path keyDir, OAuthKeyId keyId, Throwable primary) {
+        Objects.requireNonNull(primary, "primary");
+        try {
+            keyStore.deleteKeyFileIfExists(keyDir, keyId);
+        } catch (RuntimeException | Error e) {
+            primary.addSuppressed(e);
+            LOG.warn("Failed to delete OAuth signing key file {} while unwinding prior failure", keyId.value(), e);
         }
     }
 

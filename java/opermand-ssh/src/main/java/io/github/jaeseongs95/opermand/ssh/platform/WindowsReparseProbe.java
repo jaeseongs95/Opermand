@@ -8,7 +8,6 @@ import io.github.jaeseongs95.opermand.app.remote.RemoteExecution;
 import io.github.jaeseongs95.opermand.app.remote.RemoteExecutor;
 import io.github.jaeseongs95.opermand.app.remote.RemoteTarget;
 import io.github.jaeseongs95.opermand.app.remote.SinkResult;
-import io.github.jaeseongs95.opermand.app.remote.TransferFailureCause;
 import io.github.jaeseongs95.opermand.app.remote.TransferLimits;
 import io.github.jaeseongs95.opermand.app.remote.WorkingDirectory;
 import io.github.jaeseongs95.opermand.domain.error.ExecutionErrorCode;
@@ -18,11 +17,11 @@ import io.github.jaeseongs95.opermand.domain.operation.ExitStatus;
 import io.github.jaeseongs95.opermand.domain.path.RemotePath;
 import io.github.jaeseongs95.opermand.domain.path.WindowsRemotePath;
 import io.github.jaeseongs95.opermand.domain.text.CommandText;
+import io.github.jaeseongs95.opermand.ssh.sftp.ElevationProbe;
 import io.github.jaeseongs95.opermand.ssh.sftp.HiddenLinkProbe;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.Objects;
-import org.springframework.stereotype.Component;
 import org.springframework.util.unit.DataSize;
 
 /**
@@ -37,7 +36,6 @@ import org.springframework.util.unit.DataSize;
  * replace it, because the information is only in the target's file system and its SFTP server does not pass it on (docs/external-programs). Nothing is started on this server.
  * Only a Windows path is looked at: a POSIX target's SFTP server shows its links, and {@code RemotePathChecker} refuses them.
  */
-@Component
 public final class WindowsReparseProbe implements HiddenLinkProbe {
 
     private static final int FOUND = 3;
@@ -52,7 +50,7 @@ public final class WindowsReparseProbe implements HiddenLinkProbe {
      * anything else, so that it does not depend on the caller.
      */
     private static final String SCRIPT = "$ErrorActionPreference='Stop';"
-        + "$p=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + PLACEHOLDER + "')).Replace('/','\\');"
+        + "$p=[Text.UTF8Encoding]::new($false,$true).GetString([Convert]::FromBase64String('" + PLACEHOLDER + "')).Replace('/','\\');"
         + "if($p -notmatch '^[A-Za-z]:\\\\.'){exit " + UNREADABLE + "};"
         + "$c=$p.Substring(0,3);"
         + "foreach($x in $p.Substring(3).Split('\\')){$c=[IO.Path]::Combine($c,$x);"
@@ -82,27 +80,14 @@ public final class WindowsReparseProbe implements HiddenLinkProbe {
         String encoded = Base64.getEncoder().encodeToString(path.value().getBytes(StandardCharsets.UTF_8));
         PreparedCommand command = wrapper.prepare(new CommandText(SCRIPT.replace(PLACEHOLDER, encoded)), new WorkingDirectory.Default());
         ExecutionLimits executionLimits = new ExecutionLimits(limits.deadline(), ExecutionLimits.DEFAULT_STOP_GRACE, DataSize.ofKilobytes(16));
-        ExecutionOutcome outcome = executor.run(new RemoteExecution(target, command, executionLimits, ExecReply.NOT_AWAITED), frame -> new SinkResult.Accepted(), control).outcome();
-        if (outcome.reason() == ExecutionReason.EXIT && outcome.exit() instanceof ExitStatus.Exited exited && outcome.failure().code() != ExecutionErrorCode.SSH_CONNECT_FAILED) {
-            return switch (exited.code()) {
+        ExecutionOutcome outcome = executor.run(new RemoteExecution(target, command, executionLimits, ExecReply.NOT_AWAITED), _ -> new SinkResult.Accepted(), control).outcome();
+        if (outcome.reason() == ExecutionReason.EXIT && outcome.exit() instanceof ExitStatus.Exited(int code) && outcome.failure().code() != ExecutionErrorCode.SSH_CONNECT_FAILED) {
+            return switch (code) {
                 case 0 -> new Clear();
                 case FOUND -> new Linked();
                 default -> new Unverified();
             };
         }
-        return new NotRun(causeOf(outcome));
-    }
-
-    private TransferFailureCause causeOf(ExecutionOutcome outcome) {
-        if (outcome.failure().code() == ExecutionErrorCode.SSH_CONNECT_FAILED) {
-            return TransferFailureCause.CONNECT_FAILED;
-        }
-        return switch (outcome.reason()) {
-            case EXIT, TRANSPORT_LOST -> TransferFailureCause.TRANSPORT_LOST;
-            case DEADLINE -> TransferFailureCause.DEADLINE;
-            case CANCEL -> TransferFailureCause.CANCELLED;
-            case CHANNEL_OPEN_FAILED -> TransferFailureCause.CHANNEL_OPEN_FAILED;
-            case INPUT_FAILED -> TransferFailureCause.LOCAL_IO_FAILED;
-        };
+        return new NotRun(ElevationProbe.causeOf(outcome));
     }
 }

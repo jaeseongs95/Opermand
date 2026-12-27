@@ -18,7 +18,6 @@ import java.util.function.Supplier;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.jdbc.core.simple.JdbcClient;
-import org.springframework.stereotype.Repository;
 
 import io.github.jaeseongs95.opermand.app.journal.OperationQueueView;
 import io.github.jaeseongs95.opermand.app.journal.TargetFilter;
@@ -40,7 +39,6 @@ import io.github.jaeseongs95.opermand.domain.target.TargetRevision;
  * {@link OperationQueueView} over the journal tables: the counts and lists the scheduler's decision needs, read in one transaction and handed over as the domain's
  * {@code SchedulingView}. Nothing here decides; the decision is {@code OperationScheduler}'s.
  */
-@Repository
 public class JdbcOperationQueueView implements OperationQueueView {
 
     private final OperationRowRepository operations;
@@ -48,7 +46,7 @@ public class JdbcOperationQueueView implements OperationQueueView {
     private final Digester digester;
     private final JdbcClient jdbc;
 
-    public JdbcOperationQueueView(
+    JdbcOperationQueueView(
         OperationRowRepository operations,
         OperationStorage storage,
         Digester digester,
@@ -97,8 +95,8 @@ public class JdbcOperationQueueView implements OperationQueueView {
             }
             Set<String> conflictHashes = new LinkedHashSet<>();
             for (QueuedOperation entry : queued) {
-                if (entry.conflictKey() instanceof ConflictKey.Of key) {
-                    conflictHashes.add(digester.digestUtf8(key.value()).hex());
+                if (entry.conflictKey() instanceof ConflictKey.Of(String value)) {
+                    conflictHashes.add(digester.digestUtf8(value).hex());
                 }
             }
             if (!conflictHashes.isEmpty()) {
@@ -106,19 +104,23 @@ public class JdbcOperationQueueView implements OperationQueueView {
                 }
                 Set<HeldFence> heldFences = new HashSet<>();
                 List<String> hashList = List.copyOf(conflictHashes);
-                for (int start = 0; start < hashList.size(); start += 500) {
-                    List<String> slice = hashList.subList(start, Math.min(start + 500, hashList.size()));
-                    jdbc.sql("SELECT target_id, target_revision, conflict_digest FROM operation_fence WHERE conflict_digest IN (:hashes)")
-                        .param("hashes", slice)
-                        .query(rs -> {
-                            heldFences.add(new HeldFence(rs.getString("target_id"), rs.getString("target_revision"), rs.getString("conflict_digest")));
-                        });
+                for (int tStart = 0; tStart < targetList.size(); tStart += 500) {
+                    List<String> targetSlice = targetList.subList(tStart, Math.min(tStart + 500, targetList.size()));
+                    for (int start = 0; start < hashList.size(); start += 500) {
+                        List<String> slice = hashList.subList(start, Math.min(start + 500, hashList.size()));
+                        jdbc.sql("SELECT target_id, target_revision, conflict_digest FROM operation_fence WHERE target_id IN (:targets) AND conflict_digest IN (:hashes)")
+                            .param("targets", targetSlice)
+                            .param("hashes", slice)
+                            .query(rs -> {
+                                heldFences.add(new HeldFence(rs.getString("target_id"), rs.getString("target_revision"), rs.getString("conflict_digest")));
+                            });
+                    }
                 }
                 for (QueuedOperation entry : queued) {
-                    if (entry.conflictKey() instanceof ConflictKey.Of key) {
-                        String hash = digester.digestUtf8(key.value()).hex();
+                    if (entry.conflictKey() instanceof ConflictKey.Of(String value)) {
+                        String hash = digester.digestUtf8(value).hex();
                         if (heldFences.contains(new HeldFence(entry.targetId().value(), entry.targetRevision().hex(), hash))) {
-                            fenced.add(new FenceKey(entry.targetId(), entry.targetRevision(), key.value()));
+                            fenced.add(new FenceKey(entry.targetId(), entry.targetRevision(), value));
                         }
                     }
                 }
@@ -167,7 +169,7 @@ public class JdbcOperationQueueView implements OperationQueueView {
         Collection<OperationState> wanted = Set.copyOf(states);
         Pageable page = PageRequest.ofSize(limit);
         List<OperationRow> rows = switch (filter) {
-            case TargetFilter.AnyTarget any -> operations.findByStateInOrderByCreatedAtAscIdAsc(wanted, page);
+            case TargetFilter.AnyTarget _ -> operations.findByStateInOrderByCreatedAtAscIdAsc(wanted, page);
             case TargetFilter.OnlyTarget only -> operations.findByTargetIdAndStateInOrderByCreatedAtAscIdAsc(only.targetId().value(), wanted, page);
         };
         List<OperationStorage.LoadedOperation> raw = storage.fetchRawBatch(rows);

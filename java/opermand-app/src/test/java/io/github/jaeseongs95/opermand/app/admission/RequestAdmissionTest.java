@@ -20,8 +20,11 @@ import io.github.jaeseongs95.opermand.domain.error.CapacityErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.ErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
 import io.github.jaeseongs95.opermand.domain.schedule.AdmissionLimits;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /** The entrance of the requests (stage 3 design 8.2 group G6): cases B-372 to B-378. */
+@VeridgerKind("UNIT")
 class RequestAdmissionTest {
 
     private ThreadPoolTaskScheduler scheduler;
@@ -49,13 +52,14 @@ class RequestAdmissionTest {
 
     private static ErrorCode refusedWith(CompletionStage<?> stage) {
         CompletableFuture<?> future = stage.toCompletableFuture();
-        future.handle((value, error) -> null).join();
+        future.handle((_, _) -> null).join();
         assertThat(future).isCompletedExceptionally();
         Throwable failure = future.exceptionNow();
         assertThat(failure).isInstanceOf(RequestRefusedException.class);
         return ((RequestRefusedException) failure).code();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3933")
     @Test
     @DisplayName("the default limits are 8 active, 32 queued, 5 seconds of waiting and 64 detached; an invalid limit is refused when it is built")
     void defaultsAndInvalidLimits() {
@@ -71,6 +75,7 @@ class RequestAdmissionTest {
         assertThatThrownBy(() -> new AdmissionLimits(new Capacity(1), 0, Duration.ofMillis(Integer.MAX_VALUE + 1L), 0)).isInstanceOf(IllegalArgumentException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3934")
     @Test
     @DisplayName("the waiters are served in the order they came, a newcomer does not pass them, a full line refuses, and release is idempotent")
     void firstComeFirstServed() {
@@ -92,6 +97,7 @@ class RequestAdmissionTest {
         assertThat(entrance.snapshot()).isEqualTo(new AdmissionSnapshot(0, 0, 0, false));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3935")
     @Test
     @DisplayName("a waiter that is cancelled leaves the line with REQUEST_ABORTED, an already cancelled request is refused, and a granted request keeps its place when it is cancelled")
     void cancelOfWaitersAndOwners() {
@@ -118,6 +124,7 @@ class RequestAdmissionTest {
         assertThat(entrance.snapshot()).isEqualTo(new AdmissionSnapshot(0, 0, 0, false));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3936")
     @Test
     @DisplayName("a waiter whose time is up is refused with REQUEST_QUEUE_TIMEOUT, leaves the line, and the holder keeps its place")
     void waitingTimesOut() {
@@ -129,6 +136,7 @@ class RequestAdmissionTest {
         assertThat(granted(entrance.acquire(new CancelSource()))).isNotNull();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3937")
     @Test
     @DisplayName("a detached request frees its place for the next waiter, detach is idempotent, the detached limit is REQUEST_WAIT_LIMIT, and release gives the count back")
     void detach() {
@@ -150,6 +158,7 @@ class RequestAdmissionTest {
         assertThat(entrance.snapshot()).isEqualTo(new AdmissionSnapshot(0, 0, 0, false));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3938")
     @Test
     @DisplayName("a closed entrance refuses the waiters and every later request with REQUEST_QUEUE_CLOSED, and the owners keep their places until they release")
     void close() {
@@ -166,6 +175,7 @@ class RequestAdmissionTest {
         assertThat(entrance.snapshot()).isEqualTo(new AdmissionSnapshot(0, 0, 0, true));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3939")
     @Test
     @DisplayName("with no queue and no detach room a full entrance refuses at once with REQUEST_QUEUE_FULL and detach with REQUEST_WAIT_LIMIT")
     void zeroQueueAndZeroDetach() {
@@ -181,6 +191,7 @@ class RequestAdmissionTest {
         assertThat(entrance.snapshot().active()).isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3940")
     @Test
     @DisplayName("promote rejects an already-expired waiter with REQUEST_QUEUE_TIMEOUT even before its timer fires and tolerates null timer handles")
     void promoteRejectsExpiredWaiterAndHandlesNullTimer() {
@@ -217,6 +228,7 @@ class RequestAdmissionTest {
         holder.detach();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3941")
     @Test
     @DisplayName("rolls back queued waiter on TaskRejectedException and cancels late timer if already promoted")
     void rollsBackOnSchedulerRejectAndCancelsTimerIfAlreadyPromoted() {
@@ -234,13 +246,13 @@ class RequestAdmissionTest {
         java.util.concurrent.atomic.AtomicBoolean timerCancelled = new java.util.concurrent.atomic.AtomicBoolean();
         java.util.concurrent.atomic.AtomicReference<AdmissionTicket> holderRef = new java.util.concurrent.atomic.AtomicReference<>();
         java.util.concurrent.ScheduledFuture<Object> mockFuture = org.mockito.Mockito.mock();
-        org.mockito.Mockito.when(mockFuture.cancel(false)).thenAnswer(inv -> {
+        org.mockito.Mockito.when(mockFuture.cancel(false)).thenAnswer(_ -> {
             timerCancelled.set(true);
             return true;
         });
         org.springframework.scheduling.TaskScheduler promoteDuringSchedule = org.mockito.Mockito.mock(org.springframework.scheduling.TaskScheduler.class);
         org.mockito.Mockito.when(promoteDuringSchedule.schedule(org.mockito.ArgumentMatchers.any(Runnable.class), org.mockito.ArgumentMatchers.any(java.time.Instant.class)))
-            .thenAnswer(inv -> {
+            .thenAnswer(_ -> {
                 holderRef.get().release();
                 return mockFuture;
             });
@@ -252,6 +264,7 @@ class RequestAdmissionTest {
         second.release();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3942")
     @Test
     @DisplayName("releases active slot when scheduler throws after concurrent promotion and promotes waiting requests")
     void releasesActiveSlotWhenSchedulerThrowsAfterConcurrentPromotion() {
@@ -260,7 +273,7 @@ class RequestAdmissionTest {
         java.util.concurrent.ScheduledFuture<Object> okFuture = org.mockito.Mockito.mock();
         org.springframework.scheduling.TaskScheduler promoteThenThrow = org.mockito.Mockito.mock(org.springframework.scheduling.TaskScheduler.class);
         org.mockito.Mockito.when(promoteThenThrow.schedule(org.mockito.ArgumentMatchers.any(Runnable.class), org.mockito.ArgumentMatchers.any(java.time.Instant.class)))
-            .thenAnswer(inv -> {
+            .thenAnswer(_ -> {
                 if (shouldThrow.getAndSet(false)) {
                     holderRef.get().release();
                     throw new org.springframework.core.task.TaskRejectedException("scheduler rejected after promote");
@@ -285,5 +298,22 @@ class RequestAdmissionTest {
         assertThat(admission.snapshot()).isEqualTo(new AdmissionSnapshot(1, 0, 0, false));
         subsequent.release();
         assertThat(admission.snapshot()).isEqualTo(new AdmissionSnapshot(0, 0, 0, false));
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3943")
+    @Test
+    @DisplayName("reusing a CancelSource across 5,000 settled queued requests retains zero listeners and zero CompletableFuture dependents")
+    void reusedCancelSourceRetainsNoNodesAfterManyWaits() {
+        RequestAdmission admission = entrance(1, 2, Duration.ofSeconds(30), 0);
+        CancelSource sharedCancel = new CancelSource();
+        for (int i = 0; i < 5_000; i++) {
+            AdmissionTicket holder = granted(admission.acquire(new CancelSource()));
+            CompletionStage<AdmissionTicket> queued = admission.acquire(sharedCancel);
+            holder.release();
+            queued.toCompletableFuture().join().release();
+        }
+        assertThat(admission.snapshot()).isEqualTo(new AdmissionSnapshot(0, 0, 0, false));
+        assertThat(sharedCancel.activeListenerCount()).isZero();
+        assertThat(sharedCancel.requestedDependentCount()).isZero();
     }
 }

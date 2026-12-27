@@ -11,8 +11,8 @@ public record FileName(String value) {
 
     public FileName {
         Objects.requireNonNull(value, "value");
-        if (!SHAPE.matcher(value).matches() || new Utf8Text(value).hasHiddenCharacters()) {
-            throw new IllegalArgumentException("A file name is 1 to 255 characters without a control, hidden character, slash or backslash");
+        if (".".equals(value) || "..".equals(value) || !SHAPE.matcher(value).matches() || new Utf8Text(value).hasHiddenCharacters()) {
+            throw new IllegalArgumentException("A file name is 1 to 255 characters without a control, hidden character, slash, backslash, or '.'/'..'");
         }
     }
 }

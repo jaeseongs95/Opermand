@@ -35,7 +35,7 @@ public class SystemdEntry {
                 "/var/lib/opermand",
                 "/etc/opermand/opermand.env",
                 "/usr/bin/java",
-                "/usr/share/opermand/opermand-server.jar"
+                "/usr/lib/opermand/opermand.jar"
             );
         }
     }
@@ -58,6 +58,13 @@ public class SystemdEntry {
     /** Renders the canonical systemd unit file with safe restart-loop protection ({@code RestartPreventExitStatus=78}). */
     public String renderUnitFile(UnitOptions options) {
         Objects.requireNonNull(options, "options");
+        requireNoControlLineBreak(options.description(), "description");
+        requireNoControlLineBreak(options.user(), "user");
+        requireNoControlLineBreak(options.group(), "group");
+        requireNoControlLineBreak(options.workingDirectory(), "workingDirectory");
+        requireNoControlLineBreak(options.environmentFile(), "environmentFile");
+        requireNoControlLineBreak(options.javaExecutable(), "javaExecutable");
+        requireNoControlLineBreak(options.jarPath(), "jarPath");
         return """
             [Unit]
             Description=%s
@@ -70,7 +77,7 @@ public class SystemdEntry {
             Group=%s
             WorkingDirectory=%s
             EnvironmentFile=%s
-            ExecStart=%s -jar %s
+            ExecStart=%s --enable-native-access=ALL-UNNAMED -jar %s
             Restart=on-failure
             RestartSec=2s
             SuccessExitStatus=143
@@ -110,5 +117,15 @@ public class SystemdEntry {
     private static String parentDirOf(String jarPath) {
         int slash = jarPath.lastIndexOf('/');
         return slash > 0 ? jarPath.substring(0, slash) : "/usr/lib/opermand";
+    }
+
+    private static void requireNoControlLineBreak(String value, String field) {
+        Objects.requireNonNull(value, field);
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c == '\r' || c == '\n' || c == '\0') {
+                throw new IllegalArgumentException("systemd unit field '" + field + "' must not contain CR, LF, or NUL");
+            }
+        }
     }
 }

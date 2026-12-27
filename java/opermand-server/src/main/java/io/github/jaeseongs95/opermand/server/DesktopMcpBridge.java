@@ -161,10 +161,10 @@ final class DesktopMcpBridge implements DesktopMcpPort {
             case DESKTOP_READY -> DesktopReadinessStateWire.DESKTOP_READY;
             case CAPTURE_UNAVAILABLE -> DesktopReadinessStateWire.CAPTURE_UNAVAILABLE;
         };
-        String generation = readiness.generation() instanceof DesktopGeneration.GenerationHex g ? g.hex() : null;
-        String sessionRef = readiness.sessionRef() instanceof DesktopSessionRef.SessionRefName ref ? ref.value() : null;
-        String resourceGeneration = readiness.resourceGeneration() instanceof DesktopGeneration.GenerationHex g ? g.hex() : null;
-        Long osSessionId = readiness.osSessionId() instanceof DesktopOsSessionId.OsSessionNumber n ? n.value() : null;
+        String generation = readiness.generation() instanceof DesktopGeneration.GenerationHex(String hex) ? hex : null;
+        String sessionRef = readiness.sessionRef() instanceof DesktopSessionRef.SessionRefName(String value) ? value : null;
+        String resourceGeneration = readiness.resourceGeneration() instanceof DesktopGeneration.GenerationHex(String hex) ? hex : null;
+        Long osSessionId = readiness.osSessionId() instanceof DesktopOsSessionId.OsSessionNumber(long value) ? value : null;
         Boolean locked = switch (readiness.locked()) {
             case LOCKED -> Boolean.TRUE;
             case UNLOCKED -> Boolean.FALSE;

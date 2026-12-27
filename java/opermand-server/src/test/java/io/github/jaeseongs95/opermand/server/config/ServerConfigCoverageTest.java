@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.github.jaeseongs95.opermand.app.i18n.PortalMessages;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthServerSettings;
 import io.github.jaeseongs95.opermand.app.remote.HostKeyMode;
 import io.github.jaeseongs95.opermand.app.remote.SecretValue;
 import io.github.jaeseongs95.opermand.app.storage.AclPrivateStorage;
@@ -15,7 +16,6 @@ import io.github.jaeseongs95.opermand.server.lifecycle.RestartRequester;
 import io.github.jaeseongs95.opermand.server.lifecycle.StartupFailureGuard;
 import io.github.jaeseongs95.opermand.web.presentation.AdminApiException;
 import java.io.ByteArrayInputStream;
-import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileStore;
@@ -29,19 +29,28 @@ import java.time.ZoneOffset;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.SpringApplication;
 import org.springframework.core.env.MapPropertySource;
+import org.springframework.core.env.PropertySource;
 import org.springframework.core.env.StandardEnvironment;
 import org.springframework.mock.env.MockEnvironment;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class ServerConfigCoverageTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4273")
     @Test
     @DisplayName("SettingsKeys.parse rejects malformed catalog JSON structures and skips unknown removedKeys fields")
-    void settingsKeysParseBoundaries() throws Exception {
+    void settingsKeysParseBoundaries() {
         assertThatThrownBy(() -> SettingsKeys.parse(stream("[]")))
             .isInstanceOf(IllegalStateException.class)
             .hasMessageContaining("JSON object");
@@ -76,13 +85,14 @@ class ServerConfigCoverageTest {
         assertThat(parsed.allowedKeys()).containsExactly("BRIDGE_MCP_PORT");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4274")
     @Test
     @DisplayName("SecretEnvFileLoader handles blank property, read IO errors, export tabs, key classes, and quote escapes")
     void secretEnvFileLoaderBoundaries(@TempDir Path tempDir) throws Exception {
         SecretEnvFileLoader loader = new SecretEnvFileLoader();
 
         MockEnvironment blankEnv = new MockEnvironment().withProperty(SecretEnvFileLoader.FILE_PROPERTY, "   ");
-        loader.postProcessEnvironment(blankEnv, null);
+        loader.postProcessEnvironment(blankEnv, new SpringApplication());
         assertThat(blankEnv.getPropertySources().contains(SecretEnvFileLoader.PROPERTY_SOURCE_NAME)).isFalse();
 
         assertThatThrownBy(() -> loader.parseFile(tempDir))
@@ -92,7 +102,7 @@ class ServerConfigCoverageTest {
         Files.writeString(envFile, """
             # comment
             export\tbridge.key-1_aZ0 = "line1\\nline2\\r\\t\\"\\\\\\q\\"end"
-            export SPACE_EXPORT = "trailing-backslash\\"
+            export SPACE_EXPORT = "trailing-backslash\\\\"
             SINGLE_KEY = 'single-val'
             SHORT_VAL = x
             EMPTY_VAL =
@@ -103,6 +113,12 @@ class ServerConfigCoverageTest {
         assertThat(parsed.get("SINGLE_KEY")).isEqualTo("single-val");
         assertThat(parsed.get("SHORT_VAL")).isEqualTo("x");
         assertThat(parsed.get("EMPTY_VAL")).isEqualTo("");
+
+        Path escapedClosingQuote = tempDir.resolve("bad-escaped-closing-quote.env");
+        Files.writeString(escapedClosingQuote, "KEY=\"trailing-backslash\\\"\n", StandardCharsets.UTF_8);
+        assertThatThrownBy(() -> loader.parseFile(escapedClosingQuote))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("Unterminated");
 
         Path unterminatedSingle = tempDir.resolve("bad-single.env");
         Files.writeString(unterminatedSingle, "KEY='unterminated\n", StandardCharsets.UTF_8);
@@ -135,6 +151,7 @@ class ServerConfigCoverageTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4275")
     @Test
     @DisplayName("BridgeTargetsConverter validates trailing tokens, missing fields, blank display names, and OS-specific python/windows blocks")
     void bridgeTargetsConverterBoundaries() {
@@ -186,10 +203,10 @@ class ServerConfigCoverageTest {
               }
             ]
             """);
-        assertThat(winTargets.targets()).hasSize(4);
-        assertThat(winTargets.targets().get(0).displayName().value()).isEqualTo("win-1");
-        assertThat(winTargets.targets().get(0).windows().python().isGiven()).isTrue();
-        assertThat(winTargets.targets().get(0).windows().workdir().isGiven()).isFalse();
+        assertThat(Objects.requireNonNull(winTargets).targets()).hasSize(4);
+        assertThat(winTargets.targets().getFirst().displayName().value()).isEqualTo("win-1");
+        assertThat(winTargets.targets().getFirst().windows().python().isGiven()).isTrue();
+        assertThat(winTargets.targets().getFirst().windows().workdir().isGiven()).isFalse();
         assertThat(winTargets.targets().get(1).windows().workdir().isGiven()).isTrue();
         assertThat(winTargets.targets().get(1).windows().python().isGiven()).isFalse();
         assertThat(winTargets.targets().get(2).windows().python().isGiven()).isFalse();
@@ -203,7 +220,7 @@ class ServerConfigCoverageTest {
             .hasMessageContaining("Windows targets");
         ConfiguredTargetList confinedLin = converter.convert(
             "[{\"id\":\"lin-conf\",\"readProfile\":\"r\",\"writeProfile\":\"w\",\"os\":\"linux\",\"allowedRoot\":\"/srv/app\"}]");
-        assertThat(confinedLin.targets().getFirst().allowedRoot().isGiven()).isTrue();
+        assertThat(Objects.requireNonNull(confinedLin).targets().getFirst().allowedRoot().isGiven()).isTrue();
         assertThat(confinedLin.targets().getFirst().allowedRoot().orElse(null).value()).isEqualTo("/srv/app");
         assertThatThrownBy(() -> converter.convert(
             "[{\"id\":\"win-bad-root\",\"readProfile\":\"r\",\"writeProfile\":\"w\",\"os\":\"windows\",\"allowedRoot\":\"/srv/app\"}]"))
@@ -211,6 +228,7 @@ class ServerConfigCoverageTest {
             .hasMessageContaining("Linux targets");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4276")
     @Test
     @DisplayName("BridgeProperties, LegacyKeyGuard, StorageLocationValidator, and EnvironmentEditorConfiguration cover edge cases")
     void propertiesGuardValidatorAndEditorConfigBoundaries(@TempDir Path tempDir) {
@@ -260,8 +278,9 @@ class ServerConfigCoverageTest {
             "BRIDGE_DATA_DIR", tempDir.toString()
         )));
         guard.applyDefaultDataSource(envWithBlankUrl);
-        assertThat(envWithBlankUrl.getPropertySources().get(LegacyKeyGuard.DEFAULT_DATASOURCE_SOURCE)).isNotNull();
-        assertThat((String) envWithBlankUrl.getPropertySources().get(LegacyKeyGuard.DEFAULT_DATASOURCE_SOURCE).getProperty("spring.datasource.url"))
+        PropertySource<?> defaultSource = envWithBlankUrl.getPropertySources().get(LegacyKeyGuard.DEFAULT_DATASOURCE_SOURCE);
+        assertThat(defaultSource).isNotNull();
+        assertThat((String) Objects.requireNonNull(defaultSource).getProperty("spring.datasource.url"))
             .startsWith("jdbc:h2:file:");
 
         StandardEnvironment envNoDataDir = new StandardEnvironment();
@@ -271,10 +290,10 @@ class ServerConfigCoverageTest {
 
         // StorageLocationValidator null storeName/storeType and prefix detection
         StorageLocationValidator validator = new StorageLocationValidator();
-        assertThat(validator.validateStore(tempDir, fakeStore(null, null, true, false)).storeName()).isEqualTo("(unnamed)");
-        assertThat(validator.validateStore(tempDir, fakeStore("s", "nfs4-custom", true, false)).networkFilesystem()).isTrue();
-        assertThat(validator.validateStore(tempDir, fakeStore("s", "smb-custom", true, false)).networkFilesystem()).isTrue();
-        assertThat(validator.validateStore(tempDir, fakeStore("s", "cifs-custom", true, false)).networkFilesystem()).isTrue();
+        assertThat(validator.validateStore(tempDir, fakeStore(null, null)).storeName()).isEqualTo("(unnamed)");
+        assertThat(validator.validateStore(tempDir, fakeStore("s", "nfs4-custom")).networkFilesystem()).isTrue();
+        assertThat(validator.validateStore(tempDir, fakeStore("s", "smb-custom")).networkFilesystem()).isTrue();
+        assertThat(validator.validateStore(tempDir, fakeStore("s", "cifs-custom")).networkFilesystem()).isTrue();
 
         // EnvironmentEditorConfiguration with null backupDir and null dataDir
         EnvironmentEditorConfiguration cfg = new EnvironmentEditorConfiguration();
@@ -283,11 +302,11 @@ class ServerConfigCoverageTest {
         EnvironmentEditorProperties envProps = new EnvironmentEditorProperties(null, tempDir.resolve("opermand.env"), null);
         PrivateStorages storages = new PrivateStorages(List.of(new PosixPrivateStorage(), new AclPrivateStorage()));
         StartupFailureGuard failureGuard = new StartupFailureGuard(tempDir);
-        RestartRequester requester = reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of());
+        RestartRequester requester = _ -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of());
         ObjectProvider<PortalMessages> emptyProvider = new ObjectProvider<>() {
             @Override
-            public PortalMessages getObject(Object... args) {
-                return null;
+            public @NonNull PortalMessages getObject(@Nullable Object @NonNull ... args) {
+                throw new AssertionError("unused in test");
             }
 
             @Override
@@ -301,8 +320,8 @@ class ServerConfigCoverageTest {
             }
 
             @Override
-            public PortalMessages getObject() {
-                return null;
+            public @NonNull PortalMessages getObject() {
+                throw new AssertionError("unused in test");
             }
         };
         ObjectProvider<tools.jackson.databind.json.JsonMapper> jsonMapperProvider = new ObjectProvider<>() {
@@ -317,31 +336,46 @@ class ServerConfigCoverageTest {
             }
 
             @Override
-            public tools.jackson.databind.json.JsonMapper getObject() {
-                return getIfAvailable();
+            public tools.jackson.databind.json.@NonNull JsonMapper getObject() {
+                return tools.jackson.databind.json.JsonMapper.builder().build();
             }
         };
         StandardEnvironment mockEnv = new StandardEnvironment();
+        ObjectProvider<OAuthServerSettings.RuntimePolicyHolder> emptyPolicyHolder = new ObjectProvider<>() {
+            @Override
+            public OAuthServerSettings.RuntimePolicyHolder getIfAvailable() {
+                return null;
+            }
+
+            @Override
+            public OAuthServerSettings.RuntimePolicyHolder getIfUnique() {
+                return null;
+            }
+
+            @Override
+            public OAuthServerSettings.@NonNull RuntimePolicyHolder getObject() {
+                throw new AssertionError("unused in test");
+            }
+        };
         EnvironmentEditorConfiguration.EditorSupport support = cfg.environmentEditorSupport(
             storages, failureGuard, requester, Clock.systemUTC(), emptyProvider, jsonMapperProvider
         );
-        EnvironmentFileEditor built = cfg.environmentFileEditor(envProps, propsNoData, SettingsKeys.loadDefault(), support, mockEnv);
+        EnvironmentFileEditor built = cfg.environmentFileEditor(envProps, propsNoData, SettingsKeys.loadDefault(), support, emptyPolicyHolder, mockEnv);
         assertThat(built).isNotNull();
         EnvironmentFileEditor builtExplicitBackup = cfg.environmentFileEditor(
             new EnvironmentEditorProperties(true, tempDir.resolve("opermand.env"), tempDir.resolve("explicit-backups")),
-            propsNoData, SettingsKeys.loadDefault(), support, mockEnv);
+            propsNoData, SettingsKeys.loadDefault(), support, emptyPolicyHolder, mockEnv);
         assertThat(builtExplicitBackup).isNotNull();
         // Managed override mode resolves <dataDir>/opermand-overrides.env when explicit file is null
         StandardEnvironment dataDirEnv = new StandardEnvironment();
         dataDirEnv.getPropertySources().addFirst(new MapPropertySource("dataDirOnly", Map.of("BRIDGE_DATA_DIR", tempDir.toString())));
         EnvironmentFileEditor builtManaged = cfg.environmentFileEditor(
             new EnvironmentEditorProperties(null, null, null),
-            propsNoData, SettingsKeys.loadDefault(), support, dataDirEnv);
+            propsNoData, SettingsKeys.loadDefault(), support, emptyPolicyHolder, dataDirEnv);
         assertThat(builtManaged).isNotNull();
-        assertThatThrownBy(() -> cfg.environmentAdminController(built, null))
-            .isInstanceOf(NullPointerException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4277")
     @Test
     @DisplayName("EnvironmentFileEditor validates values, quotes, formatting, save/restart payloads, and backup/IO failures")
     void environmentFileEditorBoundaries(@TempDir Path tempDir) throws Exception {
@@ -353,7 +387,7 @@ class ServerConfigCoverageTest {
             new EnvironmentFileEditor.StorageLocations(envFile, backupDir, SettingsKeys.loadDefault(), storages),
             new EnvironmentFileEditor.LifecycleHooks(
                 new StartupFailureGuard(tempDir),
-                reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
+                _ -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
                 fixedClock,
                 new PortalMessages(PortalMessages.defaultMessageSource())
             )
@@ -388,38 +422,40 @@ class ServerConfigCoverageTest {
             assertThat(e.key()).isEqualTo("BRIDGE_DISPLAY_NAME");
             assertThat(e.configured()).isFalse();
         });
-        String latestRev = rev4;
-
         // Validation error paths on save
         assertThatThrownBy(() -> editor.save(null)).isInstanceOf(AdminApiException.class);
         assertThatThrownBy(() -> editor.save("   ")).isInstanceOf(AdminApiException.class);
-        assertThatThrownBy(() -> editor.save("{\"expectedRevision\":\"" + latestRev + "\",\"acknowledged\":true}"))
+        assertThatThrownBy(() -> editor.save("{\"expectedRevision\":\"" + rev4 + "\",\"acknowledged\":true}"))
             .isInstanceOf(AdminApiException.class);
-        assertThatThrownBy(() -> editor.save("{\"expectedRevision\":\"" + latestRev + "\",\"changes\":{}}"))
+        assertThatThrownBy(() -> editor.save("{\"expectedRevision\":\"" + rev4 + "\",\"changes\":{}}"))
             .isInstanceOf(AdminApiException.class);
         assertThatThrownBy(() -> editor.save("{\"acknowledged\":true,\"changes\":{}}"))
             .isInstanceOf(AdminApiException.class);
-        assertThatThrownBy(() -> editor.save("{\"expectedRevision\":\"" + latestRev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_UI_ENABLED\":\"maybe\"}}"))
+        assertThatThrownBy(() -> editor.save("{\"expectedRevision\":\"" + rev4 + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_UI_ENABLED\":\"maybe\"}}"))
             .isInstanceOf(AdminApiException.class);
-        assertThatThrownBy(() -> editor.save("{\"expectedRevision\":\"" + latestRev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_HOST_KEY_MODE\":\"bogus\"}}"))
+        assertThatThrownBy(() -> editor.save("{\"expectedRevision\":\"" + rev4 + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_HOST_KEY_MODE\":\"bogus\"}}"))
             .isInstanceOf(AdminApiException.class);
-        assertThatThrownBy(() -> editor.save("{\"expectedRevision\":\"" + latestRev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_REQUEST_CAPACITY\":\"0\"}}"))
+        assertThatThrownBy(() -> editor.save("{\"expectedRevision\":\"" + rev4 + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_REQUEST_CAPACITY\":\"0\"}}"))
             .isInstanceOf(AdminApiException.class);
-        assertThatThrownBy(() -> editor.save("{\"expectedRevision\":\"" + latestRev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_SOURCE_URL\":\"http://insecure\"}}"))
+        assertThatThrownBy(() -> editor.save("{\"expectedRevision\":\"" + rev4 + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_SOURCE_URL\":\"http://insecure\"}}"))
             .isInstanceOf(AdminApiException.class);
-        assertThatThrownBy(() -> editor.save("{\"expectedRevision\":\"" + latestRev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_DISPLAY_NAME\":\"bad\\rval\"}}"))
+        assertThatThrownBy(() -> editor.save("{\"expectedRevision\":\"" + rev4 + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_SOURCE_URL\":\"https://\"}}"))
             .isInstanceOf(AdminApiException.class);
-        assertThatThrownBy(() -> editor.save("{\"expectedRevision\":\"" + latestRev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_DISPLAY_NAME\":\"bad\\nval\"}}"))
+        assertThatThrownBy(() -> new BridgeProperties.Source("https://user:pass@example.test/src.tgz"))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> editor.save("{\"expectedRevision\":\"" + rev4 + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_DISPLAY_NAME\":\"bad\\rval\"}}"))
             .isInstanceOf(AdminApiException.class);
-        assertThatThrownBy(() -> editor.save("{\"expectedRevision\":\"" + latestRev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_DISPLAY_NAME\":\"bad\\u0000val\"}}"))
+        assertThatThrownBy(() -> editor.save("{\"expectedRevision\":\"" + rev4 + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_DISPLAY_NAME\":\"bad\\nval\"}}"))
             .isInstanceOf(AdminApiException.class);
-        assertThatThrownBy(() -> editor.save("{\"expectedRevision\":\"" + latestRev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_DISPLAY_NAME\":\"bad\\u0007val\"}}"))
+        assertThatThrownBy(() -> editor.save("{\"expectedRevision\":\"" + rev4 + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_DISPLAY_NAME\":\"bad\\u0000val\"}}"))
+            .isInstanceOf(AdminApiException.class);
+        assertThatThrownBy(() -> editor.save("{\"expectedRevision\":\"" + rev4 + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_DISPLAY_NAME\":\"bad\\u0007val\"}}"))
             .isInstanceOf(AdminApiException.class);
 
         // Restart request parsing error paths
         assertThatThrownBy(() -> editor.restart(null)).isInstanceOf(AdminApiException.class);
         assertThatThrownBy(() -> editor.restart("   ")).isInstanceOf(AdminApiException.class);
-        assertThatThrownBy(() -> editor.restart("{\"expectedRevision\":\"" + latestRev + "\"}")).isInstanceOf(AdminApiException.class);
+        assertThatThrownBy(() -> editor.restart("{\"expectedRevision\":\"" + rev4 + "\"}")).isInstanceOf(AdminApiException.class);
         assertThatThrownBy(() -> editor.restart("{\"acknowledged\":true}")).isInstanceOf(AdminApiException.class);
 
         // Directory as envFile fails readCurrentBytes
@@ -429,7 +465,7 @@ class ServerConfigCoverageTest {
             new EnvironmentFileEditor.StorageLocations(dirEnv, backupDir, SettingsKeys.loadDefault(), storages),
             new EnvironmentFileEditor.LifecycleHooks(
                 new StartupFailureGuard(tempDir),
-                reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
+                _ -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
                 fixedClock,
                 new PortalMessages(PortalMessages.defaultMessageSource())
             )
@@ -443,7 +479,7 @@ class ServerConfigCoverageTest {
             new EnvironmentFileEditor.StorageLocations(tempDir.resolve("fresh.env"), blockedBackup, SettingsKeys.loadDefault(), storages),
             new EnvironmentFileEditor.LifecycleHooks(
                 new StartupFailureGuard(tempDir),
-                reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
+                _ -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
                 fixedClock,
                 new PortalMessages(PortalMessages.defaultMessageSource())
             )
@@ -454,6 +490,7 @@ class ServerConfigCoverageTest {
             .isInstanceOf(UncheckedIOException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4278")
     @Test
     @DisplayName("SystemdEnvCodec handles non-strict invalid keys, null/control/delimiter value formatting, 2-arg unquote, and empty key rejection")
     void systemdEnvCodecBoundaries() {
@@ -465,9 +502,25 @@ class ServerConfigCoverageTest {
         assertThat(codec.formatValue(null)).isEmpty();
         assertThat(codec.formatValue("a;b")).isEqualTo("\"a;b\"");
         assertThat(codec.formatValue("a$b")).isEqualTo("\"a$b\"");
-        assertThat(codec.formatValue("a\rb\nc")).isEqualTo("\"a\\rb\\nc\"");
+        assertThat(codec.formatValue("a\tb\rc\nd")).isEqualTo("\"a\\tb\\rc\\nd\"");
 
         assertThat(codec.unquote("\"a\\rb\\nc\"", 1)).isEqualTo("a\rb\nc");
+        assertThat(codec.unquote("\"foo\"bar\"", 1, false)).isEqualTo("foo\"bar");
+        assertThatThrownBy(() -> codec.unquote("\"foo\"bar\"", 8, true))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("line 8");
+        assertThatThrownBy(() -> codec.unquote("'a'b'", 9, true))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("line 9");
+        assertThat(codec.unquote("\"trailing-slash\\", 1, false)).isEqualTo("\"trailing-slash\\");
+        assertThat(codec.unquote("'", 1, false)).isEqualTo("'");
+        assertThat(codec.unquote("'unterminated", 1, false)).isEqualTo("'unterminated");
+        assertThatThrownBy(() -> codec.unquote("\"trailing-slash\\", 5, true))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("line 5");
+        assertThatThrownBy(() -> codec.unquote("'", 6, true))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("line 6");
         assertThatThrownBy(() -> codec.unquote("\"unterminated", 7))
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessageContaining("line 7");
@@ -480,7 +533,7 @@ class ServerConfigCoverageTest {
         return new ByteArrayInputStream(text.getBytes(StandardCharsets.UTF_8));
     }
 
-    private static FileStore fakeStore(String name, String type, boolean posix, boolean acl) {
+    private static FileStore fakeStore(String name, String type) {
         return new FileStore() {
             @Override
             public String name() {
@@ -519,7 +572,7 @@ class ServerConfigCoverageTest {
 
             @Override
             public boolean supportsFileAttributeView(String viewName) {
-                return ("posix".equals(viewName) && posix) || ("acl".equals(viewName) && acl);
+                return "posix".equals(viewName);
             }
 
             @Override
@@ -528,7 +581,7 @@ class ServerConfigCoverageTest {
             }
 
             @Override
-            public Object getAttribute(String attribute) throws IOException {
+            public Object getAttribute(String attribute) {
                 return null;
             }
         };

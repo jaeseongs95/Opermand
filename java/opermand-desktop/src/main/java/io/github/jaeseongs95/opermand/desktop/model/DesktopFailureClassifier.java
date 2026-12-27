@@ -4,6 +4,7 @@ import java.util.Objects;
 
 import io.github.jaeseongs95.opermand.domain.error.DesktopErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.ExecutionAttempt;
+import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 
 /**
  * Classifies desktop runtime, X11 preflight, tunnel, expiration, and start-timeout failures into
@@ -61,13 +62,14 @@ public final class DesktopFailureClassifier {
         Objects.requireNonNull(code, "code");
         Objects.requireNonNull(attempt, "attempt");
         String safeDetail = sanitizeDetail(detail);
+        if (code == DesktopErrorCode.DESKTOP_BACKEND_UNAVAILABLE && safeDetail.contains(XVNC_START_FAILED_CODE)) {
+            return x11PreflightFailed(safeDetail);
+        }
         String message = switch (code) {
             case DESKTOP_EXPIRED -> leaseExpired().diagnosticMessage();
             case DESKTOP_START_TIMEOUT -> startTimeout().diagnosticMessage();
             case DESKTOP_TIMEOUT -> operationTimeout().diagnosticMessage();
-            case DESKTOP_BACKEND_UNAVAILABLE -> safeDetail.contains(XVNC_START_FAILED_CODE)
-                ? x11PreflightFailed(safeDetail).diagnosticMessage()
-                : "The desktop backend is unavailable on this host. (" + code.name() + ")";
+            case DESKTOP_BACKEND_UNAVAILABLE -> "The desktop backend is unavailable on this host. (" + code.name() + ")";
             case DESKTOP_UNSUPPORTED_RFB_VERSION -> "The remote desktop server uses an unsupported RFB protocol version. (" + code.name() + ")";
             case DESKTOP_UNSUPPORTED_SECURITY -> "The remote desktop server requires an unsupported VNC security type. (" + code.name() + ")";
             case DESKTOP_AUTH_FAILED -> "Desktop RFB authentication failed. (" + code.name() + ")";
@@ -105,15 +107,22 @@ public final class DesktopFailureClassifier {
             return "";
         }
         String firstLine = raw.replace('\r', '\n').split("\n", 2)[0].trim();
-        if (firstLine.contains("Exception") || firstLine.contains("Error:") || firstLine.contains("io.github.")
-            || firstLine.contains("com.shinyhut.") || firstLine.contains("java.lang.")) {
+        String lower = firstLine.toLowerCase(java.util.Locale.ROOT);
+        if (lower.contains("exception") || lower.contains("error:") || lower.contains("io.github.")
+            || lower.contains("com.shinyhut.") || lower.contains("java.lang.")
+            || lower.contains("java.io.") || lower.contains("java.net.") || lower.contains("org.springframework.")) {
             return "";
         }
         StringBuilder cleaned = new StringBuilder(Math.min(firstLine.length(), 200));
-        for (int i = 0; i < firstLine.length() && cleaned.length() < 200; i++) {
-            char ch = firstLine.charAt(i);
-            if (ch >= 0x20 && ch != 0x7f) {
-                cleaned.append(ch);
+        for (int i = 0; i < firstLine.length() && cleaned.length() < 200; ) {
+            int cp = firstLine.codePointAt(i);
+            int charCount = Character.charCount(cp);
+            i += charCount;
+            if (!Utf8Text.isHiddenCodePoint(cp) && Character.getType(cp) != Character.SURROGATE) {
+                if (cleaned.length() + charCount > 200) {
+                    break;
+                }
+                cleaned.appendCodePoint(cp);
             }
         }
         return cleaned.toString().trim();

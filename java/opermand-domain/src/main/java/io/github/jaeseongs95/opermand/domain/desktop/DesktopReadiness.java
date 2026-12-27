@@ -12,8 +12,9 @@ import io.github.jaeseongs95.opermand.domain.desktop.DesktopSessionRef.NoSession
  * The status of a desktop as a trusted host adapter observed it, never as a desktop request claims it (2.x desktop-state.mjs:7-30). The record refuses a status
  * that contradicts itself:
  * <ul>
- * <li>{@code DESKTOP_READY} needs the session binding, the display binding and the input all verified, a session that is not locked, a session identity (a
- * session reference, or an operating-system session id with a lock known to be {@code UNLOCKED}) and a generation (the resource generation or the generation);</li>
+ * <li>{@code DESKTOP_READY} requires verified session binding, display binding, and input, plus a session that is not locked. It also requires a session
+ * identity (a session reference, or an operating-system session id with a lock known to be {@code UNLOCKED}) and a generation (the resource generation or the
+ * generation).</li>
  * <li>{@code CAPTURE_UNAVAILABLE} cannot allow input.</li>
  * </ul>
  * A part that may be missing is a sealed variant ({@link DesktopGeneration}, {@link DesktopOsSessionId}, {@link DesktopSessionRef}) or a {@link LockState}

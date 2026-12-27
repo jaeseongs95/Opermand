@@ -2,13 +2,19 @@ import {
   API_ERROR_CODE,
   AUTH_METHOD,
   DECISION_ACTION,
+  DESKTOP_ADMIN_ACTION,
+  DESKTOP_ERROR_CODE,
+  DESKTOP_INPUT_ACTION,
   OAUTH_CONTROL_MODE,
   OAUTH_KEY_STATE,
+  OPERATION_KIND,
   OPERATION_STATE,
+  OUTPUT_FORMAT,
   PROFILE_MODE,
   RECONCILIATION_OUTCOME,
   RELEASE_CHECK_STATUS,
   SECRET_UPDATE_ACTION,
+  SOURCE_CONTRACT,
   TARGET_OS,
   UI_STATUS_STATE,
 } from './api.js';
@@ -18,13 +24,19 @@ export {
   API_ERROR_CODE,
   AUTH_METHOD,
   DECISION_ACTION,
+  DESKTOP_ADMIN_ACTION,
+  DESKTOP_ERROR_CODE,
+  DESKTOP_INPUT_ACTION,
   OAUTH_CONTROL_MODE,
   OAUTH_KEY_STATE,
+  OPERATION_KIND,
   OPERATION_STATE,
+  OUTPUT_FORMAT,
   PROFILE_MODE,
   RECONCILIATION_OUTCOME,
   RELEASE_CHECK_STATUS,
   SECRET_UPDATE_ACTION,
+  SOURCE_CONTRACT,
   TARGET_OS,
   UI_LOCALE,
   UI_STATUS_STATE,
@@ -41,16 +53,47 @@ export const HOST_KEY_MODE = Object.freeze({
   TOFU: 'tofu',
 });
 
+export const READINESS_POLL_STATE = Object.freeze({
+  READY: 'ready',
+  PENDING: 'pending',
+  FAILED: 'failed',
+});
+
+export const ALERT_TONE = Object.freeze({
+  ERROR: 'error',
+  INFO: 'info',
+  SUCCESS: 'success',
+  WARN: 'warn',
+});
+
+export const STEP_UP_REASON = Object.freeze({
+  CANCELLED: 'cancelled',
+  RELOAD: 'reload',
+  EXPIRED: 'expired',
+  VERIFIED: 'verified',
+});
+
+const ACTIVE_INSPECTOR_CLOSERS = new WeakMap();
+
+/**
+ * @param {string} tag
+ * @param {Record<string, any>} [attrs]
+ * @param {...any} children
+ */
 export function el(tag, attrs = {}, ...children) {
   const node = document.createElement(tag);
   for (const [key, value] of Object.entries(attrs)) {
     if (value === null || value === undefined) continue;
     if (key === 'className') {
-      node.className = value;
+      node.className = String(value);
     } else if (key === 'textContent') {
-      node.textContent = value;
+      node.textContent = String(value);
     } else if (key.startsWith('on') && typeof value === 'function') {
-      node.addEventListener(key.slice(2).toLowerCase(), value);
+      const eventName = key.slice(2).toLowerCase();
+      const eventTarget = /** @type {any} */ (node);
+      eventTarget.addEventListener(eventName, value);
+    } else if (key === 'spellcheck') {
+      node.setAttribute('spellcheck', value === false || value === 'false' ? 'false' : 'true');
     } else if (typeof value === 'boolean') {
       if (value) node.setAttribute(key, '');
     } else {
@@ -68,9 +111,24 @@ export function el(tag, attrs = {}, ...children) {
 export function alertBox(kind, text) {
   return el('div', {
     className: `alert ${kind}`,
-    role: kind === 'error' ? 'alert' : 'status',
+    role: kind === ALERT_TONE.ERROR ? 'alert' : 'status',
     textContent: text,
   });
+}
+
+export function isSafeHttpOrRelativeUrl(raw) {
+  if (typeof raw !== 'string' || !raw || raw.trim() !== raw || /[\u0000-\u001F\u007F]/.test(raw)) {
+    return false;
+  }
+  if (raw.startsWith('/')) {
+    return !raw.startsWith('//') && !raw.includes('\\');
+  }
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
 }
 
 export function isComposingEvent(ev) {
@@ -92,6 +150,11 @@ export function attachImeSafeEnter(inputEl, onEnter) {
   });
 }
 
+/**
+ * @param {any} button
+ * @param {() => any} action
+ * @param {{ syncDisabled?: (() => void) | null }} [options]
+ */
 export async function runLocked(button, action, { syncDisabled = null } = {}) {
   if (!button || button.disabled) {
     return;
@@ -114,28 +177,59 @@ export async function runLocked(button, action, { syncDisabled = null } = {}) {
   }
 }
 
-export function clearToasts() {
-  const region = document.getElementById('toast-region');
-  region?.replaceChildren();
+const toastTimers = new WeakMap();
+
+function dismissToast(node) {
+  if (!node) {
+    return;
+  }
+  const timerId = toastTimers.get(node);
+  if (timerId !== undefined) {
+    globalThis.clearTimeout(timerId);
+    toastTimers.delete(node);
+  }
+  node.remove();
 }
 
-export function showToast(message, kind = 'info', durationMs = 2600) {
+export function clearToasts() {
+  const region = document.getElementById('toast-region');
+  if (!region) {
+    return;
+  }
+  while (region.firstElementChild) {
+    dismissToast(region.firstElementChild);
+  }
+  region.replaceChildren();
+}
+
+export function showToast(message, kind = ALERT_TONE.INFO, durationMs = 2600) {
   const region = document.getElementById('toast-region');
   if (!region || !message) {
     return;
   }
+  const closeBtn = el('button', {
+    type: 'button',
+    className: 'toast-dismiss',
+    'aria-label': t('closePanel'),
+    textContent: '×',
+  });
   const toast = el('div', {
     className: `toast ${kind}`,
-    role: kind === 'error' ? 'alert' : 'status',
+    role: kind === ALERT_TONE.ERROR ? 'alert' : 'status',
     textContent: message,
+  }, closeBtn);
+  const timerId = globalThis.setTimeout(() => {
+    toastTimers.delete(toast);
+    toast.remove();
+  }, durationMs);
+  toastTimers.set(toast, timerId);
+  closeBtn.addEventListener('click', () => {
+    dismissToast(toast);
   });
   region.append(toast);
   while (region.childElementCount > 4) {
-    region.firstElementChild?.remove();
+    dismissToast(region.firstElementChild);
   }
-  globalThis.setTimeout(() => {
-    toast.remove();
-  }, durationMs);
 }
 
 export function statusClassForState(state) {
@@ -146,7 +240,9 @@ export function statusClassForState(state) {
     case OPERATION_STATE.PENDING:
     case OPERATION_STATE.QUEUED:
       return 'warn';
+    case OPERATION_STATE.STARTING:
     case OPERATION_STATE.RUNNING:
+    case OPERATION_STATE.TERMINATING:
     case UI_STATUS_STATE.CANCELLING:
       return 'info';
     case OPERATION_STATE.FAILED:
@@ -249,7 +345,7 @@ export function makeCopyButton(getText, optionsOrClass = {}) {
     const copied = await copyTextWithFallback(text);
     if (copied) {
       btn.textContent = t('copiedText');
-      showToast(t('copiedToast'), 'success', 2000);
+      showToast(t('copiedToast'), ALERT_TONE.SUCCESS, 2000);
       if (resetTimer) globalThis.clearTimeout(resetTimer);
       resetTimer = globalThis.setTimeout(() => {
         if (btn.isConnected) {
@@ -257,12 +353,23 @@ export function makeCopyButton(getText, optionsOrClass = {}) {
         }
       }, 1500);
     } else {
-      showToast(t('copyFailed'), 'error');
+      showToast(t('copyFailed'), ALERT_TONE.ERROR);
     }
   });
   return btn;
 }
 
+/**
+ * @param {any} slot
+ * @param {{
+ *   title?: any,
+ *   subtitle?: any,
+ *   actions?: any[],
+ *   body?: any[],
+ *   triggerEl?: any,
+ *   onClose?: (() => void) | null,
+ * }} [options]
+ */
 export function mountInspectorPanel(slot, {
   title,
   subtitle,
@@ -273,6 +380,10 @@ export function mountInspectorPanel(slot, {
 } = {}) {
   if (!slot) {
     return () => {};
+  }
+  const previousClose = ACTIVE_INSPECTOR_CLOSERS.get(slot);
+  if (typeof previousClose === 'function') {
+    previousClose();
   }
   const heading = el('h3', { tabindex: '-1', textContent: title });
   const closeBtn = el('button', {
@@ -286,6 +397,9 @@ export function mountInspectorPanel(slot, {
   function closePanel({ restoreFocus = true } = {}) {
     if (closed) return;
     closed = true;
+    if (ACTIVE_INSPECTOR_CLOSERS.get(slot) === dispose) {
+      ACTIVE_INSPECTOR_CLOSERS.delete(slot);
+    }
     document.removeEventListener('keydown', onKeyDown);
     slot.replaceChildren();
     onClose?.();
@@ -293,6 +407,8 @@ export function mountInspectorPanel(slot, {
       triggerEl.focus();
     }
   }
+  const dispose = () => closePanel({ restoreFocus: false });
+  ACTIVE_INSPECTOR_CLOSERS.set(slot, dispose);
 
   function onKeyDown(ev) {
     if (ev.key === 'Escape' && slot.childElementCount > 0) {
@@ -320,9 +436,10 @@ export function mountInspectorPanel(slot, {
 
   slot.replaceChildren(panel);
   heading.focus();
-  return () => closePanel({ restoreFocus: false });
+  return dispose;
 }
 
+/** @param {string | null} [lang] */
 export function makeReloadButton(lang = null) {
   return el('button', {
     type: 'button',
@@ -342,10 +459,19 @@ export function renderInlineActionAlert(targetSlot, message, actionEl, { toast =
   );
   targetSlot.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
   if (toast) {
-    showToast(message, 'error', 4500);
+    showToast(message, ALERT_TONE.ERROR, 4500);
   }
 }
 
+/**
+ * @param {any} targetSlot
+ * @param {{
+ *   refreshed?: any,
+ *   fallbackMode?: string,
+ *   onSessionUpdated?: ((session: any) => void) | null,
+ *   lang?: string | null,
+ * }} [options]
+ */
 export function renderSessionRecoveryAlert(
   targetSlot,
   { refreshed = null, fallbackMode = ADMIN_AUTH_MODE.TOKEN, onSessionUpdated = null, lang = null } = {}
@@ -369,12 +495,27 @@ export function renderSessionRecoveryAlert(
 
 export function showErrorFeedback(slot, message) {
   if (!slot) return;
-  const text = String(message || 'Unexpected error');
-  slot.replaceChildren(alertBox('error', text));
+  const text = String(message || t('unexpectedError'));
+  slot.replaceChildren(alertBox(ALERT_TONE.ERROR, text));
   slot.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
-  showToast(text, 'error', 4500);
+  showToast(text, ALERT_TONE.ERROR, 4500);
 }
 
+/**
+ * @param {any} feedbackSlot
+ * @param {{
+ *   authMode?: string,
+ *   reauth?: any,
+ *   retryFn?: any,
+ *   isStale?: () => boolean,
+ *   checkSession?: (() => any) | null,
+ *   onSessionExpired?: ((session: any) => void) | null,
+ *   onReloadRequired?: ((err: any) => void) | null,
+ *   onClose?: ((reason: string) => void) | null,
+ *   lockButtons?: any[] | null,
+ *   lang?: string | null,
+ * }} [options]
+ */
 export function mountStepUpPrompt(feedbackSlot, {
   authMode = ADMIN_AUTH_MODE.TOKEN,
   reauth,
@@ -401,7 +542,7 @@ export function mountStepUpPrompt(feedbackSlot, {
     textContent: tr('cancelAction'),
     onClick: () => {
       feedbackSlot.replaceChildren();
-      closeOnce('cancelled');
+      closeOnce(STEP_UP_REASON.CANCELLED);
     },
   }) : null);
 
@@ -420,9 +561,11 @@ export function mountStepUpPrompt(feedbackSlot, {
     return;
   }
 
-  const inlineErrSlot = el('div', { className: 'step-up-error', 'aria-live': 'polite' });
+  const inlineErrSlot = el('div', { className: 'step-up-error' });
   const tokenInput = el('input', {
     type: 'password',
+    autocomplete: 'off',
+    spellcheck: false,
     placeholder: tr('stepUpTokenPlaceholder'),
     'aria-label': tr('stepUpTokenPlaceholder'),
   });
@@ -434,10 +577,12 @@ export function mountStepUpPrompt(feedbackSlot, {
   const cancelBtn = makeCancelBtn();
 
   const extraButtons = Array.isArray(lockButtons) ? lockButtons.filter(Boolean) : [];
+  let verifyInFlight = false;
   const runVerify = () => void (async () => {
-    if (verifyBtn.disabled || extraButtons.some(btn => btn.disabled)) {
+    if (verifyInFlight || verifyBtn.disabled) {
       return;
     }
+    verifyInFlight = true;
     const prevDisabled = extraButtons.map(btn => btn.disabled);
     for (const btn of extraButtons) {
       btn.disabled = true;
@@ -454,7 +599,7 @@ export function mountStepUpPrompt(feedbackSlot, {
         } catch (reauthErr) {
           if (isStale()) return;
           if (reauthErr?.code === API_ERROR_CODE.SESSION_RELOAD_REQUIRED) {
-            closeOnce('reload');
+            closeOnce(STEP_UP_REASON.RELOAD);
             if (typeof onReloadRequired === 'function') {
               onReloadRequired(reauthErr);
             } else {
@@ -473,7 +618,7 @@ export function mountStepUpPrompt(feedbackSlot, {
               } catch (probeErr) {
                 if (isStale()) return;
                 if (probeErr?.code === API_ERROR_CODE.SESSION_RELOAD_REQUIRED) {
-                  closeOnce('reload');
+                  closeOnce(STEP_UP_REASON.RELOAD);
                   if (typeof onReloadRequired === 'function') {
                     onReloadRequired(probeErr);
                   } else {
@@ -481,6 +626,7 @@ export function mountStepUpPrompt(feedbackSlot, {
                   }
                   return;
                 }
+                console.warn?.('Session probe failed during step-up verification:', probeErr);
               }
               if (isStale()) return;
               if (live && live.authenticated === false) {
@@ -488,7 +634,7 @@ export function mountStepUpPrompt(feedbackSlot, {
               }
             }
             if (expiredSession) {
-              closeOnce('expired');
+              closeOnce(STEP_UP_REASON.EXPIRED);
               if (typeof onSessionExpired === 'function') {
                 onSessionExpired(expiredSession);
               } else {
@@ -498,13 +644,13 @@ export function mountStepUpPrompt(feedbackSlot, {
             }
           }
           const msg = reauthErr?.message || String(reauthErr);
-          inlineErrSlot.replaceChildren(alertBox('error', msg));
+          inlineErrSlot.replaceChildren(alertBox(ALERT_TONE.ERROR, msg));
           feedbackSlot.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
-          showToast(msg, 'error', 4500);
+          showToast(msg, ALERT_TONE.ERROR, 4500);
           tokenInput.focus?.();
         }
         if (reauthOk && !isStale()) {
-          closeOnce('verified');
+          closeOnce(STEP_UP_REASON.VERIFIED);
           try {
             await retryFn();
           } catch (retryErr) {
@@ -515,6 +661,7 @@ export function mountStepUpPrompt(feedbackSlot, {
         }
       });
     } finally {
+      verifyInFlight = false;
       if (cancelBtn && cancelBtn.isConnected) {
         cancelBtn.disabled = false;
       }
@@ -538,6 +685,20 @@ export function mountStepUpPrompt(feedbackSlot, {
   feedbackSlot.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
 }
 
+/**
+ * @param {any} feedbackSlot
+ * @param {{
+ *   session?: any,
+ *   onSessionUpdated?: ((session: any) => void) | null,
+ *   probeSession?: any,
+ *   reauth?: any,
+ *   retryFn?: any,
+ *   isStale?: () => boolean,
+ *   onClose?: ((reason: string) => void) | null,
+ *   lockButtons?: any[] | null,
+ *   lang?: string | null,
+ * }} [options]
+ */
 export async function mountLiveStepUp(feedbackSlot, {
   session = null,
   onSessionUpdated = null,
@@ -558,15 +719,16 @@ export async function mountLiveStepUp(feedbackSlot, {
     } catch (probeErr) {
       if (isStale()) return;
       if (probeErr?.code === API_ERROR_CODE.SESSION_RELOAD_REQUIRED) {
-        onClose?.('reload');
+        onClose?.(STEP_UP_REASON.RELOAD);
         renderInlineActionAlert(feedbackSlot, tr('sessionReloadHint'), makeReloadButton(lang));
         return;
       }
+      console.warn?.('Session probe failed before mounting step-up prompt:', probeErr);
     }
   }
   if (isStale()) return;
   if (liveSession && liveSession.authenticated === false) {
-    onClose?.('expired');
+    onClose?.(STEP_UP_REASON.EXPIRED);
     renderSessionRecoveryAlert(feedbackSlot, {
       refreshed: liveSession,
       fallbackMode: session?.mode || ADMIN_AUTH_MODE.TOKEN,
@@ -576,7 +738,7 @@ export async function mountLiveStepUp(feedbackSlot, {
     return;
   }
   const authMode = liveSession?.mode || session?.mode || ADMIN_AUTH_MODE.TOKEN;
-  showToast(tr('stepUpToast'), 'warn', 4500);
+  showToast(tr('stepUpToast'), ALERT_TONE.WARN, 4500);
   mountStepUpPrompt(feedbackSlot, {
     authMode,
     reauth,
@@ -596,6 +758,18 @@ export async function mountLiveStepUp(feedbackSlot, {
   });
 }
 
+/**
+ * @param {{
+ *   root: any,
+ *   feedbackSlot: any,
+ *   probeSession: any,
+ *   onOnline: any,
+ *   onError?: ((msg: string) => void) | null,
+ *   isStale?: () => boolean,
+ *   intervalMs?: number,
+ *   maxAttempts?: number,
+ * }} [options]
+ */
 export function createReadinessPoller({
   root,
   feedbackSlot,
@@ -608,8 +782,10 @@ export function createReadinessPoller({
 } = {}) {
   let pollTimer = null;
   let pollInFlight = false;
+  let pollSeq = 0;
 
   function stop() {
+    pollSeq++;
     if (pollTimer) {
       globalThis.clearInterval(pollTimer);
       pollTimer = null;
@@ -617,6 +793,14 @@ export function createReadinessPoller({
     pollInFlight = false;
   }
 
+  /**
+   * @param {{
+   *   initialMessage?: string,
+   *   onlineMessage?: string,
+   *   verifyReady?: ((session: any) => any) | null,
+   *   onPollError?: ((err: any) => void) | null,
+   * }} [options]
+   */
   function start({
     initialMessage = t('restartPolling'),
     onlineMessage = t('restartOnline'),
@@ -624,13 +808,14 @@ export function createReadinessPoller({
     onPollError = null,
   } = {}) {
     stop();
+    const mySeq = pollSeq;
     let attempts = 0;
     let lastTimeoutMessage = t('restartTimeout');
-    const statusMsg = alertBox('info', initialMessage);
+    const statusMsg = alertBox(ALERT_TONE.INFO, initialMessage);
     feedbackSlot.replaceChildren(statusMsg);
 
     pollTimer = globalThis.setInterval(async () => {
-      if (pollInFlight) return;
+      if (pollInFlight || mySeq !== pollSeq) return;
       attempts++;
       if (!root.isConnected || isStale()) {
         stop();
@@ -645,51 +830,169 @@ export function createReadinessPoller({
           onClick: () => start({ initialMessage, onlineMessage, verifyReady, onPollError }),
         });
         feedbackSlot.replaceChildren(
-          alertBox('error', lastTimeoutMessage),
+          alertBox(ALERT_TONE.ERROR, lastTimeoutMessage),
           el('div', { className: 'actions' }, retryBtn)
         );
         feedbackSlot.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
-        showToast(lastTimeoutMessage, 'error', 4500);
+        showToast(lastTimeoutMessage, ALERT_TONE.ERROR, 4500);
         return;
       }
       statusMsg.textContent = t('readinessProgress', { attempt: attempts, max: maxAttempts });
       pollInFlight = true;
       try {
         const s = await probeSession();
-        if (s && typeof s.authenticated === 'boolean' && !isStale()) {
+        if (mySeq !== pollSeq) return;
+        if (!root.isConnected || isStale()) {
+          stop();
+          return;
+        }
+        if (s && typeof s.authenticated === 'boolean') {
           if (typeof verifyReady === 'function') {
             const check = await verifyReady(s);
-            if (isStale()) return;
+            if (mySeq !== pollSeq) return;
+            if (!root.isConnected || isStale()) {
+              stop();
+              return;
+            }
             if (check?.timeoutMessage) {
               lastTimeoutMessage = check.timeoutMessage;
             }
-            if (check?.state === OPERATION_STATE.FAILED) {
+            if (check?.state === READINESS_POLL_STATE.FAILED) {
               stop();
               const errMsg = check.message || t('restartTimeout');
               if (typeof onError === 'function') {
                 onError(errMsg);
               } else {
-                feedbackSlot.replaceChildren(alertBox('error', errMsg));
-                showToast(errMsg, 'error', 4500);
+                feedbackSlot.replaceChildren(alertBox(ALERT_TONE.ERROR, errMsg));
+                showToast(errMsg, ALERT_TONE.ERROR, 4500);
               }
               return;
             }
-            if (check?.state === OPERATION_STATE.PENDING) {
+            if (check?.state === READINESS_POLL_STATE.PENDING) {
               return;
             }
           }
           stop();
-          feedbackSlot.replaceChildren(alertBox('success', onlineMessage));
-          showToast(onlineMessage, 'success');
-          await onOnline?.();
+          const onlineSeq = pollSeq;
+          feedbackSlot.replaceChildren(alertBox(ALERT_TONE.SUCCESS, onlineMessage));
+          showToast(onlineMessage, ALERT_TONE.SUCCESS);
+          try {
+            await onOnline?.();
+          } catch (onlineErr) {
+            if (onlineSeq !== pollSeq || !root.isConnected || isStale()) return;
+            const errMsg = onlineErr?.message || String(onlineErr);
+            if (typeof onError === 'function') {
+              onError(errMsg);
+            } else {
+              feedbackSlot.replaceChildren(alertBox(ALERT_TONE.ERROR, errMsg));
+              showToast(errMsg, ALERT_TONE.ERROR, 4500);
+            }
+            onPollError?.(onlineErr);
+            console.warn?.('Readiness onOnline handler failed:', onlineErr);
+          }
         }
       } catch (err) {
-        onPollError?.(err);
+        if (mySeq === pollSeq) {
+          onPollError?.(err);
+        }
       } finally {
-        pollInFlight = false;
+        if (mySeq === pollSeq) {
+          pollInFlight = false;
+        }
       }
     }, intervalMs);
   }
 
   return { start, stop };
+}
+
+/**
+ * Handles WAI-ARIA horizontal tablist keyboard navigation (ArrowRight/ArrowLeft/Home/End).
+ *
+ * @param {KeyboardEvent} ev
+ * @param {number} idx
+ * @param {readonly { key: string }[]} specs
+ * @param {(nextKey: string, options?: { focusTab?: boolean }) => void} onSelect
+ */
+export function handleTabKeydown(ev, idx, specs, onSelect) {
+  let nextIdx = null;
+  if (ev.key === 'ArrowRight') nextIdx = (idx + 1) % specs.length;
+  else if (ev.key === 'ArrowLeft') nextIdx = (idx - 1 + specs.length) % specs.length;
+  else if (ev.key === 'Home') nextIdx = 0;
+  else if (ev.key === 'End') nextIdx = specs.length - 1;
+  if (nextIdx !== null) {
+    ev.preventDefault();
+    onSelect(specs[nextIdx].key, { focusTab: true });
+  }
+}
+
+/**
+ * Synchronizes tab button selection state, roving tabindex, optional focus, and optional panel visibility.
+ *
+ * @param {readonly { key: string, panel?: any }[]} specs
+ * @param {Map<string, any>} buttons
+ * @param {string} nextKey
+ * @param {{ focusTab?: boolean, togglePanels?: boolean }} [options]
+ */
+export function syncTabSelection(specs, buttons, nextKey, { focusTab = false, togglePanels = true } = {}) {
+  for (const spec of specs) {
+    const selected = spec.key === nextKey;
+    const btn = buttons.get(spec.key);
+    if (btn) {
+      btn.setAttribute('aria-selected', selected ? 'true' : 'false');
+      btn.tabIndex = selected ? 0 : -1;
+      if (selected && focusTab) {
+        btn.focus();
+      }
+    }
+    if (togglePanels && spec.panel) {
+      spec.panel.hidden = !selected;
+    }
+  }
+}
+
+/**
+ * Builds an accessible horizontal tablist with shared keyboard navigation.
+ *
+ * @param {{
+ *   specs: readonly { key: string, label: string, panel?: any }[],
+ *   label: string,
+ *   idPrefix: string,
+ *   onSelect: (nextKey: string, options?: { focusTab?: boolean }) => void,
+ *   className?: string,
+ *   buttonClassName?: string,
+ *   renderButtonChildren?: ((spec: any) => any[]) | null,
+ * }} options
+ */
+export function createTabList({
+  specs,
+  label,
+  idPrefix,
+  onSelect,
+  className = 'servers-tablist',
+  buttonClassName = 'tab-btn',
+  renderButtonChildren = null,
+}) {
+  const buttons = new Map();
+  const tablist = el('div', {
+    className,
+    role: 'tablist',
+    'aria-label': label,
+  }, ...specs.map((spec, idx) => {
+    const attrs = {
+      type: 'button',
+      role: 'tab',
+      className: buttonClassName,
+      id: `${idPrefix}-tab-${spec.key}`,
+      'aria-controls': `${idPrefix}-panel-${spec.key}`,
+      onClick: () => onSelect(spec.key),
+      onKeydown: ev => handleTabKeydown(ev, idx, specs, onSelect),
+    };
+    const btn = typeof renderButtonChildren === 'function'
+      ? el('button', attrs, ...renderButtonChildren(spec))
+      : el('button', { ...attrs, textContent: spec.label });
+    buttons.set(spec.key, btn);
+    return btn;
+  }));
+  return { tablist, buttons };
 }

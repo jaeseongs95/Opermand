@@ -41,6 +41,9 @@ final class OutcomeReader {
     /** The outcome of a result that has an execution; {@code legacyState} gives the reason when the execution does not say it. */
     ExecutionOutcome read(JsonObject result, String legacyState) {
         JsonObject execution = result.object("execution");
+        if (execution == null) {
+            throw new RowRejectedException("execution is missing");
+        }
         ExecutionReason reason = reasonOf(execution, legacyState);
         RemoteState remote = execution.has("remoteState") ? parse(RemoteState.class, execution.string("remoteState"), "execution.remoteState") : RemoteState.UNKNOWN;
         ExitStatus exit = exitOf(execution);
@@ -55,7 +58,7 @@ final class OutcomeReader {
         ResultFlag flag = Boolean.TRUE.equals(result.bool("failed")) ? ResultFlag.FAILED : ResultFlag.OK;
         List<String> recorded = result.strings("texts");
         List<String> texts = recorded == null ? List.of() : recorded;
-        CompletionEvidence evidence = remote == RemoteState.EXITED && exit instanceof ExitStatus.Exited exited ? new CompletionEvidence.CommandExited(exited.code())
+        CompletionEvidence evidence = remote == RemoteState.EXITED && exit instanceof ExitStatus.Exited(int code) ? new CompletionEvidence.CommandExited(code)
             : new CompletionEvidence.NoEvidence();
         return new ExecutionOutcome(reason, remote, exit, delivery, cleanup, reconciliation, output, capture, limit, streamOf(execution.object("stdout"), "stdout"),
             streamOf(execution.object("stderr"), "stderr"), failureOf(result.object("failure")), flag, texts, evidence);

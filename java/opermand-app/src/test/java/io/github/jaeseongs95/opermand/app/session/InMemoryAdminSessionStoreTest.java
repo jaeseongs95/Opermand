@@ -9,7 +9,10 @@ import java.util.List;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class InMemoryAdminSessionStoreTest {
 
     private static final Instant T0 = Instant.parse("2026-12-02T00:00:00Z");
@@ -17,7 +20,7 @@ class InMemoryAdminSessionStoreTest {
     private static final String HEX_B = "b".repeat(64);
     private static final String HEX_C = "c".repeat(64);
 
-    private static AdminSessionFamily sampleFamily(String familyId, Instant lastSeenAt, Instant expiresAt, Instant revokedAt) {
+    private static AdminSessionFamily sampleFamily(String familyId, Instant lastSeenAt, Instant expiresAt) {
         return new AdminSessionFamily(
             familyId,
             "owner",
@@ -30,11 +33,12 @@ class InMemoryAdminSessionStoreTest {
             lastSeenAt,
             T0,
             expiresAt,
-            revokedAt,
-            revokedAt != null ? "LOGOUT" : null
+            null,
+            null
         );
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4110")
     @Test
     @DisplayName("Validates policy TTL/timeout bounds, family invariants, and token CAS/pruning lifecycle")
     void exercisesPolicyFamilyAndInMemoryStoreContracts() {
@@ -47,8 +51,8 @@ class InMemoryAdminSessionStoreTest {
         assertThatThrownBy(() -> AdminSessionPolicy.validateTimeouts(1800L, 900L)).isInstanceOf(IllegalArgumentException.class);
         AdminSessionPolicy.validateTimeouts(900L, 1800L);
 
-        assertThatThrownBy(() -> sampleFamily(" ", T0, T0.plusSeconds(900), null)).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> sampleFamily("x".repeat(37), T0, T0.plusSeconds(900), null)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> sampleFamily(" ", T0, T0.plusSeconds(900))).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> sampleFamily("x".repeat(37), T0, T0.plusSeconds(900))).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new AdminSessionFamily(
             "fam-1", "owner", "password", HEX_A, HEX_B, "Chrome", HEX_C, T0, T0, T0, T0.plusSeconds(900), null, null
         )).isInstanceOf(IllegalArgumentException.class);
@@ -71,7 +75,7 @@ class InMemoryAdminSessionStoreTest {
             "fam-1", "owner", "token", HEX_A, HEX_B, "Chrome", "bad-client", T0, T0, T0, T0.plusSeconds(900), null, null
         )).isInstanceOf(IllegalArgumentException.class);
 
-        AdminSessionFamily shortFam = sampleFamily("short", T0, T0.plusSeconds(3600), null);
+        AdminSessionFamily shortFam = sampleFamily("short", T0, T0.plusSeconds(3600));
         assertThat(shortFam.shortId()).isEqualTo("short");
         assertThat(shortFam.effectiveExpiresAt(15)).isEqualTo(T0.plusSeconds(900));
 
@@ -92,9 +96,9 @@ class InMemoryAdminSessionStoreTest {
         assertThat(store.revokeFamily(" ", T0, AdminSessionRevocationReason.LOGOUT)).isFalse();
         assertThat(store.revokeFamily("missing", T0, AdminSessionRevocationReason.LOGOUT)).isFalse();
 
-        AdminSessionFamily liveOld = sampleFamily("11111111-1111-1111-1111-111111111111", T0.plusSeconds(10), T0.plus(Duration.ofHours(2)), null);
-        AdminSessionFamily liveNew = sampleFamily("22222222-2222-2222-2222-222222222222", T0.plusSeconds(20), T0.plus(Duration.ofHours(2)), null);
-        AdminSessionFamily expired = sampleFamily("33333333-3333-3333-3333-333333333333", T0, T0.plusSeconds(30), null);
+        AdminSessionFamily liveOld = sampleFamily("11111111-1111-1111-1111-111111111111", T0.plusSeconds(10), T0.plus(Duration.ofHours(2)));
+        AdminSessionFamily liveNew = sampleFamily("22222222-2222-2222-2222-222222222222", T0.plusSeconds(20), T0.plus(Duration.ofHours(2)));
+        AdminSessionFamily expired = sampleFamily("33333333-3333-3333-3333-333333333333", T0, T0.plusSeconds(30));
         store.insertFamily(liveOld);
         store.insertFamily(liveNew);
         store.insertFamily(expired);

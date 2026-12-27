@@ -4,14 +4,14 @@
     "SessionStart": [
       {
         "type": "command",
-        "command": "java -jar ./opermand-client.jar --host antigravity --event SessionStart",
+        "command": "java -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -XX:-UsePerfData -Xlog:disable -Xmx64m -jar ./opermand-client.jar --host antigravity --event SessionStart",
         "timeout": 10
       }
     ],
     "PreInvocation": [
       {
         "type": "command",
-        "command": "java -jar ./opermand-client.jar --host antigravity --event PreInvocation",
+        "command": "java -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -XX:-UsePerfData -Xlog:disable -Xmx64m -jar ./opermand-client.jar --host antigravity --event PreInvocation",
         "timeout": 10
       }
     ],
@@ -21,7 +21,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "java -jar ./opermand-client.jar --host antigravity --event PostToolUse",
+            "command": "java -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -XX:-UsePerfData -Xlog:disable -Xmx64m -jar ./opermand-client.jar --host antigravity --event PostToolUse",
             "timeout": 10
           }
         ]
@@ -30,14 +30,14 @@
     "PostInvocation": [
       {
         "type": "command",
-        "command": "java -jar ./opermand-client.jar --host antigravity --event PostInvocation",
+        "command": "java -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -XX:-UsePerfData -Xlog:disable -Xmx64m -jar ./opermand-client.jar --host antigravity --event PostInvocation",
         "timeout": 10
       }
     ],
     "Stop": [
       {
         "type": "command",
-        "command": "java -jar ./opermand-client.jar --host antigravity --event Stop",
+        "command": "java -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -XX:-UsePerfData -Xlog:disable -Xmx64m -jar ./opermand-client.jar --host antigravity --event Stop",
         "timeout": 10
       }
     ]

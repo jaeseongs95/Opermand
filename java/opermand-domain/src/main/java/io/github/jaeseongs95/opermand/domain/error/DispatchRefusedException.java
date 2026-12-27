@@ -7,7 +7,7 @@ import java.util.Objects;
  * A dispatch that stopped before any remote effect (a guard failed, a claim was lost, a persistence step failed). What leaves the process is the closed
  * {@link DispatchFailure} (reason and stage); the message is a fixed sentence and the caught exception, if any, is the {@code cause} only (dispatch-failure.mjs:1-2).
  *
- * <p>The failure is {@code transient}: it is a diagnostic value of this process and is not part of a serialised exception.
+ * <p>The failure is {@code transient}: it is a diagnostic value of this process and is not part of a serialized exception.
  */
 public final class DispatchRefusedException extends PortalException {
 

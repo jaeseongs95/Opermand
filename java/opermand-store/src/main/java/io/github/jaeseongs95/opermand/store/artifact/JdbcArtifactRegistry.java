@@ -10,7 +10,6 @@ import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.jdbc.core.JdbcAggregateOperations;
-import org.springframework.stereotype.Repository;
 
 import io.github.jaeseongs95.opermand.app.artifact.ArtifactBudget;
 import io.github.jaeseongs95.opermand.app.artifact.ArtifactDirection;
@@ -45,7 +44,6 @@ import io.github.jaeseongs95.opermand.store.storage.StorageBudgetRowRepository;
  * Transaction boundaries belong to the calling service (Principles 4.4); this repository opens no transactions and performs no reservation disk I/O.
  * Every quota-changing mutation locks {@code storage_budget} first (Lock Order #1) before mutating {@code artifact}, preventing oversubscription and AB-BA deadlocks.
  */
-@Repository
 public class JdbcArtifactRegistry implements ArtifactRegistry {
 
     private static final Logger LOG = LoggerFactory.getLogger(JdbcArtifactRegistry.class);
@@ -89,16 +87,16 @@ public class JdbcArtifactRegistry implements ArtifactRegistry {
             return new ArtifactReservation.FileTooLarge(spec.sizeBytes(), limits.maxFileBytes());
         }
         long deltaBytes = Math.max(1L, spec.sizeBytes());
-        if (deltaBytes > limits.budgetBytes()) {
-            return new ArtifactReservation.BudgetExceeded(spec.sizeBytes(), budgetRow().chargedBytes(), limits.budgetBytes());
-        }
-        if (budgets.reserveBytes(SCOPE, deltaBytes, 1L, limits.budgetBytes() - deltaBytes) != 1) {
-            return new ArtifactReservation.BudgetExceeded(spec.sizeBytes(), budgetRow().chargedBytes(), limits.budgetBytes());
+        long charged = budgetRow().chargedBytes();
+        if (deltaBytes > limits.budgetBytes() || charged > limits.budgetBytes() - deltaBytes) {
+            return new ArtifactReservation.BudgetExceeded(spec.sizeBytes(), charged, limits.budgetBytes());
         }
         long usable = disk.usableBytes();
         if (usable - spec.sizeBytes() < limits.diskMarginBytes()) {
-            budgets.adjust(SCOPE, -deltaBytes, -1L);
             return new ArtifactReservation.DiskSpaceInsufficient(spec.sizeBytes(), usable, limits.diskMarginBytes());
+        }
+        if (budgets.reserveBytes(SCOPE, deltaBytes, 1L, limits.budgetBytes() - deltaBytes) != 1) {
+            return new ArtifactReservation.BudgetExceeded(spec.sizeBytes(), budgetRow().chargedBytes(), limits.budgetBytes());
         }
         ArtifactId id = ids.next();
         ArtifactRow row = mapper.toNewRow(id, spec, at);
@@ -113,37 +111,13 @@ public class JdbcArtifactRegistry implements ArtifactRegistry {
 
     @Override
     public ArtifactRecord append(ArtifactId id, int chunkNo, ChunkDigest chunk) {
-        Objects.requireNonNull(chunk, "chunk");
-        ArtifactRow row = require(id);
-        if (row.state() != ArtifactState.STAGING) {
-            throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_NOT_WRITABLE);
-        }
-        if (chunk.sizeBytes() > limits.chunkBytes()) {
-            throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_INVALID_CHUNK);
-        }
-        if (chunkNo != row.chunkCount()) {
-            throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_CHUNK_CONFLICT);
-        }
-        if (row.receivedBytes() + chunk.sizeBytes() > row.sizeBytes()) {
-            throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_SEQUENCE_OR_SIZE);
-        }
-        long next = takeLock(row, ArtifactErrorCode.ARTIFACT_CHUNK_CONFLICT);
-        aggregates.insert(mapper.toChunkRow(id, chunkNo, chunk));
-        ArtifactRow updated = row.withChunk(chunk.sizeBytes(), next);
-        aggregates.update(updated);
-        return mapper.toRecord(updated);
+        ArtifactRow row = requireStagingForChunk(id, chunk);
+        return appendNewChunk(id, row, chunkNo, chunk, null);
     }
 
     @Override
     public ArtifactRecord appendIdempotent(ArtifactId id, int chunkNo, ChunkDigest chunk, Instant nextExpiresAt) {
-        Objects.requireNonNull(chunk, "chunk");
-        ArtifactRow row = require(id);
-        if (row.state() != ArtifactState.STAGING) {
-            throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_NOT_WRITABLE);
-        }
-        if (chunk.sizeBytes() > limits.chunkBytes()) {
-            throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_INVALID_CHUNK);
-        }
+        ArtifactRow row = requireStagingForChunk(id, chunk);
         if (chunkNo < row.chunkCount()) {
             ArtifactChunkRow existing = chunks.findOne(id.value(), chunkNo)
                 .orElseThrow(() -> new RequestRefusedException(ArtifactErrorCode.ARTIFACT_CHUNK_CONFLICT));
@@ -158,6 +132,22 @@ public class JdbcArtifactRegistry implements ArtifactRegistry {
             }
             return mapper.toRecord(row);
         }
+        return appendNewChunk(id, row, chunkNo, chunk, nextExpiresAt);
+    }
+
+    private ArtifactRow requireStagingForChunk(ArtifactId id, ChunkDigest chunk) {
+        Objects.requireNonNull(chunk, "chunk");
+        ArtifactRow row = require(id);
+        if (row.state() != ArtifactState.STAGING) {
+            throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_NOT_WRITABLE);
+        }
+        if (chunk.sizeBytes() > limits.chunkBytes()) {
+            throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_INVALID_CHUNK);
+        }
+        return row;
+    }
+
+    private ArtifactRecord appendNewChunk(ArtifactId id, ArtifactRow row, int chunkNo, ChunkDigest chunk, Instant nextExpiresAt) {
         if (chunkNo != row.chunkCount()) {
             throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_CHUNK_CONFLICT);
         }
@@ -166,7 +156,9 @@ public class JdbcArtifactRegistry implements ArtifactRegistry {
         }
         long next = takeLock(row, ArtifactErrorCode.ARTIFACT_CHUNK_CONFLICT);
         aggregates.insert(mapper.toChunkRow(id, chunkNo, chunk));
-        ArtifactRow updated = row.withChunk(chunk.sizeBytes(), nextExpiresAt, next);
+        ArtifactRow updated = nextExpiresAt == null
+            ? row.withChunk(chunk.sizeBytes(), next)
+            : row.withChunk(chunk.sizeBytes(), nextExpiresAt, next);
         aggregates.update(updated);
         return mapper.toRecord(updated);
     }
@@ -175,14 +167,9 @@ public class JdbcArtifactRegistry implements ArtifactRegistry {
     public ArtifactRecord markReady(ArtifactId id, Digest sha256) {
         Objects.requireNonNull(sha256, "sha256");
         ArtifactRow row = require(id);
-        if (row.state() == ArtifactState.READY) {
-            if (Objects.equals(row.sha256(), sha256.hex())) {
-                return mapper.toRecord(row);
-            }
-            throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_HASH_MISMATCH);
-        }
-        if (row.state() != ArtifactState.STAGING) {
-            throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_NOT_WRITABLE);
+        ArtifactRecord already = checkReadyOrStaging(row, sha256);
+        if (already != null) {
+            return already;
         }
         if (row.receivedBytes() != row.sizeBytes()) {
             throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_INCOMPLETE);
@@ -203,14 +190,9 @@ public class JdbcArtifactRegistry implements ArtifactRegistry {
         if (row.direction() != ArtifactDirection.DOWNLOAD) {
             throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_NOT_WRITABLE);
         }
-        if (row.state() == ArtifactState.READY) {
-            if (Objects.equals(row.sha256(), sha256.hex())) {
-                return mapper.toRecord(row);
-            }
-            throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_HASH_MISMATCH);
-        }
-        if (row.state() != ArtifactState.STAGING) {
-            throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_NOT_WRITABLE);
+        ArtifactRecord already = checkReadyOrStaging(row, sha256);
+        if (already != null) {
+            return already;
         }
         ArtifactRow updated = row.downloaded(sha256.hex(), takeLock(row, ArtifactErrorCode.ARTIFACT_CHANGED));
         long delta = Math.max(1L, row.receivedBytes()) - Math.max(1L, row.sizeBytes());
@@ -221,6 +203,19 @@ public class JdbcArtifactRegistry implements ArtifactRegistry {
         return mapper.toRecord(updated);
     }
 
+    private ArtifactRecord checkReadyOrStaging(ArtifactRow row, Digest sha256) {
+        if (row.state() == ArtifactState.READY) {
+            if (Objects.equals(row.sha256(), sha256.hex())) {
+                return mapper.toRecord(row);
+            }
+            throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_HASH_MISMATCH);
+        }
+        if (row.state() != ArtifactState.STAGING) {
+            throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_NOT_WRITABLE);
+        }
+        return null;
+    }
+
     @Override
     public ArtifactReservation sizeDownload(ArtifactId id, long sizeBytes, DiskCheck disk) {
         Objects.requireNonNull(disk, "disk");
@@ -229,6 +224,10 @@ public class JdbcArtifactRegistry implements ArtifactRegistry {
         }
         if (sizeBytes > limits.maxFileBytes()) {
             return new ArtifactReservation.FileTooLarge(sizeBytes, limits.maxFileBytes());
+        }
+        long usable = disk.usableBytes();
+        if (usable - sizeBytes < limits.diskMarginBytes()) {
+            return new ArtifactReservation.DiskSpaceInsufficient(sizeBytes, usable, limits.diskMarginBytes());
         }
         lockBudget();
         ArtifactRow row = require(id);
@@ -242,13 +241,6 @@ public class JdbcArtifactRegistry implements ArtifactRegistry {
             if (delta > limits.budgetBytes() || budgets.reserveBytes(SCOPE, delta, 0L, limits.budgetBytes() - delta) != 1) {
                 return new ArtifactReservation.BudgetExceeded(sizeBytes, budgetRow().chargedBytes() - oldCharge, limits.budgetBytes());
             }
-        }
-        long usable = disk.usableBytes();
-        if (usable - sizeBytes < limits.diskMarginBytes()) {
-            if (delta > 0L) {
-                budgets.adjust(SCOPE, -delta, 0L);
-            }
-            return new ArtifactReservation.DiskSpaceInsufficient(sizeBytes, usable, limits.diskMarginBytes());
         }
         if (delta < 0L) {
             budgets.adjust(SCOPE, delta, 0L);
@@ -448,6 +440,11 @@ public class JdbcArtifactRegistry implements ArtifactRegistry {
         if (!bytesGone) {
             throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_CHANGED);
         }
+        // Acquire an exclusive row lock and verify releasability before deleting FK-referencing child rows,
+        // preventing a concurrent append/markReady/submit from racing between check and child deletion.
+        if (artifacts.lockIfReleasable(row.id(), row.version()) != 1) {
+            throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_CHANGED);
+        }
         stagedRemoves.deleteAllOf(row.id());
         actions.deleteAllOf(row.id());
         chunks.deleteAllOf(row.id());
@@ -465,8 +462,25 @@ public class JdbcArtifactRegistry implements ArtifactRegistry {
         } catch (DuplicateKeyException e) {
             throw new RequestRefusedException(ArtifactErrorCode.OPAQUE_ACTION_CONFLICT, e);
         } catch (DataIntegrityViolationException e) {
-            throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_NOT_FOUND, e);
+            if (isForeignKeyViolation(e)) {
+                throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_NOT_FOUND, e);
+            }
+            throw e;
         }
+    }
+
+    private static boolean isForeignKeyViolation(Throwable ex) {
+        Throwable current = ex;
+        for (int depth = 0; current != null && depth < 16; depth++) {
+            if (current instanceof java.sql.SQLException sqlEx) {
+                String state = sqlEx.getSQLState();
+                if ("23503".equals(state) || "23506".equals(state) || "23000".equals(state)) {
+                    return true;
+                }
+            }
+            current = current.getCause();
+        }
+        return false;
     }
 
     @Override
@@ -524,9 +538,13 @@ public class JdbcArtifactRegistry implements ArtifactRegistry {
         };
     }
 
+    private static final java.util.EnumSet<ArtifactState> HOLDING_STATES = java.util.EnumSet.of(
+        ArtifactState.STAGING, ArtifactState.READY, ArtifactState.DELETING, ArtifactState.CONSUMING
+    );
+
     @Override
     public List<ArtifactRecord> holding() {
-        return artifacts.findByStateNot(ArtifactState.CONSUMED).stream().map(mapper::toRecord).toList();
+        return artifacts.findByStateIn(HOLDING_STATES).stream().map(mapper::toRecord).toList();
     }
 
     @Override

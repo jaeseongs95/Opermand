@@ -28,9 +28,13 @@ import io.github.jaeseongs95.opermand.app.audit.AuditSubject;
 import io.github.jaeseongs95.opermand.domain.id.OperationId;
 import io.github.jaeseongs95.opermand.store.StoreTest;
 import io.github.jaeseongs95.opermand.store.UtcTimestamps;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
+@VeridgerKind("SEC")
 @StoreTest
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
+@org.junit.jupiter.api.parallel.ResourceLock("store-db")
 class JdbcAuditLogTest {
 
     private static final Instant NOW = Instant.parse("2026-11-30T01:02:03.456789Z");
@@ -54,6 +58,7 @@ class JdbcAuditLogTest {
         jdbc.update("DELETE FROM audit_record");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0530")
     @Test
     @DisplayName("appends OPERATION, DEVICE, and NONE audit events with typed columns and 48-hex IDs")
     void appendsAllSubjectKinds() {
@@ -66,7 +71,7 @@ class JdbcAuditLogTest {
         List<Map<String, Object>> rows = jdbc.queryForList("SELECT id, action, subject_kind, subject_id, correlation_key, actor_kind, note FROM audit_record ORDER BY action");
         assertThat(rows).hasSize(3);
 
-        Map<String, Object> deviceRow = rows.get(0);
+        Map<String, Object> deviceRow = rows.getFirst();
         assertThat((String) deviceRow.get("ID")).matches("[0-9a-f]{48}");
         assertThat(deviceRow.get("ACTION")).isEqualTo("DEVICE_TOKEN_ISSUED");
         assertThat(deviceRow.get("SUBJECT_KIND")).isEqualTo("DEVICE");
@@ -87,6 +92,7 @@ class JdbcAuditLogTest {
         assertThat(opRow.get("ACTOR_KIND")).isEqualTo("SYSTEM");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0531")
     @Test
     @DisplayName("joins the caller's transaction so rollback removes the audit row and commit persists it")
     void joinsCallerTransaction() {
@@ -99,10 +105,11 @@ class JdbcAuditLogTest {
         });
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM audit_record", Long.class)).isZero();
 
-        tx.executeWithoutResult(status -> log.append(new AuditEvent(AuditAction.APPROVED, OP, "committed")));
+        tx.executeWithoutResult(_ -> log.append(new AuditEvent(AuditAction.APPROVED, OP, "committed")));
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM audit_record", Long.class)).isEqualTo(1L);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0532")
     @Test
     @DisplayName("Wraps storage DataAccessException in AuditFailedException")
     void wrapsDataAccessException() {
@@ -111,7 +118,8 @@ class JdbcAuditLogTest {
             JdbcAuditLog brokenLog = new JdbcAuditLog(JdbcClient.create(emptyDb), CLOCK, timestamps);
             assertThatThrownBy(() -> brokenLog.append(new AuditEvent(AuditAction.SUBMITTED, OP, "will fail")))
                 .isInstanceOf(AuditFailedException.class)
-                .hasMessageContaining("SUBMITTED");
+                .hasMessageContaining("SUBMITTED")
+                .hasCauseInstanceOf(org.springframework.dao.DataAccessException.class);
         } finally {
             emptyDb.destroy();
         }

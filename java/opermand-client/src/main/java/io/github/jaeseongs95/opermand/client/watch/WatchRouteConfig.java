@@ -8,12 +8,13 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.regex.Pattern;
 
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
+import io.github.jaeseongs95.opermand.client.ClientEnvPolicy;
+import io.github.jaeseongs95.opermand.client.ClientHttpSupport;
 import io.github.jaeseongs95.opermand.client.fs.SafeFilesystem;
 import io.github.jaeseongs95.opermand.client.inbox.CompletionInbox;
 
@@ -22,34 +23,21 @@ import io.github.jaeseongs95.opermand.client.inbox.CompletionInbox;
  * to their respective Opermand admin origins and token reference paths/environment variable names.
  * Never stores credentials or response bodies.
  */
-public final class WatchRouteConfig {
+public record WatchRouteConfig(List<Route> routes, String defaultCloudflared) {
 
     private static final int MAX_CONFIG_BYTES = 131_072;
-    private static final Pattern SAFE_ENV_NAME = Pattern.compile("^[A-Z][A-Z0-9_]{1,63}$");
-    private static final SafeFilesystem SAFE_FS = new SafeFilesystem();
+    private static final SafeFilesystem SAFE_FS = SafeFilesystem.INSTANCE;
 
-    private final List<Route> routes;
-    private final String defaultCloudflared;
+    public WatchRouteConfig {
+        routes = List.copyOf(Objects.requireNonNull(routes, "routes"));
+    }
 
     public WatchRouteConfig(List<Route> routes) {
         this(routes, null);
     }
 
-    public WatchRouteConfig(List<Route> routes, String defaultCloudflared) {
-        this.routes = List.copyOf(Objects.requireNonNull(routes, "routes"));
-        this.defaultCloudflared = defaultCloudflared;
-    }
-
-    public List<Route> routes() {
-        return routes;
-    }
-
-    public String defaultCloudflared() {
-        return defaultCloudflared;
-    }
-
     public static boolean isSafeEnvName(String name) {
-        return name != null && SAFE_ENV_NAME.matcher(name.trim()).matches();
+        return ClientEnvPolicy.defaultPolicy().isSafeEnvName(name);
     }
 
     public static WatchRouteConfig load(Path configPath, JsonMapper jsonMapper) {
@@ -60,12 +48,13 @@ public final class WatchRouteConfig {
             throw new IllegalArgumentException("Watch config file not found: " + safe);
         }
         String raw = readBoundedConfig(safe);
+        JsonMapper strictMapper = ClientHttpSupport.strictJsonMapper(jsonMapper);
         try {
-            JsonNode root = jsonMapper.readTree(raw);
+            JsonNode root = strictMapper.readTree(raw);
             if (root == null || !root.isObject() || !root.path("routes").isArray()) {
                 throw new IllegalArgumentException("Watch config must be a JSON object with a 'routes' array");
             }
-            String topCloudflared = textOrNull(root, "cloudflared");
+            String topCloudflared = rawTextOrNull(root, "cloudflared");
             if (topCloudflared != null) {
                 CompletionInbox.validateSafePath(topCloudflared);
             }
@@ -80,7 +69,7 @@ public final class WatchRouteConfig {
                     || item.has("accessToken") || item.has("cfAccessClientSecret")) {
                     throw new IllegalArgumentException("Watch config must not store literal tokens; use tokenFile or tokenEnv");
                 }
-                String origin = textOrNull(item, "origin");
+                String origin = rawTextOrNull(item, "origin");
                 if (origin == null) {
                     throw new IllegalArgumentException("Watch route #" + idx + " missing required 'origin'");
                 }
@@ -88,15 +77,19 @@ public final class WatchRouteConfig {
                 if (name == null) {
                     name = "route-" + idx;
                 }
-                String tokenFile = textOrNull(item, "tokenFile");
+                String tokenFile = rawTextOrNull(item, "tokenFile");
                 if (tokenFile != null) {
                     CompletionInbox.validateSafePath(tokenFile);
                 }
-                String tokenEnv = textOrNull(item, "tokenEnv");
-                if (tokenEnv != null && !SAFE_ENV_NAME.matcher(tokenEnv).matches()) {
-                    throw new IllegalArgumentException("Invalid tokenEnv name in watch route '" + name + "': " + tokenEnv);
+                String rawTokenEnv = rawTokenEnvOrNull(item);
+                String tokenEnv = null;
+                if (rawTokenEnv != null) {
+                    if (!ClientEnvPolicy.defaultPolicy().isAllowedTokenEnvKey(rawTokenEnv)) {
+                        throw new IllegalArgumentException("Invalid tokenEnv name in watch route '" + name + "'");
+                    }
+                    tokenEnv = rawTokenEnv;
                 }
-                String routeCloudflared = textOrNull(item, "cloudflared");
+                String routeCloudflared = rawTextOrNull(item, "cloudflared");
                 if (routeCloudflared != null) {
                     CompletionInbox.validateSafePath(routeCloudflared);
                 }
@@ -119,12 +112,11 @@ public final class WatchRouteConfig {
     }
 
     public Optional<Route> findByName(String name) {
-        if (name == null || name.isBlank()) {
+        if (name == null || name.isEmpty() || ClientHttpSupport.hasControlOrOuterWhitespace(name)) {
             return Optional.empty();
         }
-        String needle = name.trim();
         for (Route route : routes) {
-            if (route.name().equalsIgnoreCase(needle)) {
+            if (route.name().equalsIgnoreCase(name)) {
                 return Optional.of(route);
             }
         }
@@ -136,18 +128,24 @@ public final class WatchRouteConfig {
      * Codex ({@code mcp__<server>__<tool>}), and Antigravity ({@code call_mcp_tool} with {@code ServerName}/{@code ToolName}).
      *
      * <p>Evaluates explicit host {@code mcpServerName} before tool-name heuristics and fails closed
-     * ({@link Optional#empty()}) whenever multiple distinct routes match ambiguously.</p>
+     * ({@link Optional#empty()}) whenever multiple distinct routes match ambiguously or inputs contain
+     * control characters or leading/trailing whitespace.</p>
      */
     public Optional<Route> matchTool(String toolName, String mcpServerName, String mcpToolName) {
+        if (ClientHttpSupport.hasControlOrOuterWhitespace(toolName)
+            || ClientHttpSupport.hasControlOrOuterWhitespace(mcpServerName)
+            || ClientHttpSupport.hasControlOrOuterWhitespace(mcpToolName)) {
+            return Optional.empty();
+        }
         List<String> candidates = new ArrayList<>(2);
-        if (mcpToolName != null && !mcpToolName.isBlank()) {
-            candidates.add(mcpToolName.trim().toLowerCase(Locale.ROOT));
+        if (mcpToolName != null && !mcpToolName.isEmpty()) {
+            candidates.add(mcpToolName.toLowerCase(Locale.ROOT));
         }
-        if (toolName != null && !toolName.isBlank()) {
-            candidates.add(toolName.trim().toLowerCase(Locale.ROOT));
+        if (toolName != null && !toolName.isEmpty()) {
+            candidates.add(toolName.toLowerCase(Locale.ROOT));
         }
-        String serverLower = mcpServerName != null && !mcpServerName.isBlank()
-            ? mcpServerName.trim().toLowerCase(Locale.ROOT) : null;
+        String serverLower = mcpServerName != null && !mcpServerName.isEmpty()
+            ? mcpServerName.toLowerCase(Locale.ROOT) : null;
 
         // 1. Explicit host-reported mcpServerName (exact first, then hyphen/underscore-normalized, fail-closed on collision).
         if (serverLower != null) {
@@ -299,15 +297,32 @@ public final class WatchRouteConfig {
         List<String> out = new ArrayList<>();
         for (JsonNode item : node) {
             if (item.isString() && !item.stringValue().isBlank()) {
-                out.add(item.stringValue().trim());
+                String raw = item.stringValue();
+                ClientHttpSupport.rejectControlOrOuterWhitespace(raw, "route match entry");
+                out.add(raw);
             }
         }
         return List.copyOf(out);
     }
 
+    private static String rawTokenEnvOrNull(JsonNode node) {
+        JsonNode child = node.get("tokenEnv");
+        return child != null && child.isString() && !child.stringValue().isBlank() ? child.stringValue() : null;
+    }
+
+    private static String rawTextOrNull(JsonNode node, String field) {
+        JsonNode child = node.get(field);
+        return child != null && child.isString() && !child.stringValue().isBlank() ? child.stringValue() : null;
+    }
+
     private static String textOrNull(JsonNode node, String field) {
         JsonNode child = node.get(field);
-        return child != null && child.isString() && !child.stringValue().isBlank() ? child.stringValue().trim() : null;
+        if (child == null || !child.isString() || child.stringValue().isBlank()) {
+            return null;
+        }
+        String raw = child.stringValue();
+        io.github.jaeseongs95.opermand.client.ClientHttpSupport.rejectControlOrOuterWhitespace(raw, field);
+        return raw;
     }
 
     public record Route(
@@ -319,9 +334,21 @@ public final class WatchRouteConfig {
         List<String> servers,
         List<String> tools
     ) {
+        private static final ClientHttpSupport HTTP_SUPPORT = new ClientHttpSupport();
+
         public Route {
-            name = Objects.requireNonNull(name, "name").trim();
-            origin = Objects.requireNonNull(origin, "origin").trim();
+            Objects.requireNonNull(name, "name");
+            if (name.isBlank()) {
+                throw new IllegalArgumentException("Watch route name must not be blank");
+            }
+            ClientHttpSupport.rejectControlOrOuterWhitespace(name, "route name");
+            origin = Objects.requireNonNull(origin, "origin");
+            HTTP_SUPPORT.parseHttpOrigin(origin);
+            if (tokenEnv != null && !tokenEnv.isBlank()) {
+                if (!ClientEnvPolicy.defaultPolicy().isAllowedTokenEnvKey(tokenEnv)) {
+                    throw new IllegalArgumentException("Invalid tokenEnv name in watch route '" + name + "'");
+                }
+            }
             servers = List.copyOf(Objects.requireNonNull(servers, "servers"));
             tools = List.copyOf(Objects.requireNonNull(tools, "tools"));
         }

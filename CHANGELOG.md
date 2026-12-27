@@ -8,6 +8,22 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [4.5.4] - 2026-12-27
+
+> Detailed EN/KO release notes for `v4.5.4` are available in [docs/releases/v4.5.4.md](docs/releases/v4.5.4.md) ([한국어](docs/releases/v4.5.4.ko.md)).
+
+### Security
+- **Command-Policy, OAuth & API Input Hardening**: Expanded fail-closed dynamic-argument inspection in POSIX shell policy parsing, unified Windows denylist matching with hidden-Unicode and linear-time CLIXML hardening, enforced strict HTTPS `__Host-` handoff cookies and earlier browser origin filtering, applied strict JSON integer/array validation across admin and OAuth APIs, and moved OAuth rate limiting ahead of manual JSON parsing while rejecting query-string credentials.
+- **Pre-I/O Link-Chain Validation & Credential Hygiene**: Verified raw and normalized ancestor link chains before OS I/O across storage vaults, migration tools, and client filesystem entry points; enforced bearer token validation and exception message redaction across CLI/daemon HTTP transports; scrubbed sensitive inherited environment variables in client child processes; and hardened Windows service script path checks.
+
+### Changed
+- **Concurrency, Storage & Lifecycle Reliability**: Separated target post-commit cleanup from database transactions, serialized OAuth signing-key ring updates, added striped JVM + OS file locking and atomic reloads to the attachment keyring, batched large SQL lookup queries, capped retained environment-file backups, ensured Windows services complete asynchronous shutdown reliably, added O(1) bounded inbox compaction in `opermand-client`, and aligned `4.5.4` packaging and bilingual documentation.
+- **Build, Wiring & Runtime Boundaries**: Upgraded to Gradle `9.9.4`, Spring Boot `4.1.4`, Spring AI `2.0.4`, Jackson `2.23.1` / `3.3.1`, H2 `2.6.260`, Objenesis `3.6` (test), Tomcat `11.0.30`, and Bouncy Castle `1.87`, and excluded the unused `android-json` transitive dependency; migrated dependency license checks to the parallel-safe `opermand.license-check` convention plugin (`java/build-logic`, per-subproject collection + root aggregation); added opt-in PostgreSQL 18 Docker verification (`:opermand-store:externalDbmsTest`; product JARs and default `./gradlew check` remain H2-only); adopted explicit Spring bean wiring with stricter UTF-8/startup/shutdown/scheduling bounds and cross-platform data-directory colon validation; and renamed templated Windows remote scripts to `.ps1.tmpl` with strict UTF-8 decoding and stream/process disposal.
+
+### Fixed
+- **Admin Console, MCP Card & Operational Edge Cases**: Completed frozen enum contracts and prototype-safe lookups in Admin Console scripts, fixed MCP card job-switch resets and upload progress retention across re-renders, guarded OAuth polling/step-up button states and device revocation handling, improved unknown CLI flag and interrupted child-process cleanup, prevented orphan signing keys on bootstrap races, and refined migration recovery and self-update redirect diagnostics.
+- **SFTP Cancel, Mobile Viewport & Client Fail-Closed Fixes**: Fixed SFTP cancel close-packet ordering and deduplication (at most one close packet, none after stop grace), kept inline card feedback inside the mobile viewport, and made `opermand-client` fail closed when storage lacks POSIX or ACL support.
+
 ## [4.5.3] - 2026-12-14
 
 > Detailed EN/KO release notes for `v4.5.3` are available in [docs/releases/v4.5.3.md](docs/releases/v4.5.3.md) ([한국어](docs/releases/v4.5.3.ko.md)).
@@ -69,7 +85,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - Existing DCR clients that redirect to a non-loopback `https` host stop receiving new authorizations until that host is added to `BRIDGE_OAUTH_DCR_REDIRECT_HOSTS` (Settings · ENV or the `/oauth` policy form). Issued tokens keep working.
 
 ### Security
-- **Dynamic Client Registration Hardening**: Restricted DCR clients to loopback redirect URIs unless the exact `https` host is listed in the new runtime key `BRIDGE_OAUTH_DCR_REDIRECT_HOSTS` (checked at registration, authorization and approval), limited DCR `client_name` to 64 characters without control, format or bidirectional characters, bound each consent decision to the `consentId` the owner was shown (`409 OAUTH_CONSENT_CHANGED` otherwise, nothing consumed), capped pending consents at 16 per client under a process lock alongside an atomic DCR client cap, and revoked DCR clients that never completed an approval 24 hours after registration. The consent card now labels DCR names as unverified, shows the redirect host prominently and names it on the approve button.
+- **Dynamic Client Registration Hardening**: Restricted DCR clients to loopback redirect URIs unless the exact `https` host is listed in the new runtime key `BRIDGE_OAUTH_DCR_REDIRECT_HOSTS` (checked at registration, authorization and approval), limited DCR `client_name` to 64 characters without control, format or bidirectional characters, bound each consent decision to the `consentId` the owner was shown (`409 OAUTH_CONSENT_CHANGED` otherwise, nothing consumed), capped pending consents at 16 per client under a process lock alongside an atomic DCR client cap, and revoked DCR clients that never completed an approval 24 hours after registration. The consent card now labels DCR names as unverified, shows the redirect host prominently and names it on the approval button.
 
 ### Added
 - **OAuth On/Pause/Off and Address Management in the Admin Console (`V21`)**: The `/oauth` tab now has an OAuth on/off card that switches between On, Paused and Off without a restart, edits the three OAuth addresses while OAuth is off, shows pending-consent and DCR-client capacity, and offers Clear pending consents, Remove unused clients and Disconnect all (with a required reason). Every action requires step-up re-authentication and leaves an audit event (`oauth-state-changed`, `oauth-pending-consents-cleared`, `oauth-unused-dcr-cleaned`, `oauth-all-grants-revoked`); the card works even while OAuth is off. New keys: `BRIDGE_OAUTH_PAUSED` (written by the console) and the terminal-only `BRIDGE_OAUTH_FORCE_OFF`.
@@ -373,7 +389,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - **Security & Boundary Hardening**: Enforces owner-role authentication for interactive UI tools, tightens POSIX/Windows command grammar and read-only sensitive-path checks, enforces per-owner desktop leases, and defaults reverse-proxy client IP header trust to opt-in across Admin, MCP, and OIDC rate limiting.
 
 ### Security
-- **Interactive UI Channel & Owner Isolation**: Requires authenticated owner-role credentials for interactive UI approval tools and download ticket issuance, enforces owning principal matching across approval and transfer actions, and validates exact integer bounds for chunked transfers.
+- **Interactive UI Channel & Owner Isolation**: Requires owner-role credentials to be authenticated for interactive UI approval tools and download ticket issuance, enforces owning principal matching across approval and transfer actions, and validates exact integer bounds for chunked transfers.
 - **Command Grammar & Sensitive-Path Classification**: Expands privilege-wrapper detection and command-option inspection across POSIX and Windows grammars, removes environment-dumping readers from automatic read-only approval, and normalizes quoted/traversed path tokens in sensitive-path checks.
 - **Per-Owner Desktop Lease Enforcement**: Attributes persistent desktop leases to their owning principal and checks ownership before returning lease state or lifecycle diagnostics.
 - **Opt-In Reverse Proxy Header Trust & Redacted Preflight Diagnostics**: Ignores forwarded client IP headers by default across authentication rate limiters unless explicitly opted in (`opermand.admin.trust-proxy=true` or Spring forward-headers strategy), and replaces local filesystem paths in X11 preflight diagnostics with concise fixed labels.
@@ -402,7 +418,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ### Added
 - **Browser i18n Module (`assets/i18n.js`)**: Locale detection, `opermand.lang` persistence, synchronized `en`/`ko` dictionaries, and localized formatting helpers.
-- **Pre/Post-Auth Topbar Language Selector**: Always-visible `#topbar-lang` control synchronized with `/preferences` and browser `languagechange` events.
+- **Pre/Post-Auth Top-Bar Language Selector**: Always-visible `#topbar-lang` control synchronized with `/preferences` and browser `languagechange` events.
 
 ### Fixed
 - **Mobile Card Overflow & Input Guards**: Wrapped long 48-character operation IDs on narrow screens, added `.table-wrap` horizontal scrolling, prevented premature Enter submission during Korean IME composition, and locked mutation buttons during requests.
@@ -523,7 +539,9 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 ### Added
 - **Capability-Aware Setup & Diagnostics**: Added vendor-neutral `get-client-setup` guidance and step-by-step local `doctor` diagnostics.
 
-[Unreleased]: https://github.com/jaeseongs95/Opermand/compare/v4.5.2...develop
+[Unreleased]: https://github.com/jaeseongs95/Opermand/compare/v4.5.4...develop
+[4.5.4]: https://github.com/jaeseongs95/Opermand/compare/v4.5.3...v4.5.4
+[4.5.3]: https://github.com/jaeseongs95/Opermand/compare/v4.5.2...v4.5.3
 [4.5.2]: https://github.com/jaeseongs95/Opermand/compare/v4.5.1...v4.5.2
 [4.5.1]: https://github.com/jaeseongs95/Opermand/compare/v4.5.0...v4.5.1
 [4.5.0]: https://github.com/jaeseongs95/Opermand/compare/v4.4.0...v4.5.0

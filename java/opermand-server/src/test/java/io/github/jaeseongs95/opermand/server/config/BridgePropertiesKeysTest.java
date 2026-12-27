@@ -7,18 +7,25 @@ import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 
+import org.jspecify.annotations.NonNull;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.boot.context.properties.source.ConfigurationPropertySources;
 import org.springframework.core.convert.support.DefaultConversionService;
+import org.springframework.core.env.MutablePropertySources;
+import org.springframework.core.env.StandardEnvironment;
 import org.springframework.core.env.SystemEnvironmentPropertySource;
 
 import io.github.jaeseongs95.opermand.app.remote.HostKeyMode;
 import io.github.jaeseongs95.opermand.app.remote.SecretValue;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class BridgePropertiesKeysTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4321")
     @Test
     @DisplayName("default values match settings-keys.json defaults and empty config binds cleanly")
     void defaultsMatchCatalog() {
@@ -39,6 +46,7 @@ class BridgePropertiesKeysTest {
         assertThat(props.targets().isEmpty()).isTrue();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4322")
     @Test
     @DisplayName("resolves supported HostKeyMode values (strict, tofu) case-insensitively and rejects insecure")
     void resolvesAllHostKeyModes() {
@@ -48,6 +56,7 @@ class BridgePropertiesKeysTest {
             .hasRootCauseInstanceOf(IllegalArgumentException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4323")
     @Test
     @DisplayName("binds viewer/operator tokens, step-up window seconds, and per-agent MCP tokens cleanly")
     void bindsRbacAndAgentTokenKeysAndRejectsInvalidValues() {
@@ -75,6 +84,7 @@ class BridgePropertiesKeysTest {
         ))).hasRootCauseInstanceOf(IllegalArgumentException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4324")
     @Test
     @DisplayName("SettingsKeys rejects duplicate JSON keys and trailing tokens in settings catalog")
     void settingsKeysRejectsDuplicateKeysAndTrailingTokens() {
@@ -94,7 +104,14 @@ class BridgePropertiesKeysTest {
         DefaultConversionService conversion = new DefaultConversionService();
         conversion.addConverter(new SecretValueConverter());
         conversion.addConverter(new BridgeTargetsConverter());
-        return new Binder(ConfigurationPropertySources.from(new SystemEnvironmentPropertySource("test-systemEnvironment", env)), null, conversion)
+        StandardEnvironment isolated = new StandardEnvironment() {
+            @Override
+            protected void customizePropertySources(@NonNull MutablePropertySources propertySources) {
+                // Keep test binding isolated from host OS environment and JVM system properties.
+            }
+        };
+        isolated.getPropertySources().addFirst(new SystemEnvironmentPropertySource("test-systemEnvironment", env));
+        return new Binder(ConfigurationPropertySources.get(isolated), null, conversion)
             .bindOrCreate("bridge", BridgeProperties.class);
     }
 }

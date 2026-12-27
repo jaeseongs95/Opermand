@@ -112,7 +112,7 @@ public final class MigrateCommand {
                 return;
             }
         }
-        if (!options.dryRun() && options.target() != null) {
+        if (!options.dryRun()) {
             PrivateFileVault.defaultVault().createPrivateFolderIo(options.target());
         }
         runInStoreContext(options, input, args);

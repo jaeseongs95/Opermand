@@ -1,9 +1,12 @@
 package io.github.jaeseongs95.opermand.desktop.session;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -11,6 +14,9 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.locks.Condition;
+import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.BooleanSupplier;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -18,6 +24,7 @@ import org.slf4j.LoggerFactory;
 import io.github.jaeseongs95.opermand.app.desktop.DesktopLeaseBackend;
 import io.github.jaeseongs95.opermand.app.desktop.DesktopLeaseRecord;
 import io.github.jaeseongs95.opermand.app.desktop.DesktopLeaseService;
+import io.github.jaeseongs95.opermand.app.desktop.DesktopLeaseState;
 import io.github.jaeseongs95.opermand.app.remote.CancelSource;
 import io.github.jaeseongs95.opermand.app.remote.RemoteForwarder;
 import io.github.jaeseongs95.opermand.app.remote.SecretValue;
@@ -28,6 +35,7 @@ import io.github.jaeseongs95.opermand.desktop.model.DesktopFrame;
 import io.github.jaeseongs95.opermand.desktop.model.RfbClientFactory;
 import io.github.jaeseongs95.opermand.desktop.model.RfbClientPort;
 import io.github.jaeseongs95.opermand.desktop.model.TeardownReceipt;
+import io.github.jaeseongs95.opermand.desktop.model.TeardownStatus;
 import io.github.jaeseongs95.opermand.desktop.preflight.X11PreflightCheck;
 import io.github.jaeseongs95.opermand.desktop.tunnel.OwnedForwardRegistry;
 import io.github.jaeseongs95.opermand.domain.desktop.DesktopActions;
@@ -43,6 +51,7 @@ import io.github.jaeseongs95.opermand.domain.id.TargetId;
 import io.github.jaeseongs95.opermand.domain.target.ResolvedTarget;
 import io.github.jaeseongs95.opermand.domain.target.Target;
 import io.github.jaeseongs95.opermand.domain.target.TargetRevision;
+import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 
 /**
  * Coordinates live desktop sessions by delegating persistent lease synchronization to
@@ -52,6 +61,7 @@ import io.github.jaeseongs95.opermand.domain.target.TargetRevision;
 public final class DesktopSessionCoordinator {
 
     private static final Logger LOG = LoggerFactory.getLogger(DesktopSessionCoordinator.class);
+    static final int DEFAULT_MAX_RETIRED_SESSIONS = 4096;
 
     private final DesktopLeaseSynchronizer leaseSync;
     private final DesktopEndpointLifecycle endpointLifecycle;
@@ -60,11 +70,30 @@ public final class DesktopSessionCoordinator {
     private final DesktopFailureClassifier classifier;
     private final Clock clock;
     private final DesktopRuntimeSettings settings;
+    private final int maxRetiredSessions;
 
-    private final Object admissionLock = new Object();
+    private final ReentrantLock admissionLock = new ReentrantLock();
+    private final Condition preReserveDrained = admissionLock.newCondition();
+    private final Condition closeAllFinished = admissionLock.newCondition();
     private final Map<String, LiveDesktopSession> sessions = new ConcurrentHashMap<>();
     private final Map<String, String> activeResources = new ConcurrentHashMap<>();
+    private final Map<String, DesktopLeaseState> retiredSessions = new LinkedHashMap<>();
+    private final ThreadLocal<Integer> preReserveDepth = new ThreadLocal<>();
+    private int inFlightPreReserveOpens;
+    private CloseAllAttempt activeCloseAll;
     private volatile boolean shuttingDown;
+
+    private static final class CloseAllAttempt {
+        final Thread owner;
+        boolean finished;
+        Throwable failure;
+
+        CloseAllAttempt(Thread owner) {
+            this.owner = owner;
+        }
+    }
+    // Package-private test seam used to pause deterministically between the shuttingDown check and slot insertion.
+    volatile Runnable beforeReservePutForTest;
 
     /** Resolved managed Xvnc endpoint metadata used for authenticated connection and deterministic remote cleanup. */
     public record ManagedXvncEndpoint(
@@ -141,7 +170,7 @@ public final class DesktopSessionCoordinator {
             digester,
             clock,
             settings,
-            (target, sessionId, cancel) -> {
+            (_, _, _) -> {
                 throw new DesktopFailureException(
                     classifier.classify(DesktopErrorCode.DESKTOP_BACKEND_UNAVAILABLE, false, ExecutionAttempt.NOT_ATTEMPTED, "")
                 );
@@ -162,10 +191,41 @@ public final class DesktopSessionCoordinator {
         DesktopRuntimeSettings settings,
         ManagedXvncEndpointResolver xvncEndpointResolver
     ) {
+        this(
+            leaseService,
+            targetSource,
+            forwarder,
+            rfbClientFactory,
+            forwardRegistry,
+            x11PreflightCheck,
+            classifier,
+            digester,
+            clock,
+            settings,
+            xvncEndpointResolver,
+            DEFAULT_MAX_RETIRED_SESSIONS
+        );
+    }
+
+    DesktopSessionCoordinator(
+        DesktopLeaseService leaseService,
+        TargetSource targetSource,
+        RemoteForwarder forwarder,
+        RfbClientFactory rfbClientFactory,
+        OwnedForwardRegistry forwardRegistry,
+        X11PreflightCheck x11PreflightCheck,
+        DesktopFailureClassifier classifier,
+        Digester digester,
+        Clock clock,
+        DesktopRuntimeSettings settings,
+        ManagedXvncEndpointResolver xvncEndpointResolver,
+        int maxRetiredSessions
+    ) {
         this.classifier = Objects.requireNonNull(classifier, "classifier");
         this.clock = Objects.requireNonNull(clock, "clock");
         this.settings = Objects.requireNonNull(settings, "settings");
         this.forwardRegistry = Objects.requireNonNull(forwardRegistry, "forwardRegistry");
+        this.maxRetiredSessions = Math.max(1, maxRetiredSessions);
         this.leaseSync = new DesktopLeaseSynchronizer(leaseService, classifier, clock, settings);
         this.endpointLifecycle = new DesktopEndpointLifecycle(
             targetSource,
@@ -193,49 +253,86 @@ public final class DesktopSessionCoordinator {
         Objects.requireNonNull(expectedRevision, "expectedRevision");
         Objects.requireNonNull(operationKey, "operationKey");
 
-        if (shuttingDown) {
-            throw new DesktopFailureException(
-                classifier.classify(DesktopErrorCode.DESKTOP_CLOSED, false, ExecutionAttempt.NOT_ATTEMPTED, "")
-            );
-        }
-        reapExpiredSessions();
-
-        ResolvedTarget resolved = endpointLifecycle.requireTargetAt(targetId, expectedRevision);
-        Target target = resolved.target();
-        DesktopLeaseBackend backend = endpointLifecycle.resolveBackendAndPreflight(target);
-
-        DesktopLeaseRecord lease = leaseSync.open(operationKey, new OwnerId(ownerId), targetId, expectedRevision, backend);
-        LiveDesktopSession existing = sessions.get(lease.sessionId());
-        if (existing != null) {
-            return recoverExistingSession(existing, ownerId);
-        }
-
-        String resourceKey = endpointLifecycle.computeResourceKey(target, lease.sessionId(), backend);
-        Instant now = clock.instant();
-        if (!lease.expiresAt().isAfter(now)) {
-            throw new DesktopFailureException(classifier.leaseExpired());
-        }
-        Instant idleDeadline = minInstant(lease.expiresAt(), now.plus(settings.idleTtl()));
+        acquirePreReserveSlot();
+        boolean preReserveActive = true;
+        Target target;
+        DesktopLeaseBackend backend;
+        DesktopLeaseRecord lease;
+        LiveDesktopSession fresh;
         CancelSource cancelSource = new CancelSource();
-        LiveDesktopSession fresh = new LiveDesktopSession(
-            lease.sessionId(),
-            ownerId,
-            target,
-            targetId,
-            expectedRevision,
-            backend,
-            lease.epoch(),
-            resourceKey,
-            lease.expiresAt(),
-            idleDeadline,
-            cancelSource,
-            DesktopReadiness.transportReady(now)
-        );
+        try {
+            reapExpiredSessions();
 
-        reserveLiveSlot(fresh);
+            ResolvedTarget resolved = endpointLifecycle.requireTargetAt(targetId, expectedRevision);
+            target = resolved.target();
+            backend = endpointLifecycle.resolveBackendAndPreflight(target);
+            admissionLock.lock();
+            try {
+                if (shuttingDown) {
+                    throw terminationFailure(false);
+                }
+            } finally {
+                admissionLock.unlock();
+            }
+
+            lease = leaseSync.open(operationKey, new OwnerId(ownerId), targetId, expectedRevision, backend);
+            LiveDesktopSession existing = sessions.get(lease.sessionId());
+            if (existing != null) {
+                releasePreReserveSlot();
+                preReserveActive = false;
+                return recoverExistingSession(existing, ownerId);
+            }
+
+            LiveDesktopSession joined;
+            boolean expiredBeforeReserve = false;
+            try {
+                String resourceKey = endpointLifecycle.computeResourceKey(target, lease.sessionId(), backend);
+                Instant now = clock.instant();
+                if (!lease.expiresAt().isAfter(now)) {
+                    expiredBeforeReserve = true;
+                    throw new DesktopFailureException(classifier.leaseExpired());
+                }
+                Instant idleDeadline = minInstant(lease.expiresAt(), now.plus(settings.idleTtl()));
+                fresh = new LiveDesktopSession(
+                    lease.sessionId(),
+                    ownerId,
+                    target,
+                    targetId,
+                    expectedRevision,
+                    backend,
+                    lease.epoch(),
+                    resourceKey,
+                    lease.expiresAt(),
+                    idleDeadline,
+                    cancelSource,
+                    DesktopReadiness.transportReady(now)
+                );
+                joined = reserveLiveSlotOrJoin(fresh);
+            } catch (RuntimeException | Error ex) {
+                cleanupUnreservedLease(lease, expiredBeforeReserve);
+                throw ex;
+            }
+            if (joined != null) {
+                releasePreReserveSlot();
+                preReserveActive = false;
+                return recoverExistingSession(joined, ownerId);
+            }
+            // Pre-reserve counter was decremented atomically with slot insertion under admissionLock.
+            preReserveActive = false;
+        } finally {
+            if (preReserveActive) {
+                releasePreReserveSlot();
+            }
+        }
         boolean completed = false;
         Throwable openFailure = null;
         try {
+            synchronized (fresh.ioLock) {
+                if (fresh.closed) {
+                    throw terminationFailure(fresh.expired);
+                }
+            }
+            leaseSync.verifyOpenLease(lease.sessionId(), lease.epoch());
             ManagedXvncEndpoint endpoint = endpointLifecycle.resolveEndpoint(
                 target, expectedRevision, lease.sessionId(), cancelSource
             );
@@ -256,6 +353,11 @@ public final class DesktopSessionCoordinator {
                 throw terminationFailure(expiredDuringResolve);
             }
 
+            synchronized (fresh.ioLock) {
+                if (fresh.closed) {
+                    throw terminationFailure(fresh.expired);
+                }
+            }
             RfbClientPort client = endpointLifecycle.openTransport(
                 target, targetId, expectedRevision, lease.sessionId(), lease.expiresAt(), endpoint, cancelSource
             );
@@ -285,6 +387,14 @@ public final class DesktopSessionCoordinator {
                 openFailure = expiredEx;
                 throw expiredEx;
             }
+            if (ex.errorCode() == DesktopErrorCode.DESKTOP_STALE_LEASE && fresh.closed) {
+                DesktopFailureException closedEx = new DesktopFailureException(
+                    classifier.classify(DesktopErrorCode.DESKTOP_CLOSED, false, ExecutionAttempt.NOT_ATTEMPTED, ""),
+                    ex
+                );
+                openFailure = closedEx;
+                throw closedEx;
+            }
             openFailure = ex;
             throw ex;
         } catch (DispatchRefusedException ex) {
@@ -301,6 +411,33 @@ public final class DesktopSessionCoordinator {
             if (!completed) {
                 cleanupFailedOpen(fresh, openFailure);
             }
+            boolean forgetAfterOpen = false;
+            synchronized (fresh.ioLock) {
+                fresh.openInFlight = false;
+                if (fresh.closed && fresh.teardownReceipt != null) {
+                    forgetAfterOpen = true;
+                }
+            }
+            if (forgetAfterOpen) {
+                try {
+                    drainLateForwardsIfAny(fresh.sessionId);
+                } catch (RuntimeException | Error ex) {
+                    if (openFailure != null) {
+                        openFailure.addSuppressed(ex);
+                    } else {
+                        LOG.warn("Failed to drain late forwards after open for session {}", fresh.sessionId, ex);
+                    }
+                }
+                try {
+                    forwardRegistry.forgetSession(fresh.sessionId);
+                } catch (RuntimeException | Error ex) {
+                    if (openFailure != null) {
+                        openFailure.addSuppressed(ex);
+                    } else {
+                        LOG.warn("Failed to forget session {} after open", fresh.sessionId, ex);
+                    }
+                }
+            }
         }
     }
 
@@ -309,6 +446,7 @@ public final class DesktopSessionCoordinator {
         LiveDesktopSession session = requireLiveSession(ownerId, sessionId, epoch);
         boolean persistExpired = false;
         boolean persistClosed = false;
+        Throwable escaping = null;
         try {
             synchronized (session.ioLock) {
                 ensureActive(session);
@@ -319,14 +457,20 @@ public final class DesktopSessionCoordinator {
                 return session.snapshot();
             }
         } catch (DesktopFailureException ex) {
+            escaping = ex;
             if (ex.errorCode() == DesktopErrorCode.DESKTOP_EXPIRED) {
                 persistExpired = true;
             } else if (ex.errorCode() == DesktopErrorCode.DESKTOP_TRANSPORT_CLOSED) {
                 persistClosed = true;
             }
             throw ex;
+        } catch (RuntimeException | Error ex) {
+            escaping = ex;
+            throw ex;
         } finally {
-            persistLifecycleCleanup(session, persistExpired, persistClosed);
+            boolean exp = persistExpired || session.expired;
+            boolean cls = persistClosed || (!exp && session.closed);
+            persistLifecycleCleanup(session, exp, cls, escaping);
         }
     }
 
@@ -337,6 +481,7 @@ public final class DesktopSessionCoordinator {
         boolean enteredObserve = false;
         boolean persistExpired = false;
         boolean persistClosed = false;
+        Throwable escaping = null;
         try {
             synchronized (session.ioLock) {
                 ensureActive(session);
@@ -350,9 +495,10 @@ public final class DesktopSessionCoordinator {
                 session.activeObserveCount = Math.max(0, session.activeObserveCount - 1);
                 enteredObserve = false;
                 if (session.expired || !session.expiresAt.isAfter(clock.instant())) {
-                    disposeLocked(session, false, true, false);
+                    DesktopFailureException expiredEx = new DesktopFailureException(classifier.leaseExpired());
                     persistExpired = true;
-                    throw new DesktopFailureException(classifier.leaseExpired());
+                    disposeQuietlySuppressing(session, true, expiredEx);
+                    throw expiredEx;
                 }
                 ensureActive(session);
                 Instant now = clock.instant();
@@ -373,27 +519,40 @@ public final class DesktopSessionCoordinator {
                 );
             }
         } catch (DesktopFailureException ex) {
+            DesktopFailureException toThrow = ex;
             synchronized (session.ioLock) {
                 if (enteredObserve) {
                     session.activeObserveCount = Math.max(0, session.activeObserveCount - 1);
                     enteredObserve = false;
                 }
-                if (ex.errorCode() == DesktopErrorCode.DESKTOP_EXPIRED || session.expired) {
-                    disposeLocked(session, false, true, false);
-                    persistExpired = true;
-                    throw new DesktopFailureException(classifier.leaseExpired(), ex);
-                }
-                if (!session.expiresAt.isAfter(clock.instant())
+                if (ex.errorCode() == DesktopErrorCode.DESKTOP_EXPIRED || session.expired
+                    || !session.expiresAt.isAfter(clock.instant())
                     || (!session.closed && !session.idleExpiresAt.isAfter(clock.instant()))) {
-                    disposeLocked(session, false, true, false);
+                    toThrow = new DesktopFailureException(classifier.leaseExpired(), ex);
                     persistExpired = true;
-                    throw new DesktopFailureException(classifier.leaseExpired(), ex);
-                }
-                if (ex.errorCode() == DesktopErrorCode.DESKTOP_TRANSPORT_CLOSED) {
+                    disposeQuietlySuppressing(session, true, toThrow);
+                } else if (ex.errorCode() == DesktopErrorCode.DESKTOP_TRANSPORT_CLOSED) {
                     persistClosed = true;
+                    if (!session.closed) {
+                        disposeQuietlySuppressing(session, false, ex);
+                    }
                 } else if (ex.errorCode() != DesktopErrorCode.DESKTOP_TIMEOUT && !session.closed) {
-                    disposeLocked(session, false, false, false);
                     persistClosed = true;
+                    disposeQuietlySuppressing(session, false, ex);
+                }
+            }
+            escaping = toThrow;
+            throw toThrow;
+        } catch (RuntimeException | Error ex) {
+            escaping = ex;
+            synchronized (session.ioLock) {
+                if (enteredObserve) {
+                    session.activeObserveCount = Math.max(0, session.activeObserveCount - 1);
+                    enteredObserve = false;
+                }
+                if (!session.closed) {
+                    persistClosed = true;
+                    disposeQuietlySuppressing(session, false, ex);
                 }
             }
             throw ex;
@@ -403,7 +562,9 @@ public final class DesktopSessionCoordinator {
                     session.activeObserveCount = Math.max(0, session.activeObserveCount - 1);
                 }
             }
-            persistLifecycleCleanup(session, persistExpired, persistClosed);
+            boolean exp = persistExpired || session.expired;
+            boolean cls = persistClosed || (!exp && session.closed);
+            persistLifecycleCleanup(session, exp, cls, escaping);
         }
     }
 
@@ -495,23 +656,31 @@ public final class DesktopSessionCoordinator {
         }
         verifySessionOwnerAndEpoch(session, ownerId, epoch);
         boolean persistExpired = false;
+        boolean persistClosed = false;
+        Throwable escaping = null;
         CloseResult result;
-        synchronized (session.ioLock) {
-            Instant now = clock.instant();
-            if (!session.closed && session.isExpiredAt(now)) {
-                disposeLocked(session, false, true, false);
-                persistExpired = true;
-                result = null;
-            } else {
-                TeardownReceipt receipt = disposeLocked(session, true, false, false);
-                result = new CloseResult(session.closedSnapshot(), receipt);
+        try {
+            synchronized (session.ioLock) {
+                Instant now = clock.instant();
+                if (!session.closed && session.isExpiredAt(now)) {
+                    persistExpired = true;
+                    disposeLocked(session, false, true, false);
+                    result = null;
+                } else {
+                    persistClosed = true;
+                    TeardownReceipt receipt = disposeLocked(session, true, false, false);
+                    result = new CloseResult(session.closedSnapshot(), receipt);
+                }
             }
+        } catch (RuntimeException | Error ex) {
+            escaping = ex;
+            throw ex;
+        } finally {
+            persistLifecycleCleanup(session, persistExpired, persistClosed, escaping);
         }
         if (persistExpired) {
-            leaseSync.expireQuietly(sessionId);
             throw new DesktopFailureException(classifier.leaseExpired());
         }
-        leaseSync.closeQuietly(sessionId, epoch);
         return result;
     }
 
@@ -524,30 +693,146 @@ public final class DesktopSessionCoordinator {
                 matching.add(session);
             }
         }
-        List<TeardownReceipt> receipts = new ArrayList<>(matching.size());
-        for (LiveDesktopSession session : matching) {
-            synchronized (session.ioLock) {
-                receipts.add(disposeLocked(session, true, false, false));
-            }
-            leaseSync.closeQuietly(session.sessionId, session.epoch);
-        }
-        return List.copyOf(receipts);
+        return List.copyOf(closeSessions(matching));
     }
 
     /** Closes all live sessions and shuts down the asynchronous remote endpoint teardown executor. */
     public List<TeardownReceipt> closeAll() {
-        shuttingDown = true;
-        List<LiveDesktopSession> all = List.copyOf(sessions.values());
-        List<TeardownReceipt> receipts = new ArrayList<>(all.size());
-        for (LiveDesktopSession session : all) {
-            synchronized (session.ioLock) {
-                receipts.add(disposeLocked(session, true, false, false));
+        int selfDepth = currentPreReserveDepth();
+        List<LiveDesktopSession> all;
+        CloseAllAttempt attempt;
+        admissionLock.lock();
+        try {
+            shuttingDown = true;
+            if (activeCloseAll != null) {
+                CloseAllAttempt ongoing = activeCloseAll;
+                if (ongoing.owner == Thread.currentThread()) {
+                    return List.of();
+                }
+                awaitConditionBoundedLocked(closeAllFinished, () -> !ongoing.finished, "closeAll drain");
+                if (ongoing.failure != null) {
+                    throw rethrowCloseAllFailure(ongoing.failure);
+                }
+                return List.of();
             }
-            leaseSync.closeQuietly(session.sessionId, session.epoch);
+            attempt = new CloseAllAttempt(Thread.currentThread());
+            activeCloseAll = attempt;
+            try {
+                awaitConditionBoundedLocked(preReserveDrained, () -> inFlightPreReserveOpens > selfDepth, "pre-reserve open drain");
+                all = List.copyOf(sessions.values());
+            } catch (RuntimeException | Error ex) {
+                attempt.finished = true;
+                attempt.failure = ex;
+                if (activeCloseAll == attempt) {
+                    activeCloseAll = null;
+                }
+                closeAllFinished.signalAll();
+                throw ex;
+            }
+        } finally {
+            admissionLock.unlock();
         }
-        receipts.addAll(forwardRegistry.teardownAll());
-        endpointLifecycle.shutdown();
-        return List.copyOf(receipts);
+        Throwable failure = null;
+        List<TeardownReceipt> receipts = new ArrayList<>();
+        try {
+            failure = closeSessionsIsolated(all, receipts);
+            try {
+                receipts.addAll(forwardRegistry.teardownAll());
+            } catch (RuntimeException | Error ex) {
+                failure = recordOrSuppress(failure, ex);
+            }
+            try {
+                endpointLifecycle.shutdown();
+            } catch (RuntimeException | Error ex) {
+                failure = recordOrSuppress(failure, ex);
+            }
+            if (failure == null) {
+                return List.copyOf(receipts);
+            }
+        } catch (RuntimeException | Error ex) {
+            failure = recordOrSuppress(failure, ex);
+        } finally {
+            admissionLock.lock();
+            try {
+                attempt.finished = true;
+                attempt.failure = failure;
+                if (activeCloseAll == attempt) {
+                    activeCloseAll = null;
+                }
+                closeAllFinished.signalAll();
+            } finally {
+                admissionLock.unlock();
+            }
+        }
+        throw rethrowCloseAllFailure(failure);
+    }
+
+    private List<TeardownReceipt> closeSessions(List<LiveDesktopSession> targets) {
+        List<TeardownReceipt> receipts = new ArrayList<>(targets.size());
+        Throwable failure = closeSessionsIsolated(targets, receipts);
+        if (failure != null) {
+            throw rethrowCloseAllFailure(failure);
+        }
+        return receipts;
+    }
+
+    private Throwable closeSessionsIsolated(
+        List<LiveDesktopSession> targets,
+        List<TeardownReceipt> receipts
+    ) {
+        Throwable failure = null;
+        for (LiveDesktopSession session : targets) {
+            try {
+                synchronized (session.ioLock) {
+                    receipts.add(disposeLocked(session, true, false, false));
+                }
+            } catch (RuntimeException | Error ex) {
+                failure = recordOrSuppress(failure, ex);
+            }
+            try {
+                leaseSync.closeQuietly(session.sessionId, session.epoch);
+            } catch (RuntimeException | Error ex) {
+                failure = recordOrSuppress(failure, ex);
+            }
+        }
+        return failure;
+    }
+
+    private void awaitConditionBoundedLocked(Condition condition, BooleanSupplier stillWaiting, String phase) {
+        long remaining = closeAllWaitTimeoutNanos();
+        boolean interrupted = false;
+        try {
+            while (stillWaiting.getAsBoolean()) {
+                if (remaining <= 0L) {
+                    LOG.warn("Timed out waiting for {} during closeAll()", phase);
+                    throw new IllegalStateException("Timed out waiting for " + phase + " during closeAll()");
+                }
+                try {
+                    remaining = condition.awaitNanos(remaining);
+                } catch (InterruptedException ex) {
+                    interrupted = true;
+                }
+            }
+        } finally {
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    long closeAllWaitTimeoutNanos() {
+        long connectMs = clampDurationMillis(settings.connectTimeout());
+        long doubledMs = connectMs > 60_000L ? 120_000L : connectMs * 2L;
+        long waitMs = Math.clamp(doubledMs, 30_000L, 120_000L);
+        return TimeUnit.MILLISECONDS.toNanos(waitMs);
+    }
+
+    private static long clampDurationMillis(Duration duration) {
+        try {
+            return Math.max(0L, duration.toMillis());
+        } catch (ArithmeticException overflow) {
+            return duration.isNegative() ? 0L : Long.MAX_VALUE;
+        }
     }
 
     public int activeSessionCount() {
@@ -568,24 +853,36 @@ public final class DesktopSessionCoordinator {
             }
         }
         int reaped = 0;
+        Throwable failure = null;
         for (LiveDesktopSession session : candidates) {
-            boolean disposed = false;
-            synchronized (session.ioLock) {
-                if (session.closed || sessions.get(session.sessionId) != session) {
-                    continue;
+            boolean shouldExpire = false;
+            try {
+                synchronized (session.ioLock) {
+                    if (session.closed || sessions.get(session.sessionId) != session) {
+                        continue;
+                    }
+                    Instant checkNow = clock.instant();
+                    if (session.expiresAt.isAfter(checkNow)
+                        && (session.activeObserveCount > 0 || session.idleExpiresAt.isAfter(checkNow))) {
+                        continue;
+                    }
+                    shouldExpire = true;
+                    disposeLocked(session, false, true, true);
                 }
-                Instant checkNow = clock.instant();
-                if (session.expiresAt.isAfter(checkNow)
-                    && (session.activeObserveCount > 0 || session.idleExpiresAt.isAfter(checkNow))) {
-                    continue;
-                }
-                disposeLocked(session, false, true, true);
-                disposed = true;
+            } catch (RuntimeException | Error ex) {
+                failure = recordOrSuppress(failure, ex);
             }
-            if (disposed) {
-                leaseSync.expireQuietly(session.sessionId);
+            if (shouldExpire) {
+                try {
+                    leaseSync.expireQuietly(session.sessionId);
+                } catch (RuntimeException | Error ex) {
+                    failure = recordOrSuppress(failure, ex);
+                }
                 reaped++;
             }
+        }
+        if (failure != null) {
+            throw rethrowCloseAllFailure(failure);
         }
         return reaped;
     }
@@ -605,6 +902,7 @@ public final class DesktopSessionCoordinator {
         LiveDesktopSession session = requireLiveSession(ownerId, sessionId, epoch);
         boolean persistExpired = false;
         boolean persistClosed = false;
+        Throwable escaping = null;
         try {
             synchronized (session.ioLock) {
                 ensureActive(session);
@@ -617,23 +915,29 @@ public final class DesktopSessionCoordinator {
                 }
                 try {
                     session.client.sendInput(actions);
-                } catch (RuntimeException ex) {
-                    disposeLocked(session, false, false, false);
+                } catch (RuntimeException | Error ex) {
                     persistClosed = true;
+                    disposeQuietlySuppressing(session, false, ex);
                     throw ex;
                 }
                 session.idleExpiresAt = minInstant(session.expiresAt, clock.instant().plus(settings.idleTtl()));
                 return new InputOutcome(prepared, session.snapshot());
             }
         } catch (DesktopFailureException ex) {
+            escaping = ex;
             if (ex.errorCode() == DesktopErrorCode.DESKTOP_EXPIRED) {
                 persistExpired = true;
             } else if (ex.errorCode() == DesktopErrorCode.DESKTOP_TRANSPORT_CLOSED) {
                 persistClosed = true;
             }
             throw ex;
+        } catch (RuntimeException | Error ex) {
+            escaping = ex;
+            throw ex;
         } finally {
-            persistLifecycleCleanup(session, persistExpired, persistClosed);
+            boolean exp = persistExpired || session.expired;
+            boolean cls = persistClosed || (!exp && session.closed);
+            persistLifecycleCleanup(session, exp, cls, escaping);
         }
     }
 
@@ -645,7 +949,7 @@ public final class DesktopSessionCoordinator {
         }
         if (!existing.readyFuture.isDone()) {
             try {
-                existing.readyFuture.get(settings.connectTimeout().toMillis(), TimeUnit.MILLISECONDS);
+                existing.readyFuture.get(clampDurationMillis(settings.connectTimeout()), TimeUnit.MILLISECONDS);
             } catch (TimeoutException ex) {
                 throw new DesktopFailureException(classifier.startTimeout(), ex);
             } catch (InterruptedException ex) {
@@ -666,68 +970,191 @@ public final class DesktopSessionCoordinator {
         }
         boolean persistExpired = false;
         boolean persistClosed = false;
+        Throwable escaping = null;
         try {
             synchronized (existing.ioLock) {
                 ensureActive(existing);
                 return existing.snapshot();
             }
         } catch (DesktopFailureException ex) {
+            escaping = ex;
             if (ex.errorCode() == DesktopErrorCode.DESKTOP_EXPIRED) {
                 persistExpired = true;
             } else if (ex.errorCode() == DesktopErrorCode.DESKTOP_TRANSPORT_CLOSED) {
                 persistClosed = true;
             }
             throw ex;
+        } catch (RuntimeException | Error ex) {
+            escaping = ex;
+            throw ex;
         } finally {
-            persistLifecycleCleanup(existing, persistExpired, persistClosed);
+            boolean exp = persistExpired || existing.expired;
+            boolean cls = persistClosed || (!exp && existing.closed);
+            persistLifecycleCleanup(existing, exp, cls, escaping);
         }
     }
 
-    private void reserveLiveSlot(LiveDesktopSession fresh) {
-        if (tryReserveLiveSlot(fresh)) {
-            return;
+    private LiveDesktopSession reserveLiveSlotOrJoin(LiveDesktopSession fresh) {
+        LiveDesktopSession outcome = attemptReserveLiveSlot(fresh, false);
+        if (outcome != null) {
+            return outcome == fresh ? null : outcome;
         }
         reapExpiredSessions();
-        if (tryReserveLiveSlot(fresh)) {
-            return;
-        }
-        synchronized (admissionLock) {
-            if (shuttingDown) {
-                throw new DesktopFailureException(
-                    classifier.classify(DesktopErrorCode.DESKTOP_CLOSED, false, ExecutionAttempt.NOT_ATTEMPTED, "")
-                );
-            }
-            if (activeResources.containsKey(fresh.resourceKey)) {
-                throw new DesktopFailureException(
-                    classifier.classify(DesktopErrorCode.DESKTOP_RESOURCE_BUSY, false, ExecutionAttempt.NOT_ATTEMPTED, "")
-                );
-            }
-            throw new DesktopFailureException(
-                classifier.classify(DesktopErrorCode.DESKTOP_CAPACITY, false, ExecutionAttempt.NOT_ATTEMPTED, "")
-            );
-        }
+        outcome = attemptReserveLiveSlot(fresh, true);
+        return outcome == fresh ? null : outcome;
     }
 
-    private boolean tryReserveLiveSlot(LiveDesktopSession fresh) {
-        synchronized (admissionLock) {
+    private LiveDesktopSession attemptReserveLiveSlot(LiveDesktopSession fresh, boolean throwIfUnavailable) {
+        admissionLock.lock();
+        try {
             if (shuttingDown) {
                 throw new DesktopFailureException(
                     classifier.classify(DesktopErrorCode.DESKTOP_CLOSED, false, ExecutionAttempt.NOT_ATTEMPTED, "")
                 );
             }
+            LiveDesktopSession concurrentExisting = sessions.get(fresh.sessionId);
+            if (concurrentExisting != null) {
+                return concurrentExisting;
+            }
+            DesktopLeaseState retiredState = retiredSessions.get(fresh.sessionId);
+            if (retiredState != null) {
+                throw retiredLeaseFailure(retiredState);
+            }
             if (activeResources.containsKey(fresh.resourceKey)) {
-                return false;
+                if (throwIfUnavailable) {
+                    throw new DesktopFailureException(
+                        classifier.classify(DesktopErrorCode.DESKTOP_RESOURCE_BUSY, false, ExecutionAttempt.NOT_ATTEMPTED, "")
+                    );
+                }
+                return null;
             }
             long ownerCount = sessions.values().stream()
                 .filter(s -> s.ownerId.equals(fresh.ownerId))
                 .count();
             if (sessions.size() >= settings.maxSessions() || ownerCount >= settings.maxPerOwner()) {
-                return false;
+                if (throwIfUnavailable) {
+                    throw new DesktopFailureException(
+                        classifier.classify(DesktopErrorCode.DESKTOP_CAPACITY, false, ExecutionAttempt.NOT_ATTEMPTED, "")
+                    );
+                }
+                return null;
             }
-            sessions.put(fresh.sessionId, fresh);
-            activeResources.put(fresh.resourceKey, fresh.sessionId);
-            return true;
+            Runnable hook = beforeReservePutForTest;
+            if (hook != null) {
+                hook.run();
+            }
+            boolean insertedSession = false;
+            boolean insertedResource = false;
+            try {
+                sessions.put(fresh.sessionId, fresh);
+                insertedSession = true;
+                activeResources.put(fresh.resourceKey, fresh.sessionId);
+                insertedResource = true;
+                inFlightPreReserveOpens--;
+                restorePreReserveDepth(currentPreReserveDepth() - 1);
+                preReserveDrained.signalAll();
+                return fresh;
+            } catch (RuntimeException | Error ex) {
+                if (insertedResource) {
+                    activeResources.remove(fresh.resourceKey, fresh.sessionId);
+                }
+                if (insertedSession) {
+                    sessions.remove(fresh.sessionId, fresh);
+                }
+                throw ex;
+            }
+        } finally {
+            admissionLock.unlock();
         }
+    }
+
+    private int currentPreReserveDepth() {
+        Integer depth = preReserveDepth.get();
+        return depth != null ? depth : 0;
+    }
+
+    private void restorePreReserveDepth(int depth) {
+        if (depth <= 0) {
+            preReserveDepth.remove();
+        } else {
+            preReserveDepth.set(depth);
+        }
+    }
+
+    private void acquirePreReserveSlot() {
+        int prevDepth = currentPreReserveDepth();
+        preReserveDepth.set(prevDepth + 1);
+        boolean acquired = false;
+        try {
+            admissionLock.lock();
+            try {
+                if (shuttingDown) {
+                    throw terminationFailure(false);
+                }
+                inFlightPreReserveOpens++;
+                acquired = true;
+            } finally {
+                admissionLock.unlock();
+            }
+        } finally {
+            if (!acquired) {
+                restorePreReserveDepth(prevDepth);
+            }
+        }
+    }
+
+    private void releasePreReserveSlot() {
+        admissionLock.lock();
+        try {
+            inFlightPreReserveOpens--;
+            restorePreReserveDepth(currentPreReserveDepth() - 1);
+            preReserveDrained.signalAll();
+        } finally {
+            admissionLock.unlock();
+        }
+    }
+
+    private void cleanupUnreservedLease(DesktopLeaseRecord lease, boolean expired) {
+        DesktopLeaseState terminalState;
+        admissionLock.lock();
+        try {
+            if (sessions.containsKey(lease.sessionId())) {
+                return;
+            }
+            DesktopLeaseState existingRetired = retiredSessions.get(lease.sessionId());
+            if (existingRetired != null) {
+                terminalState = existingRetired;
+            } else {
+                terminalState = expired ? DesktopLeaseState.EXPIRED : DesktopLeaseState.CLOSED;
+                recordRetiredSessionLocked(lease.sessionId(), terminalState);
+            }
+        } finally {
+            admissionLock.unlock();
+        }
+        if (terminalState == DesktopLeaseState.EXPIRED) {
+            leaseSync.expireQuietly(lease.sessionId());
+        } else {
+            leaseSync.closeQuietly(lease.sessionId(), lease.epoch());
+        }
+    }
+
+    private void recordRetiredSessionLocked(String sessionId, DesktopLeaseState terminalState) {
+        retiredSessions.remove(sessionId);
+        retiredSessions.put(sessionId, terminalState);
+        while (retiredSessions.size() > maxRetiredSessions) {
+            Iterator<String> iterator = retiredSessions.keySet().iterator();
+            iterator.next();
+            iterator.remove();
+        }
+    }
+
+    private DesktopFailureException retiredLeaseFailure(DesktopLeaseState state) {
+        if (state == DesktopLeaseState.EXPIRED) {
+            return new DesktopFailureException(classifier.leaseExpired());
+        }
+        return new DesktopFailureException(
+            classifier.classify(DesktopErrorCode.DESKTOP_STALE_LEASE, false, ExecutionAttempt.NOT_ATTEMPTED, "")
+        );
     }
 
     private void cleanupFailedOpen(LiveDesktopSession fresh, Throwable openFailure) {
@@ -736,14 +1163,45 @@ public final class DesktopSessionCoordinator {
         if (openFailure != null && !fresh.readyFuture.isDone()) {
             fresh.readyFuture.completeExceptionally(openFailure);
         }
-        synchronized (fresh.ioLock) {
-            disposeLocked(fresh, false, expiredOpen, false);
-            expiredOpen = expiredOpen || fresh.expired;
+        try {
+            synchronized (fresh.ioLock) {
+                try {
+                    disposeLocked(fresh, false, expiredOpen, false);
+                } catch (RuntimeException | Error ex) {
+                    if (openFailure != null) {
+                        openFailure.addSuppressed(ex);
+                    } else {
+                        LOG.warn("Failed to dispose session {} during failed-open cleanup", fresh.sessionId, ex);
+                    }
+                }
+                expiredOpen = expiredOpen || fresh.expired;
+            }
+        } finally {
+            try {
+                if (expiredOpen) {
+                    leaseSync.expireQuietly(fresh.sessionId);
+                } else {
+                    leaseSync.closeQuietly(fresh.sessionId, fresh.epoch);
+                }
+            } catch (RuntimeException | Error ex) {
+                if (openFailure != null) {
+                    openFailure.addSuppressed(ex);
+                } else {
+                    LOG.warn("Failed to persist lease cleanup for session {}", fresh.sessionId, ex);
+                }
+            }
         }
-        if (expiredOpen) {
-            leaseSync.expireQuietly(fresh.sessionId);
-        } else {
-            leaseSync.closeQuietly(fresh.sessionId, fresh.epoch);
+    }
+
+    private void disposeQuietlySuppressing(
+        LiveDesktopSession session,
+        boolean expired,
+        Throwable primary
+    ) {
+        try {
+            disposeLocked(session, false, expired, false);
+        } catch (RuntimeException | Error disposeEx) {
+            primary.addSuppressed(disposeEx);
         }
     }
 
@@ -774,30 +1232,94 @@ public final class DesktopSessionCoordinator {
         }
         session.cancelSource.cancel();
         boolean releaseSent = false;
-        if (attemptInputRelease && session.client != null) {
+        TeardownReceipt receipt = new TeardownReceipt(TeardownStatus.FAILED, false, false, 0, 0, "teardown_error", "teardown aborted");
+        Throwable primary = null;
+        try {
             try {
-                releaseSent = session.client.releaseHeldInputs();
-            } catch (RuntimeException ex) {
-                LOG.debug("Failed to release held desktop inputs during close of session {}", session.sessionId, ex);
+                if (attemptInputRelease && session.client != null) {
+                    try {
+                        releaseSent = session.client.releaseHeldInputs();
+                    } catch (RuntimeException ex) {
+                        LOG.debug("Failed to release held desktop inputs during close of session {}", session.sessionId, ex);
+                    }
+                }
+            } catch (RuntimeException | Error ex) {
+                primary = ex;
+            } finally {
+                try {
+                    closeQuietly(session.client);
+                } catch (RuntimeException | Error ex) {
+                    primary = recordOrSuppress(primary, ex);
+                }
+                try {
+                    receipt = forwardRegistry.teardownSession(session.sessionId, releaseSent);
+                } catch (RuntimeException | Error ex) {
+                    primary = recordOrSuppress(primary, ex);
+                }
+                try {
+                    ManagedXvncEndpoint endpoint = session.managedEndpoint;
+                    if (endpoint != null && session.backend == DesktopLeaseBackend.XVNC) {
+                        if (asyncEndpointRelease) {
+                            endpointLifecycle.releaseEndpointAsync(session.target, session.targetRevision, endpoint, session.sessionId);
+                        } else {
+                            endpointLifecycle.releaseEndpointSync(session.target, session.targetRevision, endpoint, session.sessionId);
+                        }
+                    }
+                } catch (RuntimeException | Error ex) {
+                    primary = recordOrSuppress(primary, ex);
+                }
+            }
+        } finally {
+            session.teardownReceipt = receipt;
+            admissionLock.lock();
+            try {
+                sessions.remove(session.sessionId, session);
+                activeResources.remove(session.resourceKey, session.sessionId);
+                recordRetiredSessionLocked(
+                    session.sessionId,
+                    session.expired ? DesktopLeaseState.EXPIRED : DesktopLeaseState.CLOSED
+                );
+            } finally {
+                admissionLock.unlock();
+            }
+            if (!session.openInFlight) {
+                try {
+                    forwardRegistry.forgetSession(session.sessionId);
+                } catch (RuntimeException | Error ex) {
+                    primary = recordOrSuppress(primary, ex);
+                }
             }
         }
-        closeQuietly(session.client);
-        TeardownReceipt receipt = forwardRegistry.teardownSession(session.sessionId, releaseSent);
-        ManagedXvncEndpoint endpoint = session.managedEndpoint;
-        if (endpoint != null && session.backend == DesktopLeaseBackend.XVNC) {
-            if (asyncEndpointRelease) {
-                endpointLifecycle.releaseEndpointAsync(session.target, session.targetRevision, endpoint, session.sessionId);
-            } else {
-                endpointLifecycle.releaseEndpointSync(session.target, session.targetRevision, endpoint, session.sessionId);
-            }
+        if (primary != null) {
+            throw rethrowCloseAllFailure(primary);
         }
-        session.teardownReceipt = receipt;
-        synchronized (admissionLock) {
-            sessions.remove(session.sessionId, session);
-            activeResources.remove(session.resourceKey, session.sessionId);
-        }
-        forwardRegistry.forgetSession(session.sessionId);
         return receipt;
+    }
+
+    private static Throwable recordOrSuppress(Throwable primary, Throwable next) {
+        if (primary == null) {
+            return next;
+        }
+        if (primary != next) {
+            primary.addSuppressed(next);
+        }
+        return primary;
+    }
+
+    private static RuntimeException rethrowCloseAllFailure(Throwable failure) {
+        if (failure instanceof Error error) {
+            throw error;
+        }
+        if (failure instanceof RuntimeException runtime) {
+            throw runtime;
+        }
+        throw new IllegalStateException("Concurrent closeAll() failed", failure);
+    }
+
+    private void drainLateForwardsIfAny(String sessionId) {
+        if (forwardRegistry.activeForwardCount(sessionId) > 0) {
+            forwardRegistry.teardownSession(sessionId, false);
+        }
     }
 
     private LiveDesktopSession requireLiveSession(String ownerId, String sessionId, long epoch) {
@@ -846,16 +1368,25 @@ public final class DesktopSessionCoordinator {
         }
     }
 
-    private void persistLifecycleCleanup(LiveDesktopSession session, boolean persistExpired, boolean persistClosed) {
-        if (persistExpired) {
-            leaseSync.expireQuietly(session.sessionId);
-        } else if (persistClosed) {
-            leaseSync.closeQuietly(session.sessionId, session.epoch);
+    private void persistLifecycleCleanup(LiveDesktopSession session, boolean persistExpired, boolean persistClosed, Throwable primary) {
+        try {
+            if (persistExpired) {
+                leaseSync.expireQuietly(session.sessionId);
+            } else if (persistClosed) {
+                leaseSync.closeQuietly(session.sessionId, session.epoch);
+            }
+        } catch (RuntimeException | Error ex) {
+            if (primary != null) {
+                primary.addSuppressed(ex);
+            } else {
+                throw ex;
+            }
         }
     }
 
     private void validateOwnerId(String ownerId) {
-        if (ownerId == null || ownerId.isEmpty() || ownerId.length() > DesktopBinding.MAX_OWNER_LENGTH) {
+        if (ownerId == null || ownerId.isEmpty() || ownerId.length() > DesktopBinding.MAX_OWNER_LENGTH
+            || Utf8Text.hasInvalidOrHiddenCharacters(ownerId)) {
             throw new DesktopFailureException(
                 classifier.classify(DesktopErrorCode.DESKTOP_INVALID_BINDING, false, ExecutionAttempt.NOT_ATTEMPTED, "")
             );

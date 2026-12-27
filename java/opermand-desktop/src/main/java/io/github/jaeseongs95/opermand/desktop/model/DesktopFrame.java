@@ -3,6 +3,8 @@ package io.github.jaeseongs95.opermand.desktop.model;
 import java.util.Arrays;
 import java.util.Objects;
 
+import org.jspecify.annotations.NonNull;
+
 /**
  * Immutable snapshot of an observed desktop framebuffer encoded as PNG.
  */
@@ -29,11 +31,11 @@ public record DesktopFrame(int width, int height, long geometryRevision, byte[] 
 
     @Override
     public boolean equals(Object obj) {
-        return obj instanceof DesktopFrame other
-            && width == other.width
-            && height == other.height
-            && geometryRevision == other.geometryRevision
-            && Arrays.equals(pngBytes, other.pngBytes);
+        return obj instanceof DesktopFrame(int otherWidth, int otherHeight, long otherGeometryRevision, byte[] otherPngBytes)
+            && width == otherWidth
+            && height == otherHeight
+            && geometryRevision == otherGeometryRevision
+            && Arrays.equals(pngBytes, otherPngBytes);
     }
 
     @Override
@@ -46,7 +48,7 @@ public record DesktopFrame(int width, int height, long geometryRevision, byte[] 
     }
 
     @Override
-    public String toString() {
+    public @NonNull String toString() {
         return "DesktopFrame[width=" + width
             + ", height=" + height
             + ", geometryRevision=" + geometryRevision

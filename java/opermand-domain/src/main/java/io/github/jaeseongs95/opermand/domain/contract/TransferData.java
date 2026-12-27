@@ -18,5 +18,8 @@ public record TransferData(String id, long received, long sequence, long size, S
         WireNumber.NON_NEGATIVE.require(expiresAt, "expiresAt");
         WireFormat.TARGET.require(targetId, "targetId");
         WireFormat.DIGEST.require(targetRevision, "targetRevision");
+        if (received > size) {
+            throw new IllegalArgumentException("Transfer received bytes must be <= size");
+        }
     }
 }

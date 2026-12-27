@@ -47,14 +47,19 @@ import io.github.jaeseongs95.opermand.domain.id.OperationId;
 import io.github.jaeseongs95.opermand.store.StorageRoots;
 import io.github.jaeseongs95.opermand.store.StoreTest;
 import io.github.jaeseongs95.opermand.store.TestStorage;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * The start-up reconciliation of payload files and metadata (design 8.5), on a real folder and the real tables. The check is not called inside a transaction, so the
  * class runs without the slice's rollback ({@code NOT_SUPPORTED}); each test removes its rows and its files.
  */
+@VeridgerKind("INT")
 @StoreTest
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
-@Import({JdbcArtifactRegistry.class, ArtifactMapper.class, FileArtifactPayloadStore.class, ArtifactStartupCheck.class, QuarantineNotice.class, ArtifactTestStorage.class})
+@Import({JdbcArtifactRegistry.class, ArtifactMapper.class, ArtifactStartupCheck.class, QuarantineNotice.class, ArtifactTestStorage.class})
+@org.junit.jupiter.api.parallel.ResourceLock("logback")
+@org.junit.jupiter.api.parallel.ResourceLock("store-db")
 class ArtifactStartupCheckTest {
 
     private static final Logger LOG = LoggerFactory.getLogger(ArtifactStartupCheckTest.class);
@@ -102,7 +107,7 @@ class ArtifactStartupCheckTest {
         actions.deleteAll();
         chunks.deleteAll();
         artifacts.deleteAll();
-        tx.executeWithoutResult(status -> registry.reconcileBudget());
+        tx.executeWithoutResult(_ -> registry.reconcileBudget());
         try {
             FileSystemUtils.deleteRecursively(roots.artifacts());
         } catch (IOException e) {
@@ -115,12 +120,13 @@ class ArtifactStartupCheckTest {
         return fixtures.reservedId(registry.reserve(spec, fixtures.at(), DiskCheck.measure(payloads::usable)));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0557")
     @Test
     @DisplayName("a payload longer than the acknowledged bytes is cut back to them at start-up; a second run changes nothing")
     void anUnacknowledgedTailIsCutBack() {
         ArtifactId id = reserve(fixtures.upload(16));
         byte[] acknowledged = {1, 2, 3, 4};
-        appendBoth(id, 0, 0, acknowledged);
+        appendFirstChunk(id, acknowledged);
         payloads.append(id, 4, "uncommitted".getBytes(StandardCharsets.UTF_8));
         assertThat(payloads.length(id)).isEqualTo(4 + 11);
 
@@ -133,11 +139,12 @@ class ArtifactStartupCheckTest {
         assertThat(startup.reconcile().truncated()).isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0558")
     @Test
     @DisplayName("acknowledged bytes that were changed are refused (the start is refused) and the changed file is left as it is")
     void aTamperedChunkRefusesTheStart() throws IOException {
         ArtifactId id = reserve(fixtures.upload(16));
-        appendBoth(id, 0, 0, new byte[] {1, 2, 3, 4});
+        appendFirstChunk(id, new byte[] {1, 2, 3, 4});
         byte[] tampered = {9, 9, 9, 9};
         Files.write(file(id), tampered);
 
@@ -146,11 +153,12 @@ class ArtifactStartupCheckTest {
         assertThat(Files.readAllBytes(file(id))).isEqualTo(tampered);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0559")
     @Test
     @DisplayName("a payload shorter than the acknowledged bytes, or one that is missing, refuses the start")
     void aShorterOrMissingPayloadRefusesTheStart() throws IOException {
         ArtifactId shorter = reserve(fixtures.upload(16));
-        appendBoth(shorter, 0, 0, new byte[] {1, 2, 3, 4});
+        appendFirstChunk(shorter, new byte[] {1, 2, 3, 4});
         Files.write(file(shorter), new byte[] {1, 2});
         assertCorrupted(shorter, ArtifactStoreCorruptedException.Reason.PAYLOAD_SHORTER);
 
@@ -158,6 +166,7 @@ class ArtifactStartupCheckTest {
         assertCorrupted(shorter, ArtifactStoreCorruptedException.Reason.PAYLOAD_SHORTER);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0560")
     @Test
     @DisplayName("S2-DB-09: the bytes are on disk before the metadata; when the metadata commit fails the byte tail is there, and the start-up check cuts it off so the chunk can be sent again")
     void aFailedMetadataCommitLeavesATailThatStartupCutsOff() {
@@ -179,16 +188,17 @@ class ArtifactStartupCheckTest {
         assertThat(startup.reconcile().truncated()).isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0561")
     @Test
     @DisplayName("bytes that cannot be deleted at the start do not refuse the start: a WARN with the cause is logged for each, the DELETING and the CONSUMING row stay (charging nothing), and the next start with a working disk finishes both")
     void aDeletionThatFailsAtTheStartDoesNotRefuseIt() {
         ArtifactId dying = reserve(fixtures.upload(8));
-        appendBoth(dying, 0, 0, new byte[] {1, 2, 3, 4});
+        appendFirstChunk(dying, new byte[] {1, 2, 3, 4});
         registry.beginDelete(dying);
         ArtifactId using = readyWithFile(fixtures.stagedFile(4), new byte[] {5, 5, 5, 5});
         registry.beginConsume(using, ConsumeReason.REMOVED);
         ArtifactPayloadStore locked = (ArtifactPayloadStore) java.lang.reflect.Proxy.newProxyInstance(ArtifactPayloadStore.class.getClassLoader(), new Class<?>[] {ArtifactPayloadStore.class},
-            (proxy, method, args) -> {
+            (_, method, args) -> {
                 if (method.getName().equals("delete")) {
                     throw new java.io.UncheckedIOException(new IOException("the file is locked"));
                 }
@@ -223,11 +233,12 @@ class ArtifactStartupCheckTest {
         assertThat(registry.find(using).orElseThrow().state()).isEqualTo(ArtifactState.CONSUMED);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0562")
     @Test
     @DisplayName("a row marked for deletion has its bytes deleted and its row released, whether the file is still there or not")
     void aCommittedDeletionIsFinished() {
         ArtifactId withFile = reserve(fixtures.upload(8));
-        appendBoth(withFile, 0, 0, new byte[] {1, 2, 3, 4});
+        appendFirstChunk(withFile, new byte[] {1, 2, 3, 4});
         registry.beginDelete(withFile);
         ArtifactId withoutFile = reserve(fixtures.upload(8));
         registry.beginDelete(withoutFile);
@@ -241,6 +252,7 @@ class ArtifactStartupCheckTest {
         assertThat(registry.budget().chargedBytes()).isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0563")
     @Test
     @DisplayName("a payload without metadata is quarantined with its bytes and does not stop the start; the next run finds nothing; its bytes are shown apart from the staging budget")
     void aPayloadWithoutMetadataIsQuarantined() throws IOException {
@@ -259,6 +271,7 @@ class ArtifactStartupCheckTest {
         assertThat(registry.budget().chargedBytes()).as("and are not charged to the staging budget").isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0564")
     @Test
     @DisplayName("the start-up check tells the owner, in one INFO line, how many files are in quarantine and how many bytes they hold, whether or not this run moved one")
     void theStartupCheckLogsTheQuarantineFigures() {
@@ -285,6 +298,7 @@ class ArtifactStartupCheckTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0565")
     @Test
     @DisplayName("pending, partial and finished artifacts keep their metadata and their bytes through the start-up check; nothing is cut, moved or deleted")
     void aHealthyStoreIsLeftAlone() throws IOException {
@@ -292,7 +306,7 @@ class ArtifactStartupCheckTest {
         ArtifactId pending = readyWithFile(fixtures.upload(4), new byte[] {2, 2, 2, 2});
         registry.submit(pending, new OperationId("a".repeat(48)));
         ArtifactId partial = reserve(fixtures.download(8));
-        appendBoth(partial, 0, 0, new byte[] {3, 3, 3, 3});
+        appendFirstChunk(partial, new byte[] {3, 3, 3, 3});
         ArtifactRecord pendingBefore = registry.find(pending).orElseThrow();
         ArtifactRecord partialBefore = registry.find(partial).orElseThrow();
         ArtifactRecord finishedBefore = registry.find(finished).orElseThrow();
@@ -315,6 +329,7 @@ class ArtifactStartupCheckTest {
         assertThat(payloads.stored()).containsExactlyInAnyOrder(finished, pending, partial);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0566")
     @Test
     @DisplayName("an empty file has no payload file and is not an error; a reserved file that never received a byte is not an error either")
     void filesWithoutBytesAreNotErrors() {
@@ -329,6 +344,7 @@ class ArtifactStartupCheckTest {
         assertThat(registry.find(reserved).orElseThrow().state()).isEqualTo(ArtifactState.STAGING);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0567")
     @Test
     @DisplayName("(S3-AR-09 replaced): a consumption that was begun and not completed is finished with the reason it began for: bytes deleted, tombstone, one byte charged; a bad chunk hash of the dying file does not refuse the start")
     void anOpenConsumptionIsFinished() throws IOException {
@@ -350,6 +366,7 @@ class ArtifactStartupCheckTest {
         assertThat(report.quarantined()).isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0568")
     @Test
     @DisplayName("bytes left behind by a consumed row are quarantined, not deleted and not re-adopted")
     void bytesOfAConsumedRowAreQuarantined() {
@@ -364,6 +381,7 @@ class ArtifactStartupCheckTest {
         assertThat(registry.find(id).orElseThrow().state()).isEqualTo(ArtifactState.CONSUMED);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0569")
     @Test
     @Tag("fs-links")
     @DisplayName("a symbolic link in place of a payload is refused at start with ARTIFACT_STORAGE_UNSAFE without touching the target (runs where the file store allows symbolic links)")
@@ -372,7 +390,7 @@ class ArtifactStartupCheckTest {
         Path target = Files.write(roots.artifacts().getParent().resolve("symlink-target.bin"), new byte[] {9, 9});
         ArtifactId id = new ArtifactId("e".repeat(48));
         Path link = roots.artifacts().resolve(id.value());
-        TestStorage.requireOrSkip("links", canLink(link, target), "the file store or the account of the test cannot make symbolic links (a Windows user token); the Linux CI requires them (-Pportal.test.require=posix,links) and fails instead of skipping");
+        TestStorage.requireAbility("links", canLink(link, target), "the file store or the account of the test cannot make symbolic links (a Windows user token); the Linux CI requires them (-Pportal.test.require=posix,links) and fails instead of skipping");
 
         try {
             assertRefused(startup::reconcile, ArtifactErrorCode.ARTIFACT_STORAGE_UNSAFE);
@@ -384,6 +402,7 @@ class ArtifactStartupCheckTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0570")
     @Test
     @Tag("windows-only")
     @DisplayName("an unprivileged Windows NTFS junction (mklink /J) inside artifacts is refused without touching the target")
@@ -392,12 +411,7 @@ class ArtifactStartupCheckTest {
         Path outside = Files.createDirectory(roots.artifacts().getParent().resolve("junction-outside"));
         Path outsideFile = Files.write(outside.resolve("keep.bin"), new byte[] {42});
         ArtifactId id = new ArtifactId("f".repeat(48));
-        Path junction = roots.artifacts().resolve(id.value());
-        Process p = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", junction.toString(), outside.toString())
-            .redirectErrorStream(true)
-            .start();
-        assertThat(p.waitFor(10, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
-        assertThat(p.exitValue()).isZero();
+        Path junction = TestStorage.createNtfsJunction(roots.artifacts().resolve(id.value()), outside);
         try {
             assertRefused(startup::reconcile, ArtifactErrorCode.ARTIFACT_STORAGE_UNSAFE);
             assertThat(Files.readAllBytes(outsideFile)).isEqualTo(new byte[] {42});
@@ -409,15 +423,15 @@ class ArtifactStartupCheckTest {
 
     private ArtifactId readyWithFile(ArtifactSpec spec, byte[] bytes) {
         ArtifactId id = reserve(spec);
-        appendBoth(id, 0, 0, bytes);
+        appendFirstChunk(id, bytes);
         registry.markReady(id, fixtures.digest(bytes));
         return id;
     }
 
     /** The order of the use case: the bytes first (forced to disk), the metadata second. */
-    private void appendBoth(ArtifactId id, int chunkNo, long offset, byte[] bytes) {
-        payloads.append(id, offset, bytes);
-        registry.append(id, chunkNo, fixtures.chunk(bytes));
+    private void appendFirstChunk(ArtifactId id, byte[] bytes) {
+        payloads.append(id, 0L, bytes);
+        registry.append(id, 0, fixtures.chunk(bytes));
     }
 
     private Path file(ArtifactId id) {

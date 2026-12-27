@@ -73,11 +73,11 @@ final class ExecSftpClient extends GuardedSftpClient {
             buffer.putBoolean(wantReply);
             buffer.putString(commandLine);
             addPendingRequest(EXEC_REQUEST, wantReply);
-            writePacket(buffer);
             setStreaming(StreamingChannel.Streaming.Async);
             asyncIn = createAsyncInput(session);
             setOut(createStdOutputStream(session));
             setErr(createErrOutputStream(session));
+            writePacket(buffer);
         }
     }
 }

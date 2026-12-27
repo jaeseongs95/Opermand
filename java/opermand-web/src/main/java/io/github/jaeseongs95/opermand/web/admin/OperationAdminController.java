@@ -21,7 +21,6 @@ import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
-import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -189,76 +188,91 @@ public class OperationAdminController {
             }
         };
 
+        boolean handedOff = false;
         try {
             BatchEvaluation initial = evaluateWatchBatch(normalized, authentication);
             if (waitMs == 0L || initial.anyChanged() || initial.waitMap().isEmpty()) {
-                releaseSlot.run();
                 DeferredResult<ResponseEntity<Envelope<WatchBatchResponse>>> immediate = new DeferredResult<>();
                 immediate.setResult(noStoreWatchResponse(initial.results(), false));
                 return immediate;
             }
 
-            CancelSource cancel = new CancelSource();
             DeferredResult<ResponseEntity<Envelope<WatchBatchResponse>>> deferred =
-                new DeferredResult<>(waitMs + ASYNC_TIMEOUT_BUFFER_MS);
-            deferred.onTimeout(() -> {
-                cancel.cancel();
+                registerWatchDeferred(request, authentication, normalized, waitMs, initial, releaseSlot);
+            handedOff = true;
+            return deferred;
+        } finally {
+            if (!handedOff) {
                 releaseSlot.run();
-            });
-            deferred.onError(ex -> {
-                cancel.cancel();
-                releaseSlot.run();
-            });
-            deferred.onCompletion(() -> {
-                cancel.cancel();
-                releaseSlot.run();
-            });
-
-            var pending = operationsService.awaitAny(initial.waitMap(), Duration.ofMillis(waitMs), cancel);
-            // Re-check once immediately after waiter registration so updates committed between initial read and awaitAny are never missed.
-            BatchEvaluation recheck = evaluateWatchBatch(normalized, authentication);
-            if (recheck.anyChanged()) {
-                cancel.cancel();
-                deferred.setResult(noStoreWatchResponse(recheck.results(), false));
-                releaseSlot.run();
-                return deferred;
             }
+        }
+    }
 
-            pending.whenComplete((waitResult, failure) -> {
-                try {
-                    if (failure != null) {
-                        Throwable cause = failure instanceof CompletionException ce && ce.getCause() != null ? ce.getCause() : failure;
-                        if (cause instanceof RequestRefusedException refused
-                            && refused.code() == OperationErrorCode.OPERATION_OBSERVER_ABORTED
-                            && deferred.isSetOrExpired()) {
-                            return;
-                        }
-                        if (cause instanceof PortalException portalEx) {
-                            deferred.setErrorResult(portalEx);
-                        } else {
-                            deferred.setErrorResult(new AdminApiException(
-                                HttpStatus.CONFLICT,
-                                AdminApiErrorCode.OPERATION_OBSERVATION_FAILED.wireCode(),
-                                cause
-                            ));
-                        }
+    private DeferredResult<ResponseEntity<Envelope<WatchBatchResponse>>> registerWatchDeferred(
+        HttpServletRequest request,
+        Authentication authentication,
+        List<NormalizedWatchItem> normalized,
+        long waitMs,
+        BatchEvaluation initial,
+        Runnable releaseSlot
+    ) {
+        CancelSource cancel = new CancelSource();
+        DeferredResult<ResponseEntity<Envelope<WatchBatchResponse>>> deferred =
+            new DeferredResult<>(waitMs + ASYNC_TIMEOUT_BUFFER_MS);
+        deferred.onTimeout(() -> {
+            cancel.cancel();
+            releaseSlot.run();
+        });
+        deferred.onError(_ -> {
+            cancel.cancel();
+            releaseSlot.run();
+        });
+        deferred.onCompletion(() -> {
+            cancel.cancel();
+            releaseSlot.run();
+        });
+
+        var pending = operationsService.awaitAny(initial.waitMap(), Duration.ofMillis(waitMs), cancel);
+        // Re-check once immediately after waiter registration so updates committed between initial read and awaitAny are never missed.
+        BatchEvaluation recheck = evaluateWatchBatch(normalized, authentication);
+        if (recheck.anyChanged()) {
+            cancel.cancel();
+            deferred.setResult(noStoreWatchResponse(recheck.results(), false));
+            releaseSlot.run();
+            return deferred;
+        }
+
+        pending.whenComplete((waitResult, failure) -> {
+            try {
+                if (failure != null) {
+                    Throwable cause = failure instanceof CompletionException ce && ce.getCause() != null ? ce.getCause() : failure;
+                    if (cause instanceof RequestRefusedException refused
+                        && refused.code() == OperationErrorCode.OPERATION_OBSERVER_ABORTED
+                        && deferred.isSetOrExpired()) {
                         return;
                     }
-                    helper.reverifyPrincipal(request, authentication, AdminApiErrorCode.OWNER_REAUTH_REQUIRED.wireCode());
-                    BatchEvaluation after = evaluateWatchBatch(normalized, authentication);
-                    boolean timedOut = waitResult instanceof WaitResult.TimedOut && !after.anyChanged();
-                    deferred.setResult(noStoreWatchResponse(after.results(), timedOut));
-                } catch (RuntimeException ex) {
-                    deferred.setErrorResult(ex);
-                } finally {
-                    releaseSlot.run();
+                    if (cause instanceof PortalException portalEx) {
+                        deferred.setErrorResult(portalEx);
+                    } else {
+                        deferred.setErrorResult(new AdminApiException(
+                            HttpStatus.CONFLICT,
+                            AdminApiErrorCode.OPERATION_OBSERVATION_FAILED.wireCode(),
+                            cause
+                        ));
+                    }
+                    return;
                 }
-            });
-            return deferred;
-        } catch (RuntimeException ex) {
-            releaseSlot.run();
-            throw ex;
-        }
+                helper.reverifyPrincipal(request, authentication, AdminApiErrorCode.OWNER_REAUTH_REQUIRED.wireCode());
+                BatchEvaluation after = evaluateWatchBatch(normalized, authentication);
+                boolean timedOut = waitResult instanceof WaitResult.TimedOut && !after.anyChanged();
+                deferred.setResult(noStoreWatchResponse(after.results(), timedOut));
+            } catch (RuntimeException ex) {
+                deferred.setErrorResult(ex);
+            } finally {
+                releaseSlot.run();
+            }
+        });
+        return deferred;
     }
 
     @GetMapping(path = "/api/{id:[a-f0-9]{48}}", params = "observe")
@@ -312,16 +326,13 @@ public class OperationAdminController {
         );
     }
 
-    public ResponseEntity<AdminOperationView> approve(String id, HttpServletRequest request) {
-        return approve(id, request, SecurityContextHolder.getContext().getAuthentication());
-    }
-
     @PostMapping("/api/{id:[a-f0-9]{48}}/approve")
     public ResponseEntity<AdminOperationView> approve(
         @PathVariable("id") String id,
         HttpServletRequest request,
         Authentication authentication
     ) {
+        helper.requireNoQueryString(request, RequestErrorCode.INVALID_OPERATION_INPUT.name());
         OperationId opId = new OperationId(id);
         journal.find(opId).ifPresent(op -> helper.requireStepUpIfHighRisk(request, authentication, op, commandClassifier));
         Operation queued = intake.approve(opId);
@@ -335,7 +346,8 @@ public class OperationAdminController {
     }
 
     @PostMapping("/api/{id:[a-f0-9]{48}}/deny")
-    public AdminOperationView deny(@PathVariable("id") String id) {
+    public AdminOperationView deny(@PathVariable("id") String id, HttpServletRequest request) {
+        helper.requireNoQueryString(request, RequestErrorCode.INVALID_OPERATION_INPUT.name());
         Operation denied = intake.deny(new OperationId(id));
         return presenter.presentAdminOperationView(denied, false, null);
     }
@@ -349,26 +361,26 @@ public class OperationAdminController {
 
     /**
      * Metadata-only completion observation ({@code observe=1}, {@code /api/operations/by-key},
-     * {@code POST /api/operations/watch}) permits an active owner-issued device token to watch its own
-     * operations as well as owner, static MCP ({@code mcp:*}), and OAuth 2.1 MCP ({@code oauth:*})
-     * operations by 192-bit ID or exact {@code operationKey}, while keeping full operation payloads
-     * ({@code GET /api/{id}}) and other devices' operations strictly isolated.
+     * {@code POST /api/operations/watch}) lets an active owner-issued device token watch its own
+     * operations plus owner, static MCP ({@code mcp:*}), and OAuth 2.1 MCP ({@code oauth:*})
+     * operations by 192-bit ID or exact {@code operationKey}. Full operation payloads
+     * ({@code GET /api/{id}}) and other devices' operations stay strictly isolated.
      */
     private void requireDeviceObservable(Operation operation, Authentication authentication) {
-        if (!isDeviceObservable(operation, authentication)) {
+        if (isDeviceUnobservable(operation, authentication)) {
             throw new RequestRefusedException(RequestErrorCode.OPERATION_NOT_FOUND);
         }
     }
 
-    private boolean isDeviceObservable(Operation operation, Authentication authentication) {
+    private boolean isDeviceUnobservable(Operation operation, Authentication authentication) {
         OwnerId deviceOwner = helper.deviceOwnerOrNull(authentication);
         if (deviceOwner == null || deviceOwner.equals(operation.owner())) {
-            return true;
+            return false;
         }
         String opOwner = operation.owner().value();
-        return "owner".equals(opOwner)
-            || opOwner.startsWith("mcp:")
-            || opOwner.startsWith(OAuthOwnerIdFormat.PREFIX);
+        return !"owner".equals(opOwner)
+            && !opOwner.startsWith("mcp:")
+            && !opOwner.startsWith(OAuthOwnerIdFormat.PREFIX);
     }
 
     private DeferredResult<Envelope<OperationData>> observeAndReverifyAsync(
@@ -380,7 +392,7 @@ public class OperationAdminController {
         CancelSource cancel = new CancelSource();
         DeferredResult<Envelope<OperationData>> deferred = new DeferredResult<>(waitMs + ASYNC_TIMEOUT_BUFFER_MS);
         deferred.onTimeout(cancel::cancel);
-        deferred.onError(ex -> cancel.cancel());
+        deferred.onError(_ -> cancel.cancel());
         deferred.onCompletion(cancel::cancel);
 
         operationsService.observe(id, Duration.ofMillis(waitMs), cancel).whenComplete((obs, failure) -> {
@@ -417,10 +429,8 @@ public class OperationAdminController {
         Long waitMs = null;
         JsonNode waitNode = root.get("waitMs");
         if (waitNode != null && !waitNode.isNull()) {
-            if (!waitNode.isIntegralNumber()) {
-                throw new AdminApiException(HttpStatus.BAD_REQUEST, OperationErrorCode.INVALID_OPERATION_OBSERVER.name());
-            }
-            waitMs = waitNode.asLong();
+            waitMs = AdminRequestHelper.exactLong(waitNode)
+                .orElseThrow(() -> new AdminApiException(HttpStatus.BAD_REQUEST, OperationErrorCode.INVALID_OPERATION_OBSERVER.name()));
         }
         List<WatchBatchItem> items = new ArrayList<>(itemsNode.size());
         for (JsonNode entry : itemsNode) {
@@ -438,10 +448,8 @@ public class OperationAdminController {
             Long afterVersion = null;
             JsonNode versionNode = entry.get("afterVersion");
             if (versionNode != null && !versionNode.isNull()) {
-                if (!versionNode.isIntegralNumber()) {
-                    throw new AdminApiException(HttpStatus.BAD_REQUEST, OperationErrorCode.INVALID_OPERATION_OBSERVER.name());
-                }
-                afterVersion = versionNode.asLong();
+                afterVersion = AdminRequestHelper.exactLong(versionNode)
+                    .orElseThrow(() -> new AdminApiException(HttpStatus.BAD_REQUEST, OperationErrorCode.INVALID_OPERATION_OBSERVER.name()));
             }
             items.add(new WatchBatchItem(id, opKey, afterVersion));
         }
@@ -503,7 +511,7 @@ public class OperationAdminController {
             Optional<Operation> foundOpt = item.id() != null
                 ? journal.find(item.id())
                 : journal.findByRequestKey(item.operationKey());
-            if (foundOpt.isEmpty() || !isDeviceObservable(foundOpt.orElseThrow(), authentication)) {
+            if (foundOpt.isEmpty() || isDeviceUnobservable(foundOpt.orElseThrow(), authentication)) {
                 results.add(new WatchItemResult(
                     item.id() != null ? item.id().value() : null,
                     item.operationKey() != null ? item.operationKey().value() : null,

@@ -40,7 +40,10 @@ import io.github.jaeseongs95.opermand.domain.target.Toggle;
 import io.github.jaeseongs95.opermand.domain.target.TtyMode;
 import io.github.jaeseongs95.opermand.domain.target.WindowsDirectory;
 import io.github.jaeseongs95.opermand.domain.target.WindowsRuntime;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
+@VeridgerKind("SEC")
 class ConfiguredFilePathPolicyTest {
 
     private static final Digester DIGESTER = new Sha256Digester();
@@ -70,6 +73,7 @@ class ConfiguredFilePathPolicyTest {
         return ResolvedTarget.of(target, profile(AccessMode.READ_ONLY), profile(AccessMode.READ_WRITE), DIGESTER);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0470")
     @Test
     @DisplayName("resolves Enforce on Windows workdir/explicit roots, NotApplicable on Linux, Bypass on testServer, and Unconfirmed fail-closed")
     void resolvesAllowedRootsAndBypassCleanly() {
@@ -79,27 +83,7 @@ class ConfiguredFilePathPolicyTest {
         TargetSource targets = new ResolvedTargets(List.of(linux, winConfined, winBare))::lookup;
 
         AtomicBoolean testModeAvailable = new AtomicBoolean(false);
-        TargetRule testServerRule = new TargetRule(WIN_CONFINED_ID, winConfined.connection(), winConfined.target().writeProfile(),
-            TargetOs.WINDOWS, new CommandNames(List.of()), new CommandNames(List.of()),
-            Toggle.OFF, Toggle.OFF, Toggle.OFF, Toggle.ON, SourceContract.NONE);
-        CommandPolicyStore policies = new CommandPolicyStore() {
-            @Override
-            public PolicySnapshot current() {
-                return new PolicySnapshot(1L, new CommandPolicyDocument(List.of(testServerRule)));
-            }
-
-            @Override
-            public TargetPolicy targetPolicy(TargetId targetId) {
-                return WIN_CONFINED_ID.equals(targetId)
-                    ? new TargetPolicy(1L, new RuleLookup.Rule(testServerRule))
-                    : TargetPolicy.none();
-            }
-
-            @Override
-            public PolicySnapshot replace(CommandPolicyDocument next, long expectedRevision) {
-                return new PolicySnapshot(expectedRevision + 1, next);
-            }
-        };
+        CommandPolicyStore policies = testServerPolicies(winConfined);
 
         ConfiguredFilePathPolicy defaultPolicy = new ConfiguredFilePathPolicy(targets, policies);
         assertThat(defaultPolicy.decide(null, null)).isEqualTo(new PathPolicyDecision.Unconfirmed());
@@ -139,6 +123,31 @@ class ConfiguredFilePathPolicyTest {
             .isEqualTo(new PathPolicyDecision.Enforce(new WindowsRemotePath("C:\\Work\\Allowed")));
     }
 
+    private static CommandPolicyStore testServerPolicies(ResolvedTarget winConfined) {
+        TargetRule testServerRule = new TargetRule(WIN_CONFINED_ID, winConfined.connection(), winConfined.target().writeProfile(),
+            TargetOs.WINDOWS, new CommandNames(List.of()), new CommandNames(List.of()),
+            Toggle.OFF, Toggle.OFF, Toggle.OFF, Toggle.ON, SourceContract.NONE);
+        return new CommandPolicyStore() {
+            @Override
+            public PolicySnapshot current() {
+                return new PolicySnapshot(1L, new CommandPolicyDocument(List.of(testServerRule)));
+            }
+
+            @Override
+            public TargetPolicy targetPolicy(TargetId targetId) {
+                return WIN_CONFINED_ID.equals(targetId)
+                    ? new TargetPolicy(1L, new RuleLookup.Rule(testServerRule))
+                    : TargetPolicy.none();
+            }
+
+            @Override
+            public PolicySnapshot replace(CommandPolicyDocument next, long expectedRevision) {
+                return new PolicySnapshot(expectedRevision + 1, next);
+            }
+        };
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0471")
     @Test
     @DisplayName("enforces Linux target allowedRoot and rejects sibling-prefix escapes")
     void enforcesLinuxAllowedRootWhenConfigured() {

@@ -13,9 +13,11 @@ import {
   reauthWithToken,
 } from './api.js';
 import {
+  ALERT_TONE,
   alertBox,
   attachImeSafeEnter,
   createEmptyState,
+  createLoadingState,
   el,
   makeStatusPill,
   mountLiveStepUp,
@@ -198,6 +200,18 @@ export function buildTogglePayload(targetView, expectedVersion) {
   }, expectedVersion);
 }
 
+/**
+ * @param {any} container
+ * @param {{
+ *   isStale?: () => boolean,
+ *   signal?: AbortSignal,
+ *   session?: any,
+ *   onSessionUpdated?: ((session: any) => void) | null,
+ *   onTargetsChanged?: () => Promise<void>,
+ *   onOpenCapacityTab?: (() => void) | null,
+ *   loadFallbackTargets?: (() => any) | null,
+ * }} [options]
+ */
 export async function renderManagedTargetsPanel(
   container,
   {
@@ -210,13 +224,15 @@ export async function renderManagedTargetsPanel(
     loadFallbackTargets = null,
   } = {}
 ) {
-  const feedbackSlot = el('div', { 'aria-live': 'polite' });
+  const feedbackSlot = el('div', { className: 'card-feedback' });
   const formSlot = el('div');
-  const listSlot = el('div');
+  const listSlot = el('div', {}, createLoadingState());
+  /** @type {{ version?: any, targets?: any[], profiles?: any[] } | null} */
   let inventory = null;
   let formMode = null; // null | 'new' | targetId
   let loadSeq = 0;
   let loadAbort = null;
+  /** @type {Map<string, { reachable?: boolean, latencyMs?: number, statusCode?: any, summary?: any }>} */
   const testResults = new Map();
 
   function showStepUpPrompt(retryFn, lockButtons = []) {
@@ -238,7 +254,7 @@ export async function renderManagedTargetsPanel(
     }
     const isEdit = Boolean(editingTarget);
     const profiles = inventory?.profiles ?? [];
-    const formErrorSlot = el('div', { 'aria-live': 'polite' });
+    const formErrorSlot = el('div');
 
     const idInput = el('input', {
       id: 'tm-id',
@@ -305,7 +321,6 @@ export async function renderManagedTargetsPanel(
     const ttyCheck = el('input', { id: 'tm-tty', type: 'checkbox', checked: Boolean(editingTarget?.tty) });
 
     function makeSecretControl({ id, labelText, hasStored, multiline = false, placeholder = '' }) {
-      let currentAction = isEdit ? SECRET_UPDATE_ACTION.KEEP : SECRET_UPDATE_ACTION.REPLACE;
       const select = el('select', { id: `${id}-action`, 'aria-label': `${labelText} (${t('targetSecretActionLabel')})` },
         el('option', { value: SECRET_UPDATE_ACTION.KEEP, textContent: hasStored ? t('targetSecretKeep') : t('targetSecretUnchanged'), selected: true }),
         el('option', { value: SECRET_UPDATE_ACTION.REPLACE, textContent: t('targetSecretReplace') }),
@@ -313,10 +328,9 @@ export async function renderManagedTargetsPanel(
       );
       const input = multiline
         ? el('textarea', { id, rows: 4, placeholder, className: 'mono' })
-        : el('input', { id, type: 'password', placeholder, autocomplete: 'new-password' });
+        : el('input', { id, type: 'password', placeholder, autocomplete: 'new-password', spellcheck: false });
 
       function syncVisibility() {
-        currentAction = isEdit ? select.value : (input.value ? SECRET_UPDATE_ACTION.REPLACE : SECRET_UPDATE_ACTION.KEEP);
         if (isEdit) {
           input.hidden = select.value !== SECRET_UPDATE_ACTION.REPLACE;
         }
@@ -417,7 +431,7 @@ export async function renderManagedTargetsPanel(
 
     const existingBox = el('div', { className: 'target-mode-section' },
       profiles.length < 2
-        ? alertBox('info', t('targetExistingProfilesEmpty'))
+        ? alertBox(ALERT_TONE.INFO, t('targetExistingProfilesEmpty'))
         : el('div', { className: 'grid-two' },
           el('label', { className: 'field' }, t('targetReadProfileLabel'), readProfileSelect),
           el('label', { className: 'field' }, t('targetWriteProfileLabel'), writeProfileSelect)
@@ -512,7 +526,7 @@ export async function renderManagedTargetsPanel(
       };
       const check = validateTargetFormInput(values, { isEdit });
       if (!check.ok) {
-        formErrorSlot.replaceChildren(alertBox('error', t(check.key)));
+        formErrorSlot.replaceChildren(alertBox(ALERT_TONE.ERROR, t(check.key)));
         return;
       }
       formErrorSlot.replaceChildren();
@@ -532,8 +546,8 @@ export async function renderManagedTargetsPanel(
         const msg = isEdit ? t('targetUpdatedMsg', { id: editingTarget.id }) : t('targetAttachedMsg', { id: values.targetId.trim() });
         formMode = null;
         renderForm(null);
-        feedbackSlot.replaceChildren(alertBox('success', msg));
-        showToast(msg, 'success');
+        feedbackSlot.replaceChildren(alertBox(ALERT_TONE.SUCCESS, msg));
+        showToast(msg, ALERT_TONE.SUCCESS);
         await loadInventory();
         await onTargetsChanged();
       } catch (err) {
@@ -634,10 +648,10 @@ export async function renderManagedTargetsPanel(
     const grid = el('div', { className: 'target-manage-grid' });
     for (const tgt of targets) {
       const testState = testResults.get(tgt.id);
-      const testBadgeSlot = el('div', { className: 'target-test-slot', 'aria-live': 'polite' });
+      const testBadgeSlot = el('div', { className: 'target-test-slot' });
       if (testState) {
         testBadgeSlot.replaceChildren(alertBox(
-          testState.reachable ? 'success' : 'error',
+          testState.reachable ? ALERT_TONE.SUCCESS : ALERT_TONE.ERROR,
           testState.reachable
             ? t('targetTestReachable', { latency: testState.latencyMs })
             : t('targetTestUnreachable', { code: testState.statusCode, summary: testState.summary })
@@ -653,6 +667,7 @@ export async function renderManagedTargetsPanel(
         textContent: t('targetDetachBtn'),
         onClick: () => {
           confirmRow.hidden = false;
+          cancelDetachBtn.focus?.();
         },
       });
       const confirmDetachBtn = el('button', {
@@ -668,9 +683,10 @@ export async function renderManagedTargetsPanel(
                 method: 'DELETE',
               });
               if (isStale()) return;
+              testResults.delete(tgt.id);
               const msg = t('targetDetachedMsg', { id: tgt.id });
-              feedbackSlot.replaceChildren(alertBox('success', msg));
-              showToast(msg, 'success');
+              feedbackSlot.replaceChildren(alertBox(ALERT_TONE.SUCCESS, msg));
+              showToast(msg, ALERT_TONE.SUCCESS);
               if (formMode === tgt.id) {
                 formMode = null;
                 renderForm(null);
@@ -743,8 +759,8 @@ export async function renderManagedTargetsPanel(
               });
               if (isStale()) return;
               const msg = t('targetUpdatedMsg', { id: tgt.id });
-              feedbackSlot.replaceChildren(alertBox('success', msg));
-              showToast(msg, 'success');
+              feedbackSlot.replaceChildren(alertBox(ALERT_TONE.SUCCESS, msg));
+              showToast(msg, ALERT_TONE.SUCCESS);
               await loadInventory();
               await onTargetsChanged();
             } catch (err) {
@@ -835,6 +851,9 @@ export async function renderManagedTargetsPanel(
       if ((err.status === 403 || err.status === 404) && typeof loadFallbackTargets === 'function') {
         container.replaceChildren(loadFallbackTargets());
         return;
+      }
+      if (inventory === null) {
+        listSlot.replaceChildren();
       }
       showErrorFeedback(feedbackSlot, err.message);
     } finally {

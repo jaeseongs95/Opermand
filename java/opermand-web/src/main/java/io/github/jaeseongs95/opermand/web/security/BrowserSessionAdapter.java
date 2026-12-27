@@ -7,8 +7,6 @@ import java.util.Objects;
 
 import jakarta.servlet.http.HttpSession;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.app.session.AdminSessionPolicy;
 import io.github.jaeseongs95.opermand.app.session.AdminSessionStore;
@@ -18,7 +16,6 @@ import io.github.jaeseongs95.opermand.app.session.AdminSessionStore;
  * {@code Secure}, {@code HttpOnly}, {@code SameSite=Lax}, {@code Path=/}, configurable idle timeout (default 30m)
  * and configurable absolute lifetime (default 12h) measured on the injected {@link Clock}.
  */
-@Component
 public class BrowserSessionAdapter {
 
     public static final String COOKIE_NAME = "__Host-portal-admin";
@@ -36,10 +33,9 @@ public class BrowserSessionAdapter {
     private final AdminSessionStore sessionStore;
 
     public BrowserSessionAdapter(Clock clock) {
-        this(clock, (WebSecuritySettings) null, (AdminSessionStore) null);
+        this(clock, null, (AdminSessionStore) null);
     }
 
-    @Autowired
     public BrowserSessionAdapter(
         Clock clock,
         ObjectProvider<WebSecuritySettings> settingsProvider,

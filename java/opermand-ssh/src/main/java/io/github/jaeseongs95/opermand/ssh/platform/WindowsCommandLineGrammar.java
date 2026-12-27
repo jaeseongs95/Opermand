@@ -17,7 +17,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
-import org.springframework.stereotype.Component;
 
 /**
  * Reads the program and cmdlet names out of a Windows PowerShell 5.1 command line, as far as the line is plain literal text: a list of commands separated by
@@ -33,10 +32,9 @@ import org.springframework.stereotype.Component;
  * <p>The reading keeps state (the position in the line, the names found), so every call to {@link #analyze(CommandText)} makes a reader of its own; the bean
  * itself holds nothing that changes. It runs inside the JVM and starts no program.
  */
-@Component
 public final class WindowsCommandLineGrammar implements CommandLineGrammar {
 
-    /** PowerShell 5.1 reads ASCII and Unicode quotes (U+2018..U+201E) and dashes (U+2013..U+2015) specially. */
+    /** PowerShell 5.1 reads ASCII and Unicode quotes (U+2018 to U+201E) and dashes (U+2013 to U+2015) specially. */
     private static final Pattern CURVED_OR_DASH = Pattern.compile("[\\u2013-\\u2015\\u2018\\u2019\\u201a\\u201b\\u201c\\u201d\\u201e]");
     /** The control characters of the C0 and C1 ranges; a TAB or a line break in the line is one of them (2.x windows-command-line.mjs). */
     private static final Pattern CONTROL = Pattern.compile("[\\u0000-\\u001f\\u007f-\\u009f]");
@@ -206,7 +204,7 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
         return TargetOs.WINDOWS;
     }
 
-    /** What one reader found: the names (comparison keys) in the order they were found and whether it is sure of the line. */
+    /** What one reader found: the names (comparison keys) in the order they were found and whether it is certain of the line. */
     private record Reading(List<String> names, boolean complete) {
     }
 
@@ -283,11 +281,11 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
                 if (head == null) {
                     return;
                 }
-                if (!(WindowsPolicyName.parse(head.text()) instanceof NormalizedName.Accepted accepted) || (head.quoted() && !callOperator)) {
+                if (!(WindowsPolicyName.parse(head.text()) instanceof NormalizedName.Accepted(WindowsPolicyName name)) || (head.quoted() && !callOperator)) {
                     markIncomplete();
                     return;
                 }
-                String key = accepted.name().key();
+                String key = name.key();
                 names.add(key);
                 List<Word> args = new ArrayList<>();
                 whitespace();
@@ -391,7 +389,6 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
                 || (isModuleCmdlet(headKey) && !WINDOWS_WEB_CMDLETS.contains(exe) && isUnsafeModuleCmdletArgs(headKey, args))) {
                 return true;
             }
-            boolean optionsEnded = false;
             for (Word arg : args) {
                 String raw = arg.text();
                 if (hasWindowsUncOrDevicePath(raw)) {
@@ -404,9 +401,6 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
                 }
                 if (isUnsafePowerShellFlag(flagHead)) {
                     return true;
-                }
-                if (!optionsEnded && "--".equals(raw)) {
-                    optionsEnded = true;
                 }
             }
             return false;
@@ -426,7 +420,7 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
             boolean optionsEnded = false;
             for (Word arg : args) {
                 String raw = arg.text();
-                if (!optionsEnded && "--".equals(raw)) {
+                if (!optionsEnded && !arg.quoted() && "--".equals(raw)) {
                     optionsEnded = true;
                     continue;
                 }
@@ -521,8 +515,10 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
             if (trimmed.startsWith("-") || trimmed.startsWith("/")) {
                 int colon = trimmed.indexOf(':');
                 int eq = trimmed.indexOf('=');
-                int sep = colon > 0 && eq > 0 ? Math.min(colon, eq) : Math.max(colon, eq);
-                if (sep > 0 && hasUncInSemicolonList(trimmed.substring(sep + 1))) {
+                if (colon > 0 && hasUncInSemicolonList(trimmed.substring(colon + 1))) {
+                    return true;
+                }
+                if (eq > 0 && hasUncInSemicolonList(trimmed.substring(eq + 1))) {
                     return true;
                 }
                 if (trimmed.startsWith("-") && !trimmed.startsWith("--") && hasGluedShortOptionUnc(trimmed)) {
@@ -585,12 +581,13 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
             boolean optionsEnded = false;
             int uriCount = 0;
             for (int i = 0; i < args.size(); i++) {
-                String raw = args.get(i).text();
-                if (!optionsEnded && "--".equals(raw)) {
+                Word word = args.get(i);
+                String raw = word.text();
+                if (!optionsEnded && !word.quoted() && "--".equals(raw)) {
                     optionsEnded = true;
                     continue;
                 }
-                if (!optionsEnded && raw.startsWith("-")) {
+                if (!optionsEnded && !word.quoted() && raw.startsWith("-")) {
                     int next = inspectSafeWebRequestOption(args, i, raw);
                     if (next == -1) {
                         return true;

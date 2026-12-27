@@ -8,7 +8,7 @@ import io.github.jaeseongs95.opermand.domain.text.CommandText;
  * answers which names a policy has to approve and whether it could be sure of all of them. The approval policy defines this interface and depends on it; the
  * POSIX and PowerShell implementations belong to the SSH module (stage 3), so a new shell is a new implementation and no policy code changes.
  *
- * <p>The contract every implementation keeps (checked by {@code CommandLineGrammarContract}):
+ * <p>The contract every implementation keeps:
  * <ul>
  *   <li>{@link Completeness#COMPLETE} means every name of the line was established by the grammar and the list is not empty;</li>
  *   <li>{@link Completeness#INCOMPLETE} means "do not approve by name, send the line to the full evaluation"; a construct the grammar does not know is answered

@@ -41,7 +41,7 @@ public final class McpToolDescriptionInspector {
         this.toolsByName = Map.copyOf(indexed);
     }
 
-    public static void main(String[] args) {
+    static void main(String[] args) {
         String toolName = parseSingleToolArg(args);
         McpToolDescriptionInspector inspector = createDefault();
         System.out.print(inspector.renderReport(toolName));

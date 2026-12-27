@@ -8,6 +8,8 @@ import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.Collections;
+import java.util.Enumeration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -16,9 +18,14 @@ import java.util.Set;
 
 import jakarta.servlet.ReadListener;
 import jakarta.servlet.ServletInputStream;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletRequestWrapper;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
+import org.jspecify.annotations.NonNull;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.mock.web.MockHttpSession;
@@ -67,8 +74,11 @@ import io.github.jaeseongs95.opermand.web.security.AdminPersistentSessionService
 import io.github.jaeseongs95.opermand.web.security.AdminPrincipal;
 import io.github.jaeseongs95.opermand.web.security.BrowserSessionAdapter;
 import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /** Unit tests covering every validation, body-reading, target-resolution, and re-verification branch of {@link AdminRequestHelper}. */
+@VeridgerKind("SEC")
 class AdminRequestHelperTest {
 
     private static final Instant NOW = Instant.parse("2026-11-30T10:00:00Z");
@@ -78,13 +88,14 @@ class AdminRequestHelperTest {
     private final Digester digester = new Sha256Digester();
     private final Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0295")
     @Test
     @DisplayName("requirePrincipal, ownerIdOf, and reverifyPrincipal validate OwnerToken, Device, and OwnerSession principals")
     void principalAndReverificationPaths() {
         InMemoryDeviceStore store = new InMemoryDeviceStore();
-        DeviceTokenService deviceService = new DeviceTokenService(store, event -> { }, digester, clock);
+        DeviceTokenService deviceService = new DeviceTokenService(store, _ -> { }, digester, clock, new java.security.SecureRandom());
         BrowserSessionAdapter sessionAdapter = new BrowserSessionAdapter(clock);
-        AdminRequestHelper helper = helperWith(List.of(), id -> new TargetLookup.NotRegistered(id), deviceService, sessionAdapter);
+        AdminRequestHelper helper = helperWith(List.of(), TargetLookup.NotRegistered::new, deviceService, sessionAdapter);
 
         assertThatThrownBy(() -> helper.requirePrincipal(null))
             .isInstanceOf(AdminApiException.class)
@@ -92,13 +103,11 @@ class AdminRequestHelperTest {
 
         TestingAuthenticationToken unauth = new TestingAuthenticationToken(new AdminPrincipal.OwnerToken(), null);
         unauth.setAuthenticated(false);
-        assertThatThrownBy(() -> helper.requirePrincipal(unauth))
-            .isInstanceOf(AdminApiException.class);
+        assertAdminApiError(() -> helper.requirePrincipal(unauth), HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED");
 
         TestingAuthenticationToken wrongPrincipal = new TestingAuthenticationToken("not-a-principal", null, "ROLE_OWNER");
         wrongPrincipal.setAuthenticated(true);
-        assertThatThrownBy(() -> helper.requirePrincipal(wrongPrincipal))
-            .isInstanceOf(AdminApiException.class);
+        assertAdminApiError(() -> helper.requirePrincipal(wrongPrincipal), HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED");
 
         // OwnerToken reverify success & failure
         TestingAuthenticationToken ownerTokenAuth = new TestingAuthenticationToken(new AdminPrincipal.OwnerToken(), null, "ROLE_OWNER");
@@ -109,16 +118,35 @@ class AdminRequestHelperTest {
         ownerReq.addHeader(HttpHeaders.AUTHORIZATION, "Bearer " + ADMIN_TOKEN);
         assertThat(helper.reverifyPrincipal(ownerReq, ownerTokenAuth, "OWNER_REAUTH_REQUIRED")).isInstanceOf(AdminPrincipal.OwnerToken.class);
 
+        MockHttpServletRequest duplicateAuthReq = new MockHttpServletRequest();
+        duplicateAuthReq.addHeader(HttpHeaders.AUTHORIZATION, "Bearer " + ADMIN_TOKEN);
+        duplicateAuthReq.addHeader(HttpHeaders.AUTHORIZATION, "Bearer second-token-00000000");
+        assertAdminApiError(() -> helper.reverifyPrincipal(duplicateAuthReq, ownerTokenAuth, "OWNER_REAUTH_REQUIRED"),
+            HttpStatus.UNAUTHORIZED, "OWNER_REAUTH_REQUIRED");
+
+        HttpServletRequest nullEnumAuthReq = new HttpServletRequestWrapper(new MockHttpServletRequest()) {
+            @Override
+            public Enumeration<String> getHeaders(String name) {
+                return HttpHeaders.AUTHORIZATION.equalsIgnoreCase(name) ? null : super.getHeaders(name);
+            }
+
+            @Override
+            public String getHeader(String name) {
+                return HttpHeaders.AUTHORIZATION.equalsIgnoreCase(name) ? "Bearer " + ADMIN_TOKEN : super.getHeader(name);
+            }
+        };
+        assertThat(helper.reverifyPrincipal(nullEnumAuthReq, ownerTokenAuth, "OWNER_REAUTH_REQUIRED"))
+            .isInstanceOf(AdminPrincipal.OwnerToken.class);
+
         MockHttpServletRequest badOwnerReq = new MockHttpServletRequest();
         badOwnerReq.addHeader(HttpHeaders.AUTHORIZATION, "Basic abc");
-        assertThatThrownBy(() -> helper.reverifyPrincipal(badOwnerReq, ownerTokenAuth, "OWNER_REAUTH_REQUIRED"))
-            .isInstanceOf(AdminApiException.class)
-            .extracting(e -> ((AdminApiException) e).code()).isEqualTo("OWNER_REAUTH_REQUIRED");
+        assertAdminApiError(() -> helper.reverifyPrincipal(badOwnerReq, ownerTokenAuth, "OWNER_REAUTH_REQUIRED"),
+            HttpStatus.UNAUTHORIZED, "OWNER_REAUTH_REQUIRED");
 
         MockHttpServletRequest emptyBearerReq = new MockHttpServletRequest();
         emptyBearerReq.addHeader(HttpHeaders.AUTHORIZATION, "Bearer   ");
-        assertThatThrownBy(() -> helper.reverifyPrincipal(emptyBearerReq, ownerTokenAuth, "OWNER_REAUTH_REQUIRED"))
-            .isInstanceOf(AdminApiException.class);
+        assertAdminApiError(() -> helper.reverifyPrincipal(emptyBearerReq, ownerTokenAuth, "OWNER_REAUTH_REQUIRED"),
+            HttpStatus.UNAUTHORIZED, "OWNER_REAUTH_REQUIRED");
 
         // Device reverify valid, wrong token id, and revoked
         IssuedDeviceToken issued1 = deviceService.issue("dev1", "owner");
@@ -132,20 +160,19 @@ class AdminRequestHelperTest {
 
         MockHttpServletRequest wrongDevReq = new MockHttpServletRequest();
         wrongDevReq.addHeader(HttpHeaders.AUTHORIZATION, "Bearer " + issued2.token());
-        assertThatThrownBy(() -> helper.reverifyPrincipal(wrongDevReq, devAuth, "ARTIFACT_AUTHORIZATION_CHANGED"))
-            .isInstanceOf(AdminApiException.class)
-            .extracting(e -> ((AdminApiException) e).code()).isEqualTo("ARTIFACT_AUTHORIZATION_CHANGED");
+        assertAdminApiError(() -> helper.reverifyPrincipal(wrongDevReq, devAuth, "ARTIFACT_AUTHORIZATION_CHANGED"),
+            HttpStatus.UNAUTHORIZED, "ARTIFACT_AUTHORIZATION_CHANGED");
 
         deviceService.revoke(issued1.id(), "owner");
-        assertThatThrownBy(() -> helper.reverifyPrincipal(devReq, devAuth, "ARTIFACT_AUTHORIZATION_CHANGED"))
-            .isInstanceOf(AdminApiException.class);
+        assertAdminApiError(() -> helper.reverifyPrincipal(devReq, devAuth, "ARTIFACT_AUTHORIZATION_CHANGED"),
+            HttpStatus.UNAUTHORIZED, "ARTIFACT_AUTHORIZATION_CHANGED");
 
         // OwnerSession reverify valid, missing session, and unauthenticated session
         TestingAuthenticationToken sessAuth = new TestingAuthenticationToken(new AdminPrincipal.OwnerSession("sub-1"), null, "ROLE_OWNER");
         sessAuth.setAuthenticated(true);
         MockHttpServletRequest noSessReq = new MockHttpServletRequest();
-        assertThatThrownBy(() -> helper.reverifyPrincipal(noSessReq, sessAuth, "OWNER_REAUTH_REQUIRED"))
-            .isInstanceOf(AdminApiException.class);
+        assertAdminApiError(() -> helper.reverifyPrincipal(noSessReq, sessAuth, "OWNER_REAUTH_REQUIRED"),
+            HttpStatus.UNAUTHORIZED, "OWNER_REAUTH_REQUIRED");
 
         MockHttpServletRequest validSessReq = new MockHttpServletRequest();
         MockHttpSession session = new MockHttpSession();
@@ -183,14 +210,25 @@ class AdminRequestHelperTest {
         WebSecuritySettings persistentSettings = new WebSecuritySettings(
             AdminAuthMode.TOKEN, null, SecretValue.of(ADMIN_TOKEN), "https://admin.opermand.test", "", "", null, "", null, "", "", false
         );
-        AdminPersistentSessionService persistentService = new AdminPersistentSessionService(persistentSettings, persistentStore, clock);
+        AdminPersistentSessionService persistentService = new AdminPersistentSessionService(
+            persistentSettings,
+            persistentStore,
+            clock,
+            new io.github.jaeseongs95.opermand.app.session.AdminSessionPruneService(persistentStore, new org.springframework.transaction.PlatformTransactionManager() {
+                @Override public org.springframework.transaction.@NonNull TransactionStatus getTransaction(org.springframework.transaction.TransactionDefinition def) {
+                    return new org.springframework.transaction.support.SimpleTransactionStatus();
+                }
+                @Override public void commit(org.springframework.transaction.@NonNull TransactionStatus status) { }
+                @Override public void rollback(org.springframework.transaction.@NonNull TransactionStatus status) { }
+            })
+        );
         AdminRequestHelper helperWithPersistent = new AdminRequestHelper(
             mapper,
             deviceService,
             sessionAdapter,
             persistentSettings,
-            () -> List.of(),
-            id -> new TargetLookup.NotRegistered(id),
+            List::of,
+            TargetLookup.NotRegistered::new,
             persistentService
         );
         MockHttpServletRequest persistentReq = new MockHttpServletRequest("POST", "/login/token");
@@ -221,22 +259,22 @@ class AdminRequestHelperTest {
             java.time.Duration.ofMinutes(15), java.util.Map.of(), java.time.Duration.ofMinutes(30), java.time.Duration.ofHours(24)
         );
         AdminRequestHelper tieredHelper = new AdminRequestHelper(
-            mapper, deviceService, sessionAdapter, tieredSec, () -> List.of(), id -> new TargetLookup.NotRegistered(id)
+            mapper, deviceService, sessionAdapter, tieredSec, List::of, TargetLookup.NotRegistered::new
         );
         TestingAuthenticationToken opAuth = new TestingAuthenticationToken(new AdminPrincipal.OperatorToken(), null, List.of(new SimpleGrantedAuthority("ROLE_OPERATOR")));
         opAuth.setAuthenticated(true);
         MockHttpServletRequest opReqOk = new MockHttpServletRequest();
         opReqOk.addHeader(HttpHeaders.AUTHORIZATION, "Bearer operator-token-12345");
         assertThat(tieredHelper.reverifyPrincipal(opReqOk, opAuth, "UNAUTHENTICATED")).isInstanceOf(AdminPrincipal.OperatorToken.class);
-        assertThatThrownBy(() -> tieredHelper.reverifyPrincipal(new MockHttpServletRequest(), opAuth, "UNAUTHENTICATED"))
-            .isInstanceOf(AdminApiException.class);
+        assertAdminApiError(() -> tieredHelper.reverifyPrincipal(new MockHttpServletRequest(), opAuth, "UNAUTHENTICATED"),
+            HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED");
         TestingAuthenticationToken viewAuth = new TestingAuthenticationToken(new AdminPrincipal.ViewerToken(), null, List.of(new SimpleGrantedAuthority("ROLE_VIEWER")));
         viewAuth.setAuthenticated(true);
         MockHttpServletRequest viewReqOk = new MockHttpServletRequest();
         viewReqOk.addHeader(HttpHeaders.AUTHORIZATION, "Bearer viewer-token-1234567");
         assertThat(tieredHelper.reverifyPrincipal(viewReqOk, viewAuth, "UNAUTHENTICATED")).isInstanceOf(AdminPrincipal.ViewerToken.class);
-        assertThatThrownBy(() -> tieredHelper.reverifyPrincipal(new MockHttpServletRequest(), viewAuth, "UNAUTHENTICATED"))
-            .isInstanceOf(AdminApiException.class);
+        assertAdminApiError(() -> tieredHelper.reverifyPrincipal(new MockHttpServletRequest(), viewAuth, "UNAUTHENTICATED"),
+            HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED");
 
         persistentService.revokeFamily(issuedFamily.familyId(), null);
         assertThatThrownBy(() -> helperWithPersistent.reverifyPrincipal(persistentReq, sessAuth, "OWNER_REAUTH_REQUIRED"))
@@ -248,12 +286,13 @@ class AdminRequestHelperTest {
             deviceService,
             sessionAdapter,
             persistentSettings,
-            () -> List.of(),
-            id -> new TargetLookup.NotRegistered(id),
+            List::of,
+            TargetLookup.NotRegistered::new,
             (org.springframework.beans.factory.ObjectProvider<AdminPersistentSessionService>) null
         );
-        assertThat(helperNullProvider.reverifyPrincipal(persistentReq, sessAuth, "OWNER_REAUTH_REQUIRED"))
-            .isInstanceOf(AdminPrincipal.OwnerSession.class);
+        // Fail closed when a persistent session record is attached without an injected AdminPersistentSessionService.
+        assertAdminApiError(() -> helperNullProvider.reverifyPrincipal(persistentReq, sessAuth, "OWNER_REAUTH_REQUIRED"),
+            HttpStatus.UNAUTHORIZED, "OWNER_REAUTH_REQUIRED");
 
         OidcIdToken blankSubToken = OidcIdToken.withTokenValue("id-token-2")
             .claim("sub", "   ")
@@ -280,10 +319,11 @@ class AdminRequestHelperTest {
             .extracting(e -> ((AdminApiException) e).code()).isEqualTo("UNAUTHENTICATED");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0296")
     @Test
     @DisplayName("query string, Content-Type, Content-Encoding, bounded body, UTF-8 JSON, keys, and waitMs validations")
     void requestParsingAndValidationPaths() {
-        AdminRequestHelper helper = defaultHelper(List.of(), id -> new TargetLookup.NotRegistered(id));
+        AdminRequestHelper helper = defaultHelper(List.of(), TargetLookup.NotRegistered::new);
 
         // requireNoQueryString
         MockHttpServletRequest clean = new MockHttpServletRequest();
@@ -298,12 +338,12 @@ class AdminRequestHelperTest {
         singleParam.addParameter("limit", "10");
         helper.validateAllowedSingleParams(singleParam, Set.of("limit"), "BAD_P");
         singleParam.addParameter("limit", "20");
-        assertThatThrownBy(() -> helper.validateAllowedSingleParams(singleParam, Set.of("limit"), "BAD_P"))
-            .isInstanceOf(AdminApiException.class);
+        assertAdminApiError(() -> helper.validateAllowedSingleParams(singleParam, Set.of("limit"), "BAD_P"),
+            HttpStatus.BAD_REQUEST, "BAD_P");
         MockHttpServletRequest unknownParam = new MockHttpServletRequest();
         unknownParam.addParameter("extra", "1");
-        assertThatThrownBy(() -> helper.validateAllowedSingleParams(unknownParam, Set.of("limit"), "BAD_P"))
-            .isInstanceOf(AdminApiException.class);
+        assertAdminApiError(() -> helper.validateAllowedSingleParams(unknownParam, Set.of("limit"), "BAD_P"),
+            HttpStatus.BAD_REQUEST, "BAD_P");
 
         // requireContentTypeAndEncoding (exact & non-exact + identity / gzip / null)
         MockHttpServletRequest exactOk = new MockHttpServletRequest();
@@ -314,23 +354,68 @@ class AdminRequestHelperTest {
         MockHttpServletRequest exactWithCharset = new MockHttpServletRequest();
         exactWithCharset.setContentType("application/json; charset=utf-8");
         helper.requireContentTypeAndEncoding(exactWithCharset, "application/json", false, "JSON_REQUIRED");
-        assertThatThrownBy(() -> helper.requireContentTypeAndEncoding(exactWithCharset, "application/json", true, "JSON_REQUIRED"))
-            .isInstanceOf(AdminApiException.class);
+        assertAdminApiError(() -> helper.requireContentTypeAndEncoding(exactWithCharset, "application/json", true, "JSON_REQUIRED"),
+            HttpStatus.UNSUPPORTED_MEDIA_TYPE, "JSON_REQUIRED");
 
         MockHttpServletRequest nonExactBad = new MockHttpServletRequest();
         nonExactBad.setContentType("text/plain; charset=utf-8");
-        assertThatThrownBy(() -> helper.requireContentTypeAndEncoding(nonExactBad, "application/json", false, "JSON_REQUIRED"))
-            .isInstanceOf(AdminApiException.class);
+        assertAdminApiError(() -> helper.requireContentTypeAndEncoding(nonExactBad, "application/json", false, "JSON_REQUIRED"),
+            HttpStatus.UNSUPPORTED_MEDIA_TYPE, "JSON_REQUIRED");
 
         MockHttpServletRequest noContentType = new MockHttpServletRequest();
-        assertThatThrownBy(() -> helper.requireContentTypeAndEncoding(noContentType, "application/json", false, "JSON_REQUIRED"))
-            .isInstanceOf(AdminApiException.class);
+        assertAdminApiError(() -> helper.requireContentTypeAndEncoding(noContentType, "application/json", false, "JSON_REQUIRED"),
+            HttpStatus.UNSUPPORTED_MEDIA_TYPE, "JSON_REQUIRED");
 
         MockHttpServletRequest gzipEnc = new MockHttpServletRequest();
         gzipEnc.setContentType("application/json");
         gzipEnc.addHeader(HttpHeaders.CONTENT_ENCODING, "gzip");
-        assertThatThrownBy(() -> helper.requireContentTypeAndEncoding(gzipEnc, "application/json", true, "JSON_REQUIRED"))
-            .isInstanceOf(AdminApiException.class);
+        assertAdminApiError(() -> helper.requireContentTypeAndEncoding(gzipEnc, "application/json", true, "JSON_REQUIRED"),
+            HttpStatus.UNSUPPORTED_MEDIA_TYPE, "JSON_REQUIRED");
+
+        MockHttpServletRequest multiEnc = new MockHttpServletRequest();
+        multiEnc.setContentType("application/json");
+        multiEnc.addHeader(HttpHeaders.CONTENT_ENCODING, "identity");
+        multiEnc.addHeader(HttpHeaders.CONTENT_ENCODING, "gzip");
+        assertAdminApiError(() -> helper.requireContentTypeAndEncoding(multiEnc, "application/json", true, "JSON_REQUIRED"),
+            HttpStatus.UNSUPPORTED_MEDIA_TYPE, "JSON_REQUIRED");
+
+        MockHttpServletRequest dupIdentityEnc = new MockHttpServletRequest();
+        dupIdentityEnc.setContentType("application/json");
+        dupIdentityEnc.addHeader(HttpHeaders.CONTENT_ENCODING, "identity");
+        dupIdentityEnc.addHeader(HttpHeaders.CONTENT_ENCODING, "identity");
+        assertAdminApiError(() -> helper.requireContentTypeAndEncoding(dupIdentityEnc, "application/json", true, "JSON_REQUIRED"),
+            HttpStatus.UNSUPPORTED_MEDIA_TYPE, "JSON_REQUIRED");
+
+        MockHttpServletRequest ctrlEnc = new MockHttpServletRequest();
+        ctrlEnc.setContentType("application/json");
+        ctrlEnc.addHeader(HttpHeaders.CONTENT_ENCODING, "identity\u202E");
+        assertAdminApiError(() -> helper.requireContentTypeAndEncoding(ctrlEnc, "application/json", true, "JSON_REQUIRED"),
+            HttpStatus.UNSUPPORTED_MEDIA_TYPE, "JSON_REQUIRED");
+
+        // Duplicate Content-Type headers via HttpServletRequestWrapper (MockHttpServletRequest.addHeader overwrites Content-Type) -> 415
+        for (List<String> dupValues : List.of(
+            List.of("application/json", "text/plain"),
+            List.of("application/json", "application/json")
+        )) {
+            HttpServletRequest dupCt = requestWithDuplicateContentType(dupValues);
+            assertThat(Collections.list(dupCt.getHeaders(HttpHeaders.CONTENT_TYPE))).hasSize(2);
+            assertAdminApiError(() -> helper.requireContentTypeAndEncoding(dupCt, "application/json", false, "JSON_REQUIRED"),
+                HttpStatus.UNSUPPORTED_MEDIA_TYPE, "JSON_REQUIRED");
+            assertAdminApiError(() -> helper.requireContentTypeAndEncoding(dupCt, "application/json", true, "JSON_REQUIRED"),
+                HttpStatus.UNSUPPORTED_MEDIA_TYPE, "JSON_REQUIRED");
+        }
+
+        for (String badCt : List.of(
+            "application/json; charset=iso-8859-1",
+            "application/json; foo=bar",
+            "application/json; charset=utf-8; foo=bar",
+            "application/json;"
+        )) {
+            MockHttpServletRequest badCtReq = new MockHttpServletRequest();
+            badCtReq.addHeader(HttpHeaders.CONTENT_TYPE, badCt);
+            assertAdminApiError(() -> helper.requireContentTypeAndEncoding(badCtReq, "application/json", false, "JSON_REQUIRED"),
+                HttpStatus.UNSUPPORTED_MEDIA_TYPE, "JSON_REQUIRED");
+        }
 
         // readBoundedBytes: Content-Length too large, stream too large, IOException
         MockHttpServletRequest bigHeader = new MockHttpServletRequest();
@@ -355,7 +440,7 @@ class AdminRequestHelperTest {
             }
 
             @Override
-            public ServletInputStream getInputStream() {
+            public @NonNull ServletInputStream getInputStream() {
                 return new ServletInputStream() {
                     @Override
                     public int read() throws IOException {
@@ -386,35 +471,54 @@ class AdminRequestHelperTest {
         okJson.setContent("{\"a\":1,\"b\":2}".getBytes(StandardCharsets.UTF_8));
         JsonNode parsed = helper.readJsonObject(okJson, 64, "TOO_BIG", "BAD_JSON");
         helper.requireExactOrAllowedKeys(parsed, Set.of("a"), Set.of("b"), "BAD_FIELDS");
-        assertThatThrownBy(() -> helper.requireExactOrAllowedKeys(parsed, Set.of("a", "missing"), Set.of("b"), "BAD_FIELDS"))
-            .isInstanceOf(AdminApiException.class);
-        assertThatThrownBy(() -> helper.requireExactOrAllowedKeys(parsed, Set.of("a"), Set.of(), "BAD_FIELDS"))
-            .isInstanceOf(AdminApiException.class);
+        assertAdminApiError(() -> helper.requireExactOrAllowedKeys(parsed, Set.of("a", "missing"), Set.of("b"), "BAD_FIELDS"),
+            HttpStatus.BAD_REQUEST, "BAD_FIELDS");
+        assertAdminApiError(() -> helper.requireExactOrAllowedKeys(parsed, Set.of("a"), Set.of(), "BAD_FIELDS"),
+            HttpStatus.BAD_REQUEST, "BAD_FIELDS");
 
         MockHttpServletRequest badUtf8 = new MockHttpServletRequest();
         badUtf8.setContent(new byte[] {(byte) 0xFF, (byte) 0xFE});
-        assertThatThrownBy(() -> helper.readJsonObject(badUtf8, 64, "TOO_BIG", "BAD_JSON"))
-            .isInstanceOf(AdminApiException.class).extracting(e -> ((AdminApiException) e).code()).isEqualTo("BAD_JSON");
+        assertAdminApiError(() -> helper.readJsonObject(badUtf8, 64, "TOO_BIG", "BAD_JSON"),
+            HttpStatus.BAD_REQUEST, "BAD_JSON");
 
         MockHttpServletRequest badJson = new MockHttpServletRequest();
         badJson.setContent("{broken".getBytes(StandardCharsets.UTF_8));
-        assertThatThrownBy(() -> helper.readJsonObject(badJson, 64, "TOO_BIG", "BAD_JSON"))
-            .isInstanceOf(AdminApiException.class);
+        assertAdminApiError(() -> helper.readJsonObject(badJson, 64, "TOO_BIG", "BAD_JSON"),
+            HttpStatus.BAD_REQUEST, "BAD_JSON");
 
         MockHttpServletRequest jsonArray = new MockHttpServletRequest();
         jsonArray.setContent("[1,2]".getBytes(StandardCharsets.UTF_8));
-        assertThatThrownBy(() -> helper.readJsonObject(jsonArray, 64, "TOO_BIG", "BAD_JSON"))
-            .isInstanceOf(AdminApiException.class);
+        assertAdminApiError(() -> helper.readJsonObject(jsonArray, 64, "TOO_BIG", "BAD_JSON"),
+            HttpStatus.BAD_REQUEST, "BAD_JSON");
+
+        // Duplicate keys (top-level, nested, inner, unicode-escaped) and trailing tokens must fail closed
+        for (String duplicateOrTrailing : List.of(
+            "{\"a\":1,\"a\":2}",
+            "{\"changes\":{\"SAFE\":\"1\"},\"changes\":{\"BRIDGE_OAUTH_ENABLED\":\"true\"}}",
+            "{\"changes\":{\"BRIDGE_OAUTH_ENABLED\":\"true\",\"BRIDGE_OAUTH_ENABLED\":\"false\"}}",
+            "{\"expectedVersion\":1,\"\\u0065xpectedVersion\":2}",
+            "{\"a\":1} {}"
+        )) {
+            MockHttpServletRequest dupJsonReq = new MockHttpServletRequest();
+            dupJsonReq.setContent(duplicateOrTrailing.getBytes(StandardCharsets.UTF_8));
+            assertAdminApiError(() -> helper.readJsonObject(dupJsonReq, 256, "TOO_BIG", "BAD_JSON"),
+                HttpStatus.BAD_REQUEST, "BAD_JSON");
+            assertAdminApiError(() -> helper.parseJsonObject(duplicateOrTrailing, "BAD_JSON"),
+                HttpStatus.BAD_REQUEST, "BAD_JSON");
+        }
+        JsonNode escapedValid = helper.parseJsonObject("{\"\\u0061\":1}", "BAD_JSON");
+        assertThat(escapedValid.get("a").intValue()).isEqualTo(1);
 
         // parseWaitMs
         assertThat(helper.parseWaitMs(null, "BAD_WAIT")).isZero();
         assertThat(helper.parseWaitMs("0", "BAD_WAIT")).isZero();
         assertThat(helper.parseWaitMs("60000", "BAD_WAIT")).isEqualTo(60_000L);
-        assertThatThrownBy(() -> helper.parseWaitMs("60001", "BAD_WAIT")).isInstanceOf(AdminApiException.class);
-        assertThatThrownBy(() -> helper.parseWaitMs("-1", "BAD_WAIT")).isInstanceOf(AdminApiException.class);
-        assertThatThrownBy(() -> helper.parseWaitMs("abc", "BAD_WAIT")).isInstanceOf(AdminApiException.class);
+        assertAdminApiError(() -> helper.parseWaitMs("60001", "BAD_WAIT"), HttpStatus.BAD_REQUEST, "BAD_WAIT");
+        assertAdminApiError(() -> helper.parseWaitMs("-1", "BAD_WAIT"), HttpStatus.BAD_REQUEST, "BAD_WAIT");
+        assertAdminApiError(() -> helper.parseWaitMs("abc", "BAD_WAIT"), HttpStatus.BAD_REQUEST, "BAD_WAIT");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0297")
     @Test
     @DisplayName("resolveTarget and requireRegisteredTargetId handle empty, single, multi-default, disabled, and revision conflicts")
     void targetResolutionPaths() {
@@ -448,43 +552,33 @@ class AdminRequestHelperTest {
 
         // Multi target without 'default' -> TARGET_UNAVAILABLE when omitted
         AdminRequestHelper noDefaultHelper = defaultHelper(List.of(alpha, sampleTarget("beta")), source);
-        assertThatThrownBy(() -> noDefaultHelper.resolveTarget(null, null))
-            .isInstanceOf(RequestRefusedException.class);
+        assertRequestRefused(() -> noDefaultHelper.resolveTarget(null, null), RequestErrorCode.TARGET_UNAVAILABLE);
 
         // Revision without targetId -> INVALID_OPERATION_INPUT
-        assertThatThrownBy(() -> multiHelper.resolveTarget(null, revAlpha.hex()))
-            .isInstanceOf(RequestRefusedException.class)
-            .extracting(e -> ((RequestRefusedException) e).code()).isEqualTo(RequestErrorCode.INVALID_OPERATION_INPUT);
+        assertRequestRefused(() -> multiHelper.resolveTarget(null, revAlpha.hex()), RequestErrorCode.INVALID_OPERATION_INPUT);
 
         // Invalid revision hex -> INVALID_OPERATION_INPUT
-        assertThatThrownBy(() -> multiHelper.resolveTarget("alpha", "not-hex"))
-            .isInstanceOf(RequestRefusedException.class)
-            .extracting(e -> ((RequestRefusedException) e).code()).isEqualTo(RequestErrorCode.INVALID_OPERATION_INPUT);
+        assertRequestRefused(() -> multiHelper.resolveTarget("alpha", "not-hex"), RequestErrorCode.INVALID_OPERATION_INPUT);
 
         // Revision conflict -> TARGET_REVISION_CONFLICT
-        assertThatThrownBy(() -> multiHelper.resolveTarget("alpha", revDefault.hex()))
-            .isInstanceOf(RequestRefusedException.class)
-            .extracting(e -> ((RequestRefusedException) e).code()).isEqualTo(RequestErrorCode.TARGET_REVISION_CONFLICT);
+        assertRequestRefused(() -> multiHelper.resolveTarget("alpha", revDefault.hex()), RequestErrorCode.TARGET_REVISION_CONFLICT);
 
         // Disabled target -> TARGET_UNAVAILABLE on resolveTarget, allowed on requireRegisteredTargetId
-        assertThatThrownBy(() -> multiHelper.resolveTarget("disabled", null))
-            .isInstanceOf(RequestRefusedException.class);
+        assertRequestRefused(() -> multiHelper.resolveTarget("disabled", null), RequestErrorCode.TARGET_UNAVAILABLE);
         assertThat(multiHelper.requireRegisteredTargetId("disabled").value()).isEqualTo("disabled");
-        assertThatThrownBy(() -> multiHelper.requireRegisteredTargetId("unknown"))
-            .isInstanceOf(RequestRefusedException.class);
-        assertThatThrownBy(() -> multiHelper.requireRegisteredTargetId("INVALID!!"))
-            .isInstanceOf(RequestRefusedException.class);
-        assertThatThrownBy(() -> multiHelper.requireRegisteredTargetId(null))
-            .isInstanceOf(RequestRefusedException.class);
+        assertRequestRefused(() -> multiHelper.requireRegisteredTargetId("unknown"), RequestErrorCode.TARGET_UNAVAILABLE);
+        assertRequestRefused(() -> multiHelper.requireRegisteredTargetId("INVALID!!"), RequestErrorCode.TARGET_UNAVAILABLE);
+        assertRequestRefused(() -> multiHelper.requireRegisteredTargetId(null), RequestErrorCode.TARGET_UNAVAILABLE);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0298")
     @Test
     @DisplayName("requireStepUpIfHighRisk allows fresh sessions and low-risk ops but rejects stale browser sessions on high-risk ops")
     void enforcesStepUpWindowOnHighRiskApprovals() {
         InMemoryDeviceStore store = new InMemoryDeviceStore();
-        DeviceTokenService deviceService = new DeviceTokenService(store, e -> { }, digester, clock);
+        DeviceTokenService deviceService = new DeviceTokenService(store, _ -> { }, digester, clock, new java.security.SecureRandom());
         BrowserSessionAdapter sessionAdapter = new BrowserSessionAdapter(clock);
-        AdminRequestHelper helper = helperWith(List.of(), id -> new TargetLookup.NotRegistered(id), deviceService, sessionAdapter);
+        AdminRequestHelper helper = helperWith(List.of(), TargetLookup.NotRegistered::new, deviceService, sessionAdapter);
         io.github.jaeseongs95.opermand.domain.classify.VendorCommandClassifier classifier =
             new io.github.jaeseongs95.opermand.domain.classify.VendorCommandClassifier();
 
@@ -648,27 +742,119 @@ class AdminRequestHelperTest {
             SecretValue.of("operator_token_for_helper_test_01234"),
             java.time.Duration.ofMinutes(15), Map.of()
         );
-        AdminRequestHelper multiRoleHelper = new AdminRequestHelper(mapper, deviceService, sessionAdapter, multiRoleSettings, () -> List.of(), id -> new TargetLookup.NotRegistered(id));
+        AdminRequestHelper multiRoleHelper = new AdminRequestHelper(mapper, deviceService, sessionAdapter, multiRoleSettings, List::of, TargetLookup.NotRegistered::new);
 
         TestingAuthenticationToken opAuth = new TestingAuthenticationToken(new AdminPrincipal.OperatorToken(), null, "ROLE_OPERATOR");
         opAuth.setAuthenticated(true);
         MockHttpServletRequest opOkReq = new MockHttpServletRequest();
         opOkReq.addHeader(HttpHeaders.AUTHORIZATION, "Bearer operator_token_for_helper_test_01234");
         assertThat(multiRoleHelper.reverifyPrincipal(opOkReq, opAuth, "UNAUTHENTICATED")).isInstanceOf(AdminPrincipal.OperatorToken.class);
-        assertThatThrownBy(() -> multiRoleHelper.reverifyPrincipal(new MockHttpServletRequest(), opAuth, "UNAUTHENTICATED"))
-            .isInstanceOf(AdminApiException.class);
+        assertAdminApiError(() -> multiRoleHelper.reverifyPrincipal(new MockHttpServletRequest(), opAuth, "UNAUTHENTICATED"),
+            HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED");
 
         TestingAuthenticationToken vwAuth = new TestingAuthenticationToken(new AdminPrincipal.ViewerToken(), null, "ROLE_VIEWER");
         vwAuth.setAuthenticated(true);
         MockHttpServletRequest vwOkReq = new MockHttpServletRequest();
         vwOkReq.addHeader(HttpHeaders.AUTHORIZATION, "Bearer viewer_token_for_helper_test_0123456");
         assertThat(multiRoleHelper.reverifyPrincipal(vwOkReq, vwAuth, "UNAUTHENTICATED")).isInstanceOf(AdminPrincipal.ViewerToken.class);
-        assertThatThrownBy(() -> multiRoleHelper.reverifyPrincipal(new MockHttpServletRequest(), vwAuth, "UNAUTHENTICATED"))
-            .isInstanceOf(AdminApiException.class);
+        assertAdminApiError(() -> multiRoleHelper.reverifyPrincipal(new MockHttpServletRequest(), vwAuth, "UNAUTHENTICATED"),
+            HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED");
+    }
+
+    private static HttpServletRequest requestWithDuplicateContentType(List<String> dupValues) {
+        MockHttpServletRequest dupBase = new MockHttpServletRequest();
+        dupBase.setContentType(dupValues.getFirst());
+        return new HttpServletRequestWrapper(dupBase) {
+            @Override
+            public Enumeration<String> getHeaders(String name) {
+                if (HttpHeaders.CONTENT_TYPE.equalsIgnoreCase(name)) {
+                    return Collections.enumeration(dupValues);
+                }
+                return super.getHeaders(name);
+            }
+        };
+    }
+
+    private static void assertAdminApiError(ThrowingCallable callable, HttpStatus expectedStatus, String expectedCode) {
+        assertThatThrownBy(callable)
+            .isInstanceOf(AdminApiException.class)
+            .satisfies(ex -> {
+                AdminApiException apiEx = (AdminApiException) ex;
+                assertThat(apiEx.status()).isEqualTo(expectedStatus);
+                assertThat(apiEx.code()).isEqualTo(expectedCode);
+            });
+    }
+
+    private static void assertRequestRefused(ThrowingCallable callable, RequestErrorCode expectedCode) {
+        assertThatThrownBy(callable)
+            .isInstanceOf(RequestRefusedException.class)
+            .satisfies(ex -> assertThat(((RequestRefusedException) ex).code()).isEqualTo(expectedCode));
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0299")
+    @Test
+    @DisplayName("exactInt and exactLong accept exact integral bounds and reject overflow, floats, NaN/Infinity, and non-numeric nodes")
+    void exactIntAndExactLongEnforceStrictIntegralBounds() {
+        assertThat(AdminRequestHelper.exactInt(null)).isEmpty();
+        assertThat(AdminRequestHelper.exactLong(null)).isEmpty();
+
+        assertThat(AdminRequestHelper.exactInt(mapper.readTree("0"))).hasValue(0);
+        assertThat(AdminRequestHelper.exactInt(mapper.readTree(String.valueOf(Integer.MIN_VALUE)))).hasValue(Integer.MIN_VALUE);
+        assertThat(AdminRequestHelper.exactInt(mapper.readTree(String.valueOf(Integer.MAX_VALUE)))).hasValue(Integer.MAX_VALUE);
+
+        assertThat(AdminRequestHelper.exactLong(mapper.readTree("0"))).hasValue(0L);
+        assertThat(AdminRequestHelper.exactLong(mapper.readTree(String.valueOf(Long.MIN_VALUE)))).hasValue(Long.MIN_VALUE);
+        assertThat(AdminRequestHelper.exactLong(mapper.readTree(String.valueOf(Long.MAX_VALUE)))).hasValue(Long.MAX_VALUE);
+
+        for (String outOfIntRange : List.of(
+            "2147483648",
+            "-2147483649",
+            "4294967297",
+            "9223372036854775807",
+            "18446744073709551617",
+            "-18446744073709551617",
+            "1.0",
+            "1.5",
+            "1e2",
+            "1e30",
+            "\"1\"",
+            "true",
+            "null",
+            "{}",
+            "[]"
+        )) {
+            assertThat(AdminRequestHelper.exactInt(mapper.readTree(outOfIntRange)))
+                .as("exactInt should reject %s", outOfIntRange)
+                .isEmpty();
+        }
+        assertThat(AdminRequestHelper.exactInt(mapper.valueToTree(Double.NaN))).isEmpty();
+        assertThat(AdminRequestHelper.exactInt(mapper.valueToTree(Double.POSITIVE_INFINITY))).isEmpty();
+
+        for (String outOfLongRange : List.of(
+            "9223372036854775808",
+            "-9223372036854775809",
+            "18446744073709551617",
+            "-18446744073709551617",
+            "1.0",
+            "1.5",
+            "1e2",
+            "1e30",
+            "\"1\"",
+            "false",
+            "null",
+            "{}",
+            "[]"
+        )) {
+            assertThat(AdminRequestHelper.exactLong(mapper.readTree(outOfLongRange)))
+                .as("exactLong should reject %s", outOfLongRange)
+                .isEmpty();
+        }
+        assertThat(AdminRequestHelper.exactLong(mapper.valueToTree(Double.NaN))).isEmpty();
+        assertThat(AdminRequestHelper.exactLong(mapper.valueToTree(Double.NEGATIVE_INFINITY))).isEmpty();
     }
 
     private AdminRequestHelper defaultHelper(List<Target> targets, TargetSource source) {
-        return helperWith(targets, source, new DeviceTokenService(new InMemoryDeviceStore(), e -> { }, digester, clock), new BrowserSessionAdapter(clock));
+        return helperWith(targets, source, new DeviceTokenService(new InMemoryDeviceStore(), _ -> { }, digester, clock, new java.security.SecureRandom()), new BrowserSessionAdapter(clock));
     }
 
     private AdminRequestHelper helperWith(List<Target> targets, TargetSource source, DeviceTokenService devices, BrowserSessionAdapter sessionAdapter) {

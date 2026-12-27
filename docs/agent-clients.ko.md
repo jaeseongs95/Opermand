@@ -68,7 +68,7 @@ Python은 셸 문자열로 우회하지 않고 명시적 원문 계약을 사용
 {"kind":"download","operationKey":"example-download-0001","target":"default","remotePath":"/tmp/example.bin","elevate":false}
 ```
 
-다음은 MCP 클라이언트 코드가 서버 다운로드 스냅샷을 읽는 계약입니다. 현재 독립형 `opermand-client.jar`(`doctor`, `upload`, `status`, `watch`, `daemon`, `relay`, `ack`, `autostart`)에는 다운로드·save 명령이 없습니다. PC 저장은 실제 허용된 모델 밖 코드나 지원 호스트의 저장 UI에서 별도로 수행·확인하며 모델 답변에 대량 base64를 재출력하지 않습니다.
+다음은 MCP 클라이언트 코드가 서버 다운로드 스냅샷을 읽는 계약입니다. 현재 독립형 `opermand-client.jar`(`doctor`, `upload`, `status`, `record`, `watch`, `daemon`, `relay`, `ack`, `autostart`)에는 다운로드·save 명령이 없습니다. PC 저장은 실제 허용된 모델 밖 코드나 지원 호스트의 저장 UI에서 별도로 수행·확인하며 모델 답변에 대량 base64를 재출력하지 않습니다.
 
 작업이 `completed`가 되면 **같은 작업 ID**로 `artifact-read`를 호출합니다. 소유자용 다운로드 티켓이나 URL은 필요하지 않습니다.
 

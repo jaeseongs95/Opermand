@@ -14,6 +14,7 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Set;
 
+import org.jspecify.annotations.NonNull;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -65,15 +66,16 @@ import io.github.jaeseongs95.opermand.domain.target.TargetRevision;
 import io.github.jaeseongs95.opermand.domain.text.CommandText;
 import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 import io.github.jaeseongs95.opermand.store.TestSavepoints;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
+@VeridgerKind("INT")
 @JournalTest
 class JdbcOperationJournalTest {
 
     private final JdbcOperationJournal journal;
     private final JdbcClaimStore claims;
     private final OperationRowRepository operations;
-    private final OperationEventRowRepository events;
-    private final OperationStorage storage;
     private final OperationIdGenerator ids;
     private final Clock clock;
     private final TestSavepoints savepoints;
@@ -81,14 +83,12 @@ class JdbcOperationJournalTest {
     private final JdbcTemplate jdbc;
     private final JournalFixture fx = new JournalFixture();
 
-    JdbcOperationJournalTest(JdbcOperationJournal journal, JdbcClaimStore claims, OperationRowRepository operations, OperationEventRowRepository events,
-                             OperationStorage storage, OperationIdGenerator ids, Clock clock, TestSavepoints savepoints,
+    JdbcOperationJournalTest(JdbcOperationJournal journal, JdbcClaimStore claims, OperationRowRepository operations,
+                             OperationIdGenerator ids, Clock clock, TestSavepoints savepoints,
                              Digester digester, JdbcTemplate jdbc) {
         this.journal = journal;
         this.claims = claims;
         this.operations = operations;
-        this.events = events;
-        this.storage = storage;
         this.ids = ids;
         this.clock = clock;
         this.savepoints = savepoints;
@@ -105,6 +105,7 @@ class JdbcOperationJournalTest {
             e -> assertThat(e.code()).isEqualTo(RequestErrorCode.OPERATION_KEY_CONFLICT));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0678")
     @Test
     @DisplayName("and S2-DB-04: the same contract is the same operation, a changed contract is OPERATION_KEY_CONFLICT, and the stored copy is the operation of the first intake")
     void theSameContractIsTheSameOperation() {
@@ -127,6 +128,7 @@ class JdbcOperationJournalTest {
         assertThat(journal.events(first.operation().id()).stream().map(OperationEvent::state)).containsExactly(OperationState.PENDING);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0679")
     @Test
     @DisplayName("the request key is kept: submitting it again gives the same operation and the changed arguments are refused")
     void theRequestKeyIsKept() {
@@ -135,6 +137,7 @@ class JdbcOperationJournalTest {
         assertConflict(fx.command("fixture-request-0001", "alpha", "sudo pwd", new ConflictKey.None()));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0680")
     @Test
     @DisplayName("S2-DB-03: two writers that read the same version: the first transition is stored, the second is OPERATION_VERSION_CONFLICT and changes nothing")
     void theSecondWriterOfAVersionLoses() {
@@ -149,6 +152,7 @@ class JdbcOperationJournalTest {
         assertThat(journal.events(accepted.id()).stream().map(OperationEvent::version)).containsExactly(1L, 2L);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0681")
     @Test
     @DisplayName("a transition that did not pass the claim cannot move an operation into STARTING (it would take a slot nobody counted)")
     void saveRefusesAClaimThatSkippedTheLimits() {
@@ -157,6 +161,7 @@ class JdbcOperationJournalTest {
             e -> assertThat(e.code()).isEqualTo(OperationErrorCode.INVALID_OPERATION_TRANSITION));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0682")
     @Test
     @DisplayName("the journal has no row limit: with 10,000 non-legacy rows (the 2.x limit) a new intake is Inserted, one row is added and none is deleted")
     void theJournalHasNoRowLimit() {
@@ -169,7 +174,7 @@ class JdbcOperationJournalTest {
             + "created_at, updated_at, recovery_reason, audit_failure) VALUES (?, ?, 'owner', 'alpha', ?, 'COMMAND', 'PENDING', 1, 'NOT_DECIDED', 'default', ?, ?, ?, 'NONE', 'NONE')",
             new BatchPreparedStatementSetter() {
                 @Override
-                public void setValues(PreparedStatement ps, int i) throws SQLException {
+                public void setValues(@NonNull PreparedStatement ps, int i) throws SQLException {
                     ps.setString(1, String.format("%048x", i));
                     ps.setString(2, "filler-" + i);
                     ps.setString(3, JournalFixture.REVISION);
@@ -197,6 +202,7 @@ class JdbcOperationJournalTest {
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM operation WHERE request_key LIKE 'filler-%'", Long.class)).isEqualTo(filler);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0683")
     @Test
     @DisplayName("an executed outcome is stored with the state its verdict gives, and the stored operation is the same value when it is read again")
     void theOutcomeDecidesTheStoredState() {
@@ -213,6 +219,7 @@ class JdbcOperationJournalTest {
         });
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0684")
     @Test
     @DisplayName("a lost transport is stored as UNKNOWN with the reconciliation required; reconciling it is stored as a final state and the result is kept")
     void anUnprovenOutcomeIsUnknownUntilItIsReconciled() {
@@ -230,6 +237,7 @@ class JdbcOperationJournalTest {
         assertThat(journal.events(unknown.id()).stream().map(OperationEvent::state)).endsWith(OperationState.RUNNING, OperationState.UNKNOWN, OperationState.FAILED);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0685")
     @Test
     @DisplayName("S2-ST-05: every kind of input is stored and read back as the same value (source, upload with and without binding, download)")
     void everyInputKindRoundTrips() {
@@ -250,6 +258,7 @@ class JdbcOperationJournalTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0686")
     @Test
     @DisplayName("S2-ST-05: the contract of a stored operation is the same after every transition")
     void theContractDoesNotChange() {
@@ -268,6 +277,7 @@ class JdbcOperationJournalTest {
      */
     private static final ZoneId DAYLIGHT_SAVING_ZONE = ZoneId.of("America/Los_Angeles");
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0687")
     @Test
     @Tag("zone")
     @DisplayName("S2-DB-07: two moments that are the same local time of the JVM's zone (the hour that daylight saving time repeats) are stored as two different UTC values "
@@ -294,6 +304,7 @@ class JdbcOperationJournalTest {
             .map(OperationRow::id)).containsExactly(early.id().value());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0688")
     @Test
     @Tag("zone")
     @DisplayName("S2-DB-07: what was stored under another zone of the host is read as the same moment: the column holds the UTC date and time, the zone of the JVM is not part of it")
@@ -310,6 +321,7 @@ class JdbcOperationJournalTest {
         assertThat(journal.find(moved.id()).orElseThrow().createdAt()).isEqualTo(moment);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0689")
     @Test
     @DisplayName("D3 the check of the insert runs before the row and what it throws stops the insert; a known key is answered without running it (D4)")
     void theCheckOfTheInsertStopsTheInsert() {

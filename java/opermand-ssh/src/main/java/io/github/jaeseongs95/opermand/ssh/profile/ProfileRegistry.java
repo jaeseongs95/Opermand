@@ -2,7 +2,6 @@ package io.github.jaeseongs95.opermand.ssh.profile;
 
 import java.util.Objects;
 
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.app.remote.ProfileLookup;
 import io.github.jaeseongs95.opermand.app.remote.ProfileSource;
@@ -13,7 +12,6 @@ import io.github.jaeseongs95.opermand.domain.target.ProfileAlias;
  * product builds from the configured path of the profile file (stage 4); this class holds no state besides it. Two lookups of one name give equal values, so the guard that
  * compares the profile of a request with the profile at dispatch time (2.x {@code target_changed}) compares values.
  */
-@Component
 public final class ProfileRegistry implements ProfileSource {
 
     private final ProfileCatalog catalog;

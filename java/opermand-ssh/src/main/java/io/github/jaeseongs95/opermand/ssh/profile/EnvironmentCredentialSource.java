@@ -12,12 +12,11 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.stream.Stream;
 
+import org.jspecify.annotations.NonNull;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.env.Environment;
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.app.remote.CredentialLookup;
 import io.github.jaeseongs95.opermand.app.remote.CredentialMiss;
@@ -55,12 +54,11 @@ import io.github.jaeseongs95.opermand.domain.target.Setting;
  * {@code SSH_MCP_KEY}) and never the value, which may be a key text (2.x skipped a missing file silently); the lookup of an {@code agent} profile does not go on to the
  * password then. An unreadable file is logged with the name of that place and the kind of the error. Who may use a key file, who owns it and whether the path is a link
  * are not asked (decision); a link is followed. A leading {@code ~} name of a key path is the home folder ({@code HOME}, else
- * {@code user.home}); a name that starts with {@code ~} and a user name is not expanded. Nothing is made of {@code SSH_MCP_SUDO_PASSWORD}: 2.x never read it (EV-03).
+ * {@code user.home}); a name that starts with {@code ~} and a username is not expanded. Nothing is made of {@code SSH_MCP_SUDO_PASSWORD}: 2.x never read it (EV-03).
  *
  * <p>The secrets are {@link SecretValue}s from the moment they are read, and nothing here logs, prints or puts them in a message: a {@link CredentialMiss} names the
  * variable or the setting that was searched, never the value of a setting.
  */
-@Component
 public final class EnvironmentCredentialSource implements SshCredentialSource {
 
     private static final Logger LOG = LoggerFactory.getLogger(EnvironmentCredentialSource.class);
@@ -77,7 +75,7 @@ public final class EnvironmentCredentialSource implements SshCredentialSource {
     private record NamedKey(String value, String source) {
 
         @Override
-        public String toString() {
+        public @NonNull String toString() {
             return source;
         }
     }
@@ -93,7 +91,7 @@ public final class EnvironmentCredentialSource implements SshCredentialSource {
         record Absent() implements FileRead {
         }
 
-        /** Something is at the path and it is not a regular file (a folder). */
+        /** Something is at the path, and it is not a regular file (a folder). */
         record NotRegular() implements FileRead {
         }
 
@@ -112,7 +110,6 @@ public final class EnvironmentCredentialSource implements SshCredentialSource {
     private final KeychainCredentialProvider keychain;
     private final ProfileMetadataSource metadataSource;
 
-    @Autowired
     public EnvironmentCredentialSource(
         Environment environment,
         ProfileCatalog catalog,
@@ -172,8 +169,7 @@ public final class EnvironmentCredentialSource implements SshCredentialSource {
         Setting<String> entrySetting = lookupKeychainEntry(alias);
         String service = "ssh-mcp";
         String account = alias.value();
-        if (entrySetting instanceof Setting.Given<String> given) {
-            String raw = given.value();
+        if (entrySetting instanceof Setting.Given<String>(String raw)) {
             int slash = raw.indexOf('/');
             String rawService = slash >= 0 ? raw.substring(0, slash) : "";
             String rawAccount = slash >= 0 ? raw.substring(slash + 1) : raw;
@@ -189,7 +185,7 @@ public final class EnvironmentCredentialSource implements SshCredentialSource {
                 if (keyReference(profile).isPresent()) {
                     Setting<SecretValue> passphrase = secret(prefix.variable("PASSPHRASE"))
                         .or(() -> secret(GLOBAL_PASSPHRASE))
-                        .<Setting<SecretValue>>map(Setting::given)
+                        .map(Setting::given)
                         .orElseGet(Setting::unset);
                     yield new CredentialLookup.Resolved(new SshCredential.PrivateKey(found.secret(), passphrase, Setting.unset()));
                 }
@@ -214,7 +210,7 @@ public final class EnvironmentCredentialSource implements SshCredentialSource {
         return namedKey(profile, prefix)
             .map(named -> combineWithFallbackPassword(privateKeyAt(named, alias, prefix), prefix))
             .or(() -> ownOrGlobalPassword(prefix).map(password -> new CredentialLookup.Resolved(new SshCredential.Password(password))))
-            .or(() -> text(AGENT_SOCKET).map(socket -> new CredentialLookup.Resolved(new SshCredential.Agent())))
+            .or(() -> text(AGENT_SOCKET).map(_ -> new CredentialLookup.Resolved(new SshCredential.Agent())))
             .orElseGet(() -> {
                 List<CredentialMiss> misses = new ArrayList<>(keyMisses(prefix));
                 misses.addAll(passwordMisses(prefix));
@@ -224,8 +220,8 @@ public final class EnvironmentCredentialSource implements SshCredentialSource {
     }
 
     private CredentialLookup combineWithFallbackPassword(CredentialLookup keyLookup, CredentialPrefix prefix) {
-        if (keyLookup instanceof CredentialLookup.Resolved resolved
-            && resolved.credential() instanceof SshCredential.PrivateKey privateKey) {
+        if (keyLookup instanceof CredentialLookup.Resolved(SshCredential credential)
+            && credential instanceof SshCredential.PrivateKey privateKey) {
             return ownOrGlobalPassword(prefix)
                 .<CredentialLookup>map(pw -> new CredentialLookup.Resolved(new SshCredential.KeyAndPassword(privateKey, new SshCredential.Password(pw))))
                 .orElse(keyLookup);
@@ -275,15 +271,15 @@ public final class EnvironmentCredentialSource implements SshCredentialSource {
         return switch (read(keyFile, place, true)) {
             case FileRead.Text key when key.text().isEmpty() -> missing(CredentialPart.PRIVATE_KEY, place + " is empty");
             case FileRead.Text key -> withPassphraseAndCertificate(SecretValue.of(key.text()), alias, prefix, keyFile, named.source());
-            case FileRead.Absent absent -> missing(CredentialPart.PRIVATE_KEY, place + " does not exist");
-            case FileRead.NotRegular notRegular -> missing(CredentialPart.PRIVATE_KEY, place + " is not a regular file");
-            case FileRead.UnsafePermissions unsafe -> missing(CredentialPart.PRIVATE_KEY, place + " does not have owner-only permissions");
-            case FileRead.Unreadable unreadable -> missing(CredentialPart.PRIVATE_KEY, place + " cannot be read");
+            case FileRead.Absent _ -> missing(CredentialPart.PRIVATE_KEY, place + " does not exist");
+            case FileRead.NotRegular _ -> missing(CredentialPart.PRIVATE_KEY, place + " is not a regular file");
+            case FileRead.UnsafePermissions _ -> missing(CredentialPart.PRIVATE_KEY, place + " does not have owner-only permissions");
+            case FileRead.Unreadable _ -> missing(CredentialPart.PRIVATE_KEY, place + " cannot be read");
         };
     }
 
     private CredentialLookup withPassphraseAndCertificate(SecretValue pem, ProfileAlias alias, CredentialPrefix prefix, Path keyFile, String keySource) {
-        Setting<SecretValue> passphrase = secret(prefix.variable("PASSPHRASE")).or(() -> secret(GLOBAL_PASSPHRASE)).<Setting<SecretValue>>map(Setting::given)
+        Setting<SecretValue> passphrase = secret(prefix.variable("PASSPHRASE")).or(() -> secret(GLOBAL_PASSPHRASE)).map(Setting::given)
             .orElseGet(Setting::unset);
         if (!wantsCertificate(alias)) {
             return new CredentialLookup.Resolved(new SshCredential.PrivateKey(pem, passphrase, Setting.unset()));
@@ -300,10 +296,10 @@ public final class EnvironmentCredentialSource implements SshCredentialSource {
         return switch (read(certFile, certSource, false)) {
             case FileRead.Text certificate when certificate.text().isEmpty() -> missing(CredentialPart.CERTIFICATE, certSource + " is empty");
             case FileRead.Text certificate -> new CredentialLookup.Resolved(new SshCredential.PrivateKey(pem, passphrase, Setting.given(certificate.text())));
-            case FileRead.Absent absent -> new CredentialLookup.Resolved(new SshCredential.PrivateKey(pem, passphrase, Setting.unset()));
-            case FileRead.NotRegular notRegular -> missing(CredentialPart.CERTIFICATE, certSource + " is not a regular file");
-            case FileRead.UnsafePermissions unsafe -> missing(CredentialPart.CERTIFICATE, certSource + " does not have owner-only permissions");
-            case FileRead.Unreadable unreadable -> missing(CredentialPart.CERTIFICATE, certSource + " cannot be read");
+            case FileRead.Absent _ -> new CredentialLookup.Resolved(new SshCredential.PrivateKey(pem, passphrase, Setting.unset()));
+            case FileRead.NotRegular _ -> missing(CredentialPart.CERTIFICATE, certSource + " is not a regular file");
+            case FileRead.UnsafePermissions _ -> missing(CredentialPart.CERTIFICATE, certSource + " does not have owner-only permissions");
+            case FileRead.Unreadable _ -> missing(CredentialPart.CERTIFICATE, certSource + " cannot be read");
         };
     }
 
@@ -312,7 +308,7 @@ public final class EnvironmentCredentialSource implements SshCredentialSource {
     }
 
     private Optional<String> keyReference(ConnectionProfile profile) {
-        return profile.keyRef() instanceof Setting.Given<String> given && !given.value().isEmpty() ? Optional.of(given.value()) : Optional.empty();
+        return profile.keyRef() instanceof Setting.Given<String>(String value) && !value.isEmpty() ? Optional.of(value) : Optional.empty();
     }
 
     /** The certificate that goes with a key file: {@code id-cert.pub} next to {@code id} or {@code id.pub}. */
@@ -386,7 +382,13 @@ public final class EnvironmentCredentialSource implements SshCredentialSource {
             }
         }
         try {
-            return new FileRead.Text(Files.readString(file, StandardCharsets.UTF_8));
+            byte[] raw = Files.readAllBytes(file);
+            String text = StandardCharsets.UTF_8.newDecoder()
+                .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+                .decode(java.nio.ByteBuffer.wrap(raw))
+                .toString();
+            return new FileRead.Text(text);
         } catch (IOException e) {
             LOG.warn("{} cannot be read ({})", source, e.getClass().getSimpleName());
             return new FileRead.Unreadable();

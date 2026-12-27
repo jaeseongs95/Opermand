@@ -60,7 +60,10 @@ import io.github.jaeseongs95.opermand.domain.target.TtyMode;
 import io.github.jaeseongs95.opermand.domain.target.WindowsRuntime;
 import io.github.jaeseongs95.opermand.domain.text.CommandText;
 import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class DispatchChecksTest {
 
     private static final Instant NOW = Instant.parse("2026-11-17T00:00:00Z");
@@ -73,9 +76,6 @@ class DispatchChecksTest {
     private OperationJournal journal;
     private TargetSource targets;
     private MaintenanceView maintenance;
-    private ApprovalJudge judge;
-    private AuditGate audit;
-    private OperationEvents events;
     private DispatchChecks checks;
 
     @BeforeEach
@@ -83,9 +83,9 @@ class DispatchChecksTest {
         journal = mock(OperationJournal.class);
         targets = mock(TargetSource.class);
         maintenance = mock(MaintenanceView.class);
-        judge = mock(ApprovalJudge.class);
-        audit = mock(AuditGate.class);
-        events = mock(OperationEvents.class);
+        ApprovalJudge judge = mock(ApprovalJudge.class);
+        AuditGate audit = mock(AuditGate.class);
+        OperationEvents events = mock(OperationEvents.class);
 
         when(maintenance.state()).thenReturn(new MaintenanceState.Open());
         when(targets.lookup(TARGET_ID)).thenReturn(new TargetLookup.Found(TARGET));
@@ -93,6 +93,7 @@ class DispatchChecksTest {
         checks = new DispatchChecks(journal, targets, maintenance, new ApprovalPolicy(new Capacity(100)), judge, audit, events, CLOCK);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3973")
     @Test
     @DisplayName("beforeDispatch refuses non-STARTING state, unregistered target, active maintenance, and start persistence errors")
     void beforeDispatchRefusesStateTargetMaintenanceAndPersistenceFailures() {

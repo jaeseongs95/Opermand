@@ -1,5 +1,6 @@
 package io.github.jaeseongs95.opermand.app.target;
 
+import java.io.Serial;
 import java.util.Objects;
 
 /**
@@ -7,6 +8,7 @@ import java.util.Objects;
  */
 public final class TargetManagementException extends RuntimeException {
 
+    @Serial
     private static final long serialVersionUID = 1L;
 
     private final TargetManagementError error;

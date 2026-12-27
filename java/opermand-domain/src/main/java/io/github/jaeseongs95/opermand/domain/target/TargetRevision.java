@@ -64,7 +64,8 @@ public record TargetRevision(Digest value) {
         Objects.requireNonNull(readJumps, "readJumps");
         Objects.requireNonNull(digester, "digester");
         JumpChain writeChain = JumpChain.of(writer, writeJumps);
-        JumpChain readChain = readJumps.isEmpty() ? JumpChain.none() : JumpChain.of(reader, readJumps);
+        boolean hasReaderVia = reader.via() instanceof io.github.jaeseongs95.opermand.domain.target.Setting.Given<?>;
+        JumpChain readChain = (readJumps.isEmpty() && !hasReaderVia) ? JumpChain.none() : JumpChain.of(reader, readJumps);
         CanonicalForm form = new CanonicalForm();
         target.describeTo(form);
         reader.describeTo(form, "reader");

@@ -8,9 +8,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
-import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionOperations;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -30,7 +28,6 @@ import io.github.jaeseongs95.opermand.domain.target.TargetRevision;
  * Use cases over {@link DesktopLeaseStore} (stage 4 design B-13). Enforces strict {@code operationKey} idempotency for {@code desktop-open},
  * input conflict detection, and permanent non-reopen semantics once closed, expired, or restarted.
  */
-@Service
 public class DesktopLeaseService {
 
     public static final Duration DEFAULT_LEASE_TTL = Duration.ofMinutes(15);
@@ -42,7 +39,6 @@ public class DesktopLeaseService {
     private final TransactionOperations readTx;
     private final TransactionOperations writeTx;
 
-    @Autowired
     public DesktopLeaseService(DesktopLeaseStore store, Digester digester, Clock clock, PlatformTransactionManager transactionManager) {
         this(store, digester, clock, readOnly(transactionManager), new TransactionTemplate(transactionManager));
     }
@@ -96,7 +92,7 @@ public class DesktopLeaseService {
             .field("backend", backend.name())
             .digest(digester);
 
-        DesktopLeaseRecord existing = readTx.execute(status -> store.findByOperationKey(operationKey).orElse(null));
+        DesktopLeaseRecord existing = readTx.execute(_ -> store.findByOperationKey(operationKey).orElse(null));
         if (existing != null) {
             return handleExisting(existing, owner, inputDigest);
         }
@@ -118,10 +114,10 @@ public class DesktopLeaseService {
             owner
         );
         try {
-            writeTx.executeWithoutResult(status -> store.insert(fresh));
+            writeTx.executeWithoutResult(_ -> store.insert(fresh));
             return fresh;
         } catch (DuplicateKeyException e) {
-            DesktopLeaseRecord winner = readTx.execute(status -> store.findByOperationKey(operationKey).orElse(null));
+            DesktopLeaseRecord winner = readTx.execute(_ -> store.findByOperationKey(operationKey).orElse(null));
             if (winner != null) {
                 return handleExisting(winner, owner, inputDigest);
             }
@@ -137,7 +133,7 @@ public class DesktopLeaseService {
     /** Closes an open lease enforcing {@code requiredOwner} when non-null. */
     public DesktopLeaseRecord close(String sessionId, long expectedEpoch, OwnerId requiredOwner) {
         Objects.requireNonNull(sessionId, "sessionId");
-        DesktopLeaseRecord current = readTx.execute(status -> store.findBySessionId(sessionId).orElse(null));
+        DesktopLeaseRecord current = readTx.execute(_ -> store.findBySessionId(sessionId).orElse(null));
         if (current == null || (requiredOwner != null && !requiredOwner.equals(current.owner()))) {
             throw new RequestRefusedException(DesktopErrorCode.DESKTOP_NOT_FOUND);
         }
@@ -151,8 +147,8 @@ public class DesktopLeaseService {
             throw new RequestRefusedException(DesktopErrorCode.DESKTOP_EXPIRED);
         }
         Instant now = clock.instant();
-        Boolean closed = writeTx.execute(status -> store.closeIfOpen(sessionId, current.version(), now));
-        DesktopLeaseRecord updated = readTx.execute(status -> store.findBySessionId(sessionId).orElseThrow());
+        Boolean closed = writeTx.execute(_ -> store.closeIfOpen(sessionId, current.version(), now));
+        DesktopLeaseRecord updated = readTx.execute(_ -> store.findBySessionId(sessionId).orElseThrow());
         if (Boolean.TRUE.equals(closed) || updated.state() == DesktopLeaseState.CLOSED) {
             return updated;
         }
@@ -165,40 +161,40 @@ public class DesktopLeaseService {
     /** Finds a lease by session id without mutating state. */
     public Optional<DesktopLeaseRecord> findBySessionId(String sessionId) {
         Objects.requireNonNull(sessionId, "sessionId");
-        return readTx.execute(status -> store.findBySessionId(sessionId));
+        return readTx.execute(_ -> store.findBySessionId(sessionId));
     }
 
     /** Finds a lease by session id only when owned by {@code requiredOwner}. */
     public Optional<DesktopLeaseRecord> findOwned(String sessionId, OwnerId requiredOwner) {
         Objects.requireNonNull(sessionId, "sessionId");
         Objects.requireNonNull(requiredOwner, "requiredOwner");
-        return readTx.execute(status -> store.findBySessionId(sessionId).filter(record -> requiredOwner.equals(record.owner())));
+        return readTx.execute(_ -> store.findBySessionId(sessionId).filter(record -> requiredOwner.equals(record.owner())));
     }
 
     /** Returns all currently open leases (expired ones whose deadline passed stay hidden until transitioned). */
     public List<DesktopLeaseRecord> listOpen() {
-        return Objects.requireNonNull(readTx.execute(status -> store.listOpen()), "openLeases");
+        return Objects.requireNonNull(readTx.execute(_ -> store.listOpen()), "openLeases");
     }
 
     public long countOpen() {
-        return Objects.requireNonNull(readTx.execute(status -> store.countOpen()), "openCount");
+        return Objects.requireNonNull(readTx.execute(_ -> store.countOpen()), "openCount");
     }
 
     /** Expires every open lease during daemon startup so closed/restarted keys never reopen (stage 4 design B-13). */
     public int expireAllOpenOnStartup() {
         Instant now = clock.instant();
-        return Objects.requireNonNull(writeTx.execute(status -> store.expireAllOpen(now)), "expiredCount");
+        return Objects.requireNonNull(writeTx.execute(_ -> store.expireAllOpen(now)), "expiredCount");
     }
 
     /** Transitions an active open lease to {@code EXPIRED} on deadline or idle timeout; returns true if updated. */
     public boolean expireIfOpen(String sessionId) {
         Objects.requireNonNull(sessionId, "sessionId");
-        DesktopLeaseRecord current = readTx.execute(status -> store.findBySessionId(sessionId).orElse(null));
+        DesktopLeaseRecord current = readTx.execute(_ -> store.findBySessionId(sessionId).orElse(null));
         if (current == null || current.state() != DesktopLeaseState.OPEN) {
             return false;
         }
         Instant now = clock.instant();
-        return Boolean.TRUE.equals(writeTx.execute(status -> store.expireIfOpen(sessionId, current.version(), now)));
+        return Boolean.TRUE.equals(writeTx.execute(_ -> store.expireIfOpen(sessionId, current.version(), now)));
     }
 
     private DesktopLeaseRecord handleExisting(DesktopLeaseRecord existing, OwnerId owner, Digest inputDigest) {
@@ -212,7 +208,7 @@ public class DesktopLeaseService {
         return switch (existing.state()) {
             case OPEN -> {
                 if (!existing.expiresAt().isAfter(now)) {
-                    writeTx.executeWithoutResult(status -> store.expireIfOpen(existing.sessionId(), existing.version(), now));
+                    writeTx.executeWithoutResult(_ -> store.expireIfOpen(existing.sessionId(), existing.version(), now));
                     throw new RequestRefusedException(DesktopErrorCode.DESKTOP_EXPIRED);
                 }
                 yield existing;

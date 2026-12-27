@@ -118,6 +118,10 @@ refuse_symlink /usr/lib/opermand
 refuse_symlink "$DATA_DIR"
 refuse_symlink "$ENV_DIR"
 refuse_symlink "$INSTALL_JAR"
+if [[ -d "$INSTALL_JAR" ]]; then
+    echo "Error: refusing directory at JAR install path: $INSTALL_JAR" >&2
+    exit 1
+fi
 refuse_symlink "$SYSTEMD_UNIT"
 refuse_symlink "$ENV_FILE"
 
@@ -131,6 +135,10 @@ chown -h root:"$SERVICE_GROUP" "$ENV_DIR"
 chmod 0750 "$ENV_DIR"
 
 refuse_symlink "$INSTALL_JAR"
+if [[ -d "$INSTALL_JAR" ]]; then
+    echo "Error: refusing directory at JAR install path: $INSTALL_JAR" >&2
+    exit 1
+fi
 refuse_symlink "$SYSTEMD_UNIT"
 JAR_STAGE_DIR=$(mktemp -d /usr/lib/.opermand-stage.XXXXXX)
 trap 'rm -rf -- "$JAR_STAGE_DIR"' EXIT INT TERM
@@ -145,7 +153,7 @@ if [[ -n "$SHA256_EXPECTED" ]]; then
         exit 1
     fi
 fi
-mv -f -- "$JAR_STAGE_DIR/opermand.jar" "$INSTALL_JAR"
+mv -fT -- "$JAR_STAGE_DIR/opermand.jar" "$INSTALL_JAR"
 rmdir -- "$JAR_STAGE_DIR"
 trap - EXIT INT TERM
 install -m 0644 -o root -g root -- "$UNIT_SRC" "$SYSTEMD_UNIT"

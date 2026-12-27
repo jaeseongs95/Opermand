@@ -1,5 +1,6 @@
 package io.github.jaeseongs95.opermand.migrate.settings;
 
+import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
@@ -14,7 +15,7 @@ import java.util.regex.Pattern;
 /**
  * The 2.x environment file as 2.4.2 read it ({@code src/adapters/config/secrets.mjs}, {@code scripts/settings_contract.py}): lines {@code KEY=value} with a key of
  * {@code [A-Z_][A-Z0-9_]*}, blank lines and lines that start with {@code #} ignored, lines ended by LF or CRLF, a value trimmed and, when one pair of equal quotes encloses it,
- * unquoted; a value with a CR, an LF or a NUL, a key that 2.x does not accept, a line of another shape and a file above 64 KiB were refused by 2.x and are refused here, never
+ * unquoted; a value with a CR, an LF, a NUL, or another forbidden control or hidden character, a key that 2.x does not accept, a line of another shape and a file above 64 KiB were refused by 2.x and are refused here, never
  * guessed at. A key given twice keeps its last value, as it did in 2.x.
  *
  * <p>The values are secrets (tokens, keys). They are kept exactly as written and are never put into a message: a problem names the line number and the key, nothing of a value.
@@ -83,12 +84,13 @@ final class EnvText {
             problems.add("line " + number + ": " + key + " is not a setting of 2.x, which refused it too");
             return;
         }
-        String written = match.group(2).strip();
-        String value = unquoted(written);
-        if (value.indexOf('\r') >= 0 || value.indexOf('\n') >= 0 || value.indexOf('\0') >= 0) {
-            problems.add("line " + number + ": the value of " + key + " holds a control character, which 2.x refused too");
+        String rawValue = match.group(2);
+        if (Utf8Text.hasInvalidOrHiddenCharacters(rawValue)) {
+            problems.add("line " + number + ": the value of " + key + " holds a forbidden control or hidden character, which 2.x refused too");
             return;
         }
+        String written = rawValue.strip();
+        String value = unquoted(written);
         if (entries.containsKey(key)) {
             duplicates.add(key);
             entries.remove(key);

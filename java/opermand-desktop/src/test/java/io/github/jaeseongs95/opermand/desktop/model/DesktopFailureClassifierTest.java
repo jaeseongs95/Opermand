@@ -13,11 +13,15 @@ import io.github.jaeseongs95.opermand.desktop.session.DesktopRuntimeSettings;
 import io.github.jaeseongs95.opermand.domain.error.DesktopErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.ExecutionAttempt;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class DesktopFailureClassifierTest {
 
     private final DesktopFailureClassifier classifier = new DesktopFailureClassifier();
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3505")
     @Test
     @DisplayName("lease expiration, start timeout, and operation timeout produce distinct codes and messages")
     void separatesLeaseExpirationFromStartAndOperationTimeouts() {
@@ -38,6 +42,7 @@ class DesktopFailureClassifierTest {
         assertThat(opTimeout.diagnosticMessage()).contains("(DESKTOP_TIMEOUT)");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3506")
     @Test
     @DisplayName("Classifies all desktop error codes cleanly and sanitizes raw stacktrace strings")
     void classifiesAndSanitizesMessages() {
@@ -55,7 +60,9 @@ class DesktopFailureClassifierTest {
         assertThat(classifier.sanitizeDetail("io.github.jaeseongs95.InternalType")).isEmpty();
         assertThat(classifier.sanitizeDetail("java.lang.Thread")).isEmpty();
         assertThat(classifier.sanitizeDetail("Safe\u0007\u007f detail\nsecond line")).isEqualTo("Safe detail");
+        assertThat(classifier.sanitizeDetail("A\u202EB\u0085C\u200BD\u2028E\u2029F\uD800G")).isEqualTo("ABCDEFG");
         assertThat(classifier.sanitizeDetail("a".repeat(250))).hasSize(200);
+        assertThat(classifier.sanitizeDetail("x".repeat(199) + "\uD83D\uDE00")).hasSize(199);
 
         DesktopFailure xvncClassified = classifier.classify(
             DesktopErrorCode.DESKTOP_BACKEND_UNAVAILABLE, false, ExecutionAttempt.NOT_ATTEMPTED,
@@ -64,6 +71,7 @@ class DesktopFailureClassifierTest {
         assertThat(xvncClassified.diagnosticMessage()).contains("1777").contains("(DESKTOP_XVNC_START_FAILED)");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3507")
     @Test
     @DisplayName("Validates value invariants on DesktopFrame, RfbSessionOptions, and TeardownReceipt")
     void validatesModelInvariants() {
@@ -71,7 +79,8 @@ class DesktopFailureClassifierTest {
         DesktopFrame frame = new DesktopFrame(10, 20, 1L, src);
         src[0] = 99;
         assertThat(frame.pngBytes()).containsExactly(1, 2, 3);
-        assertThat(frame.equals("not-a-frame")).isFalse();
+        Object notAFrame = new Object();
+        assertThat(frame.equals(notAFrame)).isFalse();
         assertThat(frame).isNotEqualTo(new DesktopFrame(11, 20, 1L, new byte[] {1, 2, 3}));
         assertThat(frame).isNotEqualTo(new DesktopFrame(10, 21, 1L, new byte[] {1, 2, 3}));
         assertThat(frame).isNotEqualTo(new DesktopFrame(10, 20, 2L, new byte[] {1, 2, 3}));

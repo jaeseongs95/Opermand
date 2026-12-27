@@ -25,7 +25,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.core.task.TaskExecutor;
 import org.springframework.scheduling.TaskScheduler;
-import org.springframework.stereotype.Component;
 
 /**
  * The {@link RemoteForwarder} of the SSH adapter on Apache MINA (stage 3 design 2.2). It leases a channel permit from the {@link SshSessionPool}
@@ -42,7 +41,6 @@ import org.springframework.stereotype.Component;
  * The permit of the lease goes back on every path: with the channel when the open failed or was given up, with {@link LocalForward#release()} when it opened. The
  * request is sent at most once; nothing here retries.
  */
-@Component
 public final class MinaRemoteForwarder implements RemoteForwarder {
 
     private static final Logger LOG = LoggerFactory.getLogger(MinaRemoteForwarder.class);
@@ -70,9 +68,9 @@ public final class MinaRemoteForwarder implements RemoteForwarder {
             return refused(TransferFailureCause.CANCELLED);
         }
         return switch (pool.acquire(request.target().profile(), control.cancel())) {
-            case AcquireResult.Cancelled cancelled -> refused(TransferFailureCause.CANCELLED);
-            case AcquireResult.Failed failed -> refused(TransferFailureCause.CONNECT_FAILED);
-            case AcquireResult.NoChannelPermit noPermit -> refused(TransferFailureCause.CHANNEL_OPEN_FAILED);
+            case AcquireResult.Cancelled _ -> refused(TransferFailureCause.CANCELLED);
+            case AcquireResult.Failed _ -> refused(TransferFailureCause.CONNECT_FAILED);
+            case AcquireResult.NoChannelPermit _ -> refused(TransferFailureCause.CHANNEL_OPEN_FAILED);
             case AcquireResult.Leased leased -> openOn(request, control, leased.lease());
         };
     }
@@ -98,6 +96,7 @@ public final class MinaRemoteForwarder implements RemoteForwarder {
             try {
                 channel = session.createDirectTcpipChannel(from, new SshdSocketAddress(request.host(), request.port()));
             } catch (IOException | RuntimeException e) {
+                TransferWatch.restoreIfInterrupted(e);
                 LOG.debug("The session could not register a direct-tcpip channel", e);
                 return notRegistered(session, lease);
             }
@@ -108,6 +107,7 @@ public final class MinaRemoteForwarder implements RemoteForwarder {
             try {
                 asked = channel.open();
             } catch (IOException | RuntimeException e) {
+                TransferWatch.restoreIfInterrupted(e);
                 LOG.debug("The request to open a direct-tcpip channel could not be written", e);
                 channel.close(true);
                 return notRegistered(session, lease);
@@ -117,7 +117,7 @@ public final class MinaRemoteForwarder implements RemoteForwarder {
                 outcome = opening.await(lease, false, channel, asked, watch, request.limits().stopGrace());
             }
             return switch (outcome) {
-                case ChannelOpening.Outcome.Opened opened -> {
+                case ChannelOpening.Outcome.Opened _ -> {
                     freeThePermit.detachFrom(channel);
                     LocalForward forward = new LocalForward(lease, channel, listener, request.limits().stopGrace(), executor);
                     try {
@@ -130,14 +130,14 @@ public final class MinaRemoteForwarder implements RemoteForwarder {
                     handedOver = true;
                     yield new ForwardOpenResult.Opened(forward);
                 }
-                case ChannelOpening.Outcome.Rejected rejected -> {
+                case ChannelOpening.Outcome.Rejected _ -> {
                     // A refused channel is dead: its permit goes back now, not when MINA gets to closing it.
                     lease.close();
                     yield refused(TransferFailureCause.CHANNEL_OPEN_FAILED);
                 }
                 // A channel that is given up stays alive until the server answers or the grace passes, and holds its permit until then.
                 case ChannelOpening.Outcome.Stopped stopped -> refused(stopped.cause());
-                case ChannelOpening.Outcome.Lost lost -> {
+                case ChannelOpening.Outcome.Lost _ -> {
                     // The session is gone and so is the channel. The request was sent: the target may have connected before that.
                     lease.close();
                     yield new ForwardOpenResult.Unconfirmed(new UnconfirmedCause.TransportLost());

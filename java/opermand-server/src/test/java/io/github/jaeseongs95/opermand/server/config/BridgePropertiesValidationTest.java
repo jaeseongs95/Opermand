@@ -5,15 +5,22 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.Map;
 
+import org.jspecify.annotations.NonNull;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.boot.context.properties.source.ConfigurationPropertySources;
 import org.springframework.core.convert.support.DefaultConversionService;
+import org.springframework.core.env.MutablePropertySources;
+import org.springframework.core.env.StandardEnvironment;
 import org.springframework.core.env.SystemEnvironmentPropertySource;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class BridgePropertiesValidationTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4325")
     @Test
     @DisplayName("BRIDGE_OIDC_OWNER_SUBJECT rejects comma or whitespace without echoing the configured value")
     void oidcOwnerSubjectRejectsMultipleValuesWithoutEchoing() {
@@ -29,6 +36,7 @@ class BridgePropertiesValidationTest {
         assertThat(new BridgeProperties.Oidc.Owner("auth0|single-owner-123").subject()).isEqualTo("auth0|single-owner-123");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4326")
     @Test
     @DisplayName("SecretValue properties never reveal secret text through toString()")
     void secretPropertiesNeverLeakInToString() {
@@ -40,12 +48,12 @@ class BridgePropertiesValidationTest {
         DefaultConversionService conversion = new DefaultConversionService();
         conversion.addConverter(new SecretValueConverter());
         conversion.addConverter(new BridgeTargetsConverter());
-        BridgeProperties props = new Binder(ConfigurationPropertySources.from(new SystemEnvironmentPropertySource("test-systemEnvironment", Map.of(
+        BridgeProperties props = binderFor(Map.of(
             "BRIDGE_MCP_TOKEN", mcpSecret,
             "BRIDGE_ADMIN_TOKEN", adminSecret,
             "BRIDGE_OIDC_CLIENT_SECRET", oidcSecret,
             "BRIDGE_UI_TICKET_KEY", ticketKey
-        ))), null, conversion).bindOrCreate("bridge", BridgeProperties.class);
+        ), conversion).bindOrCreate("bridge", BridgeProperties.class);
 
         String rendered = props.toString();
         assertThat(rendered)
@@ -56,6 +64,7 @@ class BridgePropertiesValidationTest {
             .contains("SecretValue[redacted]");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4327")
     @Test
     @DisplayName("Rejects invalid ports, auth modes, origins, transfer limits, capacities, and non-https source URL")
     void rejectsInvalidPropertyValues() {
@@ -64,6 +73,16 @@ class BridgePropertiesValidationTest {
         assertThatThrownBy(() -> new BridgeProperties.Admin.Auth("basic")).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new BridgeProperties.Admin(39125, null, "http://insecure.example", new BridgeProperties.Admin.Auth("token")))
             .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new BridgeProperties.Admin(39125, null, "https://example.com:65536", new BridgeProperties.Admin.Auth("token")))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new BridgeProperties.Admin(39125, null, "https://example.com:99999", new BridgeProperties.Admin.Auth("token")))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new BridgeProperties.Admin(39125, null, "https://[::1]:99999", new BridgeProperties.Admin.Auth("token")))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThat(new BridgeProperties.Admin(39125, null, "https://example.com:65535", new BridgeProperties.Admin.Auth("token")).origin())
+            .isEqualTo("https://example.com:65535");
+        assertThat(new BridgeProperties.Admin(39125, null, "https://[::1]:443", new BridgeProperties.Admin.Auth("token")).origin())
+            .isEqualTo("https://[::1]:443");
         assertThatThrownBy(() -> new BridgeProperties.Host.Key("prompt")).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new BridgeProperties.Transfer(new BridgeProperties.Transfer.Max(200), new BridgeProperties.Transfer.Budget(100)))
             .isInstanceOf(IllegalArgumentException.class);
@@ -85,10 +104,10 @@ class BridgePropertiesValidationTest {
         DefaultConversionService conversion = new DefaultConversionService();
         conversion.addConverter(new SecretValueConverter());
         conversion.addConverter(new BridgeTargetsConverter());
-        Binder identicalBinder = new Binder(ConfigurationPropertySources.from(new SystemEnvironmentPropertySource("test-systemEnvironment", Map.of(
+        Binder identicalBinder = binderFor(Map.of(
             "BRIDGE_MCP_TOKEN", "identical-shared-token-12345",
             "BRIDGE_ADMIN_TOKEN", "identical-shared-token-12345"
-        ))), null, conversion);
+        ), conversion);
         assertThatThrownBy(() -> identicalBinder.bindOrCreate("bridge", BridgeProperties.class))
             .hasRootCauseInstanceOf(IllegalArgumentException.class);
 
@@ -97,6 +116,18 @@ class BridgePropertiesValidationTest {
         assertThat(new SecretValueConverter().convert(null)).isNull();
     }
 
+    private static Binder binderFor(Map<String, Object> env, DefaultConversionService conversion) {
+        StandardEnvironment isolated = new StandardEnvironment() {
+            @Override
+            protected void customizePropertySources(@NonNull MutablePropertySources propertySources) {
+                // Keep test binding isolated from host OS environment and JVM system properties.
+            }
+        };
+        isolated.getPropertySources().addFirst(new SystemEnvironmentPropertySource("test-systemEnvironment", env));
+        return new Binder(ConfigurationPropertySources.get(isolated), null, conversion);
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4328")
     @Test
     @DisplayName("Null nested components populate safe defaults, host key modes resolve, and Vault URL/mount validation handles edge formats")
     void defaultsAndEdgeValidationsWork() {

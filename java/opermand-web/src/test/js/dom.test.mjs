@@ -1,89 +1,17 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { FakeElement } from './helpers/fake-dom.mjs';
 
-class FakeElement {
-  constructor(tag) {
-    this.tagName = tag.toUpperCase();
-    this.children = [];
-    this.parentNode = null;
-    this.attributes = new Map();
-    this.dataset = {};
-    this.disabled = false;
-    this.isConnected = true;
-    this.listeners = new Map();
-    this.textContent = '';
-    this.className = '';
-    this.value = '';
-    this.focused = false;
-    this.focusCount = 0;
-    this.selected = false;
-    this.scrolled = 0;
-  }
+import { veridgerKind, veridgerCase } from '@jaeseongs95/veridger-test-adapter/veridger-sdk.js';
 
-  get childElementCount() { return this.children.filter(c => c instanceof FakeElement).length; }
-  get firstElementChild() { return this.children.find(c => c instanceof FakeElement) ?? null; }
+veridgerKind('UNIT');
 
-  setAttribute(k, v) { this.attributes.set(k, String(v)); }
-  getAttribute(k) { return this.attributes.get(k) ?? null; }
-  removeAttribute(k) { this.attributes.delete(k); }
-  addEventListener(type, fn) {
-    const list = this.listeners.get(type) ?? [];
-    list.push(fn);
-    this.listeners.set(type, list);
-  }
-  removeEventListener(type, fn) {
-    const list = this.listeners.get(type);
-    if (!list) return;
-    this.listeners.set(type, list.filter(item => item !== fn));
-  }
-  append(...nodes) {
-    for (const node of nodes) {
-      if (node instanceof FakeElement) node.parentNode = this;
-      this.children.push(node);
-    }
-  }
-  replaceChildren(...nodes) {
-    for (const old of this.children) {
-      if (old instanceof FakeElement) old.parentNode = null;
-    }
-    this.children = [];
-    this.append(...nodes);
-  }
-  remove() {
-    if (this.parentNode) {
-      this.parentNode.children = this.parentNode.children.filter(c => c !== this);
-      this.parentNode = null;
-    }
-  }
-  focus() {
-    this.focused = true;
-    this.focusCount += 1;
-  }
-  select() { this.selected = true; }
-  scrollIntoView() { this.scrolled += 1; }
-  async dispatch(type, ev = {}) {
-    const list = [...(this.listeners.get(type) ?? [])];
-    const event = { prevented: false, preventDefault() { this.prevented = true; }, ...ev };
-    for (const fn of list) {
-      await fn(event);
-    }
-    return event;
-  }
-  queryAll(pred) {
-    const out = [];
-    const walk = node => {
-      if (!(node instanceof FakeElement)) return;
-      if (pred(node)) out.push(node);
-      for (const ch of node.children) walk(ch);
-    };
-    walk(this);
-    return out;
-  }
-}
+
 
 const docListeners = new Map();
 let toastRegion = new FakeElement('div');
-let execCommandImpl = () => true;
+/** @type {(cmd: string) => boolean} */
+let execCommandImpl = cmd => Boolean(cmd);
 const docBody = new FakeElement('body');
 
 globalThis.localStorage = { getItem: () => 'en', setItem: () => {}, removeItem: () => {} };
@@ -115,17 +43,26 @@ async function dispatchDocument(type, ev = {}) {
 
 const {
   ADMIN_AUTH_MODE,
+  ALERT_TONE,
   API_ERROR_CODE,
   AUTH_METHOD,
   DECISION_ACTION,
+  DESKTOP_ADMIN_ACTION,
+  DESKTOP_ERROR_CODE,
+  DESKTOP_INPUT_ACTION,
   HOST_KEY_MODE,
   OAUTH_CONTROL_MODE,
   OAUTH_KEY_STATE,
+  OPERATION_KIND,
   OPERATION_STATE,
+  OUTPUT_FORMAT,
   PROFILE_MODE,
+  READINESS_POLL_STATE,
   RECONCILIATION_OUTCOME,
   RELEASE_CHECK_STATUS,
   SECRET_UPDATE_ACTION,
+  SOURCE_CONTRACT,
+  STEP_UP_REASON,
   TARGET_OS,
   UI_LOCALE,
   UI_STATUS_STATE,
@@ -136,6 +73,7 @@ const {
   createLoadingState,
   createReadinessPoller,
   el,
+  isSafeHttpOrRelativeUrl,
   makeCopyButton,
   makePageHeader,
   makeReloadButton,
@@ -153,7 +91,7 @@ const {
 } = await import('../../main/resources/static/assets/dom.js');
 const { apiRequest } = await import('../../main/resources/static/assets/api.js');
 
-test('runLocked unlocks button by default and preserves disabled state when syncDisabled is provided', async () => {
+test('runLocked unlocks button by default and preserves disabled state when syncDisabled is provided', veridgerCase('SSH_PORTAL-TC-UNIT-3877', async () => {
   const defaultBtn = new FakeElement('button');
   await runLocked(defaultBtn, async () => {
     assert.equal(defaultBtn.disabled, true);
@@ -181,9 +119,9 @@ test('runLocked unlocks button by default and preserves disabled state when sync
   detachedBtn.isConnected = false;
   await runLocked(detachedBtn, async () => {});
   assert.equal(detachedBtn.disabled, true);
-});
+}));
 
-test('mountStepUpPrompt separates reauth failures from retryFn business errors', async () => {
+test('mountStepUpPrompt separates reauth failures from retryFn business errors', veridgerCase('SSH_PORTAL-TC-UNIT-3878', async () => {
   const feedbackSlot = new FakeElement('div');
   let closeReason = null;
   let retryAttempted = false;
@@ -206,9 +144,9 @@ test('mountStepUpPrompt separates reauth failures from retryFn business errors',
   assert.equal(retryAttempted, true);
   assert.equal(feedbackSlot.queryAll(n => (n.attributes.get('class') || '').includes('step-up-error')).length, 0);
   assert.equal(feedbackSlot.queryAll(n => n.textContent.includes('CONFLICT: already settled')).length > 0, true);
-});
+}));
 
-test('createReadinessPoller invokes verifyReady and emits failed state cleanly, and apiRequest forwards AbortSignal', async () => {
+test('createReadinessPoller invokes verifyReady and emits failed state cleanly, and apiRequest forwards AbortSignal', veridgerCase('SSH_PORTAL-TC-UNIT-3879', async () => {
   const feedbackSlot = new FakeElement('div');
   const root = new FakeElement('div');
   let errText = '';
@@ -221,7 +159,7 @@ test('createReadinessPoller invokes verifyReady and emits failed state cleanly, 
     maxAttempts: 3,
   });
   poller.start({
-    verifyReady: async () => ({ state: 'failed', message: 'Rollback detected' }),
+    verifyReady: async () => ({ state: READINESS_POLL_STATE.FAILED, message: 'Rollback detected' }),
   });
   await new Promise(r => setTimeout(r, 30));
   poller.stop();
@@ -242,9 +180,9 @@ test('createReadinessPoller invokes verifyReady and emits failed state cleanly, 
   assert.equal(seenSignal, controller.signal);
   controller.abort();
   await assert.rejects(() => apiRequest('/api/targets', { signal: controller.signal }), err => err.name === 'AbortError');
-});
+}));
 
-test('el, attachImeSafeEnter, showToast, and clearToasts handle DOM attributes, IME composition, and toast limits', async () => {
+test('el, attachImeSafeEnter, showToast, and clearToasts handle DOM attributes, IME composition, and toast limits', veridgerCase('SSH_PORTAL-TC-UNIT-3880', async () => {
   const node = el('button', { className: 'primary', disabled: true, hidden: false, title: 'Go', 'data-x': null }, 'Hello', null);
   assert.equal(node.className, 'primary');
   assert.equal(node.getAttribute('disabled'), '');
@@ -289,9 +227,9 @@ test('el, attachImeSafeEnter, showToast, and clearToasts handle DOM attributes, 
   assert.equal(toastRegion.childElementCount, 1);
   clearToasts();
   assert.equal(toastRegion.childElementCount, 0);
-});
+}));
 
-test('status helpers, metricBox, page header, loading state, and empty state format variants accurately', () => {
+test('status helpers, metricBox, page header, loading state, and empty state format variants accurately', veridgerCase('SSH_PORTAL-TC-UNIT-3881', () => {
   assert.equal(statusClassForState('completed'), 'ok');
   assert.equal(statusClassForState('active'), 'ok');
   assert.equal(statusClassForState('pending'), 'warn');
@@ -323,9 +261,9 @@ test('status helpers, metricBox, page header, loading state, and empty state for
   assert.equal(empty.queryAll(n => n.tagName === 'STRONG')[0].textContent, 'Nothing');
   assert.equal(empty.queryAll(n => n.tagName === 'BUTTON')[0].textContent, 'Add');
   assert.equal(createEmptyState().children.length, 0);
-});
+}));
 
-test('makeCopyButton supports Clipboard API, textarea fallback, failure toast, and empty text guard', async () => {
+test('makeCopyButton supports Clipboard API, textarea fallback, failure toast, and empty text guard', veridgerCase('SSH_PORTAL-TC-UNIT-3882', async () => {
   const prevNavigatorDesc = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
   const prevSetTimeout = globalThis.setTimeout;
   const scheduled = [];
@@ -387,9 +325,9 @@ test('makeCopyButton supports Clipboard API, textarea fallback, failure toast, a
     }
     clearToasts();
   }
-});
+}));
 
-test('mountInspectorPanel manages focus, Escape dismissal, close button, and disposer cleanup', async () => {
+test('mountInspectorPanel manages focus, Escape dismissal, close button, and disposer cleanup', veridgerCase('SSH_PORTAL-TC-UNIT-3883', async () => {
   const noop = mountInspectorPanel(null, { title: 'Ignored' });
   assert.equal(typeof noop, 'function');
   noop();
@@ -434,9 +372,9 @@ test('mountInspectorPanel manages focus, Escape dismissal, close button, and dis
   await closeBtn.dispatch('click'); // duplicate click is ignored
   assert.equal(slot.childElementCount, 0);
   assert.equal(trigger3.focusCount, 1);
-});
+}));
 
-test('makeReloadButton, renderSessionRecoveryAlert, and showErrorFeedback cover recovery paths', async () => {
+test('makeReloadButton, renderSessionRecoveryAlert, and showErrorFeedback cover recovery paths', veridgerCase('SSH_PORTAL-TC-UNIT-3884', async () => {
   const prevLocation = globalThis.location;
   let reloadCalls = 0;
   globalThis.location = { reload: () => { reloadCalls += 1; } };
@@ -473,9 +411,9 @@ test('makeReloadButton, renderSessionRecoveryAlert, and showErrorFeedback cover 
     globalThis.location = prevLocation;
     clearToasts();
   }
-});
+}));
 
-test('mountStepUpPrompt and mountLiveStepUp handle OIDC, cancel, reload, expiry, invalid token, and locked buttons', async () => {
+test('mountStepUpPrompt and mountLiveStepUp handle OIDC, cancel, reload, expiry, invalid token, and locked buttons', veridgerCase('SSH_PORTAL-TC-UNIT-3885', async () => {
   mountStepUpPrompt(null, {});
   await mountLiveStepUp(null, {});
 
@@ -591,9 +529,9 @@ test('mountStepUpPrompt and mountLiveStepUp handle OIDC, cancel, reload, expiry,
   });
   assert.equal(liveSlot.queryAll(n => n.tagName === 'INPUT').length, 1);
   clearToasts();
-});
+}));
 
-test('createReadinessPoller handles pending->online, timeout+retry, poll errors, default failure alert, and detached root', async () => {
+test('createReadinessPoller handles pending->online, timeout+retry, poll errors, default failure alert, and detached root', veridgerCase('SSH_PORTAL-TC-UNIT-3886', async () => {
   const waitUntil = async (predicate, timeoutMs = 2000) => {
     const deadline = Date.now() + timeoutMs;
     while (!predicate() && Date.now() < deadline) {
@@ -620,7 +558,9 @@ test('createReadinessPoller handles pending->online, timeout+retry, poll errors,
     maxAttempts: 5,
   });
   poller.start({
-    verifyReady: async () => (probeCount < 3 ? { state: 'pending', timeoutMessage: 'Custom timeout' } : { state: 'ready' }),
+    verifyReady: async () => (probeCount < 3
+      ? { state: READINESS_POLL_STATE.PENDING, timeoutMessage: 'Custom timeout' }
+      : { state: READINESS_POLL_STATE.READY }),
     onPollError: () => { pollErrCount += 1; },
   });
   await waitUntil(() => onlineCount === 1);
@@ -642,7 +582,7 @@ test('createReadinessPoller handles pending->online, timeout+retry, poll errors,
     maxAttempts: 1,
   });
   timeoutPoller.start({
-    verifyReady: async () => ({ state: 'pending', timeoutMessage: 'Still restarting' }),
+    verifyReady: async () => ({ state: READINESS_POLL_STATE.PENDING, timeoutMessage: 'Still restarting' }),
   });
   await waitUntil(() => feedbackSlot.queryAll(n => n.textContent.includes('Still restarting')).length > 0);
   assert.ok(feedbackSlot.queryAll(n => n.textContent.includes('Still restarting')).length > 0);
@@ -661,7 +601,7 @@ test('createReadinessPoller handles pending->online, timeout+retry, poll errors,
     intervalMs: 5,
     maxAttempts: 2,
   });
-  failPoller.start({ verifyReady: async () => ({ state: 'failed' }) });
+  failPoller.start({ verifyReady: async () => ({ state: READINESS_POLL_STATE.FAILED }) });
   await waitUntil(() => feedbackSlot.queryAll(n => n.className.includes('alert error')).length > 0);
   failPoller.stop();
   assert.ok(feedbackSlot.queryAll(n => n.className.includes('alert error')).length > 0);
@@ -680,45 +620,105 @@ test('createReadinessPoller handles pending->online, timeout+retry, poll errors,
   detachedPoller.stop();
   assert.equal(detachedProbes, 0);
   clearToasts();
-});
+}));
 
-test('ADMIN_AUTH_MODE and HOST_KEY_MODE are frozen enums with exact wire values', () => {
+function assertFrozenProp(obj, key) {
+  assert.throws(() => {
+    Object.assign(obj, { [key]: 'other' });
+  }, TypeError);
+}
+
+test('ADMIN_AUTH_MODE and HOST_KEY_MODE are frozen enums with exact wire values', veridgerCase('SSH_PORTAL-TC-UNIT-3887', () => {
   assert.equal(Object.isFrozen(ADMIN_AUTH_MODE), true);
   assert.deepEqual(ADMIN_AUTH_MODE, { TOKEN: 'token', OIDC: 'oidc' });
-  assert.throws(() => {
-    ADMIN_AUTH_MODE.TOKEN = 'other';
-  }, TypeError);
+  assertFrozenProp(ADMIN_AUTH_MODE, 'TOKEN');
 
   assert.equal(Object.isFrozen(HOST_KEY_MODE), true);
   assert.deepEqual(HOST_KEY_MODE, { STRICT: 'strict', TOFU: 'tofu' });
-  assert.throws(() => {
-    HOST_KEY_MODE.STRICT = 'other';
-  }, TypeError);
-});
+  assertFrozenProp(HOST_KEY_MODE, 'STRICT');
 
-test('backend-contract enums are frozen with exact wire values', () => {
+  assert.equal(Object.isFrozen(READINESS_POLL_STATE), true);
+  assert.deepEqual(READINESS_POLL_STATE, { READY: 'ready', PENDING: 'pending', FAILED: 'failed' });
+  assertFrozenProp(READINESS_POLL_STATE, 'READY');
+}));
+
+test('backend-contract enums are frozen with exact wire values', veridgerCase('SSH_PORTAL-TC-UNIT-3888', () => {
   assert.equal(Object.isFrozen(API_ERROR_CODE), true);
   assert.deepEqual(API_ERROR_CODE, {
     OWNER_REAUTH_REQUIRED: 'OWNER_REAUTH_REQUIRED',
     SESSION_RELOAD_REQUIRED: 'SESSION_RELOAD_REQUIRED',
     CSRF_REJECTED: 'CSRF_REJECTED',
     UNAUTHENTICATED: 'UNAUTHENTICATED',
+    OAUTH_CONSENT_CHANGED: 'OAUTH_CONSENT_CHANGED',
+    OAUTH_FORCED_OFF: 'OAUTH_FORCED_OFF',
+    OAUTH_URLS_LOCKED: 'OAUTH_URLS_LOCKED',
+    OAUTH_INVALID_URL: 'OAUTH_INVALID_URL',
+    OAUTH_KEY_RING_UNAVAILABLE: 'OAUTH_KEY_RING_UNAVAILABLE',
+    OAUTH_SETTINGS_NOT_SAVED: 'OAUTH_SETTINGS_NOT_SAVED',
+    RESTART_BUSY: 'RESTART_BUSY',
   });
-  assert.throws(() => {
-    API_ERROR_CODE.UNAUTHENTICATED = 'other';
-  }, TypeError);
+  assertFrozenProp(API_ERROR_CODE, 'UNAUTHENTICATED');
+
+  assert.equal(Object.isFrozen(DESKTOP_ADMIN_ACTION), true);
+  assert.deepEqual(DESKTOP_ADMIN_ACTION, {
+    OPEN: 'open',
+    STATUS: 'status',
+    OBSERVE: 'observe',
+    INPUT: 'input',
+    AUTHENTICATE: 'authenticate',
+    CLOSE: 'close',
+  });
+  assertFrozenProp(DESKTOP_ADMIN_ACTION, 'OPEN');
+
+  assert.equal(Object.isFrozen(DESKTOP_INPUT_ACTION), true);
+  assert.deepEqual(DESKTOP_INPUT_ACTION, {
+    KEY: 'key',
+    POINTER: 'pointer',
+    TEXT: 'text',
+  });
+  assertFrozenProp(DESKTOP_INPUT_ACTION, 'KEY');
+
+  assert.equal(Object.isFrozen(DESKTOP_ERROR_CODE), true);
+  assert.deepEqual(DESKTOP_ERROR_CODE, {
+    DESKTOP_EXPIRED: 'DESKTOP_EXPIRED',
+    DESKTOP_CLOSED: 'DESKTOP_CLOSED',
+    DESKTOP_STALE_LEASE: 'DESKTOP_STALE_LEASE',
+    DESKTOP_NOT_FOUND: 'DESKTOP_NOT_FOUND',
+    DESKTOP_TRANSPORT_CLOSED: 'DESKTOP_TRANSPORT_CLOSED',
+  });
+  assertFrozenProp(DESKTOP_ERROR_CODE, 'DESKTOP_EXPIRED');
+
+  assert.equal(Object.isFrozen(SOURCE_CONTRACT), true);
+  assert.deepEqual(SOURCE_CONTRACT, {
+    NONE: 'none',
+    PYTHON_SOURCE_V1: 'python-source-v1',
+  });
+  assertFrozenProp(SOURCE_CONTRACT, 'NONE');
+
+  assert.equal(Object.isFrozen(OPERATION_KIND), true);
+  assert.deepEqual(OPERATION_KIND, {
+    COMMAND: 'command',
+    SOURCE: 'source',
+    UPLOAD: 'upload',
+    DOWNLOAD: 'download',
+    DESKTOP: 'desktop',
+  });
+  assertFrozenProp(OPERATION_KIND, 'COMMAND');
+
+  assert.equal(Object.isFrozen(OUTPUT_FORMAT), true);
+  assert.deepEqual(OUTPUT_FORMAT, {
+    TEXT: 'text',
+    JSON: 'json',
+  });
+  assertFrozenProp(OUTPUT_FORMAT, 'TEXT');
 
   assert.equal(Object.isFrozen(TARGET_OS), true);
   assert.deepEqual(TARGET_OS, { LINUX: 'linux', WINDOWS: 'windows' });
-  assert.throws(() => {
-    TARGET_OS.LINUX = 'other';
-  }, TypeError);
+  assertFrozenProp(TARGET_OS, 'LINUX');
 
   assert.equal(Object.isFrozen(PROFILE_MODE), true);
   assert.deepEqual(PROFILE_MODE, { DIRECT: 'direct', EXISTING: 'existing' });
-  assert.throws(() => {
-    PROFILE_MODE.DIRECT = 'other';
-  }, TypeError);
+  assertFrozenProp(PROFILE_MODE, 'DIRECT');
 
   assert.equal(Object.isFrozen(AUTH_METHOD), true);
   assert.deepEqual(AUTH_METHOD, {
@@ -727,9 +727,7 @@ test('backend-contract enums are frozen with exact wire values', () => {
     AGENT: 'agent',
     KEYCHAIN: 'keychain',
   });
-  assert.throws(() => {
-    AUTH_METHOD.KEY = 'other';
-  }, TypeError);
+  assertFrozenProp(AUTH_METHOD, 'KEY');
 
   assert.equal(Object.isFrozen(SECRET_UPDATE_ACTION), true);
   assert.deepEqual(SECRET_UPDATE_ACTION, {
@@ -737,9 +735,7 @@ test('backend-contract enums are frozen with exact wire values', () => {
     REPLACE: 'replace',
     CLEAR: 'clear',
   });
-  assert.throws(() => {
-    SECRET_UPDATE_ACTION.KEEP = 'other';
-  }, TypeError);
+  assertFrozenProp(SECRET_UPDATE_ACTION, 'KEEP');
 
   assert.equal(Object.isFrozen(RELEASE_CHECK_STATUS), true);
   assert.deepEqual(RELEASE_CHECK_STATUS, {
@@ -747,9 +743,7 @@ test('backend-contract enums are frozen with exact wire values', () => {
     UP_TO_DATE: 'up_to_date',
     UPDATE_AVAILABLE: 'update_available',
   });
-  assert.throws(() => {
-    RELEASE_CHECK_STATUS.UNAVAILABLE = 'other';
-  }, TypeError);
+  assertFrozenProp(RELEASE_CHECK_STATUS, 'UNAVAILABLE');
 
   assert.equal(Object.isFrozen(OAUTH_CONTROL_MODE), true);
   assert.deepEqual(OAUTH_CONTROL_MODE, {
@@ -758,9 +752,7 @@ test('backend-contract enums are frozen with exact wire values', () => {
     OFF: 'OFF',
     MIXED: 'MIXED',
   });
-  assert.throws(() => {
-    OAUTH_CONTROL_MODE.ON = 'other';
-  }, TypeError);
+  assertFrozenProp(OAUTH_CONTROL_MODE, 'ON');
 
   assert.equal(Object.isFrozen(OAUTH_KEY_STATE), true);
   assert.deepEqual(OAUTH_KEY_STATE, {
@@ -768,18 +760,14 @@ test('backend-contract enums are frozen with exact wire values', () => {
     VERIFY_ONLY: 'VERIFY_ONLY',
     RETIRED: 'RETIRED',
   });
-  assert.throws(() => {
-    OAUTH_KEY_STATE.ACTIVE = 'other';
-  }, TypeError);
+  assertFrozenProp(OAUTH_KEY_STATE, 'ACTIVE');
 
   assert.equal(Object.isFrozen(DECISION_ACTION), true);
   assert.deepEqual(DECISION_ACTION, {
     APPROVE: 'approve',
     DENY: 'deny',
   });
-  assert.throws(() => {
-    DECISION_ACTION.APPROVE = 'other';
-  }, TypeError);
+  assertFrozenProp(DECISION_ACTION, 'APPROVE');
 
   assert.equal(Object.isFrozen(OPERATION_STATE), true);
   assert.deepEqual(OPERATION_STATE, {
@@ -795,9 +783,7 @@ test('backend-contract enums are frozen with exact wire values', () => {
     EXPIRED: 'expired',
     UNKNOWN: 'unknown',
   });
-  assert.throws(() => {
-    OPERATION_STATE.PENDING = 'other';
-  }, TypeError);
+  assertFrozenProp(OPERATION_STATE, 'PENDING');
 
   assert.equal(Object.isFrozen(RECONCILIATION_OUTCOME), true);
   assert.deepEqual(RECONCILIATION_OUTCOME, {
@@ -805,9 +791,7 @@ test('backend-contract enums are frozen with exact wire values', () => {
     FAILED: 'failed',
     NEVER_RAN: 'never_ran',
   });
-  assert.throws(() => {
-    RECONCILIATION_OUTCOME.COMPLETED = 'other';
-  }, TypeError);
+  assertFrozenProp(RECONCILIATION_OUTCOME, 'COMPLETED');
 
   assert.equal(Object.isFrozen(UI_STATUS_STATE), true);
   assert.deepEqual(UI_STATUS_STATE, {
@@ -816,9 +800,7 @@ test('backend-contract enums are frozen with exact wire values', () => {
     REVOKED: 'revoked',
     CANCELLING: 'cancelling',
   });
-  assert.throws(() => {
-    UI_STATUS_STATE.ACTIVE = 'other';
-  }, TypeError);
+  assertFrozenProp(UI_STATUS_STATE, 'ACTIVE');
 
   assert.equal(Object.isFrozen(UI_LOCALE), true);
   assert.deepEqual(UI_LOCALE, {
@@ -826,9 +808,7 @@ test('backend-contract enums are frozen with exact wire values', () => {
     KO: 'ko',
     EN: 'en',
   });
-  assert.throws(() => {
-    UI_LOCALE.AUTO = 'other';
-  }, TypeError);
+  assertFrozenProp(UI_LOCALE, 'AUTO');
 
   assert.equal(Object.isFrozen(UI_THEME), true);
   assert.deepEqual(UI_THEME, {
@@ -836,7 +816,271 @@ test('backend-contract enums are frozen with exact wire values', () => {
     LIGHT: 'light',
     DARK: 'dark',
   });
-  assert.throws(() => {
-    UI_THEME.SYSTEM = 'other';
-  }, TypeError);
-});
+  assertFrozenProp(UI_THEME, 'SYSTEM');
+
+  assert.equal(Object.isFrozen(ALERT_TONE), true);
+  assert.deepEqual(ALERT_TONE, {
+    ERROR: 'error',
+    INFO: 'info',
+    SUCCESS: 'success',
+    WARN: 'warn',
+  });
+  assert.equal(Object.isFrozen(STEP_UP_REASON), true);
+  assert.deepEqual(STEP_UP_REASON, {
+    CANCELLED: 'cancelled',
+    RELOAD: 'reload',
+    EXPIRED: 'expired',
+    VERIFIED: 'verified',
+  });
+
+  // Every OPERATION_STATE has a non-empty status class (including STARTING and TERMINATING)
+  assert.equal(statusClassForState(OPERATION_STATE.STARTING), 'info');
+  assert.equal(statusClassForState(OPERATION_STATE.TERMINATING), 'info');
+  for (const state of Object.values(OPERATION_STATE)) {
+    assert.notEqual(statusClassForState(state), '', `Missing status class for ${state}`);
+  }
+}));
+
+test('createReadinessPoller ignores stale tick completions after restart and stops when stale', veridgerCase('SSH_PORTAL-TC-UNIT-3889', async () => {
+  const root = new FakeElement('div');
+  const feedback = new FakeElement('div');
+  let resolveFirstProbe;
+  let probeCalls = 0;
+  let onlineCalls = 0;
+  const poller = createReadinessPoller({
+    root,
+    feedbackSlot: feedback,
+    intervalMs: 10,
+    maxAttempts: 5,
+    probeSession: () => {
+      probeCalls += 1;
+      if (probeCalls === 1) {
+        return new Promise(resolve => { resolveFirstProbe = resolve; });
+      }
+      return new Promise(() => {});
+    },
+    onOnline: () => {
+      onlineCalls += 1;
+    },
+  });
+
+  poller.start();
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(probeCalls, 1);
+
+  // Restart poller while run1 probe is still in-flight, then resolve run1's probe
+  poller.start();
+  resolveFirstProbe({ authenticated: true });
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(onlineCalls, 0, 'Stale probe from prior poller run must not trigger onOnline');
+  poller.stop();
+}));
+
+test('mountInspectorPanel cleans up prior keydown listener on remount and mountLiveStepUp logs probe warnings', veridgerCase('SSH_PORTAL-TC-UNIT-3890', async () => {
+  const slot = new FakeElement('div');
+  const beforeCount = (docListeners.get('keydown') ?? []).length;
+  mountInspectorPanel(slot, { title: 'Panel 1', body: [] });
+  const afterFirst = (docListeners.get('keydown') ?? []).length;
+  assert.equal(afterFirst, beforeCount + 1);
+
+  // Remount without calling first disposer -> listener count must remain +1, not leak to +2
+  const disposeSecond = mountInspectorPanel(slot, { title: 'Panel 2', body: [] });
+  assert.equal((docListeners.get('keydown') ?? []).length, beforeCount + 1);
+  disposeSecond();
+  assert.equal((docListeners.get('keydown') ?? []).length, beforeCount);
+
+  // Non-SESSION_RELOAD_REQUIRED probe failure logs console.warn instead of silently swallowing
+  const origWarn = console.warn;
+  const warned = [];
+  console.warn = (...args) => warned.push(args);
+  try {
+    const fb = new FakeElement('div');
+    await mountLiveStepUp(fb, {
+      session: { mode: ADMIN_AUTH_MODE.TOKEN },
+      probeSession: async () => { throw new Error('network hiccup'); },
+      reauth: async () => {},
+      retryFn: async () => {},
+    });
+    assert.ok(warned.some(w => String(w[0]).includes('Session probe failed')));
+  } finally {
+    console.warn = origWarn;
+  }
+}));
+
+test('mountStepUpPrompt allows verify when lockButtons includes pre-disabled siblings and restores exact disabled states', veridgerCase('SSH_PORTAL-TC-UNIT-3891', async () => {
+  const slot = new FakeElement('div');
+  const preDisabledBtn = new FakeElement('button');
+  preDisabledBtn.disabled = true;
+  const activeBtn = new FakeElement('button');
+  activeBtn.disabled = false;
+  let reauthCalls = 0;
+  let retryCalls = 0;
+
+  mountStepUpPrompt(slot, {
+    authMode: ADMIN_AUTH_MODE.TOKEN,
+    reauth: async () => {
+      reauthCalls += 1;
+      assert.equal(preDisabledBtn.disabled, true);
+      assert.equal(activeBtn.disabled, true);
+    },
+    retryFn: async () => {
+      retryCalls += 1;
+    },
+    lockButtons: [preDisabledBtn, activeBtn],
+  });
+
+  const pwInput = slot.queryAll(n => n.tagName === 'INPUT')[0];
+  const verifyBtn = slot.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Verify & Retry')[0];
+  pwInput.value = 'valid-token';
+  await verifyBtn.dispatch('click');
+  await new Promise(r => setTimeout(r, 20));
+
+  assert.equal(reauthCalls, 1, 'verify must not deadlock when a sibling lockButton is already disabled');
+  assert.equal(retryCalls, 1, 'retryFn must execute after step-up verification');
+  assert.equal(preDisabledBtn.disabled, true, 'pre-disabled sibling must stay disabled after verify');
+  assert.equal(activeBtn.disabled, false, 'previously active sibling must re-enable after verify');
+}));
+
+test('createReadinessPoller surfaces onOnline rejections instead of silently swallowing them', veridgerCase('SSH_PORTAL-TC-UNIT-3892', async () => {
+  const origWarn = console.warn;
+  const warned = [];
+  console.warn = (...args) => warned.push(args);
+  try {
+    // Case 1: onError and onPollError both notified when onOnline throws
+    const root1 = new FakeElement('div');
+    const fb1 = new FakeElement('div');
+    let errMsgSeen = '';
+    let pollErrSeen = null;
+    const poller1 = createReadinessPoller({
+      root: root1,
+      feedbackSlot: fb1,
+      intervalMs: 5,
+      maxAttempts: 3,
+      probeSession: async () => ({ authenticated: true }),
+      onOnline: async () => { throw new Error('onOnline boom'); },
+      onError: msg => { errMsgSeen = msg; },
+    });
+    poller1.start({ onPollError: err => { pollErrSeen = err; } });
+    await new Promise(r => setTimeout(r, 30));
+    poller1.stop();
+    assert.equal(errMsgSeen, 'onOnline boom');
+    assert.equal(pollErrSeen?.message, 'onOnline boom');
+    assert.ok(warned.some(w => String(w[0]).includes('onOnline handler failed')));
+
+    // Case 2: without onError, renders error alert in feedbackSlot
+    const root2 = new FakeElement('div');
+    const fb2 = new FakeElement('div');
+    const poller2 = createReadinessPoller({
+      root: root2,
+      feedbackSlot: fb2,
+      intervalMs: 5,
+      maxAttempts: 3,
+      probeSession: async () => ({ authenticated: true }),
+      onOnline: async () => { throw new Error('reload failed'); },
+    });
+    poller2.start();
+    await new Promise(r => setTimeout(r, 30));
+    poller2.stop();
+    assert.ok(fb2.queryAll(n => n.className.includes('alert error') && n.textContent.includes('reload failed')).length > 0);
+  } finally {
+    console.warn = origWarn;
+    clearToasts();
+  }
+}));
+
+test('isSafeHttpOrRelativeUrl allows safe http/https and single-slash relative URLs while rejecting unsafe schemes', veridgerCase('SSH_PORTAL-TC-UNIT-3893', () => {
+  assert.equal(isSafeHttpOrRelativeUrl('/downloads/abc/def?ticket=123'), true);
+  assert.equal(isSafeHttpOrRelativeUrl('https://127.0.0.1:8443/cb?code=1'), true);
+  assert.equal(isSafeHttpOrRelativeUrl('http://localhost/cb'), true);
+  for (const bad of [
+    '',
+    '  ',
+    '//evil.example/cb',
+    '/\\evil.example/cb',
+    'javascript:alert(1)',
+    'data:text/html,<script>',
+    'vbscript:msgbox(1)',
+    ' https://example.com/cb',
+    'https://example.com/cb\n',
+    'ftp://example.com/file',
+    null,
+    undefined,
+  ]) {
+    assert.equal(isSafeHttpOrRelativeUrl(bad), false, `expected unsafe URL rejection for ${String(bad)}`);
+  }
+}));
+
+test('FakeElement supports removeAttribute hidden/id reset, classList mutations, and #id selectors', veridgerCase('SSH_PORTAL-TC-UNIT-3894', () => {
+  const container = new FakeElement('div');
+  const form = new FakeElement('form');
+  form.setAttribute('id', 'target-manage-form');
+  form.className = 'card';
+  form.setAttribute('hidden', '');
+  assert.equal(form.hidden, true);
+  form.removeAttribute('hidden');
+  assert.equal(form.hidden, false);
+
+  assert.equal(form.classList.toggle('is-dirty'), true);
+  assert.equal(form.classList.contains('is-dirty'), true);
+  assert.equal(form.classList.toggle('is-dirty', true), true);
+  assert.equal(form.classList.toggle('is-dirty', false), false);
+  form.classList.add('alpha', 'beta');
+  form.classList.remove('alpha');
+  assert.equal(form.classList.contains('alpha'), false);
+  assert.equal(form.classList.contains('beta'), true);
+
+  container.append(form);
+  assert.equal(container.querySelector('#target-manage-form'), form);
+  assert.equal(container.querySelector('form#target-manage-form.card.beta'), form);
+  assert.equal(container.querySelector('#missing-form'), null);
+
+  form.removeAttribute('id');
+  assert.equal(form.id, '');
+  assert.equal(container.querySelector('#target-manage-form'), null);
+}));
+
+test('clearToasts and >4 eviction cancel pending timers, and step-up password input sets autocomplete/spellcheck', veridgerCase('SSH_PORTAL-TC-UNIT-4381', () => {
+  const prevSetTimeout = globalThis.setTimeout;
+  const prevClearTimeout = globalThis.clearTimeout;
+  let nextId = 1;
+  const clearedIds = [];
+  const scheduled = new Map();
+  globalThis.setTimeout = (fn, ms) => {
+    const id = nextId++;
+    scheduled.set(id, { fn, ms });
+    return id;
+  };
+  globalThis.clearTimeout = id => {
+    clearedIds.push(id);
+    scheduled.delete(id);
+  };
+  try {
+    clearToasts();
+    clearedIds.length = 0;
+
+    // Adding 5 toasts evicts the 1st toast and cancels its timer immediately
+    for (let i = 1; i <= 5; i += 1) {
+      showToast(`msg-${i}`, ALERT_TONE.INFO, 5000);
+    }
+    assert.equal(toastRegion.childElementCount, 4);
+    assert.deepEqual(clearedIds, [1]);
+
+    // clearToasts cancels all 4 remaining timers
+    clearToasts();
+    assert.equal(toastRegion.childElementCount, 0);
+    assert.deepEqual(clearedIds.slice(1).sort((a, b) => a - b), [2, 3, 4, 5]);
+    assert.equal(scheduled.size, 0);
+
+    // Step-up token input carries autocomplete="off" and spellcheck=false
+    const slot = new FakeElement('div');
+    mountStepUpPrompt(slot, { authMode: ADMIN_AUTH_MODE.TOKEN, reauth: async () => {}, retryFn: async () => {} });
+    const pwInput = slot.queryAll(n => n.tagName === 'INPUT' && n.getAttribute('type') === 'password')[0];
+    assert.ok(pwInput);
+    assert.equal(pwInput.getAttribute('autocomplete'), 'off');
+    assert.equal(pwInput.getAttribute('spellcheck'), 'false');
+  } finally {
+    globalThis.setTimeout = prevSetTimeout;
+    globalThis.clearTimeout = prevClearTimeout;
+    clearToasts();
+  }
+}));

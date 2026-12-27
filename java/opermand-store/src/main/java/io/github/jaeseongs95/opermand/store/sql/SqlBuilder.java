@@ -11,7 +11,6 @@ import javax.sql.DataSource;
 
 import org.springframework.boot.jdbc.DatabaseDriver;
 import org.springframework.jdbc.datasource.DataSourceUtils;
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.store.sql.DatabaseProductException.Reason;
 
@@ -22,7 +21,6 @@ import io.github.jaeseongs95.opermand.store.sql.DatabaseProductException.Reason;
  * {@link DatabaseProductException} when a database product is unrecognized or unsupported.
  * It opens no transaction: it joins the connection of the caller's transaction or borrows one for the single product read.
  */
-@Component
 public class SqlBuilder {
     /** The business database products the portal builds SQL for. */
     public enum Database { H2, POSTGRESQL, ORACLE, DB2, SQLSERVER, MARIADB, MYSQL }
@@ -181,6 +179,34 @@ public class SqlBuilder {
     }
 
     /**
+     * Catalog query returning 1+ when a column (lower-cased table {@code ?}, lower-cased column name {@code ?}) exists in the current default schema.
+     */
+    public static String generateColumnExistsQuery(Database database) {
+        return switch (database) {
+            case ORACLE -> "SELECT COUNT(*) FROM user_tab_columns WHERE LOWER(table_name) = ? AND LOWER(column_name) = ?";
+            case DB2 -> "SELECT COUNT(*) FROM syscat.columns WHERE tabschema = CURRENT SCHEMA AND LOWER(tabname) = ? AND LOWER(colname) = ?";
+            case H2 -> "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = CURRENT_SCHEMA AND LOWER(table_name) = ? AND LOWER(column_name) = ?";
+            case POSTGRESQL -> "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = CURRENT_SCHEMA() AND LOWER(table_name) = ? AND LOWER(column_name) = ?";
+            case MARIADB, MYSQL -> "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND LOWER(table_name) = ? AND LOWER(column_name) = ?";
+            case SQLSERVER -> "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = SCHEMA_NAME() AND LOWER(table_name) = ? AND LOWER(column_name) = ?";
+        };
+    }
+
+    /**
+     * Catalog query returning 1+ when a table constraint (lower-cased table {@code ?}, lower-cased constraint name {@code ?}) exists in the current default schema.
+     */
+    public static String generateConstraintExistsQuery(Database database) {
+        return switch (database) {
+            case ORACLE -> "SELECT COUNT(*) FROM user_constraints WHERE LOWER(table_name) = ? AND LOWER(constraint_name) = ?";
+            case DB2 -> "SELECT COUNT(*) FROM syscat.tabconst WHERE tabschema = CURRENT SCHEMA AND LOWER(tabname) = ? AND LOWER(constname) = ?";
+            case H2 -> "SELECT COUNT(*) FROM information_schema.table_constraints WHERE table_schema = CURRENT_SCHEMA AND LOWER(table_name) = ? AND LOWER(constraint_name) = ?";
+            case POSTGRESQL -> "SELECT COUNT(*) FROM information_schema.table_constraints WHERE table_schema = CURRENT_SCHEMA() AND LOWER(table_name) = ? AND LOWER(constraint_name) = ?";
+            case MARIADB, MYSQL -> "SELECT COUNT(*) FROM information_schema.table_constraints WHERE table_schema = DATABASE() AND LOWER(table_name) = ? AND LOWER(constraint_name) = ?";
+            case SQLSERVER -> "SELECT COUNT(*) FROM information_schema.table_constraints WHERE table_schema = SCHEMA_NAME() AND LOWER(table_name) = ? AND LOWER(constraint_name) = ?";
+        };
+    }
+
+    /**
      * Timestamp column declaration for migration history tables.
      * MariaDB and MySQL default the first {@code TIMESTAMP NOT NULL} column to {@code ON UPDATE CURRENT_TIMESTAMP} when {@code explicit_defaults_for_timestamp=OFF},
      * silently corrupting {@code applied_at} when {@code outcome} is updated; {@code DATETIME(6)} stores exact UTC without auto-update or 2038 truncation.
@@ -190,11 +216,68 @@ public class SqlBuilder {
         return SqlDataType.TIMESTAMP.forDatabase(database);
     }
 
+    /** Validates a single or schema-qualified SQL identifier (unquoted or balanced double-quoted with {@code ""} escapes). */
+    public static String requireSafeSqlIdentifier(String identifier) {
+        if (identifier == null || identifier.isEmpty()) {
+            throw new IllegalArgumentException("SQL identifier must not be empty");
+        }
+        int i = 0;
+        int len = identifier.length();
+        while (i < len) {
+            if (identifier.charAt(i) == '"') {
+                i++;
+                int contentStart = i;
+                boolean closed = false;
+                while (i < len) {
+                    char ch = identifier.charAt(i);
+                    if (ch < 0x20 || ch == 0x7F) {
+                        throw new IllegalArgumentException("Unsafe control character in SQL identifier");
+                    }
+                    if (ch == '"') {
+                        if (i + 1 < len && identifier.charAt(i + 1) == '"') {
+                            i += 2;
+                            continue;
+                        }
+                        closed = true;
+                        i++;
+                        break;
+                    }
+                    i++;
+                }
+                if (!closed || i - 1 == contentStart) {
+                    throw new IllegalArgumentException("Malformed quoted SQL identifier: " + identifier);
+                }
+            } else {
+                int start = i;
+                while (i < len && identifier.charAt(i) != '.') {
+                    char ch = identifier.charAt(i);
+                    boolean validStart = (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || ch == '_';
+                    boolean validPart = validStart || (ch >= '0' && ch <= '9');
+                    if (i == start ? !validStart : !validPart) {
+                        throw new IllegalArgumentException("Unsafe SQL identifier: " + identifier);
+                    }
+                    i++;
+                }
+                if (i == start) {
+                    throw new IllegalArgumentException("Empty segment in SQL identifier: " + identifier);
+                }
+            }
+            if (i < len) {
+                if (identifier.charAt(i) != '.' || i + 1 == len) {
+                    throw new IllegalArgumentException("Malformed qualified SQL identifier: " + identifier);
+                }
+                i++;
+            }
+        }
+        return identifier;
+    }
+
     /** DDL statement to drop an index created during non-transactional migration compensation. */
     public static String generateDropIndexStatement(Database database, String tableName, String indexName) {
+        String safeIndex = requireSafeSqlIdentifier(indexName);
         return switch (database) {
-            case MARIADB, MYSQL -> "DROP INDEX " + indexName + " ON " + tableName;
-            case H2, POSTGRESQL, ORACLE, DB2, SQLSERVER -> "DROP INDEX " + indexName;
+            case MARIADB, MYSQL -> "DROP INDEX " + safeIndex + " ON " + requireSafeSqlIdentifier(tableName);
+            case H2, POSTGRESQL, ORACLE, DB2, SQLSERVER -> "DROP INDEX " + safeIndex;
         };
     }
 
@@ -228,7 +311,7 @@ public class SqlBuilder {
      * Translates a portable {@code db/expand} SQL statement for the target {@link Database} dialect at execution time:
      * rewrites {@code ALTER TABLE ... ADD COLUMN} (Oracle {@code ADD (...)}, SQL Server {@code ADD ...}), converts
      * {@code TIMESTAMP(6)} / {@code TIMESTAMP} for SQL Server ({@code DATETIME2(6)}) and MariaDB/MySQL ({@code DATETIME(6)}),
-     * adapts {@code CHAR_LENGTH} and oversized {@code VARCHAR(>4000)} for Oracle/SQL Server/Db2,
+     * adapts {@code CHAR_LENGTH}, and converts oversized {@code VARCHAR(>4000)} to {@code CLOB} on Oracle,
      * and quotes reserved column names ({@code position}, {@code scope}) outside string literals and comments.
      */
     public static String translateMigrationDdl(Database database, String statement) {
@@ -267,7 +350,7 @@ public class SqlBuilder {
             if (!upper.startsWith("CONSTRAINT ") && !upper.startsWith("PRIMARY KEY") && !upper.startsWith("UNIQUE")
                     && !upper.startsWith("CHECK") && !upper.startsWith("FOREIGN KEY")) {
                 int space = findFirstWhitespace(trimmed);
-                if (space > 0 && trimmed.toUpperCase(Locale.ROOT).contains("NOT NULL")) {
+                if (space > 0 && containsNotNullOutsideLiterals(trimmed)) {
                     notNullCols.add(unquoteIdentifier(trimmed.substring(0, space)).toLowerCase(Locale.ROOT));
                 }
             }
@@ -393,53 +476,58 @@ public class SqlBuilder {
         }
         String word = sql.substring(start, end);
         String lower = word.toLowerCase(Locale.ROOT);
-        if ("timestamp".equals(lower)) {
-            int precisionEnd = matchTimestampPrecisionSix(sql, end);
-            if (precisionEnd > 0) {
-                out.append(SqlDataType.TIMESTAMP_6.forDatabase(database, sql.substring(start, precisionEnd)));
-                return precisionEnd;
-            }
-            if (!nextNonSpaceIsParen(sql, end)) {
-                out.append(SqlDataType.TIMESTAMP.forDatabase(database, word));
-                return end;
-            }
-        } else if ("char_length".equals(lower)) {
-            int openParen = nextNonSpaceParenIndex(sql, end);
-            if (openParen >= 0) {
-                if (database == Database.ORACLE) {
-                    out.append("LENGTH");
+        switch (lower) {
+            case "timestamp" -> {
+                int precisionEnd = matchTimestampPrecisionSix(sql, end);
+                if (precisionEnd > 0) {
+                    out.append(SqlDataType.TIMESTAMP_6.forDatabase(database, sql.substring(start, precisionEnd)));
+                    return precisionEnd;
+                }
+                if (!nextNonSpaceIsParen(sql, end)) {
+                    out.append(SqlDataType.TIMESTAMP.forDatabase(database, word));
                     return end;
                 }
-                if (database == Database.SQLSERVER) {
-                    out.append("LEN");
-                    return end;
+            }
+            case "char_length" -> {
+                int openParen = nextNonSpaceParenIndex(sql, end);
+                if (openParen >= 0) {
+                    if (database == Database.ORACLE) {
+                        out.append("LENGTH");
+                        return end;
+                    }
+                    if (database == Database.SQLSERVER) {
+                        out.append("LEN");
+                        return end;
+                    }
+                    if (database == Database.DB2) {
+                        int closeParen = findMatchingParen(sql, openParen);
+                        if (closeParen > openParen) {
+                            String inner = translateDdlTokens(database, sql.substring(openParen + 1, closeParen));
+                            out.append("CHARACTER_LENGTH(").append(inner).append(" USING CODEUNITS32)");
+                            return closeParen + 1;
+                        }
+                    }
                 }
-                if (database == Database.DB2) {
+            }
+            case "varchar" -> {
+                int openParen = nextNonSpaceParenIndex(sql, end);
+                if (openParen >= 0) {
                     int closeParen = findMatchingParen(sql, openParen);
                     if (closeParen > openParen) {
-                        String inner = translateDdlTokens(database, sql.substring(openParen + 1, closeParen));
-                        out.append("CHARACTER_LENGTH(").append(inner).append(" USING CODEUNITS32)");
-                        return closeParen + 1;
+                        String lenRaw = sql.substring(openParen + 1, closeParen).trim();
+                        if (exceedsVarcharThreshold(lenRaw)) {
+                            out.append(SqlDataType.OVERSIZED_VARCHAR.forDatabase(database, sql.substring(start, closeParen + 1)));
+                            return closeParen + 1;
+                        }
                     }
                 }
             }
-        } else if ("varchar".equals(lower)) {
-            int openParen = nextNonSpaceParenIndex(sql, end);
-            if (openParen >= 0) {
-                int closeParen = findMatchingParen(sql, openParen);
-                if (closeParen > openParen) {
-                    String lenRaw = sql.substring(openParen + 1, closeParen).trim();
-                    if (exceedsVarcharThreshold(lenRaw)) {
-                        out.append(SqlDataType.OVERSIZED_VARCHAR.forDatabase(database, sql.substring(start, closeParen + 1)));
-                        return closeParen + 1;
-                    }
+            default -> {
+                SqlReservedColumn reserved = SqlReservedColumn.match(lower);
+                if (reserved != null) {
+                    out.append(reserved.quote(database));
+                    return end;
                 }
-            }
-        } else {
-            SqlReservedColumn reserved = SqlReservedColumn.match(lower);
-            if (reserved != null) {
-                out.append(reserved.quote(database));
-                return end;
             }
         }
         out.append(word);
@@ -539,11 +627,38 @@ public class SqlBuilder {
         return -1;
     }
 
+    private static final Pattern NOT_NULL_PATTERN = Pattern.compile("\\bNOT\\s+NULL\\b");
+
+    private static boolean containsNotNullOutsideLiterals(String sql) {
+        StringBuilder codeOnly = new StringBuilder(sql.length());
+        int len = sql.length();
+        for (int i = 0; i < len; ) {
+            char c = sql.charAt(i);
+            if (c == '\'' || c == '"') {
+                i = skipQuoted(sql, i, c);
+                codeOnly.append(' ');
+            } else if (c == '-' && i + 1 < len && sql.charAt(i + 1) == '-') {
+                int nl = sql.indexOf('\n', i + 2);
+                i = nl < 0 ? len : nl + 1;
+                codeOnly.append(' ');
+            } else if (c == '/' && i + 1 < len && sql.charAt(i + 1) == '*') {
+                int close = sql.indexOf("*/", i + 2);
+                i = close < 0 ? len : close + 2;
+                codeOnly.append(' ');
+            } else {
+                codeOnly.append(Character.toUpperCase(c));
+                i++;
+            }
+        }
+        return NOT_NULL_PATTERN.matcher(codeOnly).find();
+    }
+
     private static String unquoteIdentifier(String id) {
         if (id.length() >= 2 && ((id.startsWith("\"") && id.endsWith("\""))
                 || (id.startsWith("`") && id.endsWith("`"))
                 || (id.startsWith("[") && id.endsWith("]")))) {
-            return id.substring(1, id.length() - 1);
+            String inner = id.substring(1, id.length() - 1);
+            return id.startsWith("\"") ? inner.replace("\"\"", "\"") : inner;
         }
         return id;
     }

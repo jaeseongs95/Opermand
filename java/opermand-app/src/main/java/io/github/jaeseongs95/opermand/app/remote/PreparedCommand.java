@@ -2,6 +2,8 @@ package io.github.jaeseongs95.opermand.app.remote;
 
 import java.util.Objects;
 
+import org.jspecify.annotations.NonNull;
+
 /**
  * A command in the form the target's shell takes it: the line to pass to {@code exec} and the bytes for its standard input. The target platform makes it
  * ({@code TargetPlatform#prepareCommand}, {@code #prepareSource}), so the executor sends it as it is and knows nothing of the shell. The line and the input can carry
@@ -23,7 +25,7 @@ public record PreparedCommand(String commandLine, StdinBytes stdin, CommandKind 
     }
 
     @Override
-    public String toString() {
+    public @NonNull String toString() {
         return "PreparedCommand[kind=" + kind + ", commandLineChars=" + commandLine.length() + ", stdinBytes=" + stdin.length() + "]";
     }
 }

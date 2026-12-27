@@ -9,9 +9,6 @@ import java.util.Set;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.scheduling.annotation.Scheduled;
-import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionOperations;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -44,7 +41,6 @@ import io.github.jaeseongs95.opermand.domain.operation.Operation;
  * ended it. An operation that is {@code UNKNOWN} is not final and keeps its artifact: the owner may need the bytes to compare with the target. A maintenance reservation, or a
  * guard of the file stores that fails, holds the sweep back like it holds the reaper back, because settling a move deletes bytes.
  */
-@Component
 public class SettlementRecovery {
 
     private static final Logger LOG = LoggerFactory.getLogger(SettlementRecovery.class);
@@ -59,7 +55,6 @@ public class SettlementRecovery {
     private final Clock clock;
     private final TransactionOperations readTx;
 
-    @Autowired
     public SettlementRecovery(StagedFileService staged, ArtifactRegistry registry, OperationJournal journal, TerminalNotifier terminal, ReapGate gate, Clock clock,
                               PlatformTransactionManager transactionManager) {
         this(staged, registry, journal, terminal, gate, clock, readOnly(transactionManager));
@@ -98,7 +93,6 @@ public class SettlementRecovery {
     }
 
     /** One minute after the start and one minute after each sweep. */
-    @Scheduled(initialDelay = 90_000L, fixedDelay = 60_000L)
     public void sweepOnSchedule() {
         sweep(clock.instant().minus(SETTLE_GRACE));
     }
@@ -111,11 +105,11 @@ public class SettlementRecovery {
      * @return how many operations the listeners were told about
      */
     public int sweep(Instant endedBefore) {
-        if (gate.permission() instanceof ReapPermission.Suspended suspended) {
-            LOG.debug("The settlement sweep is held back: {}", suspended.reason());
+        if (gate.permission() instanceof ReapPermission.Suspended(ReapPermission.SuspendReason reason)) {
+            LOG.debug("The settlement sweep is held back: {}", reason);
             return 0;
         }
-        Set<OperationId> held = Objects.requireNonNull(readTx.execute(status -> {
+        Set<OperationId> held = Objects.requireNonNull(readTx.execute(_ -> {
             Set<OperationId> ids = new LinkedHashSet<>();
             for (ArtifactRecord record : registry.holding()) {
                 ids.addAll(operationsHeldBy(record));
@@ -132,8 +126,8 @@ public class SettlementRecovery {
     /** The operations that an artifact depends on: the one that pinned it, and the ones its submitted actions wait for. */
     private Set<OperationId> operationsHeldBy(ArtifactRecord record) {
         Set<OperationId> held = new LinkedHashSet<>();
-        if (record.spec().retention() == ArtifactRetention.PINNED && record.submission() instanceof ArtifactSubmission.SubmittedAs submitted) {
-            held.add(submitted.operationId());
+        if (record.spec().retention() == ArtifactRetention.PINNED && record.submission() instanceof ArtifactSubmission.SubmittedAs(OperationId operationId)) {
+            held.add(operationId);
         }
         if (record.spec().origin() instanceof ArtifactOrigin.Staged) {
             for (StagedAction action : registry.actions(record.id())) {
@@ -147,7 +141,7 @@ public class SettlementRecovery {
 
     private int tellIfEnded(OperationId id, Instant endedBefore) {
         try {
-            Operation operation = readTx.execute(status -> journal.find(id).orElse(null));
+            Operation operation = readTx.execute(_ -> journal.find(id).orElse(null));
             if (operation == null || !operation.state().isFinal() || operation.updatedAt().isAfter(endedBefore)) {
                 return 0;
             }

@@ -27,11 +27,28 @@ public class WindowsServiceEntry {
         AutoCloseable start(String[] args) throws Exception;
     }
 
+    @FunctionalInterface
+    interface PortalStarter {
+        AutoCloseable start(
+            String[] args,
+            Map<String, Object> parentProperties,
+            Map<String, Object> mcpOverrides,
+            Map<String, Object> adminOverrides
+        );
+    }
+
     private static final Logger LOG = LoggerFactory.getLogger(WindowsServiceEntry.class);
+    /** Matches parallel child graceful shutdown plus parent task-scheduler termination and teardown slack. */
+    static final long SHUTDOWN_WAIT_SECONDS =
+        PortalServerApplication.SHUTDOWN_PHASE_SECONDS
+            + PortalServerApplication.PARENT_SHUTDOWN_SECONDS
+            + 10L;
 
     private static final AtomicReference<WindowsServiceEntry> ACTIVE = new AtomicReference<>();
-    private static final AtomicBoolean SERVICE_MODE = new AtomicBoolean(false);
     private static final AtomicReference<ServiceRunner> DEFAULT_RUNNER = new AtomicReference<>(WindowsServiceEntry::startDefaultPortal);
+    private static final AtomicReference<PortalStarter> PORTAL_STARTER =
+        new AtomicReference<>((args, parentProps, mcpProps, adminProps) ->
+            new PortalServerApplication().start(args, parentProps, mcpProps, adminProps));
 
     private final ServiceRunner runner;
     private final CountDownLatch startedLatch = new CountDownLatch(1);
@@ -45,7 +62,7 @@ public class WindowsServiceEntry {
 
     /** Returns {@code true} when the JVM was started via the Windows Service entry point. */
     public static boolean isWindowsServiceActive() {
-        return SERVICE_MODE.get();
+        return WindowsServiceState.DEFAULT.isActive();
     }
 
     /** Static entry point invoked by procrun {@code --StartMethod=start} or service-mode launcher. */
@@ -61,11 +78,11 @@ public class WindowsServiceEntry {
                 entry = ACTIVE.get();
             }
         }
-        SERVICE_MODE.set(true);
+        WindowsServiceState.DEFAULT.enter();
         try {
             entry.startBlocking(args);
         } finally {
-            SERVICE_MODE.set(false);
+            WindowsServiceState.DEFAULT.exit();
             if (autoRegistered) {
                 ACTIVE.compareAndSet(entry, null);
             }
@@ -76,10 +93,17 @@ public class WindowsServiceEntry {
         DEFAULT_RUNNER.set(runner != null ? runner : WindowsServiceEntry::startDefaultPortal);
     }
 
+    static void setPortalStarterForTest(PortalStarter starter) {
+        PORTAL_STARTER.set(starter != null
+            ? starter
+            : (args, parentProps, mcpProps, adminProps) ->
+                new PortalServerApplication().start(args, parentProps, mcpProps, adminProps));
+    }
+
     private static AutoCloseable startDefaultPortal(String[] args) {
-        return new PortalServerApplication().start(
+        return PORTAL_STARTER.get().start(
             args,
-            Map.of("opermand.lifecycle.exit-jvm-on-shutdown", "false"),
+            Map.of("opermand.lifecycle.exit-jvm-on-shutdown", "true"),
             Map.of(),
             Map.of()
         );
@@ -107,7 +131,9 @@ public class WindowsServiceEntry {
         Thread shutdownHook = new CustomizableThreadFactory("opermand-win-service-shutdown").newThread(() -> {
             signalStop();
             try {
-                stoppedLatch.await(15L, TimeUnit.SECONDS);
+                if (!stoppedLatch.await(SHUTDOWN_WAIT_SECONDS, TimeUnit.SECONDS)) {
+                    LOG.warn("Timed out waiting for Windows service shutdown to complete");
+                }
             } catch (InterruptedException ex) {
                 Thread.currentThread().interrupt();
             }
@@ -149,7 +175,7 @@ public class WindowsServiceEntry {
         stopLatch.countDown();
     }
 
-    /** Awaits until {@link #startBlocking(String[])} has started the runner (primarily for deterministic testing). */
+    /** Waits until {@link #startBlocking(String[])} has started the runner (primarily for deterministic testing). */
     public void awaitStarted() throws InterruptedException {
         startedLatch.await();
     }

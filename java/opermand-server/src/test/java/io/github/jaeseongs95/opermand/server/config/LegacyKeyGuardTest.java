@@ -14,11 +14,15 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.env.StandardEnvironment;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class LegacyKeyGuardTest {
 
     private final LegacyKeyGuard guard = new LegacyKeyGuard();
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4353")
     @ParameterizedTest
     @ValueSource(strings = {
         "BRIDGE_ACCESS_TEAM_DOMAIN",
@@ -46,6 +50,7 @@ class LegacyKeyGuardTest {
             .hasMessageNotContaining(sensitiveValue);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4354")
     @Test
     @DisplayName("rejects unknown BRIDGE_* and bridge.* keys while accepting all allowed keys and non-bridge keys")
     void rejectsUnknownBridgeKeysAndAllowsValidKeys() {
@@ -65,11 +70,12 @@ class LegacyKeyGuardTest {
         guard.validate(valid);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4355")
     @Test
     @DisplayName("Applies default H2 JDBC URL under BRIDGE_DATA_DIR only when spring.datasource.url is unset")
     void appliesDefaultH2DatasourceUrl(@TempDir Path dir) {
         StandardEnvironment env = cleanEnvironment(Map.of("BRIDGE_DATA_DIR", dir.toString()));
-        guard.postProcessEnvironment(env, null);
+        guard.postProcessEnvironment(env, new org.springframework.boot.SpringApplication());
         String expectedPrefix = "jdbc:h2:file:" + dir.toAbsolutePath().normalize().resolve("portal").toString().replace('\\', '/');
         assertThat(env.getProperty("spring.datasource.url")).isEqualTo(expectedPrefix);
 
@@ -77,17 +83,17 @@ class LegacyKeyGuardTest {
             "BRIDGE_DATA_DIR", dir.toString(),
             "spring.datasource.url", "jdbc:h2:mem:custom"
         ));
-        guard.postProcessEnvironment(explicit, null);
+        guard.postProcessEnvironment(explicit, new org.springframework.boot.SpringApplication());
         assertThat(explicit.getProperty("spring.datasource.url")).isEqualTo("jdbc:h2:mem:custom");
         assertThat(SecretEnvFileLoader.ORDER).isLessThan(RuntimeEnvOverrideLoader.ORDER);
         assertThat(RuntimeEnvOverrideLoader.ORDER).isLessThan(LegacyKeyGuard.ORDER);
         assertThat(guard.getOrder()).isEqualTo(LegacyKeyGuard.ORDER);
 
         for (String badDir : new String[] {
-            dir.toString() + ";INIT=RUNSCRIPT FROM 'evil.sql'",
-            dir.toString() + "\n;INIT=evil",
-            dir.toString() + "\r;INIT=evil",
-            dir.toString() + "\0bad"
+            dir + ";INIT=RUNSCRIPT FROM 'evil.sql'",
+            dir + "\n;INIT=evil",
+            dir + "\r;INIT=evil",
+            dir + "\0bad"
         }) {
             StandardEnvironment badEnv = cleanEnvironment(Map.of("BRIDGE_DATA_DIR", badDir));
             assertThatThrownBy(() -> guard.applyDefaultDataSource(badEnv))
@@ -111,9 +117,9 @@ class LegacyKeyGuardTest {
 
     private static StandardEnvironment cleanEnvironment(Map<String, Object> properties) {
         StandardEnvironment env = new StandardEnvironment();
-        env.getPropertySources().forEach(ps -> {});
+        env.getPropertySources().forEach(_ -> {});
         // Replace default OS/JVM sources so host environment variables cannot pollute unit assertions
-        for (String name : env.getPropertySources().stream().map(ps -> ps.getName()).toList()) {
+        for (String name : env.getPropertySources().stream().map(org.springframework.core.env.PropertySource::getName).toList()) {
             env.getPropertySources().remove(name);
         }
         env.getPropertySources().addFirst(new MapPropertySource("test", properties));

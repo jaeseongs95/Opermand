@@ -20,6 +20,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
+import org.jspecify.annotations.NonNull;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
@@ -175,8 +176,11 @@ import io.github.jaeseongs95.opermand.domain.text.CommandText;
 import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 import io.github.jaeseongs95.opermand.domain.auth.AdminAuthMode;
 import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /** Comprehensive unit tests covering all wire-presentation branches in {@link OperationViewPresenter}. */
+@VeridgerKind("UI")
 class OperationViewPresenterTest {
 
     private static final Instant NOW = Instant.parse("2026-11-30T10:00:00Z");
@@ -193,6 +197,7 @@ class OperationViewPresenterTest {
     private final Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
     private final Digester digester = new Sha256Digester();
 
+    @VeridgerCase("SSH_PORTAL-TC-UI-0140")
     @Test
     @DisplayName("presentTargets covers empty, single, multi-default, GUI variants, and all FilePathPolicy decisions")
     void presentTargetsCoversGuiAndFilePolicyBranches() {
@@ -205,12 +210,11 @@ class OperationViewPresenterTest {
         TargetSource source = id -> switch (id.value()) {
             case "default" -> new TargetLookup.Found(resolve(linRfb));
             case "xvnc" -> new TargetLookup.Disabled(id);
-            case "none" -> new TargetLookup.NotRegistered(id);
             case "win" -> new TargetLookup.Found(resolve(winRdp));
             case "winoff" -> new TargetLookup.Found(resolve(winRdpOff));
             default -> new TargetLookup.NotRegistered(id);
         };
-        FilePathPolicy pathPolicy = (targetId, op) -> switch (targetId.value()) {
+        FilePathPolicy pathPolicy = (targetId, _) -> switch (targetId.value()) {
             case "default" -> new PathPolicyDecision.Enforce(new PosixRemotePath("/srv/work"));
             case "xvnc" -> new PathPolicyDecision.Bypass();
             case "none" -> new PathPolicyDecision.NotApplicable();
@@ -228,9 +232,9 @@ class OperationViewPresenterTest {
         assertThat(data.defaultTarget()).isEqualTo("default");
         assertThat(data.approval().ownerUrl()).isEqualTo("https://custom.opermand.test");
         assertThat(data.targets()).hasSize(5);
-        assertThat(data.targets().get(0).gui().backend()).isEqualTo(GuiBackendWire.RFB);
-        assertThat(data.targets().get(0).gui().status()).isEqualTo(GuiStatusWire.CONFIGURED);
-        assertThat(data.targets().get(0).filePolicy().mode()).isEqualTo(FileAccessModeWire.CONFIGURED_ROOT);
+        assertThat(data.targets().getFirst().gui().backend()).isEqualTo(GuiBackendWire.RFB);
+        assertThat(data.targets().getFirst().gui().status()).isEqualTo(GuiStatusWire.CONFIGURED);
+        assertThat(data.targets().getFirst().filePolicy().mode()).isEqualTo(FileAccessModeWire.CONFIGURED_ROOT);
         assertThat(data.targets().get(1).gui().backend()).isEqualTo(GuiBackendWire.XVNC);
         assertThat(data.targets().get(1).gui().status()).isEqualTo(GuiStatusWire.DISABLED);
         assertThat(data.targets().get(1).filePolicy().mode()).isEqualTo(FileAccessModeWire.TEST_SERVER_BYPASS);
@@ -251,6 +255,7 @@ class OperationViewPresenterTest {
         assertThat(single.targets().getFirst().filePolicy().mode()).isEqualTo(FileAccessModeWire.SSH_ACCOUNT_PERMISSIONS);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UI-0141")
     @Test
     @DisplayName("presentAdminOperationView and presentOperation cover UPLOAD, DOWNLOAD, reconciliations, and execution reasons")
     void presentOperationsAndReconciliations() {
@@ -258,13 +263,13 @@ class OperationViewPresenterTest {
         StubOutputManifestStore outputs = new StubOutputManifestStore();
         StubOutputPayloadStore payloads = new StubOutputPayloadStore();
         StubJournal journal = new StubJournal();
-        OperationViewPresenter presenter = presenter(List.of(), id -> new TargetLookup.NotRegistered(id), null,
+        OperationViewPresenter presenter = presenter(List.of(), TargetLookup.NotRegistered::new, null,
             artifacts, outputs, payloads, journal, null, null);
 
         // 1. UPLOAD with Completed(OwnerConfirmed) reconciliation + denied decision diagnostic
         FileBinding binding = FileBinding.of("default", REV.hex());
         UploadInput uploadInput = new UploadInput(ART_ID, new PosixRemotePath("/tmp/up.bin"), new FileName("up.bin"), 10L, SHA, OverwriteMode.REPLACE, Elevation.NONE, binding, UploadProtocol.MCP_JSON_V1);
-        Operation uploadOp = restoreOp(OP_ID, VALID_KEY, OperationKind.UPLOAD, uploadInput, OperationState.COMPLETED,
+        Operation uploadOp = restoreOp(OP_ID, OperationKind.UPLOAD, uploadInput, OperationState.COMPLETED,
             ApprovalMode.AUTOMATIC, new DecisionRecord.Decided(DecisionKind.DENY, DecisionReason.POLICY_DENIED, ReviewReason.NONE, 1L),
             new Deadline.None(),
             new Settlement.Settled(new RecordedResult.NoResult(), OutcomeCertainty.EXITED, Reconciliation.NOT_REQUIRED, NOW),
@@ -287,9 +292,9 @@ class OperationViewPresenterTest {
             new ConsumeState.NotConsumed(), 1L, NOW, NOW.plusSeconds(300)
         );
         artifacts.byOperation.put(OP_ID, dlArt);
-        Operation dlOp = restoreOp(OP_ID, VALID_KEY, OperationKind.DOWNLOAD, dlInput, OperationState.COMPLETED,
+        Operation dlOp = restoreOp(OP_ID, OperationKind.DOWNLOAD, dlInput, OperationState.COMPLETED,
             ApprovalMode.OWNER, new DecisionRecord.NoDecision(), new Deadline.None(),
-            new Settlement.Settled(new RecordedResult.NoResult(), OutcomeCertainty.NOT_DISPATCHED, Reconciliation.NOT_REQUIRED, NOW),
+            new Settlement.Settled(new RecordedResult.Executed(ExecutionOutcome.exited(0, List.of())), OutcomeCertainty.EXITED, Reconciliation.NOT_REQUIRED, NOW),
             AuditState.NONE, new ReconciledAs(new ReconciliationEvidence.NeverRan(), NOW));
         AdminOperationView dlView = presenter.presentAdminOperationView(dlOp, false, null);
         assertThat(dlView.artifact()).isNotNull();
@@ -327,7 +332,7 @@ class OperationViewPresenterTest {
             boolean unknown = outcome.reconciliation() == Reconciliation.REQUIRED;
             OutcomeCertainty cert = unknown ? OutcomeCertainty.UNKNOWN : OutcomeCertainty.EXITED;
             OperationState opState = unknown ? OperationState.UNKNOWN : OperationState.FAILED;
-            Operation cmdOp = restoreOp(OP_ID, VALID_KEY, OperationKind.COMMAND, cmdInput, opState,
+            Operation cmdOp = restoreOp(OP_ID, OperationKind.COMMAND, cmdInput, opState,
                 ApprovalMode.OWNER, new DecisionRecord.NoDecision(), new Deadline.None(),
                 new Settlement.Settled(new RecordedResult.Executed(outcome), cert, outcome.reconciliation(), NOW),
                 AuditState.NONE, null);
@@ -337,7 +342,7 @@ class OperationViewPresenterTest {
         }
 
         // Refused settlement diagnostic
-        Operation refusedOp = restoreOp(OP_ID, VALID_KEY, OperationKind.COMMAND, cmdInput, OperationState.FAILED,
+        Operation refusedOp = restoreOp(OP_ID, OperationKind.COMMAND, cmdInput, OperationState.FAILED,
             ApprovalMode.OWNER, new DecisionRecord.NoDecision(), new Deadline.None(),
             new Settlement.Settled(
                 new RecordedResult.Refused(DispatchFailure.refused(DispatchReason.POLICY_DENIED, DispatchStage.POLICY_GUARD)),
@@ -367,17 +372,18 @@ class OperationViewPresenterTest {
         assertThat(presenter.presentOperation(refusedOp, false, null).output().state()).isEqualTo(OutputReferenceStateWire.EXPIRED);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UI-0142")
     @Test
     @DisplayName("readObserveOutputPage and readAdminOutputPage handle missing, expired, pending, non-seekable skip, range errors, and IOException")
     void outputPagingAndErrorPaths() {
         StubOutputManifestStore outputs = new StubOutputManifestStore();
         StubOutputPayloadStore payloads = new StubOutputPayloadStore();
-        OperationViewPresenter presenter = presenter(List.of(), id -> new TargetLookup.NotRegistered(id), null,
+        OperationViewPresenter presenter = presenter(List.of(), TargetLookup.NotRegistered::new, null,
             new StubArtifactRegistry(), outputs, payloads, new StubJournal(), null, null);
 
-        Operation cmdOp = restoreOp(OP_ID, VALID_KEY, OperationKind.COMMAND, new CommandInput(new CommandText("ls"), EMPTY_TEXT, EMPTY_TEXT),
+        Operation cmdOp = restoreOp(OP_ID, OperationKind.COMMAND, new CommandInput(new CommandText("ls"), EMPTY_TEXT, EMPTY_TEXT),
             OperationState.COMPLETED, ApprovalMode.OWNER, new DecisionRecord.NoDecision(), new Deadline.None(),
-            new Settlement.Settled(new RecordedResult.NoResult(), OutcomeCertainty.EXITED, Reconciliation.NOT_REQUIRED, NOW), AuditState.NONE, null);
+            new Settlement.Settled(new RecordedResult.Executed(ExecutionOutcome.exited(0, List.of())), OutcomeCertainty.EXITED, Reconciliation.NOT_REQUIRED, NOW), AuditState.NONE, null);
 
         FormatSpan span5 = new FormatSpan(0L, 5L, SHA, List.of(SHA));
         OutputBinding outBinding = new OutputBinding(OP_ID, new OutputTarget.Bound(new TargetId("default"), REV));
@@ -429,12 +435,13 @@ class OperationViewPresenterTest {
             .isInstanceOf(RequestRefusedException.class).extracting(e -> ((RequestRefusedException) e).code()).isEqualTo(ExecutionErrorCode.OUTPUT_CAPTURE_FAILED);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UI-0143")
     @Test
     @DisplayName("readAdminOutputPage honors OutputFormat.JSON when present and falls back to TEXT when absent")
     void adminOutputPageSupportsFormatAndFallback() {
         StubOutputManifestStore outputs = new StubOutputManifestStore();
         StubOutputPayloadStore payloads = new StubOutputPayloadStore();
-        OperationViewPresenter presenter = presenter(List.of(), id -> new TargetLookup.NotRegistered(id), null,
+        OperationViewPresenter presenter = presenter(List.of(), TargetLookup.NotRegistered::new, null,
             new StubArtifactRegistry(), outputs, payloads, new StubJournal(), null, null);
 
         byte[] textBytes = "plain-text".getBytes(StandardCharsets.UTF_8);
@@ -465,11 +472,12 @@ class OperationViewPresenterTest {
         assertThat(payloads.lastFormat).isEqualTo(OutputFormat.TEXT);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UI-0144")
     @Test
     @DisplayName("presentStagedFile, presentTransferStatus, and presentDesktopSession/Close cover all states")
     void presentStagedTransferAndDesktopViews() {
         StubJournal journal = new StubJournal();
-        OperationViewPresenter presenter = presenter(List.of(), id -> new TargetLookup.NotRegistered(id), null,
+        OperationViewPresenter presenter = presenter(List.of(), TargetLookup.NotRegistered::new, null,
             new StubArtifactRegistry(), new StubOutputManifestStore(), new StubOutputPayloadStore(), journal, null, null);
 
         ArtifactUuid uuid = new ArtifactUuid(java.util.UUID.fromString("11111111-2222-4333-8444-555555555555"));
@@ -512,11 +520,12 @@ class OperationViewPresenterTest {
             Settlement st = switch (opState) {
                 case PENDING, QUEUED, STARTING, RUNNING, TERMINATING -> new Settlement.Unsettled();
                 case UNKNOWN -> new Settlement.Settled(new RecordedResult.NoResult(), OutcomeCertainty.UNKNOWN, Reconciliation.REQUIRED, NOW);
-                case COMPLETED, FAILED, CANCELLED, EXPIRED, DENIED -> new Settlement.Settled(new RecordedResult.NoResult(), OutcomeCertainty.EXITED, Reconciliation.NOT_REQUIRED, NOW);
+                case COMPLETED -> new Settlement.Settled(new RecordedResult.Executed(ExecutionOutcome.exited(0, List.of())), OutcomeCertainty.EXITED, Reconciliation.NOT_REQUIRED, NOW);
+                case FAILED, CANCELLED, EXPIRED, DENIED -> new Settlement.Settled(new RecordedResult.NoResult(), OutcomeCertainty.EXITED, Reconciliation.NOT_REQUIRED, NOW);
             };
             ApprovalMode mode = (opState == OperationState.PENDING || opState == OperationState.DENIED || opState == OperationState.EXPIRED)
                 ? ApprovalMode.NOT_DECIDED : ApprovalMode.OWNER;
-            Operation op = restoreOp(id, VALID_KEY, OperationKind.COMMAND, new CommandInput(new CommandText("echo"), EMPTY_TEXT, EMPTY_TEXT),
+            Operation op = restoreOp(id, OperationKind.COMMAND, new CommandInput(new CommandText("echo"), EMPTY_TEXT, EMPTY_TEXT),
                 opState, mode, new DecisionRecord.NoDecision(), new Deadline.None(), st, AuditState.NONE, null);
             journal.ops.put(id, op);
             actions.add(new StagedAction(ART_ID, "key_admitted_" + idx + "_abcd", new RequestKey("req_admitted_" + idx + "_abcd"), SHA, id,
@@ -564,6 +573,7 @@ class OperationViewPresenterTest {
         assertThat(presenter.presentDesktopClose(expiredLease).sessionState()).isEqualTo(DesktopSessionStateWire.UNKNOWN);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UI-0145")
     @Test
     @DisplayName("Covers remaining GUI/file-policy/reconciliation/output-channel/artifact presenter branches")
     void coversRemainingPresenterEdgeBranches() {
@@ -591,11 +601,11 @@ class OperationViewPresenterTest {
         StubArtifactRegistry artifacts = new StubArtifactRegistry();
         StubOutputManifestStore outputs = new StubOutputManifestStore();
         StubOutputPayloadStore payloads = new StubOutputPayloadStore();
-        OperationViewPresenter p = presenter(List.of(), id -> new TargetLookup.NotRegistered(id), null,
+        OperationViewPresenter p = presenter(List.of(), TargetLookup.NotRegistered::new, null,
             artifacts, outputs, payloads, new StubJournal(), null, null);
 
         CommandInput dummyCmd = new CommandInput(new CommandText("ls"), EMPTY_TEXT, EMPTY_TEXT);
-        Operation unsettledCmd = restoreOp(OP_ID, VALID_KEY, OperationKind.COMMAND, dummyCmd, OperationState.RUNNING,
+        Operation unsettledCmd = restoreOp(OP_ID, OperationKind.COMMAND, dummyCmd, OperationState.RUNNING,
             ApprovalMode.OWNER, new DecisionRecord.NoDecision(), new Deadline.None(),
             new Settlement.Unsettled(), AuditState.FAILED, null);
         AdminOperationView cmdUnsettledView = p.presentAdminOperationView(unsettledCmd, false, null);
@@ -604,7 +614,7 @@ class OperationViewPresenterTest {
         assertThat(cmdOpData.operationKey()).isEqualTo(VALID_KEY);
         assertThat(cmdOpData.auditFailure()).isTrue();
 
-        Operation verifiedCmd = restoreOp(OP_ID, VALID_KEY, OperationKind.COMMAND, dummyCmd, OperationState.COMPLETED,
+        Operation verifiedCmd = restoreOp(OP_ID, OperationKind.COMMAND, dummyCmd, OperationState.COMPLETED,
             ApprovalMode.OWNER, new DecisionRecord.NoDecision(), new Deadline.None(),
             new Settlement.Settled(new RecordedResult.NoResult(), OutcomeCertainty.EXITED, Reconciliation.NOT_REQUIRED, NOW),
             AuditState.NONE,
@@ -615,7 +625,7 @@ class OperationViewPresenterTest {
             ApprovalMode mode = (st == OperationState.DENIED || st == OperationState.EXPIRED) ? ApprovalMode.NOT_DECIDED : ApprovalMode.OWNER;
             OutcomeCertainty cert = st == OperationState.UNKNOWN ? OutcomeCertainty.UNKNOWN : OutcomeCertainty.EXITED;
             Reconciliation rec = st == OperationState.UNKNOWN ? Reconciliation.REQUIRED : Reconciliation.NOT_REQUIRED;
-            Operation op = restoreOp(OP_ID, VALID_KEY, OperationKind.COMMAND, new CommandInput(new CommandText("ls"), EMPTY_TEXT, EMPTY_TEXT),
+            Operation op = restoreOp(OP_ID, OperationKind.COMMAND, new CommandInput(new CommandText("ls"), EMPTY_TEXT, EMPTY_TEXT),
                 st, mode, new DecisionRecord.NoDecision(), new Deadline.None(),
                 new Settlement.Settled(new RecordedResult.NoResult(), cert, rec, NOW),
                 AuditState.NONE, null);
@@ -626,16 +636,16 @@ class OperationViewPresenterTest {
         OutputBinding outBinding = new OutputBinding(OP_ID, new OutputTarget.Bound(new TargetId("default"), REV));
         outputs.byOperation.put(OP_ID, new OutputManifest(OUT_ID, outBinding, OutputState.READY, NOW.plusSeconds(60),
             0L, 0L, new OutputFormats(Map.of()), new StreamInfo.NoStream(), 1L));
-        Operation cmdOp = restoreOp(OP_ID, VALID_KEY, OperationKind.COMMAND, new CommandInput(new CommandText("ls"), EMPTY_TEXT, EMPTY_TEXT),
+        Operation cmdOp = restoreOp(OP_ID, OperationKind.COMMAND, new CommandInput(new CommandText("ls"), EMPTY_TEXT, EMPTY_TEXT),
             OperationState.COMPLETED, ApprovalMode.OWNER, new DecisionRecord.NoDecision(), new Deadline.None(),
-            new Settlement.Settled(new RecordedResult.NoResult(), OutcomeCertainty.EXITED, Reconciliation.NOT_REQUIRED, NOW), AuditState.NONE, null);
+            new Settlement.Settled(new RecordedResult.Executed(ExecutionOutcome.exited(0, List.of())), OutcomeCertainty.EXITED, Reconciliation.NOT_REQUIRED, NOW), AuditState.NONE, null);
         assertThat(p.presentOperation(cmdOp, false, null).output().sha256()).isNull();
 
         FileBinding binding = FileBinding.of("default", REV.hex());
         DownloadInput dlInput = new DownloadInput(new PosixRemotePath("/tmp/dl.bin"), Elevation.NONE, binding, EMPTY_TEXT, EMPTY_TEXT);
-        Operation dlOp = restoreOp(OP_ID, VALID_KEY, OperationKind.DOWNLOAD, dlInput, OperationState.COMPLETED,
+        Operation dlOp = restoreOp(OP_ID, OperationKind.DOWNLOAD, dlInput, OperationState.COMPLETED,
             ApprovalMode.OWNER, new DecisionRecord.NoDecision(), new Deadline.None(),
-            new Settlement.Settled(new RecordedResult.NoResult(), OutcomeCertainty.EXITED, Reconciliation.NOT_REQUIRED, NOW), AuditState.NONE, null);
+            new Settlement.Settled(new RecordedResult.Executed(ExecutionOutcome.exited(0, List.of())), OutcomeCertainty.EXITED, Reconciliation.NOT_REQUIRED, NOW), AuditState.NONE, null);
         ArtifactSpec unsealedSpec = new ArtifactSpec(ArtifactDirection.DOWNLOAD, new FileName("dl.bin"), 10L, new ArtifactOrigin.Transfer(),
             new ArtifactDestination.Assigned(new PosixRemotePath("/tmp/dl.bin"), new TargetId("default"), REV, BindingKind.BOUND),
             OverwriteMode.FAIL_IF_EXISTS, Elevation.NONE, UploadProtocol.MCP_JSON_V1, ArtifactRetention.RELEASABLE, Duration.ofMinutes(5), null);
@@ -674,8 +684,8 @@ class OperationViewPresenterTest {
 
         // SeekableByteChannel cursor > 0 & early EOF in both skipChannel and readFormatRange
         OutputPayloadStore seekableAndShortStore = new OutputPayloadStore() {
-            boolean useSeekable = true;
-            boolean shortStream = false;
+            final boolean useSeekable = true;
+            final boolean shortStream = false;
 
             @Override
             public long append(OutputId id, StreamFrame frame) {
@@ -780,14 +790,13 @@ class OperationViewPresenterTest {
                 return new DiskSpace(10_000_000L);
             }
         };
-        OperationViewPresenter seekPresenter = presenter(List.of(), id -> new TargetLookup.NotRegistered(id), null,
+        OperationViewPresenter seekPresenter = presenter(List.of(), TargetLookup.NotRegistered::new, null,
             artifacts, outputs, seekableAndShortStore, new StubJournal(), null, null);
         assertThat(seekPresenter.readAdminOutputPage(OP_ID, 4, 4).text()).isEqualTo("4567");
     }
 
     private static Operation restoreOp(
         OperationId id,
-        String requestKey,
         OperationKind kind,
         OperationInput input,
         OperationState state,
@@ -802,7 +811,7 @@ class OperationViewPresenterTest {
             ? new CancellationRequest.RequestedAt(NOW)
             : new CancellationRequest.NotRequested();
         return Operation.restore(new OperationSnapshot(
-            id, new RequestKey(requestKey), OWNER, new TargetId("default"), REV, kind, input, SHA,
+            id, new RequestKey(VALID_KEY), OWNER, new TargetId("default"), REV, kind, input, SHA,
             NOW, expiry, new ConflictKey.None(), state, 1L, NOW, approvalMode, decision, settlement,
             RecoveryReason.NONE, cancel, WRITE_PROFILE, audit, reconciledAs
         ));
@@ -826,7 +835,7 @@ class OperationViewPresenterTest {
         DesktopLeaseBackend backend
     ) {
         ConfiguredTargets ct = () -> targets;
-        FilePathPolicy effectivePolicy = pathPolicy != null ? pathPolicy : (tid, op) -> new PathPolicyDecision.NotApplicable();
+        FilePathPolicy effectivePolicy = pathPolicy != null ? pathPolicy : (_, _) -> new PathPolicyDecision.NotApplicable();
         return new OperationViewPresenter(ct, source, effectivePolicy, artifacts, outputs, payloads, journal, clock,
             fixedProvider(sec), fixedProvider(backend));
     }
@@ -834,7 +843,7 @@ class OperationViewPresenterTest {
     private static <T> ObjectProvider<T> fixedProvider(T value) {
         return new ObjectProvider<>() {
             @Override
-            public T getObject() {
+            public @NonNull T getObject() {
                 if (value == null) {
                     throw new IllegalStateException("absent");
                 }
@@ -842,7 +851,7 @@ class OperationViewPresenterTest {
             }
 
             @Override
-            public T getObject(Object... args) {
+            public @NonNull T getObject(Object @NonNull ... args) {
                 return getObject();
             }
 
@@ -1096,8 +1105,8 @@ class OperationViewPresenterTest {
                 };
                 return new PayloadRead(failing, bytes.length);
             }
-            int start = span != null ? (int) Math.min(span.offsetBytes(), (long) bytes.length) : 0;
-            int end = span != null ? (int) Math.min((long) bytes.length, span.offsetBytes() + span.sizeBytes()) : bytes.length;
+            int start = span != null ? (int) Math.min(span.offsetBytes(), bytes.length) : 0;
+            int end = span != null ? (int) Math.min(bytes.length, span.offsetBytes() + span.sizeBytes()) : bytes.length;
             byte[] slice = java.util.Arrays.copyOfRange(bytes, start, end);
             ReadableByteChannel nonSeekable = Channels.newChannel(new ByteArrayInputStream(slice));
             return new PayloadRead(nonSeekable, slice.length);
@@ -1174,6 +1183,102 @@ class OperationViewPresenterTest {
         @Override
         public List<OperationEvent> events(OperationId id) {
             return List.of();
+        }
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-UI-0263")
+    @Test
+    @DisplayName("readAdminOutputPage fails closed with OUTPUT_CAPTURE_FAILED on premature EOF or zero-byte channel reads")
+    void readOutputPageFailsClosedOnPrematureEofAndZeroByteRead() {
+        StubArtifactRegistry artifacts = new StubArtifactRegistry();
+        StubOutputManifestStore outputs = new StubOutputManifestStore();
+        OutputBinding outBinding = new OutputBinding(OP_ID, new OutputTarget.Bound(new TargetId("default"), REV));
+        byte[] content = "hello world".getBytes(StandardCharsets.UTF_8);
+        FormatSpan span = new FormatSpan(0L, content.length, SHA, List.of(SHA));
+        outputs.byOperation.put(OP_ID, new OutputManifest(
+            OUT_ID, outBinding, OutputState.READY, NOW.plusSeconds(3600),
+            content.length, content.length, new OutputFormats(Map.of(OutputFormat.TEXT, span)), new StreamInfo.NoStream(), 1L
+        ));
+        for (int readReturn : new int[]{-1, 0}) {
+            OutputPayloadStore payloads = new OutputPayloadStore() {
+                @Override
+                public long append(OutputId id, StreamFrame frame) {
+                    throw new UnsupportedOperationException();
+                }
+
+                @Override
+                public OutputFormats finish(OutputId id, byte[] json, byte[] text) {
+                    throw new UnsupportedOperationException();
+                }
+
+                @Override
+                public PayloadRead openFormat(OutputId id, OutputFormat format, FormatSpan sp) {
+                    ReadableByteChannel bad = new ReadableByteChannel() {
+                        private boolean closed;
+
+                        @Override
+                        public int read(ByteBuffer dst) {
+                            return readReturn;
+                        }
+
+                        @Override
+                        public boolean isOpen() {
+                            return !closed;
+                        }
+
+                        @Override
+                        public void close() {
+                            closed = true;
+                        }
+                    };
+                    return new PayloadRead(bad, sp.sizeBytes());
+                }
+
+                @Override
+                public PayloadRead openStream(OutputId id) {
+                    throw new UnsupportedOperationException();
+                }
+
+                @Override
+                public Digest streamDigest(OutputId id) {
+                    throw new UnsupportedOperationException();
+                }
+
+                @Override
+                public void delete(OutputId id) {
+                }
+
+                @Override
+                public long retainedBytes(OutputId id) {
+                    return 0L;
+                }
+
+                @Override
+                public void quarantine(OutputId id) {
+                }
+
+                @Override
+                public Set<OutputId> stored() {
+                    return Set.of();
+                }
+
+                @Override
+                public DiskSpace usable() {
+                    return new DiskSpace(1_000_000L);
+                }
+            };
+            OperationViewPresenter p = presenter(
+                List.of(), TargetLookup.NotRegistered::new, null,
+                artifacts, outputs, payloads, new StubJournal(), null, null
+            );
+            assertThatThrownBy(() -> p.readAdminOutputPage(OP_ID, 0L, 8))
+                .isInstanceOf(RequestRefusedException.class)
+                .extracting(ex -> ((RequestRefusedException) ex).code())
+                .isEqualTo(ExecutionErrorCode.OUTPUT_CAPTURE_FAILED);
+            assertThatThrownBy(() -> p.readAdminOutputPage(OP_ID, 4L, 4))
+                .isInstanceOf(RequestRefusedException.class)
+                .extracting(ex -> ((RequestRefusedException) ex).code())
+                .isEqualTo(ExecutionErrorCode.OUTPUT_CAPTURE_FAILED);
         }
     }
 }

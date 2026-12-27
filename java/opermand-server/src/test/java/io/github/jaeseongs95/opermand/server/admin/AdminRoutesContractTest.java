@@ -10,6 +10,7 @@ import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.stream.Collectors;
@@ -34,8 +35,10 @@ import io.github.jaeseongs95.opermand.server.AdminWebConfiguration;
 import io.github.jaeseongs95.opermand.server.McpWebConfiguration;
 import io.github.jaeseongs95.opermand.server.PortalServerApplication;
 import io.github.jaeseongs95.opermand.web.security.AdminRouteMatchers;
-import io.github.jaeseongs95.opermand.web.security.AdminSecurityConfiguration;
+import io.github.jaeseongs95.opermand.web.security.AdminSessionCsrfTokenRepository;
 import io.github.jaeseongs95.opermand.web.security.BrowserSessionAdapter;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * Verifies the live Admin child context route table, exact device scope, OAuth 2.1 admin route
@@ -43,6 +46,7 @@ import io.github.jaeseongs95.opermand.web.security.BrowserSessionAdapter;
  * {@code /api/session/start|logout}, 404 on unconfigured optional services ({@code /api/desktop/*}, {@code /api/environment*}),
  * and strictly read-only {@code GET} semantics against {@code contract/http/admin-routes.json}.
  */
+@VeridgerKind("INT")
 class AdminRoutesContractTest {
 
     private static final String MCP_TOKEN = "mcp-routes-contract-token";
@@ -50,7 +54,6 @@ class AdminRoutesContractTest {
     private static final String ADMIN_ORIGIN = "https://admin.opermand.test";
     private static final String BROWSER_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36";
     private static final String HEX48 = "a".repeat(48);
-    private static final String HEX32 = "b".repeat(32);
     private static final String UUID_V4 = "11111111-2222-4333-8444-555555555555";
     private static final String DEVICE_ID = "AAAAAAAAAAAAAAAAAAAAAA";
     private static final JsonMapper MAPPER = JsonMapper.builder().build();
@@ -96,6 +99,7 @@ class AdminRoutesContractTest {
     private record Reply(int status, HttpHeaders headers, String body) {
     }
 
+    @VeridgerCase({"SSH_PORTAL-TC-INT-1010", "SSH_PORTAL-TC-INT-1185"})
     @Test
     @DisplayName("verifies admin route registration, device scope, OAuth session/step-up contracts, absent optional routes, and read-only GETs")
     void verifiesAdminRoutesContractAndDeviceScope(@TempDir Path root) throws Exception {
@@ -125,6 +129,8 @@ class AdminRoutesContractTest {
             // core admin and OAuth paths are registered in the live admin child context
             assertThat(registeredPaths).contains(
                 "/api/session",
+                "/api/session/reauth",
+                "/api/source-offer",
                 "/api/targets",
                 "/api/targets/manage",
                 "/api/pending",
@@ -282,8 +288,8 @@ class AdminRoutesContractTest {
 
             // GET endpoints never mutate audit_record or operation rows
             JdbcTemplate jdbc = portal.parent().getBean(JdbcTemplate.class);
-            long auditBefore = jdbc.queryForObject("SELECT COUNT(*) FROM audit_record", Long.class);
-            long opsBefore = jdbc.queryForObject("SELECT COUNT(*) FROM operation", Long.class);
+            long auditBefore = Objects.requireNonNull(jdbc.queryForObject("SELECT COUNT(*) FROM audit_record", Long.class));
+            long opsBefore = Objects.requireNonNull(jdbc.queryForObject("SELECT COUNT(*) FROM operation", Long.class));
             for (String getPath : new String[]{
                 "/api/targets", "/api/pending", "/api/requests", "/api/history", "/api/devices",
                 "/api/operations/reconciliation", "/api/version", "/api/capacity", "/api/command-policy",
@@ -301,7 +307,71 @@ class AdminRoutesContractTest {
 
             // Verify AdminRouteMatchers is wired in admin context
             assertThat(portal.admin().getBean(AdminRouteMatchers.class)).isNotNull();
+
+            // Bidirectional parity: every live registered (HTTP method, path) pair (excluding /error) matches admin-routes.json
+            record DeclaredRoute(String method, java.util.regex.Pattern pattern) { }
+            List<DeclaredRoute> declaredAdminRoutes = new java.util.ArrayList<>();
+            for (JsonNode route : routes) {
+                if (!"admin".equals(route.path("port").asString())) {
+                    continue;
+                }
+                String rawPattern = route.path("pathPattern").asString();
+                if (!rawPattern.startsWith("^") || rawPattern.contains(" with query ")) {
+                    continue;
+                }
+                String rawMethod = route.path("method").asString("").trim().toUpperCase(java.util.Locale.ROOT);
+                declaredAdminRoutes.add(new DeclaredRoute(rawMethod, java.util.regex.Pattern.compile(rawPattern)));
+            }
+            for (RequestMappingInfo info : mapping.getHandlerMethods().keySet()) {
+                Set<String> methods = info.getMethodsCondition().getMethods().stream()
+                    .map(Enum::name)
+                    .collect(Collectors.toCollection(TreeSet::new));
+                for (String pathPattern : info.getPatternValues()) {
+                    if ("/error".equals(pathPattern)) {
+                        continue;
+                    }
+                    String sample = samplePathFor(pathPattern);
+                    if (methods.isEmpty()) {
+                        boolean matched = declaredAdminRoutes.stream().anyMatch(r -> r.pattern().matcher(sample).matches());
+                        assertThat(matched)
+                            .as("Live registered admin route %s (sample %s) must match an entry in admin-routes.json", pathPattern, sample)
+                            .isTrue();
+                    } else {
+                        for (String method : methods) {
+                            boolean matched = declaredAdminRoutes.stream().anyMatch(r ->
+                                r.pattern().matcher(sample).matches() && methodMatches(r.method(), method));
+                            assertThat(matched)
+                                .as("Live registered admin route %s %s (sample %s) must match method+path in admin-routes.json", method, pathPattern, sample)
+                                .isTrue();
+                        }
+                    }
+                }
+            }
         }
+    }
+
+    private static boolean methodMatches(String declaredMethod, String liveMethod) {
+        if ("*".equals(declaredMethod) || declaredMethod.equals(liveMethod)) {
+            return true;
+        }
+        return java.util.Arrays.stream(declaredMethod.split("[/|,]"))
+            .map(String::trim)
+            .anyMatch(m -> m.equalsIgnoreCase(liveMethod));
+    }
+
+    private static String samplePathFor(String pattern) {
+        return pattern
+            .replace("{id:[a-f0-9]{48}}", HEX48)
+            .replace("{id:[A-Za-z0-9_-]{22}}", DEVICE_ID)
+            .replace("{id:[a-z][a-z0-9_-]{0,31}}", "alpha")
+            .replace("{nonce:[a-f0-9]{32}}", "0".repeat(32))
+            .replace("{uuid:[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}}", UUID_V4)
+            .replace("{seq:0|[1-9][0-9]*}", "0")
+            .replace("{clientId}", "client-1")
+            .replace("{familyId}", "family-1")
+            .replace("{keyId}", "key-1")
+            .replace("{action}", "open")
+            .replace("{*path}", "index.js");
     }
 
     private static void verifyBaselineContract(JsonNode routes) {
@@ -404,8 +474,8 @@ class AdminRoutesContractTest {
         String csrfToken = sessionJson.path("csrfToken").asString();
         assertThat(csrfToken).isNotBlank();
 
-        long auditBeforeOAuthGets = jdbc.queryForObject("SELECT COUNT(*) FROM audit_record", Long.class);
-        long opsBeforeOAuthGets = jdbc.queryForObject("SELECT COUNT(*) FROM operation", Long.class);
+        long auditBeforeOAuthGets = Objects.requireNonNull(jdbc.queryForObject("SELECT COUNT(*) FROM audit_record", Long.class));
+        long opsBeforeOAuthGets = Objects.requireNonNull(jdbc.queryForObject("SELECT COUNT(*) FROM operation", Long.class));
         assertThat(sendBrowser(adminHttp, "GET", "/api/oauth/control", cookies, null, null, null).status()).isEqualTo(200);
         assertThat(sendBrowser(adminHttp, "GET", "/api/oauth/policy", cookies, null, null, null).status()).isEqualTo(200);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM audit_record", Long.class)).isEqualTo(auditBeforeOAuthGets);
@@ -486,7 +556,7 @@ class AdminRoutesContractTest {
             if (authorization != null) {
                 req = req.header(HttpHeaders.AUTHORIZATION, authorization);
             }
-            return req.exchange((r, res) -> new Reply(res.getStatusCode().value(), res.getHeaders(), new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)), true);
+            return req.exchange((_, res) -> new Reply(res.getStatusCode().value(), res.getHeaders(), new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)), true);
         }
         if ("PUT".equals(method)) {
             var req = client.put().uri(path).contentType(putContentType);
@@ -494,14 +564,14 @@ class AdminRoutesContractTest {
                 req = req.header(HttpHeaders.AUTHORIZATION, authorization);
             }
             return req.body(body != null ? body.getBytes(StandardCharsets.UTF_8) : new byte[0])
-                .exchange((r, res) -> new Reply(res.getStatusCode().value(), res.getHeaders(), new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)), true);
+                .exchange((_, res) -> new Reply(res.getStatusCode().value(), res.getHeaders(), new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)), true);
         }
         var req = client.post().uri(path).contentType(MediaType.APPLICATION_JSON);
         if (authorization != null) {
             req = req.header(HttpHeaders.AUTHORIZATION, authorization);
         }
         return req.body(body != null ? body : "{}")
-            .exchange((r, res) -> new Reply(res.getStatusCode().value(), res.getHeaders(), new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)), true);
+            .exchange((_, res) -> new Reply(res.getStatusCode().value(), res.getHeaders(), new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)), true);
     }
 
     private static Map<String, String> loginBrowserSession(RestClient client) {
@@ -510,7 +580,7 @@ class AdminRoutesContractTest {
             .header(HttpHeaders.ORIGIN, ADMIN_ORIGIN)
             .header(HttpHeaders.USER_AGENT, BROWSER_USER_AGENT)
             .body("token=" + ADMIN_TOKEN)
-            .exchange((r, res) -> new Reply(res.getStatusCode().value(), res.getHeaders(), new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)), true);
+            .exchange((_, res) -> new Reply(res.getStatusCode().value(), res.getHeaders(), new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)), true);
         assertThat(login.status()).isEqualTo(302);
         Map<String, String> cookies = new LinkedHashMap<>();
         absorbCookies(cookies, login.headers());
@@ -538,7 +608,7 @@ class AdminRoutesContractTest {
             if (origin != null) {
                 req = req.header(HttpHeaders.ORIGIN, origin);
             }
-            reply = req.exchange((r, res) -> new Reply(res.getStatusCode().value(), res.getHeaders(), new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)), true);
+            reply = req.exchange((_, res) -> new Reply(res.getStatusCode().value(), res.getHeaders(), new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)), true);
         } else if ("PUT".equals(method)) {
             var req = client.put().uri(path)
                 .contentType(MediaType.APPLICATION_JSON)
@@ -548,10 +618,10 @@ class AdminRoutesContractTest {
                 req = req.header(HttpHeaders.ORIGIN, origin);
             }
             if (csrfToken != null) {
-                req = req.header(AdminSecurityConfiguration.CSRF_HEADER_NAME, csrfToken);
+                req = req.header(AdminSessionCsrfTokenRepository.CSRF_HEADER_NAME, csrfToken);
             }
             reply = req.body(body != null ? body : "{}")
-                .exchange((r, res) -> new Reply(res.getStatusCode().value(), res.getHeaders(), new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)), true);
+                .exchange((_, res) -> new Reply(res.getStatusCode().value(), res.getHeaders(), new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)), true);
         } else {
             var req = client.post().uri(path)
                 .contentType(MediaType.APPLICATION_JSON)
@@ -561,10 +631,10 @@ class AdminRoutesContractTest {
                 req = req.header(HttpHeaders.ORIGIN, origin);
             }
             if (csrfToken != null) {
-                req = req.header(AdminSecurityConfiguration.CSRF_HEADER_NAME, csrfToken);
+                req = req.header(AdminSessionCsrfTokenRepository.CSRF_HEADER_NAME, csrfToken);
             }
             reply = req.body(body != null ? body : "{}")
-                .exchange((r, res) -> new Reply(res.getStatusCode().value(), res.getHeaders(), new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)), true);
+                .exchange((_, res) -> new Reply(res.getStatusCode().value(), res.getHeaders(), new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)), true);
         }
         absorbCookies(cookies, reply.headers());
         return reply;

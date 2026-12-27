@@ -3,8 +3,6 @@ package io.github.jaeseongs95.opermand.domain.command;
 import io.github.jaeseongs95.opermand.domain.operation.DecisionReason;
 import java.util.Objects;
 
-import org.springframework.stereotype.Component;
-
 /**
  * Judges a request by the owner's rule alone, at intake (decision "rule auto-approval by default"). It holds no state and asks nobody: the rule, the
  * request and whether the command is read-only are values. The answer is the {@link DecisionReason}, which fixes what happens: {@link DecisionReason#kind()} is
@@ -20,11 +18,10 @@ import org.springframework.stereotype.Component;
  *       privileged account, a read-only command is judged like any other (it could print secrets, or run a program an automatic upload put in a repository).</li>
  *   <li>The kind's own screening of the rule (sudo switch, approved names, the source conditions): a command whose names are all approved runs
  *       ({@link DecisionReason#COMMAND_SET}); a screening that stops it names its reason and leaves it to the owner.</li>
- *   <li>Otherwise: the owner decides ({@link DecisionReason#NO_MATCHING_RULE}). Submitted source never runs by rule alone, since no model judges it any more.</li>
+ *   <li>Otherwise: the owner decides ({@link DecisionReason#NO_MATCHING_RULE}). Submitted source never runs by rule alone, since no model judges it anymore.</li>
  * </ol>
  * An upload or a download is never refused by a rule; it runs only under its switch, otherwise the owner decides (2.x files.mjs:34, app.mjs:273-284).
  */
-@Component
 public final class RuleApprovalPolicy {
 
     /**
@@ -36,19 +33,19 @@ public final class RuleApprovalPolicy {
     public DecisionReason decideCommand(RuleLookup lookup, ApprovalSubject subject, boolean denied, boolean readOnly) {
         Objects.requireNonNull(lookup, "lookup");
         Objects.requireNonNull(subject, "subject");
-        if (lookup instanceof RuleLookup.Rule found) {
-            if (!found.rule().testServer().isOn() && denied) {
+        if (lookup instanceof RuleLookup.Rule(TargetRule rule)) {
+            if (!rule.testServer().isOn() && denied) {
                 return DecisionReason.POLICY_DENIED;
             }
-            if (found.rule().testServer().isOn()) {
+            if (rule.testServer().isOn()) {
                 return DecisionReason.TEST_SERVER_BYPASS;
             }
         }
         if (readOnly) {
             return DecisionReason.READ_ONLY;
         }
-        if (subject.screen(lookup) instanceof ApprovalSubject.Screening.Decided screened) {
-            return screened.reason();
+        if (subject.screen(lookup) instanceof ApprovalSubject.Screening.Decided(DecisionReason reason)) {
+            return reason;
         }
         return DecisionReason.NO_MATCHING_RULE;
     }
@@ -56,11 +53,11 @@ public final class RuleApprovalPolicy {
     /** An upload runs by rule only when the switch is on, transfers are confined to a target root, and it neither replaces a file nor uses elevated rights (2.x app.mjs:273-278). */
     public DecisionReason decideUpload(RuleLookup lookup, boolean elevated, boolean overwrites, boolean rootConfined) {
         Objects.requireNonNull(lookup, "lookup");
-        if (lookup instanceof RuleLookup.Rule found) {
-            if (found.rule().testServer().isOn()) {
+        if (lookup instanceof RuleLookup.Rule(TargetRule rule)) {
+            if (rule.testServer().isOn()) {
                 return DecisionReason.TEST_SERVER_BYPASS;
             }
-            if (found.rule().automaticUploads().isOn() && !elevated && !overwrites && rootConfined) {
+            if (rule.automaticUploads().isOn() && !elevated && !overwrites && rootConfined) {
                 return DecisionReason.AUTOMATIC_UPLOAD;
             }
         }
@@ -70,11 +67,11 @@ public final class RuleApprovalPolicy {
     /** A download runs by rule when the switch is on and transfers are confined to a target root; elevated rights also need the sudo switch (2.x app.mjs:279-284). */
     public DecisionReason decideDownload(RuleLookup lookup, boolean elevated, boolean rootConfined) {
         Objects.requireNonNull(lookup, "lookup");
-        if (lookup instanceof RuleLookup.Rule found) {
-            if (found.rule().testServer().isOn()) {
+        if (lookup instanceof RuleLookup.Rule(TargetRule rule)) {
+            if (rule.testServer().isOn()) {
                 return DecisionReason.TEST_SERVER_BYPASS;
             }
-            if (found.rule().automaticDownloads().isOn() && (!elevated || found.rule().automaticSudo().isOn()) && rootConfined) {
+            if (rule.automaticDownloads().isOn() && (!elevated || rule.automaticSudo().isOn()) && rootConfined) {
                 return DecisionReason.AUTOMATIC_DOWNLOAD;
             }
         }

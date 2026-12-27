@@ -3,12 +3,13 @@ package io.github.jaeseongs95.opermand.web.security;
 import java.util.List;
 import java.util.Objects;
 
+import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 import org.springframework.security.authentication.AuthenticationProvider;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.app.device.DeviceTokenService;
 import io.github.jaeseongs95.opermand.app.device.DeviceTokenVerification;
@@ -19,7 +20,6 @@ import io.github.jaeseongs95.opermand.app.device.DeviceTokenVerification;
  * for an active {@code pdt1.<id>.<secret>} device token. Revoked device tokens fold into {@code DEVICE_TOKEN_REFUSED};
  * malformed or unknown tokens return 401 with no audit write.
  */
-@Component
 public class BearerTokenAuthenticationProvider implements AuthenticationProvider {
 
     public static final String ROLE_OWNER = "ROLE_OWNER";
@@ -57,7 +57,7 @@ public class BearerTokenAuthenticationProvider implements AuthenticationProvider
     }
 
     @Override
-    public Authentication authenticate(Authentication authentication) throws AuthenticationException {
+    public @Nullable Authentication authenticate(@NonNull Authentication authentication) throws AuthenticationException {
         if (!(authentication instanceof BearerTokenAuthenticationToken token)) {
             return null;
         }
@@ -91,7 +91,7 @@ public class BearerTokenAuthenticationProvider implements AuthenticationProvider
     }
 
     @Override
-    public boolean supports(Class<?> authentication) {
+    public boolean supports(@NonNull Class<?> authentication) {
         return BearerTokenAuthenticationToken.class.isAssignableFrom(authentication);
     }
 }

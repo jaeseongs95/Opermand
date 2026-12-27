@@ -12,8 +12,6 @@ import java.util.Objects;
 import java.util.function.BiPredicate;
 
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionOperations;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -39,7 +37,6 @@ import io.github.jaeseongs95.opermand.app.maintenance.MaintenanceStore;
 import io.github.jaeseongs95.opermand.app.operation.CurrentTargets;
 import io.github.jaeseongs95.opermand.app.storage.DiskCheck;
 import io.github.jaeseongs95.opermand.app.storage.PayloadRead;
-import io.github.jaeseongs95.opermand.domain.id.StreamDigest;
 import io.github.jaeseongs95.opermand.app.target.TargetPlatformRegistry;
 import io.github.jaeseongs95.opermand.domain.contract.ArtifactPage;
 import io.github.jaeseongs95.opermand.domain.error.ArtifactErrorCode;
@@ -74,9 +71,11 @@ import io.github.jaeseongs95.opermand.domain.target.TargetRevision;
  * Direct target-bound upload and download artifact transfers for MCP {@code artifact-*} tools and Admin {@code /api/files/uploads*}
  * routes (Principles 4.4: transaction boundaries own {@link ArtifactRegistry} calls while file I/O runs outside transactions).
  */
-@Service
 public class DirectTransferService {
 
+    private static final int CHUNK_LOCK_STRIPES = 64;
+
+    private final Object[] chunkLocks = createChunkLocks();
     private final ArtifactRegistry registry;
     private final ArtifactPayloadStore payloads;
     private final MaintenanceStore maintenance;
@@ -84,6 +83,7 @@ public class DirectTransferService {
     private final TargetPlatformRegistry platforms;
     private final StagingTimes times;
     private final Digester digester;
+    private final StoredPayloadDigests payloadDigests;
     private final OperationIdGenerator operationIds;
     private final Clock clock;
     private final ObjectProvider<UploadAdmission> admissionProvider;
@@ -91,7 +91,6 @@ public class DirectTransferService {
     private final TransactionOperations readTx;
     private final TransactionOperations writeTx;
 
-    @Autowired
     public DirectTransferService(ArtifactRegistry registry, ArtifactPayloadStore payloads, MaintenanceStore maintenance, CurrentTargets targets,
                                  TargetPlatformRegistry platforms, StagingTimes times, Digester digester, OperationIdGenerator operationIds, Clock clock,
                                  ObjectProvider<UploadAdmission> admissionProvider, ObjectProvider<OperationJournal> journalProvider,
@@ -119,6 +118,7 @@ public class DirectTransferService {
         this.platforms = Objects.requireNonNull(platforms, "platforms");
         this.times = Objects.requireNonNull(times, "times");
         this.digester = Objects.requireNonNull(digester, "digester");
+        this.payloadDigests = new StoredPayloadDigests(this.digester);
         this.operationIds = Objects.requireNonNull(operationIds, "operationIds");
         this.clock = Objects.requireNonNull(clock, "clock");
         this.admissionProvider = Objects.requireNonNull(admissionProvider, "admissionProvider");
@@ -165,13 +165,13 @@ public class DirectTransferService {
         Objects.requireNonNull(overwrite, "overwrite");
         Objects.requireNonNull(elevation, "elevation");
         Objects.requireNonNull(protocol, "protocol");
-        ArtifactRecord existing = readTx.execute(status -> {
+        ArtifactRecord existing = readTx.execute(_ -> {
             requireOpen();
             targets.requireAt(targetId, expectedRevision);
             return operationKey != null ? registry.findTransferByKey(owner, operationKey).orElse(null) : null;
         });
         if (existing != null) {
-            if (!matchesTransferBegin(existing, owner, targetId, expectedRevision, remotePath, fileName, sizeBytes, expectedSha256, overwrite, elevation, protocol)) {
+            if (conflictsWithTransferBegin(existing, owner, targetId, expectedRevision, remotePath, fileName, sizeBytes, expectedSha256, overwrite, elevation, protocol)) {
                 throw new RequestRefusedException(RequestErrorCode.OPERATION_KEY_CONFLICT);
             }
             return new DirectBegin.Begun(existing);
@@ -192,12 +192,12 @@ public class DirectTransferService {
         DiskCheck disk = DiskCheck.measure(payloads::usable);
         ArtifactReservation reservation;
         try {
-            reservation = Objects.requireNonNull(writeTx.execute(status -> registry.reserve(spec, clock.instant(), disk)), "reservation");
+            reservation = Objects.requireNonNull(writeTx.execute(_ -> registry.reserve(spec, clock.instant(), disk)), "reservation");
         } catch (RequestRefusedException conflict) {
             if (conflict.code() == RequestErrorCode.OPERATION_KEY_CONFLICT && operationKey != null) {
-                ArtifactRecord winner = readTx.execute(status -> registry.findTransferByKey(owner, operationKey).orElse(null));
+                ArtifactRecord winner = readTx.execute(_ -> registry.findTransferByKey(owner, operationKey).orElse(null));
                 if (winner != null) {
-                    if (!matchesTransferBegin(winner, owner, targetId, expectedRevision, remotePath, fileName, sizeBytes, expectedSha256, overwrite, elevation, protocol)) {
+                    if (conflictsWithTransferBegin(winner, owner, targetId, expectedRevision, remotePath, fileName, sizeBytes, expectedSha256, overwrite, elevation, protocol)) {
                         throw new RequestRefusedException(RequestErrorCode.OPERATION_KEY_CONFLICT);
                     }
                     return new DirectBegin.Begun(winner);
@@ -205,8 +205,8 @@ public class DirectTransferService {
             }
             throw conflict;
         }
-        if (reservation instanceof ArtifactReservation.Reserved reserved) {
-            ArtifactRecord created = Objects.requireNonNull(readTx.execute(status -> registry.find(reserved.id()).orElseThrow()), "created");
+        if (reservation instanceof ArtifactReservation.Reserved(ArtifactId reservedId)) {
+            ArtifactRecord created = Objects.requireNonNull(readTx.execute(_ -> registry.find(reservedId).orElseThrow()), "created");
             return new DirectBegin.Begun(created);
         }
         return new DirectBegin.Refused(ArtifactRefusal.of(reservation));
@@ -219,25 +219,25 @@ public class DirectTransferService {
         return new RequestKey("artifact:" + record.id().value());
     }
 
-    private boolean matchesTransferBegin(ArtifactRecord rec, OwnerId owner, TargetId targetId, TargetRevision expectedRevision, RemotePath remotePath,
-                                         FileName fileName, long sizeBytes, Digest expectedSha256, OverwriteMode overwrite, Elevation elevation,
-                                         UploadProtocol protocol) {
+    private boolean conflictsWithTransferBegin(ArtifactRecord rec, OwnerId owner, TargetId targetId, TargetRevision expectedRevision, RemotePath remotePath,
+                                               FileName fileName, long sizeBytes, Digest expectedSha256, OverwriteMode overwrite, Elevation elevation,
+                                               UploadProtocol protocol) {
         if (!(rec.spec().destination() instanceof ArtifactDestination.Assigned assigned)) {
-            return false;
+            return true;
         }
-        if (owner != null && !matchesTransferOwner(rec, owner)) {
-            return false;
+        if (owner != null && belongsToAnotherOwner(rec, owner)) {
+            return true;
         }
-        Digest sealedOrExpected = rec.content() instanceof ContentDigest.Sealed sealed ? sealed.sha256() : rec.spec().expectedSha256();
-        return rec.spec().fileName().equals(fileName)
-            && rec.spec().sizeBytes() == sizeBytes
-            && expectedSha256.equals(sealedOrExpected)
-            && rec.spec().overwrite() == overwrite
-            && rec.spec().elevation() == elevation
-            && rec.spec().protocol() == protocol
-            && assigned.targetId().equals(targetId)
-            && assigned.targetRevision().equals(expectedRevision)
-            && assigned.path().equals(remotePath);
+        Digest sealedOrExpected = rec.content() instanceof ContentDigest.Sealed(Digest sha256) ? sha256 : rec.spec().expectedSha256();
+        return !rec.spec().fileName().equals(fileName)
+            || rec.spec().sizeBytes() != sizeBytes
+            || !expectedSha256.equals(sealedOrExpected)
+            || rec.spec().overwrite() != overwrite
+            || rec.spec().elevation() != elevation
+            || rec.spec().protocol() != protocol
+            || !assigned.targetId().equals(targetId)
+            || !assigned.targetRevision().equals(expectedRevision)
+            || !assigned.path().equals(remotePath);
     }
 
     /** Appends an upload chunk outside any write transaction, extending staging expiry idempotently on retry. */
@@ -250,20 +250,24 @@ public class DirectTransferService {
         Objects.requireNonNull(id, "id");
         Objects.requireNonNull(bytes, "bytes");
         Objects.requireNonNull(expectedProtocol, "expectedProtocol");
-        if (sequence < 0) {
-            throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_SEQUENCE_OR_SIZE);
+        Digest actual = payloadDigests.validateChunkAndDigest(sequence, bytes, claimedSha256);
+        synchronized (chunkLock(id)) {
+            return appendChunkLocked(id, sequence, bytes, actual, expectedProtocol, requiredOwner);
         }
-        if (bytes.length < 1 || bytes.length > ChunkDigest.MAX_CHUNK_BYTES) {
-            throw new RequestRefusedException(ArtifactErrorCode.INVALID_ARTIFACT_CHUNK);
-        }
-        Digest actual = digester.digest(bytes);
-        if (claimedSha256 != null && !actual.equals(claimedSha256)) {
-            throw new RequestRefusedException(ArtifactErrorCode.CHUNK_HASH_MISMATCH);
-        }
-        ArtifactRecord record = Objects.requireNonNull(readTx.execute(status -> {
+    }
+
+    private ArtifactRecord appendChunkLocked(
+        ArtifactId id,
+        int sequence,
+        byte[] bytes,
+        Digest actual,
+        UploadProtocol expectedProtocol,
+        OwnerId requiredOwner
+    ) {
+        ArtifactRecord record = Objects.requireNonNull(readTx.execute(_ -> {
             requireOpen();
             ArtifactRecord found = requireTransferUpload(id);
-            if (requiredOwner != null && !matchesTransferOwner(found, requiredOwner)) {
+            if (requiredOwner != null && belongsToAnotherOwner(found, requiredOwner)) {
                 throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_NOT_FOUND);
             }
             return found;
@@ -274,14 +278,14 @@ public class DirectTransferService {
         if (record.state() != ArtifactState.STAGING) {
             throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_NOT_WRITABLE);
         }
-        requireNotExpired(record, ArtifactErrorCode.ARTIFACT_EXPIRED);
+        requireNotExpired(record);
         ChunkDigest chunk = new ChunkDigest(bytes.length, actual);
         if (sequence < record.chunkCount()) {
-            List<ChunkDigest> priorChunks = readTx.execute(status -> registry.chunks(id));
+            List<ChunkDigest> priorChunks = readTx.execute(_ -> registry.chunks(id));
             if (priorChunks == null || sequence >= priorChunks.size() || !priorChunks.get(sequence).equals(chunk)) {
                 throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_CHUNK_CONFLICT);
             }
-            return Objects.requireNonNull(writeTx.execute(status -> registry.appendIdempotent(id, sequence, chunk, clock.instant().plus(times.upload()))),
+            return Objects.requireNonNull(writeTx.execute(_ -> registry.appendIdempotent(id, sequence, chunk, clock.instant().plus(times.upload()))),
                 "replayed");
         }
         if (sequence != record.chunkCount()) {
@@ -293,20 +297,37 @@ public class DirectTransferService {
         long previousBytes = record.receivedBytes();
         payloads.append(id, previousBytes, bytes);
         try {
-            return Objects.requireNonNull(writeTx.execute(status -> registry.appendIdempotent(id, sequence, chunk, clock.instant().plus(times.upload()))),
+            return Objects.requireNonNull(writeTx.execute(_ -> registry.appendIdempotent(id, sequence, chunk, clock.instant().plus(times.upload()))),
                 "appended");
-        } catch (RuntimeException ex) {
+        } catch (RuntimeException | Error ex) {
             try {
-                if (previousBytes == 0L) {
-                    payloads.delete(id);
-                } else {
-                    payloads.truncate(id, previousBytes);
+                // Only roll back bytes if the DB write truly failed without advancing chunkCount/receivedBytes
+                // (prevents truncating data committed by a winning concurrent chunk or post-commit exception).
+                ArtifactRecord current = readTx.execute(_ -> registry.find(id).orElse(null));
+                if (current != null && current.chunkCount() == sequence && current.receivedBytes() == previousBytes) {
+                    if (previousBytes == 0L) {
+                        payloads.delete(id);
+                    } else {
+                        payloads.truncate(id, previousBytes);
+                    }
                 }
-            } catch (RuntimeException cleanupEx) {
+            } catch (RuntimeException | Error cleanupEx) {
                 ex.addSuppressed(cleanupEx);
             }
             throw ex;
         }
+    }
+
+    private Object chunkLock(ArtifactId id) {
+        return chunkLocks[Math.floorMod(id.hashCode(), CHUNK_LOCK_STRIPES)];
+    }
+
+    private static Object[] createChunkLocks() {
+        Object[] locks = new Object[CHUNK_LOCK_STRIPES];
+        for (int i = 0; i < locks.length; i++) {
+            locks[i] = new Object();
+        }
+        return locks;
     }
 
     /** Reads the status of a transfer upload and any submitted operation. */
@@ -317,13 +338,13 @@ public class DirectTransferService {
     /** Reads the status of a transfer upload, enforcing {@code requiredOwner} when non-null. */
     public TransferStatusView status(ArtifactId id, OwnerId requiredOwner) {
         Objects.requireNonNull(id, "id");
-        return Objects.requireNonNull(readTx.execute(status -> {
+        return Objects.requireNonNull(readTx.execute(_ -> {
             ArtifactRecord record = requireTransferUpload(id);
             Operation operation = null;
-            if (record.submission() instanceof ArtifactSubmission.SubmittedAs submitted) {
-                operation = requireJournal().find(submitted.operationId()).orElse(null);
+            if (record.submission() instanceof ArtifactSubmission.SubmittedAs(OperationId opId)) {
+                operation = requireJournal().find(opId).orElse(null);
             }
-            if (requiredOwner != null && (!matchesTransferOwner(record, requiredOwner) || (operation != null && !requiredOwner.equals(operation.owner())))) {
+            if (requiredOwner != null && (belongsToAnotherOwner(record, requiredOwner) || (operation != null && !requiredOwner.equals(operation.owner())))) {
                 throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_NOT_FOUND);
             }
             boolean expired = record.spec().retention() == ArtifactRetention.RELEASABLE && !clock.instant().isBefore(record.expiresAt());
@@ -340,23 +361,23 @@ public class DirectTransferService {
     public Operation finishUpload(ArtifactId id, OwnerId owner, boolean enforceOwner) {
         Objects.requireNonNull(id, "id");
         Objects.requireNonNull(owner, "owner");
-        ArtifactRecord record = Objects.requireNonNull(readTx.execute(status -> {
+        ArtifactRecord record = Objects.requireNonNull(readTx.execute(_ -> {
             requireOpen();
             ArtifactRecord found = requireTransferUpload(id);
-            if (enforceOwner && !matchesTransferOwner(found, owner)) {
+            if (enforceOwner && belongsToAnotherOwner(found, owner)) {
                 throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_NOT_FOUND);
             }
             return found;
         }), "record");
-        if (record.submission() instanceof ArtifactSubmission.SubmittedAs submitted) {
-            Operation existing = requireJournal().find(submitted.operationId())
+        if (record.submission() instanceof ArtifactSubmission.SubmittedAs(OperationId opId)) {
+            Operation existing = requireJournal().find(opId)
                 .orElseThrow(() -> new RequestRefusedException(ArtifactErrorCode.ARTIFACT_REQUEST_UNAVAILABLE));
             if (enforceOwner && !owner.equals(existing.owner())) {
                 throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_NOT_FOUND);
             }
             return existing;
         }
-        requireNotExpired(record, ArtifactErrorCode.ARTIFACT_EXPIRED);
+        requireNotExpired(record);
         if (record.receivedBytes() != record.spec().sizeBytes()) {
             throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_INCOMPLETE);
         }
@@ -366,8 +387,8 @@ public class DirectTransferService {
         ResolvedTarget resolved = targets.requireAt(assigned.targetId(), assigned.targetRevision());
         ArtifactRecord ready = record;
         if (record.state() == ArtifactState.STAGING) {
-            Digest actual = hashStoredBytes(record);
-            ready = Objects.requireNonNull(writeTx.execute(status -> registry.markReady(id, actual)), "ready");
+            Digest actual = payloadDigests.hashStoredBytes(payloads, record);
+            ready = Objects.requireNonNull(writeTx.execute(_ -> registry.markReady(id, actual)), "ready");
         } else if (record.state() != ArtifactState.READY) {
             throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_NOT_READY);
         }
@@ -388,7 +409,7 @@ public class DirectTransferService {
             resolved.target().writeProfile(), input, new ConflictKey.Of("upload:" + digester.digestUtf8(assigned.path().value()).hex()),
             new Deadline.None());
         OperationId admitted = requireAdmission().admit(newOp, operationIds.next());
-        writeTx.executeWithoutResult(status -> registry.submit(id, admitted));
+        writeTx.executeWithoutResult(_ -> registry.submit(id, admitted));
         return requireJournal().find(admitted)
             .orElseThrow(() -> new RequestRefusedException(ArtifactErrorCode.ARTIFACT_REQUEST_UNAVAILABLE));
     }
@@ -404,27 +425,11 @@ public class DirectTransferService {
         if (offsetBytes < 0 || maxBytes < 1 || maxBytes > ChunkDigest.MAX_CHUNK_BYTES) {
             throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_INVALID_RANGE);
         }
-        record DownloadSnapshot(Operation operation, ArtifactRecord artifact) {
-        }
-        DownloadSnapshot snapshot = Objects.requireNonNull(readTx.execute(status -> {
-            Operation op = requireJournal().find(operationId)
-                .orElseThrow(() -> new RequestRefusedException(RequestErrorCode.OPERATION_NOT_FOUND));
-            if (requiredOwner != null && !requiredOwner.equals(op.owner())) {
-                throw new RequestRefusedException(RequestErrorCode.OPERATION_NOT_FOUND);
-            }
-            if (op.kind() != OperationKind.DOWNLOAD || op.state() != OperationState.COMPLETED) {
-                throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_NOT_READY);
-            }
-            targets.requireAt(op.targetId(), op.targetRevision());
-            ArtifactRecord record = registry.findByOperation(operationId)
-                .orElseThrow(() -> new RequestRefusedException(ArtifactErrorCode.ARTIFACT_NOT_FOUND));
-            return new DownloadSnapshot(op, record);
-        }), "snapshot");
-        ArtifactRecord artifact = snapshot.artifact();
-        if (artifact.state() != ArtifactState.READY || !(artifact.content() instanceof ContentDigest.Sealed sealed)) {
+        ArtifactRecord artifact = requireCompletedDownloadArtifact(operationId, requiredOwner, true);
+        if (artifact.state() != ArtifactState.READY || !(artifact.content() instanceof ContentDigest.Sealed(Digest sealedSha256))) {
             throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_NOT_READY);
         }
-        requireNotExpired(artifact, ArtifactErrorCode.ARTIFACT_EXPIRED);
+        requireNotExpired(artifact);
         long total = artifact.spec().sizeBytes();
         if (offsetBytes > total) {
             throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_INVALID_RANGE);
@@ -443,7 +448,7 @@ public class DirectTransferService {
             pageBytes.length,
             nextOffset,
             total,
-            sealed.sha256().hex(),
+            sealedSha256.hex(),
             eof,
             artifact.expiresAt().toEpochMilli()
         );
@@ -451,7 +456,7 @@ public class DirectTransferService {
 
     /** Finds and validates a completed download's artifact for capability download streaming. */
     public VerifiedDownload requireVerifiedDownload(OperationId operationId) {
-        return requireVerifiedDownload(operationId, null, (artifact, sha256) -> true);
+        return requireVerifiedDownload(operationId, null, (_, _) -> true);
     }
 
     /** Finds and validates a completed download's artifact, verifying {@code beforeOpen} before opening the payload channel. */
@@ -461,7 +466,7 @@ public class DirectTransferService {
 
     /** Finds and validates a completed download's artifact, enforcing {@code requiredOwner} when non-null. */
     public VerifiedDownload requireVerifiedDownload(OperationId operationId, OwnerId requiredOwner) {
-        return requireVerifiedDownload(operationId, requiredOwner, (artifact, sha256) -> true);
+        return requireVerifiedDownload(operationId, requiredOwner, (_, _) -> true);
     }
 
     /** Finds and validates metadata and invokes {@code beforeOpen} before opening the payload channel. */
@@ -472,7 +477,19 @@ public class DirectTransferService {
     ) {
         Objects.requireNonNull(operationId, "operationId");
         Objects.requireNonNull(beforeOpen, "beforeOpen");
-        ArtifactRecord artifact = Objects.requireNonNull(readTx.execute(status -> {
+        ArtifactRecord artifact = requireCompletedDownloadArtifact(operationId, requiredOwner, false);
+        if (artifact.state() != ArtifactState.READY || !(artifact.content() instanceof ContentDigest.Sealed(Digest sealedSha256))) {
+            throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_NOT_READY);
+        }
+        requireNotExpired(artifact);
+        if (!beforeOpen.test(artifact, sealedSha256)) {
+            throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_NOT_READY);
+        }
+        return new VerifiedDownload(artifact, sealedSha256, payloads.open(artifact.id()));
+    }
+
+    private ArtifactRecord requireCompletedDownloadArtifact(OperationId operationId, OwnerId requiredOwner, boolean requireCurrentTarget) {
+        return Objects.requireNonNull(readTx.execute(_ -> {
             Operation op = requireJournal().find(operationId)
                 .orElseThrow(() -> new RequestRefusedException(RequestErrorCode.OPERATION_NOT_FOUND));
             if (requiredOwner != null && !requiredOwner.equals(op.owner())) {
@@ -481,22 +498,17 @@ public class DirectTransferService {
             if (op.kind() != OperationKind.DOWNLOAD || op.state() != OperationState.COMPLETED) {
                 throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_NOT_READY);
             }
+            if (requireCurrentTarget) {
+                targets.requireAt(op.targetId(), op.targetRevision());
+            }
             return registry.findByOperation(operationId)
                 .orElseThrow(() -> new RequestRefusedException(ArtifactErrorCode.ARTIFACT_NOT_FOUND));
         }), "artifact");
-        if (artifact.state() != ArtifactState.READY || !(artifact.content() instanceof ContentDigest.Sealed sealed)) {
-            throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_NOT_READY);
-        }
-        requireNotExpired(artifact, ArtifactErrorCode.ARTIFACT_EXPIRED);
-        if (!beforeOpen.test(artifact, sealed.sha256())) {
-            throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_NOT_READY);
-        }
-        return new VerifiedDownload(artifact, sealed.sha256(), payloads.open(artifact.id()));
     }
 
-    private static boolean matchesTransferOwner(ArtifactRecord record, OwnerId requiredOwner) {
-        return record.spec().origin() instanceof ArtifactOrigin.Transfer transfer
-            && requiredOwner.equals(transfer.owner());
+    private static boolean belongsToAnotherOwner(ArtifactRecord record, OwnerId requiredOwner) {
+        return !(record.spec().origin() instanceof ArtifactOrigin.Transfer transfer)
+            || !requiredOwner.equals(transfer.owner());
     }
 
     /** Parses and validates a target remote path using the target's OS path syntax. */
@@ -523,31 +535,10 @@ public class DirectTransferService {
         }
     }
 
-    private void requireNotExpired(ArtifactRecord record, ArtifactErrorCode code) {
+    private void requireNotExpired(ArtifactRecord record) {
         if (record.spec().retention() == ArtifactRetention.RELEASABLE && !clock.instant().isBefore(record.expiresAt())) {
-            throw new RequestRefusedException(code);
+            throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_EXPIRED);
         }
-    }
-
-    private Digest hashStoredBytes(ArtifactRecord record) {
-        StreamDigest whole = StreamDigest.sha256();
-        if (record.spec().sizeBytes() == 0) {
-            return whole.finishSha256();
-        }
-        try (PayloadRead read = payloads.open(record.id())) {
-            ByteBuffer buffer = ByteBuffer.allocate(ChunkDigest.MAX_CHUNK_BYTES);
-            long remaining = record.spec().sizeBytes();
-            while (remaining > 0 && read.channel().read(buffer) >= 0) {
-                buffer.flip();
-                int take = (int) Math.min(buffer.remaining(), remaining);
-                whole.update(buffer.array(), 0, take);
-                remaining -= take;
-                buffer.clear();
-            }
-        } catch (IOException e) {
-            throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR, e);
-        }
-        return whole.finishSha256();
     }
 
     private byte[] readRange(ArtifactId id, long offsetBytes, int length, long totalBytes) {
@@ -565,8 +556,11 @@ public class DirectTransferService {
                     buffer.limit(remaining);
                 }
                 int n = read.channel().read(buffer);
-                if (n <= 0) {
-                    break;
+                if (n < 0) {
+                    throw new IOException("Unexpected EOF reading stored payload bytes (" + remaining + " bytes remaining)");
+                }
+                if (n == 0) {
+                    throw new IOException("Payload channel returned 0 bytes before reaching end-of-stream");
                 }
                 buffer.flip();
                 out.write(buffer.array(), 0, n);
@@ -583,7 +577,15 @@ public class DirectTransferService {
             return;
         }
         if (channel instanceof SeekableByteChannel seekable) {
+            long size = seekable.size();
+            if (size < bytesToSkip) {
+                throw new IOException("Unexpected EOF while skipping stored payload (" + (bytesToSkip - size) + " bytes short)");
+            }
             seekable.position(bytesToSkip);
+            long actualPosition = seekable.position();
+            if (actualPosition != bytesToSkip) {
+                throw new IOException("Unexpected EOF while seeking stored payload (expected offset " + bytesToSkip + ", got " + actualPosition + ")");
+            }
             return;
         }
         ByteBuffer scratch = ByteBuffer.allocate((int) Math.min(16384L, bytesToSkip));
@@ -595,7 +597,10 @@ public class DirectTransferService {
             }
             int read = channel.read(scratch);
             if (read < 0) {
-                break;
+                throw new IOException("Unexpected EOF while skipping stored payload (" + remaining + " bytes remaining)");
+            }
+            if (read == 0) {
+                throw new IOException("Payload channel returned 0 bytes while skipping before end-of-stream");
             }
             remaining -= read;
         }

@@ -1,5 +1,6 @@
 package io.github.jaeseongs95.opermand.client.watch;
 
+import java.io.Serial;
 import java.net.URI;
 import java.util.List;
 
@@ -57,6 +58,7 @@ public interface OperationObserver {
     }
 
     final class OperationObserveException extends RuntimeException {
+        @Serial
         private static final long serialVersionUID = 1L;
         private final int statusCode;
         private final String errorCode;

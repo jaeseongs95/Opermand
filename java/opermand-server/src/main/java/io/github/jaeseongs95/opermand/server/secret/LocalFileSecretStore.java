@@ -1,6 +1,5 @@
 package io.github.jaeseongs95.opermand.server.secret;
 
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
@@ -197,11 +196,12 @@ public class LocalFileSecretStore implements SecretProvider {
     private static String readBoundedUtf8(Path candidate, SecretReference reference) {
         byte[] transfer = new byte[Math.min(4096, MAX_SECRET_BYTES)];
         byte[] raw = null;
+        CharBuffer decoded = null;
         try (FileChannel channel = FileChannel.open(candidate, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
             if (channel.size() > MAX_SECRET_BYTES) {
                 throw new SecretResolutionException(reference, "Secret file exceeds maximum size of " + MAX_SECRET_BYTES + " bytes");
             }
-            ByteArrayOutputStream out = new ByteArrayOutputStream((int) Math.min(channel.size(), MAX_SECRET_BYTES));
+            raw = new byte[(int) Math.min(channel.size(), MAX_SECRET_BYTES)];
             ByteBuffer buf = ByteBuffer.wrap(transfer);
             int total = 0;
             while (true) {
@@ -210,17 +210,23 @@ public class LocalFileSecretStore implements SecretProvider {
                 if (n < 0) {
                     break;
                 }
-                total += n;
-                if (total > MAX_SECRET_BYTES) {
+                if (total + n > MAX_SECRET_BYTES) {
                     throw new SecretResolutionException(reference, "Secret file exceeds maximum size of " + MAX_SECRET_BYTES + " bytes");
                 }
-                out.write(transfer, 0, n);
+                if (total + n > raw.length) {
+                    int nextCap = Math.clamp(Math.max((long) total + n, raw.length * 2L), 256, MAX_SECRET_BYTES);
+                    byte[] grown = new byte[nextCap];
+                    System.arraycopy(raw, 0, grown, 0, total);
+                    Arrays.fill(raw, (byte) 0);
+                    raw = grown;
+                }
+                System.arraycopy(transfer, 0, raw, total, n);
+                total += n;
             }
-            raw = out.toByteArray();
-            CharBuffer decoded = StandardCharsets.UTF_8.newDecoder()
+            decoded = StandardCharsets.UTF_8.newDecoder()
                 .onMalformedInput(CodingErrorAction.REPORT)
                 .onUnmappableCharacter(CodingErrorAction.REPORT)
-                .decode(ByteBuffer.wrap(raw));
+                .decode(ByteBuffer.wrap(raw, 0, total));
             return decoded.toString();
         } catch (CharacterCodingException ex) {
             throw new SecretResolutionException(reference, "Secret file is not valid UTF-8", ex);
@@ -230,6 +236,9 @@ public class LocalFileSecretStore implements SecretProvider {
             Arrays.fill(transfer, (byte) 0);
             if (raw != null) {
                 Arrays.fill(raw, (byte) 0);
+            }
+            if (decoded != null && decoded.hasArray()) {
+                Arrays.fill(decoded.array(), '\0');
             }
         }
     }

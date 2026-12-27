@@ -44,13 +44,19 @@ import org.apache.sshd.client.future.OpenFuture;
 import org.apache.sshd.client.session.ClientSession;
 import org.apache.sshd.common.future.CloseFuture;
 import org.apache.sshd.common.util.net.SshdSocketAddress;
+import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.springframework.core.task.TaskExecutor;
 import org.springframework.scheduling.TaskScheduler;
+import org.springframework.scheduling.Trigger;
 import org.springframework.util.unit.DataSize;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
+@VeridgerKind("UNIT")
 @Timeout(60)
 class ForwardBoundaryTest {
 
@@ -77,6 +83,9 @@ class ForwardBoundaryTest {
                     }
                     yield directChannel;
                 }
+                case "equals" -> p == a[0];
+                case "hashCode" -> System.identityHashCode(p);
+                case "toString" -> "stub-forward-session";
                 default -> null;
             });
     }
@@ -122,17 +131,23 @@ class ForwardBoundaryTest {
 
     private static TaskScheduler noopScheduler() {
         return new TaskScheduler() {
-            @Override public ScheduledFuture<?> schedule(Runnable task, Instant startTime) {
+            @Override public @NonNull ScheduledFuture<?> schedule(@NonNull Runnable task, @NonNull Instant startTime) {
                 return (ScheduledFuture<?>) Proxy.newProxyInstance(
                     ScheduledFuture.class.getClassLoader(),
                     new Class<?>[] {ScheduledFuture.class},
-                    (p, m, a) -> "cancel".equals(m.getName()) ? true : null);
+                    (p, m, a) -> switch (m.getName()) {
+                        case "cancel" -> true;
+                        case "equals" -> p == a[0];
+                        case "hashCode" -> System.identityHashCode(p);
+                        case "toString" -> "stub-future";
+                        default -> null;
+                    });
             }
-            @Override public ScheduledFuture<?> schedule(Runnable t, org.springframework.scheduling.Trigger tr) { throw new UnsupportedOperationException(); }
-            @Override public ScheduledFuture<?> scheduleAtFixedRate(Runnable t, Instant s, Duration p) { throw new UnsupportedOperationException(); }
-            @Override public ScheduledFuture<?> scheduleAtFixedRate(Runnable t, Duration p) { throw new UnsupportedOperationException(); }
-            @Override public ScheduledFuture<?> scheduleWithFixedDelay(Runnable t, Instant s, Duration d) { throw new UnsupportedOperationException(); }
-            @Override public ScheduledFuture<?> scheduleWithFixedDelay(Runnable t, Duration d) { throw new UnsupportedOperationException(); }
+            @Override public @Nullable ScheduledFuture<?> schedule(@NonNull Runnable t, @NonNull Trigger tr) { throw new UnsupportedOperationException(); }
+            @Override public @NonNull ScheduledFuture<?> scheduleAtFixedRate(@NonNull Runnable t, @NonNull Instant s, @NonNull Duration p) { throw new UnsupportedOperationException(); }
+            @Override public @NonNull ScheduledFuture<?> scheduleAtFixedRate(@NonNull Runnable t, @NonNull Duration p) { throw new UnsupportedOperationException(); }
+            @Override public @NonNull ScheduledFuture<?> scheduleWithFixedDelay(@NonNull Runnable t, @NonNull Instant s, @NonNull Duration d) { throw new UnsupportedOperationException(); }
+            @Override public @NonNull ScheduledFuture<?> scheduleWithFixedDelay(@NonNull Runnable t, @NonNull Duration d) { throw new UnsupportedOperationException(); }
         };
     }
 
@@ -140,6 +155,7 @@ class ForwardBoundaryTest {
         return TestChannelLeases.create(session, false, 3, FIXED_CLOCK).lease();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4190")
     @Test
     @DisplayName("LocalForward handles already-closed session on start, rejected executor, runtime error in release, and close/await failures")
     void localForwardStartReleaseAndCloseErrorPaths() throws Exception {
@@ -184,7 +200,9 @@ class ForwardBoundaryTest {
                 @Override public Socket accept() throws IOException {
                     taskStarted.countDown();
                     try {
-                        blockTask.await(5, TimeUnit.SECONDS);
+                        if (!blockTask.await(5, TimeUnit.SECONDS)) {
+                            throw new IOException("block wait timed out");
+                        }
                     } catch (InterruptedException ignored) {
                         Thread.currentThread().interrupt();
                     }
@@ -198,6 +216,7 @@ class ForwardBoundaryTest {
         } finally {
             blockTask.countDown();
             pool.shutdownNow();
+            assertThat(pool.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
         }
 
         AtomicBoolean acceptedClosed = new AtomicBoolean();
@@ -215,10 +234,18 @@ class ForwardBoundaryTest {
         fwdAlreadyClosing.acceptOne();
         assertThat(acceptedClosed).isTrue();
 
+        acceptedClosed.set(false);
         LocalForward fwdStreamErr = new LocalForward(leaseOf(stubSession(true, false, okCh, null)), okCh, oneShot, Duration.ofMillis(30), Runnable::run);
         fwdStreamErr.acceptOne();
+        assertThat(acceptedClosed).as("stream failure closes accepted socket").isTrue();
+        assertThat(fwdStreamErr.release()).isEqualTo(CleanupState.COMPLETE);
 
-        fwdStreamErr.spawn(() -> { throw new RuntimeException("pump boom"); });
+        AtomicBoolean spawnRan = new AtomicBoolean();
+        org.assertj.core.api.Assertions.assertThatCode(() -> fwdStreamErr.spawn(() -> {
+            spawnRan.set(true);
+            throw new RuntimeException("pump boom");
+        })).doesNotThrowAnyException();
+        assertThat(spawnRan).isTrue();
 
         LocalForward.shutdownOutputQuietly(null);
         LocalForward.shutdownOutputQuietly(closingSocket);
@@ -227,6 +254,7 @@ class ForwardBoundaryTest {
         LocalForward.shutdownOutputQuietly(closedSock);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4191")
     @Test
     @DisplayName("MinaRemoteForwarder covers post-acquire cancel, channel create/open failures, start rejection, and closeQuietly")
     void minaRemoteForwarderErrorPaths() throws Exception {
@@ -258,7 +286,7 @@ class ForwardBoundaryTest {
                 .isEqualTo(new ForwardOpenResult.Refused(TransferFailureCause.CHANNEL_OPEN_FAILED));
 
             MinaRemoteForwarder rejectingFwd = new MinaRemoteForwarder(adapter.pool(), opening, noopScheduler(),
-                task -> { throw new RejectedExecutionException("busy"); }, FIXED_CLOCK);
+                _ -> { throw new RejectedExecutionException("busy"); }, FIXED_CLOCK);
             ChannelDirectTcpip okCh = stubDirectChannel(true, null);
             TestChannelLeases.Handle hStartFail = TestChannelLeases.create(stubSession(true, false, okCh, null), false, 3, FIXED_CLOCK);
             assertThat(rejectingFwd.openOn(req, new ExecutionControl(new CancelSource(), () -> { }), hStartFail.lease()))
@@ -271,22 +299,7 @@ class ForwardBoundaryTest {
 
             // RuntimeException during channel open wait attaches channel.close(true) failure as suppressed
             SshdSocketAddress addr = new SshdSocketAddress("127.0.0.1", 8080);
-            ChannelDirectTcpip runtimeFailChannel = new ChannelDirectTcpip(addr, addr) {
-                @Override
-                public OpenFuture open() {
-                    return new DefaultOpenFuture("open", new Object()) {
-                        @Override
-                        public OpenFuture addListener(org.apache.sshd.common.future.SshFutureListener<OpenFuture> listener) {
-                            throw new IllegalStateException("primary forward open runtime failure");
-                        }
-                    };
-                }
-
-                @Override
-                protected void preClose() {
-                    throw new IllegalArgumentException("channel close runtime failure");
-                }
-            };
+            ChannelDirectTcpip runtimeFailChannel = runtimeFailDirectChannel(addr);
             TestChannelLeases.Handle hRuntimeFail = TestChannelLeases.create(stubSession(true, false, runtimeFailChannel, null), false, 3, FIXED_CLOCK);
             org.assertj.core.api.Assertions.assertThatThrownBy(
                 () -> fwd.openOn(req, new ExecutionControl(new CancelSource(), () -> { }), hRuntimeFail.lease())
@@ -298,5 +311,24 @@ class ForwardBoundaryTest {
                     assertThat(ex.getSuppressed()[0]).isInstanceOf(IllegalArgumentException.class).hasMessage("channel close runtime failure");
                 });
         }
+    }
+
+    private static ChannelDirectTcpip runtimeFailDirectChannel(SshdSocketAddress addr) {
+        return new ChannelDirectTcpip(addr, addr) {
+            @Override
+            public OpenFuture open() {
+                return new DefaultOpenFuture("open", new Object()) {
+                    @Override
+                    public OpenFuture addListener(org.apache.sshd.common.future.SshFutureListener<OpenFuture> listener) {
+                        throw new IllegalStateException("primary forward open runtime failure");
+                    }
+                };
+            }
+
+            @Override
+            protected void preClose() {
+                throw new IllegalArgumentException("channel close runtime failure");
+            }
+        };
     }
 }

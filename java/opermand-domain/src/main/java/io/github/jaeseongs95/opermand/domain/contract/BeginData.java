@@ -20,7 +20,7 @@ public record BeginData(String id, long received, long sequence, long size, Stri
         }
     }
 
-    /** The begin data of a transfer, with the chunk size of the contract filled in. */
+    /** The {@code artifact-begin} data of a transfer, with the chunk size of the contract filled in. */
     public static BeginData of(TransferData transfer) {
         return new BeginData(transfer.id(), transfer.received(), transfer.sequence(), transfer.size(), transfer.sha256(), transfer.expiresAt(), transfer.targetId(),
             transfer.targetRevision(), MAX_CHUNK_BYTES);

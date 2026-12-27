@@ -18,7 +18,8 @@ IMAGE = 'ubuntu@sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce11
 
 def sha(path):
     with open(path, 'rb') as fh:
-        return hashlib.file_digest(fh, 'sha256').hexdigest()
+        digest = hashlib.file_digest(fh, 'sha256').hexdigest()
+    return digest
 
 
 def write_bundle(destination, runtime, notices):
@@ -29,7 +30,12 @@ def write_bundle(destination, runtime, notices):
         for p in root.rglob('*'):
             if p.is_symlink() or (hasattr(p, 'is_junction') and p.is_junction()):
                 raise RuntimeError('non-regular entry in private bundle')
-    modes = {item['path']: item['mode'] for item in json.loads((runtime / 'manifest.json').read_text())['files']}
+    modes = {}
+    for item in json.loads((runtime / 'manifest.json').read_text(encoding='utf-8'))['files']:
+        mode = item['mode']
+        if isinstance(mode, bool) or not isinstance(mode, int) or (mode & ~0o777) != 0 or (mode & 0o022) != 0:
+            raise RuntimeError(f"unsafe mode in manifest for {item.get('path')}: {mode!r}")
+        modes[item['path']] = mode
 
     def metadata(member):
         if member.isdir():
@@ -66,11 +72,11 @@ def main():
     out.mkdir(parents=True, exist_ok=False)
     overlay = pathlib.Path(__file__).resolve().parent
 
-    def run(argv, log, timeout=900, **kw):
-        with (out / log).open('wb') as f:
+    def run(argv, log_name, timeout=900, **kw):
+        with (out / log_name).open('wb') as f:
             r = subprocess.run([str(x) for x in argv], stdout=f, stderr=subprocess.STDOUT, timeout=timeout, **kw)
         if r.returncode:
-            raise RuntimeError(f'{log}: exit {r.returncode}')
+            raise RuntimeError(f'{log_name}: exit {r.returncode}')
 
     archive = out / 'upstream.tar.gz'
     if args.archive:
@@ -135,11 +141,11 @@ def main():
             shutil.copyfile(lib, target)
             target.chmod(0o644)
     run([executable, '/opermand-input-capabilities'], 'capabilities.json', 10, env={'PATH': '/usr/bin:/bin', 'HOME': '/nonexistent'})
-    capabilities = json.loads((out / 'capabilities.json').read_text())
+    capabilities = json.loads((out / 'capabilities.json').read_text(encoding='utf-8'))
     if capabilities != {'protocol': 'opermand-native-input/1', 'upstreamCommit': PIN, 'patchDigest': digest}:
         raise RuntimeError('capability mismatch')
     run(['ldd', executable], 'ldd.txt', 10)
-    linked = (out / 'ldd.txt').read_text()
+    linked = (out / 'ldd.txt').read_text(encoding='utf-8')
     if 'not found' in linked:
         raise RuntimeError('missing runtime library')
     for name in ('libfreerdp3.so.3', 'libfreerdp-client3.so.3', 'libwinpr3.so.3'):
@@ -171,7 +177,7 @@ def main():
         'executable': 'bin/xfreerdp3',
         'files': files,
     }
-    (runtime / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
+    (runtime / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
     notices = out / 'source'
     notices.mkdir()
     shutil.copyfile(out / 'freerdp-input.patch', notices / 'freerdp-input.patch')
@@ -193,13 +199,14 @@ def main():
             },
             indent=2,
         )
-        + '\n'
+        + '\n',
+        encoding='utf-8',
     )
     shutil.copyfile(build / 'CMakeCache.txt', notices / 'CMakeCache.txt')
     run(['cc', '--version'], 'compiler.txt', 10)
     run(['dpkg-query', '-W'], 'build-packages.txt', 10)
-    for log in ('compiler.txt', 'build-packages.txt', 'ldd.txt', 'readelf.txt', 'capabilities.json', 'protocol-test.log'):
-        shutil.copyfile(out / log, notices / log)
+    for log_file in ('compiler.txt', 'build-packages.txt', 'ldd.txt', 'readelf.txt', 'capabilities.json', 'protocol-test.log'):
+        shutil.copyfile(out / log_file, notices / log_file)
     write_bundle(out / 'freerdp-input-v1-linux-x64.tgz', runtime, notices)
     print(
         json.dumps(

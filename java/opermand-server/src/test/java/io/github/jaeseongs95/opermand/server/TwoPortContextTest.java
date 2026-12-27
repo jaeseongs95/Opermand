@@ -19,18 +19,25 @@ import org.junit.jupiter.api.io.TempDir;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
+import org.springframework.aop.support.AopUtils;
+import org.springframework.transaction.interceptor.BeanFactoryTransactionAttributeSourceAdvisor;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
+import io.github.jaeseongs95.opermand.app.device.DeviceTokenService;
 import io.github.jaeseongs95.opermand.app.maintenance.MaintenanceStore;
+import io.github.jaeseongs95.opermand.app.operation.ApprovalJudge;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * verifies the real two-port {@link PortalServerApplication}
  * parent + isolated MCP/admin child contexts, strict bean isolation, standard response headers, Actuator {@code /health}
  * on MCP port only (zero detail disclosure, parent indicator propagation), and clean parent-driven shutdown.
  */
+@VeridgerKind("INT")
 class TwoPortContextTest {
 
     private static final String MCP_TOKEN = "mcp-secret-token-for-two-port-test";
@@ -41,6 +48,7 @@ class TwoPortContextTest {
     private record Reply(int status, HttpHeaders headers, String body) {
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1005")
     @Test
     @DisplayName("& isolates MCP and admin child contexts, exposes minimal /health on MCP port only, and shuts down cleanly")
     void isolatesChildContextsExposesHealthOnMcpPortOnlyAndClosesCleanly(@TempDir Path root) throws Exception {
@@ -88,6 +96,11 @@ class TwoPortContextTest {
             assertThat(portal.admin().getBeansOfType(McpSyncServer.class)).isEmpty();
             assertThat(portal.mcp().getBeansOfType(ClientRegistrationRepository.class)).isEmpty();
             assertThat(portal.admin().getBeansOfType(ClientRegistrationRepository.class)).isEmpty();
+
+            // Production parent context must enable @Transactional proxy advice for app services
+            assertThat(portal.parent().getBeansOfType(BeanFactoryTransactionAttributeSourceAdvisor.class)).isNotEmpty();
+            assertThat(AopUtils.isAopProxy(portal.parent().getBean(DeviceTokenService.class))).isTrue();
+            assertThat(AopUtils.isAopProxy(portal.parent().getBean(ApprovalJudge.class))).isTrue();
 
             mcpHttp = RestClient.create("http://127.0.0.1:" + portal.mcpPort());
             adminHttp = RestClient.create("http://127.0.0.1:" + portal.adminPort());
@@ -142,14 +155,16 @@ class TwoPortContextTest {
         assertThatThrownBy(() -> get(adminHttp, "/api/session", null)).isInstanceOf(ResourceAccessException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1006")
     @Test
     @DisplayName("resolveVersion falls back to current version when manifest metadata is absent or blank and trims explicit values")
     void resolveVersionHandlesMissingBlankAndExplicitMetadata() {
-        assertThat(PortalServerApplication.resolveVersion(null)).isEqualTo("4.5.3");
-        assertThat(PortalServerApplication.resolveVersion("   ")).isEqualTo("4.5.3");
-        assertThat(PortalServerApplication.resolveVersion(" 4.5.3 ")).isEqualTo("4.5.3");
+        assertThat(PortalServerApplication.resolveVersion(null)).isEqualTo("4.5.4");
+        assertThat(PortalServerApplication.resolveVersion("   ")).isEqualTo("4.5.4");
+        assertThat(PortalServerApplication.resolveVersion(" 4.5.4 ")).isEqualTo("4.5.4");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1007")
     @Test
     @DisplayName("Validates TOML profile config before running ExpandOnStart DB migrations so failed upgrades never advance DB schema")
     void validatesProfilesBeforeRunningExpandMigrations(@TempDir Path root) throws Exception {
@@ -187,20 +202,16 @@ class TwoPortContextTest {
             nonexistentUnknownKey = true
             """, StandardCharsets.UTF_8);
 
-        Map<String, Object> props = new LinkedHashMap<>();
-        props.put("bridge.data.dir", dataDir.toString());
-        props.put("bridge.config.path", badProfiles.toString());
-        props.put("bridge.targets", "stub_ro=broken");
-        props.put("bridge.mcp.port", "0");
-        props.put("bridge.mcp.token", MCP_TOKEN);
-        props.put("bridge.admin.auth.mode", "token");
-        props.put("bridge.admin.token", ADMIN_TOKEN);
-        props.put("bridge.admin.origin", ADMIN_ORIGIN);
-        props.put("bridge.host.key.mode", "tofu");
+        Map<String, Object> props = baseFailureProps(dataDir, badProfiles);
 
         PortalServerApplication app = new PortalServerApplication();
-        assertThatThrownBy(() -> app.start(new String[0], props, Map.of("server.port", "0"), Map.of("server.port", "0")))
-            .isInstanceOf(RuntimeException.class);
+        assertThatThrownBy(() -> {
+            try (PortalServerApplication.RunningPortal unexpected = app.start(
+                new String[0], props, Map.of("server.port", "0"), Map.of("server.port", "0")
+            )) {
+                org.assertj.core.api.Assertions.fail("Expected startup to fail, but started on ports " + unexpected.mcpPort() + "/" + unexpected.adminPort());
+            }
+        }).isInstanceOf(RuntimeException.class);
         assertThat(Files.exists(dataDir.resolve("portal.mv.db"))).isFalse();
 
         // 3. Invalid BRIDGE_ADMIN_AUTH_MODE (webSecuritySettings) also fails BEFORE DB migrations run
@@ -220,9 +231,28 @@ class TwoPortContextTest {
         authFailProps.put("bridge.data.dir", authFailDir.toString());
         authFailProps.put("bridge.config.path", okProfiles.toString());
         authFailProps.put("bridge.admin.auth.mode", "invalid_mode");
-        assertThatThrownBy(() -> app.start(new String[0], authFailProps, Map.of("server.port", "0"), Map.of("server.port", "0")))
-            .isInstanceOf(RuntimeException.class);
+        assertThatThrownBy(() -> {
+            try (PortalServerApplication.RunningPortal unexpected = app.start(
+                new String[0], authFailProps, Map.of("server.port", "0"), Map.of("server.port", "0")
+            )) {
+                org.assertj.core.api.Assertions.fail("Expected startup to fail, but started on ports " + unexpected.mcpPort() + "/" + unexpected.adminPort());
+            }
+        }).isInstanceOf(RuntimeException.class);
         assertThat(Files.exists(authFailDir.resolve("portal.mv.db"))).isFalse();
+    }
+
+    private static Map<String, Object> baseFailureProps(Path dataDir, Path profiles) {
+        Map<String, Object> props = new LinkedHashMap<>();
+        props.put("bridge.data.dir", dataDir.toString());
+        props.put("bridge.config.path", profiles.toString());
+        props.put("bridge.targets", "stub_ro=broken");
+        props.put("bridge.mcp.port", "0");
+        props.put("bridge.mcp.token", MCP_TOKEN);
+        props.put("bridge.admin.auth.mode", "token");
+        props.put("bridge.admin.token", ADMIN_TOKEN);
+        props.put("bridge.admin.origin", ADMIN_ORIGIN);
+        props.put("bridge.host.key.mode", "tofu");
+        return props;
     }
 
     private static Reply get(RestClient client, String path, String authorization) {
@@ -230,7 +260,7 @@ class TwoPortContextTest {
         if (authorization != null) {
             req = req.header(HttpHeaders.AUTHORIZATION, authorization);
         }
-        return req.exchange((request, response) -> new Reply(
+        return req.exchange((_, response) -> new Reply(
             response.getStatusCode().value(),
             response.getHeaders(),
             new String(response.getBody().readAllBytes(), StandardCharsets.UTF_8)
@@ -244,7 +274,7 @@ class TwoPortContextTest {
         if (authorization != null) {
             req = req.header(HttpHeaders.AUTHORIZATION, authorization);
         }
-        return req.body(body).exchange((request, response) -> new Reply(
+        return req.body(body).exchange((_, response) -> new Reply(
             response.getStatusCode().value(),
             response.getHeaders(),
             new String(response.getBody().readAllBytes(), StandardCharsets.UTF_8)

@@ -43,11 +43,15 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
+@VeridgerKind("INT")
 class ClientUploadServiceTest {
 
     private static final String UUID_TEXT = "12345678-1234-4234-8234-123456789abc";
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0492")
     @Test
     @DisplayName("B-2a client upload streams chunks over HttpUploadTransport, verifies X-Chunk-SHA256, and confirms READY stat")
     void endToEndHttpUploadOverEmbeddedServer(@TempDir Path tempDir) throws Exception {
@@ -70,22 +74,25 @@ class ClientUploadServiceTest {
             server.start();
 
             URI origin = URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/");
-            HttpUploadTransport transport = new HttpUploadTransport(HttpClient.newHttpClient(), mapper);
-            ClientUploadService service = new ClientUploadService(transport, digester, 512);
+            try (HttpClient httpClient = HttpClient.newHttpClient()) {
+                HttpUploadTransport transport = new HttpUploadTransport(httpClient, mapper);
+                ClientUploadService service = new ClientUploadService(transport, digester, 512);
 
-            RequestKey opKey = new RequestKey("upload-test-key-0001");
-            ClientUploadService.StagedUploadResult result = service.upload(origin, "Bearer tok-123", opKey, uploadFile);
+                RequestKey opKey = new RequestKey("upload-test-key-0001");
+                ClientUploadService.StagedUploadResult result = service.upload(origin, "Bearer tok-123", opKey, uploadFile);
 
-            assertThat(result.uuid()).isEqualTo(ArtifactUuid.parse(UUID_TEXT));
-            assertThat(result.size()).isEqualTo(payload.length);
-            assertThat(result.sha256()).isEqualTo(digester.digest(payload));
-            assertThat(authSeen.get()).isEqualTo("Bearer tok-123");
-            assertThat(chunks.size()).isEqualTo((payload.length + 511) / 512);
+                assertThat(result.uuid()).isEqualTo(ArtifactUuid.parse(UUID_TEXT));
+                assertThat(result.size()).isEqualTo(payload.length);
+                assertThat(result.sha256()).isEqualTo(digester.digest(payload));
+                assertThat(authSeen.get()).isEqualTo("Bearer tok-123");
+                assertThat(chunks.size()).isEqualTo((payload.length + 511) / 512);
+            }
         } finally {
             server.stop(0);
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0493")
     @Test
     @DisplayName("ClientUploadService and HttpUploadTransport reject non-regular files, bad chunk sizes, mismatched stats, and non-2xx responses")
     void validationAndErrorPaths(@TempDir Path tempDir) throws Exception {
@@ -111,42 +118,44 @@ class ClientUploadServiceTest {
         assertThatThrownBy(() -> new ClientUploadService(notReady, digester).upload(URI.create("https://approve.example.test"), "Bearer t", new RequestKey("upload-test-key-0005"), tempDir))
             .isInstanceOf(IllegalArgumentException.class);
 
-        HttpUploadTransport transport = new HttpUploadTransport(HttpClient.newHttpClient(), mapper);
-        assertThatThrownBy(() -> transport.complete(URI.create("ftp://invalid"), "Bearer t", uuid))
-            .isInstanceOf(IllegalArgumentException.class);
+        try (HttpClient httpClient = HttpClient.newHttpClient()) {
+            HttpUploadTransport transport = new HttpUploadTransport(httpClient, mapper);
+            assertThatThrownBy(() -> transport.complete(URI.create("ftp://invalid"), "Bearer t", uuid))
+                .isInstanceOf(IllegalArgumentException.class);
 
-        HttpServer errorServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        try {
-            errorServer.createContext("/api/artifacts", exchange -> {
-                byte[] resp = "{\"error\":\"denied\"}".getBytes(StandardCharsets.UTF_8);
-                exchange.sendResponseHeaders(403, resp.length);
-                exchange.getResponseBody().write(resp);
-                exchange.close();
-            });
-            errorServer.start();
-            URI origin = URI.create("http://127.0.0.1:" + errorServer.getAddress().getPort());
-            assertThatThrownBy(() -> transport.begin(origin, "Bearer t", new RequestKey("upload-test-key-0006"), new FileName("a.txt"), 5, digester.digestUtf8("hello")))
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("403");
-        } finally {
-            errorServer.stop(0);
-        }
+            HttpServer errorServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+            try {
+                errorServer.createContext("/api/artifacts", exchange -> {
+                    byte[] resp = "{\"error\":\"denied\"}".getBytes(StandardCharsets.UTF_8);
+                    exchange.sendResponseHeaders(403, resp.length);
+                    exchange.getResponseBody().write(resp);
+                    exchange.close();
+                });
+                errorServer.start();
+                URI origin = URI.create("http://127.0.0.1:" + errorServer.getAddress().getPort());
+                assertThatThrownBy(() -> transport.begin(origin, "Bearer t", new RequestKey("upload-test-key-0006"), new FileName("a.txt"), 5, digester.digestUtf8("hello")))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("403");
+            } finally {
+                errorServer.stop(0);
+            }
 
-        HttpServer badJsonServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        try {
-            badJsonServer.createContext("/api/artifacts", exchange -> {
-                byte[] resp = "{\"chunkCount\":\"wrong\"}".getBytes(StandardCharsets.UTF_8);
-                exchange.sendResponseHeaders(200, resp.length);
-                exchange.getResponseBody().write(resp);
-                exchange.close();
-            });
-            badJsonServer.start();
-            URI origin = URI.create("http://127.0.0.1:" + badJsonServer.getAddress().getPort());
-            assertThatThrownBy(() -> transport.stat(origin, "Bearer t", uuid)).isInstanceOf(IllegalStateException.class);
-            assertThatThrownBy(() -> transport.putChunk(origin, "Bearer t", uuid, 0, new byte[] {1, 2}, digester.digest(new byte[] {1, 2})))
-                .isInstanceOf(IllegalStateException.class);
-        } finally {
-            badJsonServer.stop(0);
+            HttpServer badJsonServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+            try {
+                badJsonServer.createContext("/api/artifacts", exchange -> {
+                    byte[] resp = "{\"chunkCount\":\"wrong\"}".getBytes(StandardCharsets.UTF_8);
+                    exchange.sendResponseHeaders(200, resp.length);
+                    exchange.getResponseBody().write(resp);
+                    exchange.close();
+                });
+                badJsonServer.start();
+                URI origin = URI.create("http://127.0.0.1:" + badJsonServer.getAddress().getPort());
+                assertThatThrownBy(() -> transport.stat(origin, "Bearer t", uuid)).isInstanceOf(IllegalStateException.class);
+                assertThatThrownBy(() -> transport.putChunk(origin, "Bearer t", uuid, 0, new byte[] {1, 2}, digester.digest(new byte[] {1, 2})))
+                    .isInstanceOf(IllegalStateException.class);
+            } finally {
+                badJsonServer.stop(0);
+            }
         }
         // Upload rejects POSIX symlinks, NTFS junctions, and mixed-slash UNC paths, and times out on stalled servers
         Path targetDir = Files.createDirectories(tempDir.resolve("real-upload-dir"));
@@ -167,11 +176,12 @@ class ClientUploadServiceTest {
             .upload(URI.create("https://approve.example.test"), "Bearer t", new RequestKey("upload-test-key-0008"), Path.of("\\/server/share/file.bin")))
             .isInstanceOf(IllegalArgumentException.class);
 
-        try (java.net.ServerSocket stalled = new java.net.ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress())) {
+        try (java.net.ServerSocket stalled = new java.net.ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress());
+             HttpClient shortClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build()) {
             HttpUploadTransport shortTimeoutTransport = new HttpUploadTransport(
-                HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build(),
+                shortClient,
                 mapper,
-                origin -> Map.of(),
+                _ -> Map.of(),
                 Duration.ofMillis(150)
             );
             URI stalledOrigin = URI.create("http://127.0.0.1:" + stalled.getLocalPort());
@@ -236,21 +246,13 @@ class ClientUploadServiceTest {
         exchange.close();
     }
 
-    private static final class FixedStatusTransport implements UploadTransport {
-
-        private final ArtifactUuid beginUuid;
-        private final ArtifactUuid completeUuid;
-        private final String statusState;
-        private final long statusReceived;
-        private final Digest statusDigest;
-
-        private FixedStatusTransport(ArtifactUuid beginUuid, ArtifactUuid completeUuid, String statusState, long statusReceived, Digest statusDigest) {
-            this.beginUuid = beginUuid;
-            this.completeUuid = completeUuid;
-            this.statusState = statusState;
-            this.statusReceived = statusReceived;
-            this.statusDigest = statusDigest;
-        }
+    private record FixedStatusTransport(
+        ArtifactUuid beginUuid,
+        ArtifactUuid completeUuid,
+        String statusState,
+        long statusReceived,
+        Digest statusDigest
+    ) implements UploadTransport {
 
         @Override
         public ArtifactUuid begin(URI adminOrigin, String authorizationHeader, RequestKey operationKey, FileName fileName, long size, Digest sha256) {
@@ -273,6 +275,7 @@ class ClientUploadServiceTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0494")
     @Test
     @DisplayName("ClientUploadService rejects oversized chunk sizes, status UUID or digest mismatch, and vanished source file")
     void clientUploadAdditionalBoundaries(@TempDir Path tempDir) throws Exception {
@@ -351,8 +354,61 @@ class ClientUploadServiceTest {
             .upload(URI.create("https://approve.example.test"), "Bearer t", new RequestKey("upload-test-key-0009"), vanishing))
             .isInstanceOf(UncheckedIOException.class)
             .hasMessageContaining("chunk upload");
+
+        UploadTransport badAckUuid = new UploadTransport() {
+            @Override
+            public ArtifactUuid begin(URI adminOrigin, String authorizationHeader, RequestKey operationKey, FileName fileName, long size, Digest sha256) {
+                return uuid;
+            }
+
+            @Override
+            public ChunkAck putChunk(URI adminOrigin, String authorizationHeader, ArtifactUuid u, int seq, byte[] bytes, Digest chunkSha256) {
+                return new ChunkAck(otherUuid, seq + 1, bytes.length);
+            }
+
+            @Override
+            public ArtifactUuid complete(URI adminOrigin, String authorizationHeader, ArtifactUuid u) {
+                return uuid;
+            }
+
+            @Override
+            public StagedStatus stat(URI adminOrigin, String authorizationHeader, ArtifactUuid u) {
+                return new StagedStatus(uuid, "READY", 5, 5, digester.digestUtf8("hello"));
+            }
+        };
+        assertThatThrownBy(() -> new ClientUploadService(badAckUuid, digester)
+            .upload(URI.create("https://approve.example.test"), "Bearer t", new RequestKey("upload-test-key-0010"), regular))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("acknowledgment UUID mismatch");
+
+        UploadTransport badAckBytes = new UploadTransport() {
+            @Override
+            public ArtifactUuid begin(URI adminOrigin, String authorizationHeader, RequestKey operationKey, FileName fileName, long size, Digest sha256) {
+                return uuid;
+            }
+
+            @Override
+            public ChunkAck putChunk(URI adminOrigin, String authorizationHeader, ArtifactUuid u, int seq, byte[] bytes, Digest chunkSha256) {
+                return new ChunkAck(u, seq + 1, bytes.length - 1);
+            }
+
+            @Override
+            public ArtifactUuid complete(URI adminOrigin, String authorizationHeader, ArtifactUuid u) {
+                return uuid;
+            }
+
+            @Override
+            public StagedStatus stat(URI adminOrigin, String authorizationHeader, ArtifactUuid u) {
+                return new StagedStatus(uuid, "READY", 5, 5, digester.digestUtf8("hello"));
+            }
+        };
+        assertThatThrownBy(() -> new ClientUploadService(badAckBytes, digester)
+            .upload(URI.create("https://approve.example.test"), "Bearer t", new RequestKey("upload-test-key-0011"), regular))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("acknowledgment count or byte total mismatch");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0495")
     @Test
     @DisplayName("HttpUploadTransport handles https origin, IO and interrupt failures, 1xx status, invalid JSON, and typed field errors")
     void httpUploadTransportErrorAndFieldValidation() {
@@ -366,14 +422,27 @@ class ClientUploadServiceTest {
         HttpUploadTransport okHttps = new HttpUploadTransport(new StubHttpClient((req) -> stubResponse(req, 200, "{\"uuid\":\"" + UUID_TEXT + "\"}")), mapper);
         assertThat(okHttps.complete(httpsOrigin, "Bearer tok", uuid)).isEqualTo(uuid);
 
-        HttpUploadTransport ioFail = new HttpUploadTransport(new StubHttpClient((req) -> {
+        // Control characters in Authorization header are rejected without echoing the token value
+        String badAuth = "Bearer SECRET_UPLOAD_TOKEN_42\r\nX-Evil: 1";
+        assertThatThrownBy(() -> okHttps.complete(httpsOrigin, badAuth, uuid))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageNotContaining("SECRET_UPLOAD_TOKEN_42")
+            .hasMessageNotContaining("X-Evil");
+        assertThatThrownBy(() -> okHttps.stat(httpsOrigin, badAuth, uuid))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageNotContaining("SECRET_UPLOAD_TOKEN_42");
+        assertThatThrownBy(() -> okHttps.putChunk(httpsOrigin, badAuth, uuid, 0, chunk, chunkDigest))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageNotContaining("SECRET_UPLOAD_TOKEN_42");
+
+        HttpUploadTransport ioFail = new HttpUploadTransport(new StubHttpClient((_) -> {
             throw new IOException("connection reset");
         }), mapper);
         assertThatThrownBy(() -> ioFail.complete(httpsOrigin, "Bearer tok", uuid))
             .isInstanceOf(UncheckedIOException.class)
             .hasMessageContaining("Upload HTTP request failed");
 
-        HttpUploadTransport interrupted = new HttpUploadTransport(new StubHttpClient((req) -> {
+        HttpUploadTransport interrupted = new HttpUploadTransport(new StubHttpClient((_) -> {
             throw new InterruptedException("cancelled");
         }), mapper);
         try {
@@ -382,7 +451,7 @@ class ClientUploadServiceTest {
                 .hasMessageContaining("interrupted");
             assertThat(Thread.currentThread().isInterrupted()).isTrue();
         } finally {
-            Thread.interrupted();
+            boolean _ = Thread.interrupted();
         }
 
         HttpUploadTransport status199 = new HttpUploadTransport(new StubHttpClient((req) -> stubResponse(req, 199, "{}")), mapper);
@@ -445,7 +514,7 @@ class ClientUploadServiceTest {
 
             @Override
             public HttpHeaders headers() {
-                return HttpHeaders.of(Map.of(), (a, b) -> true);
+                return HttpHeaders.of(Map.of(), (_, _) -> true);
             }
 
             @Override

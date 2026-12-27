@@ -1,4 +1,5 @@
 export const LANG_STORAGE_KEY = 'opermand.lang';
+export const THEME_STORAGE_KEY = 'opermand.theme';
 
 export const UI_LOCALE = Object.freeze({
   AUTO: 'auto',
@@ -10,6 +11,41 @@ export const UI_THEME = Object.freeze({
   SYSTEM: 'system',
   LIGHT: 'light',
   DARK: 'dark',
+});
+
+export const OPERATION_KIND = Object.freeze({
+  COMMAND: 'command',
+  SOURCE: 'source',
+  UPLOAD: 'upload',
+  DOWNLOAD: 'download',
+  DESKTOP: 'desktop',
+});
+
+export const OPERATION_STATE = Object.freeze({
+  PENDING: 'pending',
+  QUEUED: 'queued',
+  STARTING: 'starting',
+  RUNNING: 'running',
+  TERMINATING: 'terminating',
+  COMPLETED: 'completed',
+  FAILED: 'failed',
+  CANCELLED: 'cancelled',
+  DENIED: 'denied',
+  EXPIRED: 'expired',
+  UNKNOWN: 'unknown',
+});
+
+export const RECONCILIATION_OUTCOME = Object.freeze({
+  COMPLETED: 'completed',
+  FAILED: 'failed',
+  NEVER_RAN: 'never_ran',
+});
+
+export const UI_STATUS_STATE = Object.freeze({
+  ACTIVE: 'active',
+  INACTIVE: 'inactive',
+  REVOKED: 'revoked',
+  CANCELLING: 'cancelling',
 });
 
 export const STRINGS = {
@@ -556,6 +592,13 @@ export const STRINGS = {
     terminalOnly: 'Terminal only',
     secretKeepPlaceholder: 'Configured (leave empty to keep existing value)',
     acknowledgeEnvRestart: 'Confirm environment changes and restart impact',
+    envAckRequiredHint: 'Check the confirmation box to enable Save and Restart.',
+    envErrAckRequired: 'Check the confirmation box before saving environment changes or restarting.',
+    envErrRevisionConflict: 'Settings changed on disk since this page loaded. Reload to get the latest values and try again.',
+    envErrKeyRemoved: 'This setting key has been removed and can no longer be edited.',
+    envErrKeyDisallowed: 'This setting key is not allowed to be edited.',
+    envErrKeyReadOnly: 'This setting key is read-only from the web console.',
+    envErrInvalidInput: 'One or more setting values are invalid. Check the field format, range, and related settings.',
     save: 'Save',
     restart: 'Restart service',
     restartHintAfterSave: 'Settings saved cleanly. Restart the service if edited values require a process reload.',
@@ -638,7 +681,9 @@ export const STRINGS = {
 
     statePending: 'Pending approval',
     stateQueued: 'Queued',
+    stateStarting: 'Starting',
     stateRunning: 'Running',
+    stateTerminating: 'Terminating',
     stateCompleted: 'Completed',
     stateFailed: 'Failed',
     stateDenied: 'Denied',
@@ -647,6 +692,14 @@ export const STRINGS = {
     stateCancelling: 'Cancelling',
     stateCancelled: 'Cancelled',
     stateNeverRan: 'Never ran',
+
+    unexpectedError: 'Unexpected error',
+    policyJsonInvalidObject: 'Invalid command policy JSON: expected an object with a targets array.',
+    serversCapacityLoadFailed: 'Could not load capacity settings.',
+    serversPolicyLoadFailed: 'Could not load command policy.',
+    serversDesktopLoadFailed: 'Could not load remote desktop controls.',
+    serversTargetsLoadFailed: 'Could not load servers list.',
+    oauthConsentLoadError: 'Could not check pending OAuth consent.',
 
     kindCommand: 'Command',
     kindSource: 'Source',
@@ -1197,6 +1250,13 @@ export const STRINGS = {
     terminalOnly: '터미널 전용',
     secretKeepPlaceholder: '설정됨 (기존 값을 유지하려면 비워 두세요)',
     acknowledgeEnvRestart: '환경설정 변경 및 서비스 재시작 영향 확인',
+    envAckRequiredHint: '저장 및 서비스 재시작을 활성화하려면 위 확인란에 체크하세요.',
+    envErrAckRequired: '환경설정을 저장하거나 서비스를 재시작하기 전에 확인란에 체크해 주세요.',
+    envErrRevisionConflict: '페이지를 연 뒤 서버의 설정 파일이 변경되었습니다. 새로고침하여 최신 값을 불러온 뒤 다시 시도해 주세요.',
+    envErrKeyRemoved: '제거된 설정 키이므로 편집할 수 없습니다.',
+    envErrKeyDisallowed: '편집이 허용되지 않은 설정 키입니다.',
+    envErrKeyReadOnly: '웹 콘솔에서 읽기 전용으로 보호되는 설정 키입니다.',
+    envErrInvalidInput: '입력한 설정 값이 유효하지 않습니다. 형식, 허용 범위 및 연관 설정 값을 확인해 주세요.',
     save: '저장',
     restart: '서비스 재시작',
     restartHintAfterSave: '환경설정이 저장되었습니다. 프로세스 재시작이 필요한 항목이라면 아래에서 서비스를 재시작하세요.',
@@ -1279,7 +1339,9 @@ export const STRINGS = {
 
     statePending: '승인 대기',
     stateQueued: '실행 대기',
+    stateStarting: '시작 중',
     stateRunning: '실행 중',
+    stateTerminating: '종료 중',
     stateCompleted: '완료',
     stateFailed: '실패',
     stateDenied: '거부됨',
@@ -1288,6 +1350,14 @@ export const STRINGS = {
     stateCancelling: '취소 중',
     stateCancelled: '취소됨',
     stateNeverRan: '미실행',
+
+    unexpectedError: '예기치 않은 오류가 발생했습니다.',
+    policyJsonInvalidObject: '올바르지 않은 명령 정책 JSON입니다: targets 배열을 포함한 객체여야 합니다.',
+    serversCapacityLoadFailed: '용량 설정을 불러오지 못했습니다.',
+    serversPolicyLoadFailed: '명령 정책을 불러오지 못했습니다.',
+    serversDesktopLoadFailed: '원격 데스크톱 제어를 불러오지 못했습니다.',
+    serversTargetsLoadFailed: '서버 목록을 불러오지 못했습니다.',
+    oauthConsentLoadError: '대기 중인 OAuth 동의 상태를 확인하지 못했습니다.',
 
     kindCommand: '명령 실행',
     kindSource: '소스 실행',
@@ -1298,25 +1368,27 @@ export const STRINGS = {
 };
 
 const STATE_KEY_MAP = {
-  pending: 'statePending',
-  queued: 'stateQueued',
-  running: 'stateRunning',
-  completed: 'stateCompleted',
-  failed: 'stateFailed',
-  denied: 'stateDenied',
-  expired: 'stateExpired',
-  unknown: 'stateUnknown',
-  cancelling: 'stateCancelling',
-  cancelled: 'stateCancelled',
-  never_ran: 'stateNeverRan',
+  [OPERATION_STATE.PENDING]: 'statePending',
+  [OPERATION_STATE.QUEUED]: 'stateQueued',
+  [OPERATION_STATE.STARTING]: 'stateStarting',
+  [OPERATION_STATE.RUNNING]: 'stateRunning',
+  [OPERATION_STATE.TERMINATING]: 'stateTerminating',
+  [OPERATION_STATE.COMPLETED]: 'stateCompleted',
+  [OPERATION_STATE.FAILED]: 'stateFailed',
+  [OPERATION_STATE.DENIED]: 'stateDenied',
+  [OPERATION_STATE.EXPIRED]: 'stateExpired',
+  [OPERATION_STATE.UNKNOWN]: 'stateUnknown',
+  [UI_STATUS_STATE.CANCELLING]: 'stateCancelling',
+  [OPERATION_STATE.CANCELLED]: 'stateCancelled',
+  [RECONCILIATION_OUTCOME.NEVER_RAN]: 'stateNeverRan',
 };
 
 const KIND_KEY_MAP = {
-  command: 'kindCommand',
-  source: 'kindSource',
-  upload: 'kindUpload',
-  download: 'kindDownload',
-  desktop: 'kindDesktop',
+  [OPERATION_KIND.COMMAND]: 'kindCommand',
+  [OPERATION_KIND.SOURCE]: 'kindSource',
+  [OPERATION_KIND.UPLOAD]: 'kindUpload',
+  [OPERATION_KIND.DOWNLOAD]: 'kindDownload',
+  [OPERATION_KIND.DESKTOP]: 'kindDesktop',
 };
 
 function normalizeLocaleTag(tag) {
@@ -1350,36 +1422,74 @@ export function detectBrowserLang(nav = globalThis.navigator) {
   return UI_LOCALE.EN;
 }
 
-export function getLangPreference(storage = globalThis.localStorage) {
+export function getLangPreference(storage) {
   try {
-    const stored = storage?.getItem?.(LANG_STORAGE_KEY);
+    const store = storage === undefined ? globalThis.localStorage : storage;
+    const stored = store?.getItem?.(LANG_STORAGE_KEY);
     if (stored === UI_LOCALE.KO || stored === UI_LOCALE.EN) {
       return stored;
     }
-  } catch {
+  } catch (err) {
+    console.debug?.('Unable to read language preference', err);
     return UI_LOCALE.AUTO;
   }
   return UI_LOCALE.AUTO;
 }
 
-export function setLangPreference(pref, storage = globalThis.localStorage) {
+export function setLangPreference(pref, storage) {
   try {
+    const store = storage === undefined ? globalThis.localStorage : storage;
     if (pref === UI_LOCALE.KO || pref === UI_LOCALE.EN) {
-      storage?.setItem?.(LANG_STORAGE_KEY, pref);
+      store?.setItem?.(LANG_STORAGE_KEY, pref);
     } else {
-      storage?.removeItem?.(LANG_STORAGE_KEY);
+      store?.removeItem?.(LANG_STORAGE_KEY);
     }
   } catch (err) {
     console.debug?.('Unable to persist language preference', err);
   }
 }
 
-export function getLang(storage = globalThis.localStorage, nav = globalThis.navigator) {
+export function getThemePreference(storage) {
+  try {
+    const store = storage === undefined ? globalThis.localStorage : storage;
+    const stored = store?.getItem?.(THEME_STORAGE_KEY);
+    if (stored === UI_THEME.LIGHT || stored === UI_THEME.DARK || stored === UI_THEME.SYSTEM) {
+      return stored;
+    }
+  } catch (err) {
+    console.debug?.('Unable to read theme preference', err);
+    return UI_THEME.SYSTEM;
+  }
+  return UI_THEME.SYSTEM;
+}
+
+export function setThemePreference(pref, storage) {
+  try {
+    const store = storage === undefined ? globalThis.localStorage : storage;
+    if (pref === UI_THEME.LIGHT || pref === UI_THEME.DARK || pref === UI_THEME.SYSTEM) {
+      store?.setItem?.(THEME_STORAGE_KEY, pref);
+    } else {
+      store?.removeItem?.(THEME_STORAGE_KEY);
+    }
+  } catch (err) {
+    console.debug?.('Unable to persist theme preference', err);
+  }
+}
+
+export function getLang(storage, nav) {
   const pref = getLangPreference(storage);
   if (pref === UI_LOCALE.KO || pref === UI_LOCALE.EN) {
     return pref;
   }
-  return detectBrowserLang(nav);
+  let resolvedNav = nav;
+  if (resolvedNav === undefined) {
+    try {
+      resolvedNav = globalThis.navigator;
+    } catch {
+      resolvedNav = null;
+    }
+  }
+  return detectBrowserLang(resolvedNav);
 }
 
 export function getFormatLocale(lang = getLang()) {
@@ -1390,12 +1500,12 @@ export function t(key, params = {}, lang = getLang()) {
   if (typeof key !== 'string') {
     return '';
   }
-  const dict = STRINGS[lang];
+  const dict = (typeof lang === 'string' && Object.hasOwn(STRINGS, lang)) ? STRINGS[lang] : null;
   const template = (dict && Object.hasOwn(dict, key))
     ? dict[key]
     : (Object.hasOwn(STRINGS.en, key) ? STRINGS.en[key] : key);
   const safeParams = params && typeof params === 'object' ? params : {};
-  return String(template).replace(/\{([A-Za-z0-9_]+)\}/g, (match, name) => (
+  return String(template).replace(/\{([A-Za-z0-9_]+)}/g, (match, name) => (
     Object.hasOwn(safeParams, name) ? String(safeParams[name]) : match
   ));
 }

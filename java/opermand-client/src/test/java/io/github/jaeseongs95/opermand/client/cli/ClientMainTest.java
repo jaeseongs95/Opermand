@@ -32,13 +32,17 @@ import io.github.jaeseongs95.opermand.domain.id.ArtifactUuid;
 import io.github.jaeseongs95.opermand.domain.id.Digest;
 import io.github.jaeseongs95.opermand.domain.id.RequestKey;
 import io.github.jaeseongs95.opermand.domain.id.Sha256Digester;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
+@VeridgerKind("CLI")
 class ClientMainTest {
 
     private static final Logger LOG = LoggerFactory.getLogger(ClientMainTest.class);
     private static final JsonMapper JSON = new JsonMapper();
     private static final Clock FIXED_CLOCK = Clock.fixed(Instant.parse("2026-12-02T03:15:00Z"), ZoneOffset.UTC);
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0081")
     @Test
     @DisplayName("Supports hook record, poll, Claude asyncRewake exit 2, explicit ack, and watch subcommands")
     void hookAndInboxLifecycle(@TempDir Path tempDir) {
@@ -93,6 +97,7 @@ class ClientMainTest {
         assertThat(wake.err).contains("[Opermand completion notice]", "\"receipt\":\"r-cc-9\"");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0082")
     @Test
     @DisplayName("doctor redacts tokens and upload/status delegate cleanly to UploadTransport")
     void doctorUploadAndStatus(@TempDir Path tempDir) throws Exception {
@@ -130,6 +135,7 @@ class ClientMainTest {
         assertThat(status.out).contains("\"state\":\"READY\"", "\"receivedBytes\":" + content.length);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0083")
     @Test
     @DisplayName("Rejects unknown hosts, bad flags, and runs Spring non-web Boot CLI cleanly")
     void validationAndBootRunner(@TempDir Path tempDir) {
@@ -151,6 +157,7 @@ class ClientMainTest {
         assertThat(outBuf.toString(StandardCharsets.UTF_8)).contains("\"ok\":true");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0084")
     @Test
     @DisplayName("Supports --help, =value flags, env inbox fallback resolution, hook JSON stdin, and rejects invalid CLI flags/origins")
     void cliFlagsEnvFallbackAndErrorBoundaries(@TempDir Path tempDir) throws Exception {
@@ -166,11 +173,30 @@ class ClientMainTest {
         assertThat(noArgs.exitCode).isEqualTo(1);
         assertThat(noArgs.out).contains("Usage: opermand-client");
 
-        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(), "bogus").exitCode).isEqualTo(1);
-        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(), "--unknown-flag").exitCode).isEqualTo(1);
-        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(), "--host").exitCode).isEqualTo(1);
-        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(), "doctor", "--origin", "ftp://bad").exitCode).isEqualTo(1);
-        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(), "doctor", "--origin", "https://user@host/path?q=1").exitCode).isEqualTo(1);
+        assertCliError(
+            invoke(env, InputStream.nullInputStream(), new StubTransport(), "bogus"),
+            "UNKNOWN_SUBCOMMAND",
+            "Unsupported subcommand: bogus"
+        );
+        assertCliError(
+            invoke(env, InputStream.nullInputStream(), new StubTransport(), "--unknown-flag"),
+            "INVALID_REQUEST",
+            "Unknown flag: --unknown-flag"
+        );
+        assertCliError(
+            invoke(env, InputStream.nullInputStream(), new StubTransport(), "--host"),
+            "INVALID_REQUEST",
+            "Missing value for --host"
+        );
+        assertCliError(
+            invoke(env, InputStream.nullInputStream(), new StubTransport(), "doctor", "--origin", "ftp://bad"),
+            "INVALID_REQUEST",
+            "Origin must use https"
+        );
+        InvocationResult userinfoDoc = invoke(env, InputStream.nullInputStream(), new StubTransport(),
+            "doctor", "--origin", "https://user:SECRET_DOC_PASS@host/path?token=SECRET_DOC_QUERY");
+        assertCliError(userinfoDoc, "INVALID_REQUEST", "Origin must not contain userinfo, query, or fragment");
+        assertThat(userinfoDoc.err).doesNotContain("SECRET_DOC_PASS").doesNotContain("SECRET_DOC_QUERY");
 
         StandardEnvironment xdgEnv = testEnv(Map.of("XDG_STATE_HOME", tempDir.resolve("xdg").toString()));
         InvocationResult xdgDoctor = invoke(xdgEnv, InputStream.nullInputStream(), new StubTransport(), "doctor");
@@ -181,7 +207,11 @@ class ClientMainTest {
         assertThat(invoke(homeEnv, InputStream.nullInputStream(), new StubTransport(), "doctor").exitCode).isZero();
 
         StandardEnvironment emptyEnv = testEnv(Map.of());
-        assertThat(invoke(emptyEnv, InputStream.nullInputStream(), new StubTransport(), "doctor").exitCode).isEqualTo(1);
+        assertCliError(
+            invoke(emptyEnv, InputStream.nullInputStream(), new StubTransport(), "doctor"),
+            "INVALID_REQUEST",
+            "Unable to determine default completion inbox location"
+        );
 
         Path inboxFile = tempDir.resolve("eq-inbox.jsonl");
         InvocationResult recEq = invoke(env, InputStream.nullInputStream(), new StubTransport(),
@@ -255,15 +285,92 @@ class ClientMainTest {
         assertThat(zeroAvailHook.exitCode).isZero();
         assertThat(zeroAvailHook.out).contains("\"decision\":\"block\"", "rcpt-eq");
 
-        // --token in argv is forbidden; --token-file and --token-stdin work; non-loopback http is rejected
-        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
+        // --token in argv is forbidden and must never echo the secret value; --token-file and --token-stdin work; non-loopback http is rejected
+        InvocationResult tokenEqRejected = invoke(env, InputStream.nullInputStream(), new StubTransport(),
             "status", "--origin=https://approve.example.test", "--token=tok-1234567890123456",
             "--uuid=12345678-1234-4234-8234-123456789abc"
-        ).exitCode).isEqualTo(1);
-        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
-            "status", "--origin=http://approve.example.test",
+        );
+        assertThat(tokenEqRejected.exitCode).isEqualTo(1);
+        assertThat(tokenEqRejected.err)
+            .contains("INVALID_REQUEST")
+            .contains("Passing --token via process arguments is forbidden")
+            .doesNotContain("tok-1234567890123456");
+        assertThat(tokenEqRejected.out).doesNotContain("tok-1234567890123456");
+
+        // Unknown --flag=SECRET must strip the value before reporting the unknown flag
+        InvocationResult unknownFlagSecret = invoke(env, InputStream.nullInputStream(), new StubTransport(),
+            "doctor", "--unknown-secret=SUPER_SECRET_NEVER_ECHO_999"
+        );
+        assertThat(unknownFlagSecret.exitCode).isEqualTo(1);
+        assertThat(unknownFlagSecret.err)
+            .contains("Unknown flag: --unknown-secret")
+            .doesNotContain("SUPER_SECRET_NEVER_ECHO_999");
+
+        // Control characters in Bearer token (file, stdin, or env) are rejected without echoing the token
+        String secretWithCrlf = "SUPER_SECRET_BEARER_CRLF_777\r\nX-Injected: 1";
+        Path badTokenFile = tempDir.resolve("bad-crlf.tok");
+        Files.writeString(badTokenFile, secretWithCrlf, StandardCharsets.UTF_8);
+        InvocationResult badFileTok = invoke(env, InputStream.nullInputStream(), new StubTransport(),
+            "status", "--origin=https://approve.example.test", "--token-file=" + badTokenFile,
             "--uuid=12345678-1234-4234-8234-123456789abc"
-        ).exitCode).isEqualTo(1);
+        );
+        assertThat(badFileTok.exitCode).isEqualTo(1);
+        assertThat(badFileTok.err)
+            .contains("INVALID_REQUEST")
+            .contains("Authentication token contains invalid characters")
+            .doesNotContain("SUPER_SECRET_BEARER_CRLF_777")
+            .doesNotContain("X-Injected");
+        assertThat(badFileTok.out).doesNotContain("SUPER_SECRET_BEARER_CRLF_777");
+
+        InvocationResult badStdinTok = invoke(env,
+            new ByteArrayInputStream(secretWithCrlf.getBytes(StandardCharsets.UTF_8)),
+            new StubTransport(),
+            "status", "--origin=https://approve.example.test", "--token-stdin",
+            "--uuid=12345678-1234-4234-8234-123456789abc"
+        );
+        assertThat(badStdinTok.exitCode).isEqualTo(1);
+        assertThat(badStdinTok.err)
+            .contains("Authentication token contains invalid characters")
+            .doesNotContain("SUPER_SECRET_BEARER_CRLF_777");
+
+        StandardEnvironment badEnvTok = testEnv(Map.of("OPERMAND_DEVICE_TOKEN", secretWithCrlf));
+        InvocationResult badEnvRes = invoke(badEnvTok, InputStream.nullInputStream(), new StubTransport(),
+            "status", "--origin=https://approve.example.test",
+            "--uuid=12345678-1234-4234-8234-123456789abc"
+        );
+        assertThat(badEnvRes.exitCode).isEqualTo(1);
+        assertThat(badEnvRes.err)
+            .contains("Authentication token contains invalid characters")
+            .doesNotContain("SUPER_SECRET_BEARER_CRLF_777");
+
+        // Strict boolean flag parsing rejects non-boolean --terminal values
+        InvocationResult badTerminalFlag = invoke(env, InputStream.nullInputStream(), new StubTransport(),
+            "--inbox=" + inboxFile, "record", "--host=codex", "--session=s1", "--request-id=req-1", "--terminal=invalid"
+        );
+        assertThat(badTerminalFlag.exitCode).isEqualTo(1);
+        assertThat(badTerminalFlag.err).contains("Invalid boolean value for --terminal");
+
+        // UNC paths in LOCALAPPDATA / XDG_STATE_HOME / HOME / --state-dir are rejected fail-closed
+        for (String envVar : java.util.List.of("LOCALAPPDATA", "XDG_STATE_HOME", "HOME")) {
+            StandardEnvironment uncEnv = testEnv(Map.of(envVar, "\\\\127.0.0.1\\share\\evil"));
+            InvocationResult uncRes = invoke(uncEnv, InputStream.nullInputStream(), new StubTransport(), "doctor");
+            assertThat(uncRes.exitCode).isEqualTo(1);
+            assertThat(uncRes.err).contains("INVALID_REQUEST");
+        }
+        InvocationResult uncStateDir = invoke(env, InputStream.nullInputStream(), new StubTransport(),
+            "daemon", "--stop", "--inbox=" + inboxFile, "--state-dir=\\/127.0.0.1/share/state"
+        );
+        assertThat(uncStateDir.exitCode).isEqualTo(1);
+        assertThat(uncStateDir.err).contains("INVALID_REQUEST");
+
+        assertCliError(
+            invoke(testEnv(Map.of("OPERMAND_DEVICE_TOKEN", "valid-status-token")), InputStream.nullInputStream(), new StubTransport(),
+                "status", "--origin=http://approve.example.test",
+                "--uuid=12345678-1234-4234-8234-123456789abc"
+            ),
+            "INVALID_REQUEST",
+            "Non-loopback origins must use https"
+        );
 
         Path tokenFile = tempDir.resolve("device.tok");
         Files.writeString(tokenFile, "file-token-0123456789abcdef\n", StandardCharsets.UTF_8);
@@ -282,9 +389,13 @@ class ClientMainTest {
         assertThat(statStdin.exitCode).isZero();
 
         // Missing required option, null array elements in args, watch without --wait, and IOException from stdin
-        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
-            "--inbox=" + inboxFile, "record", "--host=codex"
-        ).exitCode).isEqualTo(1);
+        assertCliError(
+            invoke(env, InputStream.nullInputStream(), new StubTransport(),
+                "--inbox=" + inboxFile, "record", "--host=codex"
+            ),
+            "INVALID_REQUEST",
+            "Missing required option: --session"
+        );
         assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
             null, "--help"
         ).exitCode).isZero();
@@ -325,32 +436,63 @@ class ClientMainTest {
         assertThat(unregAuto.exitCode).isZero();
         assertThat(unregAuto.out).contains("\"unregistered\":true", "\"platform\":\"linux\"");
 
-        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
-            "autostart", "badaction", "--platform", "windows", "--executable", exePath.toString()).exitCode).isEqualTo(1);
-        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
-            "autostart", "register", "--platform", "darwin", "--executable", exePath.toString()).exitCode).isEqualTo(1);
+        assertCliError(
+            invoke(env, InputStream.nullInputStream(), new StubTransport(),
+                "autostart", "badaction", "--platform", "windows", "--executable", exePath.toString()),
+            "INVALID_REQUEST",
+            "autostart requires action 'register' or 'unregister'"
+        );
+        assertCliError(
+            invoke(env, InputStream.nullInputStream(), new StubTransport(),
+                "autostart", "register", "--platform", "darwin", "--executable", exePath.toString()),
+            "INVALID_REQUEST",
+            "Unsupported --platform"
+        );
 
-        // Origin & token resolution boundary checks on upload
+        // Origin & token resolution boundary checks on upload (provide valid token for origin checks so origin guards run directly)
         Path sampleUpload = tempDir.resolve("sample.bin");
         java.nio.file.Files.writeString(sampleUpload, "payload");
         Path emptyTokFile = tempDir.resolve("empty.tok");
         java.nio.file.Files.writeString(emptyTokFile, "  \n");
         Environment bareEnv = testEnv(Map.of());
-        assertThat(invoke(bareEnv, InputStream.nullInputStream(), new StubTransport(),
-            "upload", "--origin", "https://example.com", "--operation-key", "k1", "--file", sampleUpload.toString()).exitCode).isEqualTo(1);
-        assertThat(invoke(bareEnv, InputStream.nullInputStream(), new StubTransport(),
-            "upload", "--origin", "https://user:pass@example.com", "--operation-key", "k1", "--file", sampleUpload.toString()).exitCode).isEqualTo(1);
-        assertThat(invoke(bareEnv, InputStream.nullInputStream(), new StubTransport(),
-            "upload", "--origin", "ftp://example.com", "--operation-key", "k1", "--file", sampleUpload.toString()).exitCode).isEqualTo(1);
-        assertThat(invoke(bareEnv, InputStream.nullInputStream(), new StubTransport(),
-            "upload", "--origin", "http://[::1]:8080", "--operation-key", "k1", "--file", sampleUpload.toString(),
-            "--token-file", emptyTokFile.toString()).exitCode).isEqualTo(1);
-        assertThat(invoke(bareEnv, InputStream.nullInputStream(), new StubTransport(),
-            "upload", "--origin", "http://[::1]:8080", "--operation-key", "k1", "--file", sampleUpload.toString(),
-            "--token-file", tempDir.resolve("missing.tok").toString()).exitCode).isEqualTo(1);
-        assertThat(invoke(bareEnv, new ByteArrayInputStream("  ".getBytes(StandardCharsets.UTF_8)), new StubTransport(),
-            "upload", "--origin", "https://bridge.internal", "--operation-key", "k1", "--file", sampleUpload.toString(),
-            "--token-stdin").exitCode).isEqualTo(1);
+        Environment tokenEnv = testEnv(Map.of("OPERMAND_DEVICE_TOKEN", "valid-upload-token-123"));
+        assertCliError(
+            invoke(bareEnv, InputStream.nullInputStream(), new StubTransport(),
+                "upload", "--origin", "https://example.com", "--operation-key", "k1", "--file", sampleUpload.toString()),
+            "INVALID_REQUEST",
+            "Missing authentication token"
+        );
+        InvocationResult uploadUserinfo = invoke(tokenEnv, InputStream.nullInputStream(), new StubTransport(),
+            "upload", "--origin", "https://user:SECRET_UPLOAD_PASS@example.com", "--operation-key", "k1", "--file", sampleUpload.toString());
+        assertCliError(uploadUserinfo, "INVALID_REQUEST", "Origin must not contain userinfo, query, or fragment");
+        assertThat(uploadUserinfo.err).doesNotContain("SECRET_UPLOAD_PASS");
+        assertCliError(
+            invoke(tokenEnv, InputStream.nullInputStream(), new StubTransport(),
+                "upload", "--origin", "ftp://example.com", "--operation-key", "k1", "--file", sampleUpload.toString()),
+            "INVALID_REQUEST",
+            "Origin must use https"
+        );
+        assertCliError(
+            invoke(bareEnv, InputStream.nullInputStream(), new StubTransport(),
+                "upload", "--origin", "http://[::1]:8080", "--operation-key", "k1", "--file", sampleUpload.toString(),
+                "--token-file", emptyTokFile.toString()),
+            "INVALID_REQUEST",
+            "Token file is empty"
+        );
+        assertCliError(
+            invoke(bareEnv, InputStream.nullInputStream(), new StubTransport(),
+                "upload", "--origin", "http://[::1]:8080", "--operation-key", "k1", "--file", sampleUpload.toString(),
+                "--token-file", tempDir.resolve("missing.tok").toString()),
+            "INVALID_REQUEST",
+            "Expected existing regular file"
+        );
+        assertCliError(
+            invoke(bareEnv, new ByteArrayInputStream("  ".getBytes(StandardCharsets.UTF_8)), new StubTransport(),
+                "upload", "--origin", "https://bridge.internal", "--operation-key", "k1", "--file", sampleUpload.toString(),
+                "--token-stdin"),
+            "INVALID_REQUEST",
+            "No token received on stdin"
+        );
 
         // LOCALAPPDATA default inbox path resolution
         Environment localAppDataEnv = testEnv(Map.of("LOCALAPPDATA", tempDir.resolve("localappdata").toString()));
@@ -358,6 +500,7 @@ class ClientMainTest {
             "watch", "req-none", "--host", "codex", "--session", "s1").exitCode).isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0085")
     @Test
     @DisplayName("Server watch mode long-polls until terminal, records notice with summary, and PostToolUse auto-spawns deduplicated watcher without leaking tokens")
     void serverWatchAndPostToolUseAutoSpawn(@TempDir Path tempDir) throws Exception {
@@ -376,37 +519,10 @@ class ClientMainTest {
         // 1. Server watch mode transitions pending -> failed (exitCode=2) and records into inbox
         java.util.concurrent.atomic.AtomicInteger polls = new java.util.concurrent.atomic.AtomicInteger();
         io.github.jaeseongs95.opermand.client.watch.OperationObserver observer =
-            new io.github.jaeseongs95.opermand.client.watch.OperationObserver() {
-                @Override
-                public ObservedOperation observeById(URI origin, String auth, String id, long waitMs) {
-                    assertThat(auth).isEqualTo("Bearer secret-device-token-never-in-argv");
-                    if (polls.getAndIncrement() == 0) {
-                        return new ObservedOperation(opId, opKey, "prod", "pending", null, null, null, true);
-                    }
-                    return new ObservedOperation(opId, opKey, "prod", "failed", true, "NON_ZERO_EXIT", 2, false);
-                }
-
-                @Override
-                public ObservedOperation observeByKey(URI origin, String auth, String key, long waitMs) {
-                    return observeById(origin, auth, opId, waitMs);
-                }
-            };
+            createPendingThenFailedObserver(opId, opKey, polls);
 
         ByteArrayOutputStream outBuf = new ByteArrayOutputStream();
-        ByteArrayOutputStream errBuf = new ByteArrayOutputStream();
-        ClientCommand watchCmd = new ClientCommand(
-            env,
-            JSON,
-            FIXED_CLOCK,
-            new PrintStream(outBuf, true, StandardCharsets.UTF_8),
-            new PrintStream(errBuf, true, StandardCharsets.UTF_8),
-            InputStream.nullInputStream(),
-            new StubTransport(),
-            observer,
-            new Sha256Digester(),
-            new io.github.jaeseongs95.opermand.client.autostart.ProcessCommandRunner(),
-            ms -> {}
-        );
+        ClientCommand watchCmd = createWatchCommand(env, outBuf, observer);
         int watchExit = watchCmd.run(new String[] {
             "--inbox", inboxFile.toString(),
             "watch", opId, "--host", "claude-code", "--session", "cc-live", "--poll-wait-ms", "5000"
@@ -466,8 +582,8 @@ class ClientMainTest {
             );
             assertThat(post1.exitCode).isZero();
             assertThat(spawnedCommands).hasSize(1);
-            assertThat(spawnedCommands.get(0)).contains("watch", opId, "--host", "antigravity", "--session", "agy-1", "--origin", "https://approve.example.test");
-            assertThat(String.join(" ", spawnedCommands.get(0))).doesNotContain("secret-device-token-never-in-argv", "--token");
+            assertThat(spawnedCommands.getFirst()).contains("watch", opId, "--host", "antigravity", "--session", "agy-1", "--origin", "https://approve.example.test");
+            assertThat(String.join(" ", spawnedCommands.getFirst())).doesNotContain("secret-device-token-never-in-argv", "--token");
 
             // Second PostToolUse for same pending op does NOT spawn duplicate watcher while kernel alive lock is held
             InvocationResult post2 = invokeWithRunner(env,
@@ -503,6 +619,7 @@ class ClientMainTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0086")
     @Test
     @DisplayName("Supports real Antigravity camelCase PostToolUse by operationKey and injectSteps/Stop output contracts")
     void handlesAntigravityRealHookInputAndOutputContracts(@TempDir Path tempDir) throws Exception {
@@ -568,7 +685,7 @@ class ClientMainTest {
             assertThat(r1.exitCode).isZero();
             assertThat(r1.out.trim()).isEqualTo("{}");
             assertThat(spawned).hasSize(1);
-            assertThat(spawned.get(0)).contains("watch", "--host", "antigravity", "--session", convId, "--operation-key", opKeyObj, "--target", "default");
+            assertThat(spawned.getFirst()).contains("watch", "--host", "antigravity", "--session", convId, "--operation-key", opKeyObj, "--target", "default");
 
             // Duplicate call with same operationKey does not respawn while kernel alive lock is held
             InvocationResult r1Dup = invokeWithRunner(env,
@@ -774,8 +891,9 @@ class ClientMainTest {
         assertThat(cxUpsRes.out).contains("\"hookSpecificOutput\"", "\"hookEventName\":\"UserPromptSubmit\"", "DENIED", "rcpt-cx-1");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0087")
     @Test
-    @DisplayName("Covers doctor route/daemon status, watch --route validation, autostart register/unregister, waiter PID slot, and daemon-backed ack")
+    @DisplayName("Covers doctor route/daemon status, watch --route validation, autostart register/unregister, waiter FileLock slot, and daemon-backed ack")
     void doctorWatchRouteAutostartAndDaemonAckBoundaries(@TempDir Path tempDir) throws Exception {
         Path stateDir = tempDir.resolve("state");
         Path inboxFile = stateDir.resolve("completion-inbox.jsonl");
@@ -800,7 +918,7 @@ class ClientMainTest {
                 {
                   "name": "missing-tok",
                   "origin": "https://missing.example.test",
-                  "tokenEnv": "UNSET_ROUTE_TOKEN",
+                  "tokenEnv": "OPERMAND_DEV_ROUTE_TOKEN",
                   "servers": ["missing_mcp"]
                 }
               ]
@@ -816,20 +934,32 @@ class ClientMainTest {
         ));
 
         // 1. watch --route error boundaries
-        assertThat(invoke(testEnv(Map.of()), InputStream.nullInputStream(), new StubTransport(),
-            "watch", "a".repeat(48), "--host", "codex", "--session", "s1", "--inbox", inboxFile.toString(), "--route", "prod"
-        ).exitCode).isEqualTo(1);
-        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
-            "watch", "a".repeat(48), "--host", "codex", "--session", "s1", "--inbox", inboxFile.toString(),
-            "--watch-config", watchCfg.toString(), "--route", "unknown"
-        ).exitCode).isEqualTo(1);
-        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
-            "watch", "a".repeat(48), "--host", "codex", "--session", "s1", "--inbox", inboxFile.toString(),
-            "--watch-config", watchCfg.toString(), "--route", "missing-tok"
-        ).exitCode).isEqualTo(1);
-        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
-            "watch", "--host", "codex", "--session", "s1", "--inbox", inboxFile.toString()
-        ).exitCode).isEqualTo(1);
+        assertCliError(
+            invoke(testEnv(Map.of()), InputStream.nullInputStream(), new StubTransport(),
+                "watch", "a".repeat(48), "--host", "codex", "--session", "s1", "--inbox", inboxFile.toString(), "--route", "prod"),
+            "INVALID_REQUEST",
+            "--route requires --watch-config"
+        );
+        assertCliError(
+            invoke(env, InputStream.nullInputStream(), new StubTransport(),
+                "watch", "a".repeat(48), "--host", "codex", "--session", "s1", "--inbox", inboxFile.toString(),
+                "--watch-config", watchCfg.toString(), "--route", "unknown"),
+            "INVALID_REQUEST",
+            "Unknown watch route: unknown"
+        );
+        assertCliError(
+            invoke(env, InputStream.nullInputStream(), new StubTransport(),
+                "watch", "a".repeat(48), "--host", "codex", "--session", "s1", "--inbox", inboxFile.toString(),
+                "--watch-config", watchCfg.toString(), "--route", "missing-tok"),
+            "INVALID_REQUEST",
+            "Missing authentication token for watch route: missing-tok"
+        );
+        assertCliError(
+            invoke(env, InputStream.nullInputStream(), new StubTransport(),
+                "watch", "--host", "codex", "--session", "s1", "--inbox", inboxFile.toString()),
+            "INVALID_REQUEST",
+            "Missing required option: <requestId> or --operation-key"
+        );
 
         // 2. autostart register & unregister on windows/linux and invalid action/platform refusals
         java.util.List<java.util.List<String>> cmds = new java.util.ArrayList<>();
@@ -855,12 +985,18 @@ class ClientMainTest {
         assertThat(invokeWithRunner(env, InputStream.nullInputStream(), new StubTransport(), mockRunner,
             "autostart", "register", "--platform", "linux", "--executable", fakeJar.toString(), "--workdir", tempDir.toString()
         ).exitCode).isZero();
-        assertThat(invokeWithRunner(env, InputStream.nullInputStream(), new StubTransport(), mockRunner,
-            "autostart", "invalid", "--platform", "windows", "--executable", fakeJar.toString()
-        ).exitCode).isEqualTo(1);
-        assertThat(invokeWithRunner(env, InputStream.nullInputStream(), new StubTransport(), mockRunner,
-            "autostart", "register", "--platform", "beos", "--executable", fakeJar.toString()
-        ).exitCode).isEqualTo(1);
+        assertCliError(
+            invokeWithRunner(env, InputStream.nullInputStream(), new StubTransport(), mockRunner,
+                "autostart", "invalid", "--platform", "windows", "--executable", fakeJar.toString()),
+            "INVALID_REQUEST",
+            "autostart requires action 'register' or 'unregister'"
+        );
+        assertCliError(
+            invokeWithRunner(env, InputStream.nullInputStream(), new StubTransport(), mockRunner,
+                "autostart", "register", "--platform", "beos", "--executable", fakeJar.toString()),
+            "INVALID_REQUEST",
+            "Unsupported --platform"
+        );
 
         // 3. SessionStart skips launch cleanly when running unpacked classes (no JAR), auto-launches when JAR exists, and skips when daemon is running
         String sessStart = "{\"session_id\":\"s-auto\",\"hook_event_name\":\"SessionStart\"}";
@@ -897,7 +1033,9 @@ class ClientMainTest {
             }
         };
         org.springframework.core.task.SimpleAsyncTaskExecutor exec = new org.springframework.core.task.SimpleAsyncTaskExecutor("cli-daemon-");
-        try (io.github.jaeseongs95.opermand.client.daemon.ResidentDaemon daemon =
+        exec.setVirtualThreads(true);
+        try (exec;
+             io.github.jaeseongs95.opermand.client.daemon.ResidentDaemon daemon =
                  io.github.jaeseongs95.opermand.client.daemon.ResidentDaemon.tryStart(
                      stateDir, loadedCfg, stubObs,
                      new io.github.jaeseongs95.opermand.client.watch.CompletionWaker(env, JSON, mockRunner),
@@ -928,8 +1066,9 @@ class ClientMainTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0088")
     @Test
-    @DisplayName("Covers hook tool_response envelope variants, token source validation, origin guards, waiter PID slots, and custom event output")
+    @DisplayName("Covers hook tool_response envelope variants, token source validation, origin guards, waiter FileLock slots, and custom event output")
     void hookEnvelopesTokenSourcesWaiterSlotsAndCustomEventBoundaries(@TempDir Path tempDir) throws Exception {
         Path inboxFile = tempDir.resolve("env-state").resolve("completion-inbox.jsonl");
         Path fakeJar = tempDir.resolve("opermand-client.jar");
@@ -952,36 +1091,64 @@ class ClientMainTest {
         StandardEnvironment env = testEnv(Map.of(
             "OPERMAND_CLIENT_JAR", fakeJar.toString(),
             "BRIDGE_ORIGIN", "http://127.0.0.1:8080",
-            "MY_CUSTOM_TOK", "env-tok-val"
+            "OPERMAND_STAGING_DEVICE_TOKEN", "env-tok-val"
         ));
         assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
             "doctor", "--inbox", inboxFile.toString(), "--token-file", goodTok.toString()).out).contains("\"tokenConfigured\":true");
-        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
-            "doctor", "--inbox", inboxFile.toString(), "--token-file", emptyTok.toString()).exitCode).isEqualTo(1);
-        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
-            "doctor", "--inbox", inboxFile.toString(), "--token-file", tempDir.resolve("missing.tok").toString()).exitCode).isEqualTo(1);
+        assertCliError(
+            invoke(env, InputStream.nullInputStream(), new StubTransport(),
+                "doctor", "--inbox", inboxFile.toString(), "--token-file", emptyTok.toString()),
+            "INVALID_REQUEST",
+            "Token file is empty"
+        );
+        assertCliError(
+            invoke(env, InputStream.nullInputStream(), new StubTransport(),
+                "doctor", "--inbox", inboxFile.toString(), "--token-file", tempDir.resolve("missing.tok").toString()),
+            "INVALID_REQUEST",
+            "Expected existing regular file"
+        );
         assertThat(invoke(env, new ByteArrayInputStream("stdin-tok-1\n".getBytes(StandardCharsets.UTF_8)), new StubTransport(),
             "doctor", "--inbox", inboxFile.toString(), "--token-stdin").out).contains("\"tokenConfigured\":true");
-        assertThat(invoke(env, new ByteArrayInputStream("  \n".getBytes(StandardCharsets.UTF_8)), new StubTransport(),
-            "doctor", "--inbox", inboxFile.toString(), "--token-stdin").exitCode).isEqualTo(1);
+        assertCliError(
+            invoke(env, new ByteArrayInputStream("  \n".getBytes(StandardCharsets.UTF_8)), new StubTransport(),
+                "doctor", "--inbox", inboxFile.toString(), "--token-stdin"),
+            "INVALID_REQUEST",
+            "No token received on stdin"
+        );
         assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
-            "doctor", "--inbox", inboxFile.toString(), "--token-env", "MY_CUSTOM_TOK").out).contains("\"tokenConfigured\":true");
+            "doctor", "--inbox", inboxFile.toString(), "--token-env", "OPERMAND_STAGING_DEVICE_TOKEN").out).contains("\"tokenConfigured\":true");
         assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
-            "doctor", "--inbox", inboxFile.toString(), "--token-env", "UNSET_VAR").out).contains("\"tokenConfigured\":false");
-        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
-            "doctor", "--inbox", inboxFile.toString(), "--token-env", "bad-var-name").exitCode).isEqualTo(1);
+            "doctor", "--inbox", inboxFile.toString(), "--token-env", "OPERMAND_DEV_ROUTE_TOKEN").out).contains("\"tokenConfigured\":false");
+        assertCliError(
+            invoke(env, InputStream.nullInputStream(), new StubTransport(),
+                "doctor", "--inbox", inboxFile.toString(), "--token-env", "bad-var-name"),
+            "INVALID_REQUEST",
+            "Invalid --token-env variable name"
+        );
 
         // 2. Origin boundaries: localhost, [::1], remote http rejected, https missing host rejected, fragment rejected
         assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
             "doctor", "--inbox", inboxFile.toString(), "--origin", "http://localhost:8080").exitCode).isZero();
         assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
             "doctor", "--inbox", inboxFile.toString(), "--origin", "http://[::1]:8080").exitCode).isZero();
-        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
-            "doctor", "--inbox", inboxFile.toString(), "--origin", "http://remote.example.test").exitCode).isEqualTo(1);
-        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
-            "doctor", "--inbox", inboxFile.toString(), "--origin", "https:///no-host").exitCode).isEqualTo(1);
-        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
-            "doctor", "--inbox", inboxFile.toString(), "--origin", "https://portal.example.test#frag").exitCode).isEqualTo(1);
+        assertCliError(
+            invoke(env, InputStream.nullInputStream(), new StubTransport(),
+                "doctor", "--inbox", inboxFile.toString(), "--origin", "http://remote.example.test"),
+            "INVALID_REQUEST",
+            "Non-loopback origins must use https"
+        );
+        assertCliError(
+            invoke(env, InputStream.nullInputStream(), new StubTransport(),
+                "doctor", "--inbox", inboxFile.toString(), "--origin", "https:///no-host"),
+            "INVALID_REQUEST",
+            "Origin must include a host"
+        );
+        assertCliError(
+            invoke(env, InputStream.nullInputStream(), new StubTransport(),
+                "doctor", "--inbox", inboxFile.toString(), "--origin", "https://portal.example.test#frag"),
+            "INVALID_REQUEST",
+            "Origin must not contain userinfo, query, or fragment"
+        );
 
         // 3. Hook tool_response envelope variants: stringified JSON, structuredContent.data.request, content[].text, and ignored non-pending/invalid shapes
         String id1 = "1".repeat(48);
@@ -1072,41 +1239,89 @@ class ClientMainTest {
         // 5. CLI/flag/subcommand error boundaries: --token forbidden, unknown flag, missing flag value,
         // --token-stdin in hook mode, --wait without session, relay unsupported host, autostart validation,
         // watch --route without config / unknown route, and default inbox env resolution order.
-        assertThat(invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
-            "doctor", "--token", "leaked").exitCode).isEqualTo(1);
-        assertThat(invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
-            "doctor", "--no-such-flag").exitCode).isEqualTo(1);
-        assertThat(invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
-            "doctor", "--origin").exitCode).isEqualTo(1);
-        assertThat(invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
-            "--host", "codex", "--token-stdin", "--inbox", inboxFile.toString()).exitCode).isEqualTo(1);
+        InvocationResult tokenSpaceRejected = invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
+            "doctor", "--token", "leaked-token-secret-xyz");
+        assertThat(tokenSpaceRejected.exitCode).isEqualTo(1);
+        assertThat(tokenSpaceRejected.err)
+            .contains("INVALID_REQUEST")
+            .contains("Passing --token via process arguments is forbidden")
+            .doesNotContain("leaked-token-secret-xyz");
+        assertThat(tokenSpaceRejected.out).doesNotContain("leaked-token-secret-xyz");
+        assertCliError(
+            invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
+                "doctor", "--no-such-flag"),
+            "INVALID_REQUEST",
+            "Unknown flag: --no-such-flag"
+        );
+        assertCliError(
+            invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
+                "doctor", "--origin"),
+            "INVALID_REQUEST",
+            "Missing value for --origin"
+        );
+        assertCliError(
+            invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
+                "--host", "codex", "--token-stdin", "--inbox", inboxFile.toString()),
+            "INVALID_REQUEST",
+            "--token-stdin cannot be combined with hook mode stdin"
+        );
         assertThat(invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
             "--host", "claude-code", "--wait", "--wait-timeout-ms", "10", "--inbox", inboxFile.toString()).exitCode).isZero();
-        assertThat(invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
-            "relay", "--host", "codex", "--inbox", inboxFile.toString()).exitCode).isEqualTo(1);
-        assertThat(invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
-            "autostart", "badaction", "--platform", "linux", "--executable", fakeJar.toString()).exitCode).isEqualTo(1);
-        assertThat(invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
-            "autostart", "register", "--platform", "solaris", "--executable", fakeJar.toString()).exitCode).isEqualTo(1);
-        assertThat(invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
-            "watch", id1, "--host", "codex", "--session", "s-r", "--route", "prod", "--inbox", inboxFile.toString()).exitCode).isEqualTo(1);
+        assertCliError(
+            invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
+                "relay", "--host", "codex", "--inbox", inboxFile.toString()),
+            "INVALID_REQUEST",
+            "relay currently supports --host antigravity only"
+        );
+        assertCliError(
+            invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
+                "autostart", "badaction", "--platform", "linux", "--executable", fakeJar.toString()),
+            "INVALID_REQUEST",
+            "autostart requires action 'register' or 'unregister'"
+        );
+        assertCliError(
+            invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
+                "autostart", "register", "--platform", "solaris", "--executable", fakeJar.toString()),
+            "INVALID_REQUEST",
+            "Unsupported --platform"
+        );
+        assertCliError(
+            invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
+                "watch", id1, "--host", "codex", "--session", "s-r", "--route", "prod", "--inbox", inboxFile.toString()),
+            "INVALID_REQUEST",
+            "--route requires --watch-config"
+        );
 
         Path cfgFile = tempDir.resolve("routes-bound.json");
-        Files.writeString(cfgFile, "{\"routes\":[{\"name\":\"prod\",\"origin\":\"https://prod.example.test\",\"tokenEnv\":\"MISSING_PROD_TOK\"}]}", StandardCharsets.UTF_8);
-        assertThat(invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
-            "watch", id1, "--host", "codex", "--session", "s-r", "--watch-config", cfgFile.toString(), "--route", "unknown", "--inbox", inboxFile.toString()).exitCode).isEqualTo(1);
-        assertThat(invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
-            "watch", id1, "--host", "codex", "--session", "s-r", "--watch-config", cfgFile.toString(), "--route", "prod", "--inbox", inboxFile.toString()).exitCode).isEqualTo(1);
+        Files.writeString(cfgFile, "{\"routes\":[{\"name\":\"prod\",\"origin\":\"https://prod.example.test\",\"tokenEnv\":\"OPERMAND_TEST_ROUTE_TOKEN\"}]}", StandardCharsets.UTF_8);
+        assertCliError(
+            invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
+                "watch", id1, "--host", "codex", "--session", "s-r", "--watch-config", cfgFile.toString(), "--route", "unknown", "--inbox", inboxFile.toString()),
+            "INVALID_REQUEST",
+            "Unknown watch route: unknown"
+        );
+        assertCliError(
+            invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
+                "watch", id1, "--host", "codex", "--session", "s-r", "--watch-config", cfgFile.toString(), "--route", "prod", "--inbox", inboxFile.toString()),
+            "INVALID_REQUEST",
+            "Missing authentication token for watch route: prod"
+        );
 
-        // Origin rejections: userinfo, query string, non-http scheme
-        for (String badOrigin : java.util.List.of(
-            "https://user:pass@portal.example.test",
-            "https://portal.example.test?a=1",
-            "ftp://127.0.0.1:21"
-        )) {
-            assertThat(invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
-                "doctor", "--inbox", inboxFile.toString(), "--origin", badOrigin).exitCode).isEqualTo(1);
-        }
+        // Origin rejections: userinfo, query string, non-http scheme (and never echo credentials)
+        InvocationResult badUserinfoOrigin = invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
+            "doctor", "--inbox", inboxFile.toString(), "--origin", "https://user:SECRET_PASS_99@portal.example.test");
+        assertCliError(badUserinfoOrigin, "INVALID_REQUEST", "Origin must not contain userinfo, query, or fragment");
+        assertThat(badUserinfoOrigin.err).doesNotContain("SECRET_PASS_99");
+        InvocationResult badQueryOrigin = invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
+            "doctor", "--inbox", inboxFile.toString(), "--origin", "https://portal.example.test?token=SECRET_Q_99");
+        assertCliError(badQueryOrigin, "INVALID_REQUEST", "Origin must not contain userinfo, query, or fragment");
+        assertThat(badQueryOrigin.err).doesNotContain("SECRET_Q_99");
+        assertCliError(
+            invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
+                "doctor", "--inbox", inboxFile.toString(), "--origin", "ftp://127.0.0.1:21"),
+            "INVALID_REQUEST",
+            "Origin must use https"
+        );
 
         // Default inbox path fallback order: LOCALAPPDATA -> XDG_STATE_HOME -> HOME -> error when all absent
         assertThat(invoke(testEnv(Map.of("LOCALAPPDATA", tempDir.resolve("lad").toString())), InputStream.nullInputStream(), new StubTransport(),
@@ -1115,8 +1330,11 @@ class ClientMainTest {
             "doctor").out).contains("opermand-client");
         assertThat(invoke(testEnv(Map.of("HOME", tempDir.resolve("home").toString())), InputStream.nullInputStream(), new StubTransport(),
             "doctor").out).contains("opermand-client");
-        assertThat(invoke(testEnv(Map.of()), InputStream.nullInputStream(), new StubTransport(),
-            "doctor").exitCode).isEqualTo(1);
+        assertCliError(
+            invoke(testEnv(Map.of()), InputStream.nullInputStream(), new StubTransport(), "doctor"),
+            "INVALID_REQUEST",
+            "Unable to determine default completion inbox location"
+        );
     }
 
     private static StandardEnvironment testEnv(Map<String, Object> properties) {
@@ -1155,6 +1373,7 @@ class ClientMainTest {
         return new InvocationResult(code, outBuf.toString(StandardCharsets.UTF_8), errBuf.toString(StandardCharsets.UTF_8));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0089")
     @Test
     @org.junit.jupiter.api.Tag("windows-only")
     @DisplayName("selectBackgroundJavaBinary rejects Windows NTFS junction ancestors and UNC/device paths without admin privileges")
@@ -1180,6 +1399,7 @@ class ClientMainTest {
         assertThat(ClientCommand.selectBackgroundJavaBinary(tempDir.resolve("CON.exe"))).isNull();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0090")
     @Test
     @DisplayName("selectBackgroundJavaBinary rejects mixed-slash UNC and drive-relative paths even when getParent() is null")
     void selectBackgroundJavaBinaryRejectsUnsafeParentlessPaths() {
@@ -1187,7 +1407,7 @@ class ClientMainTest {
             Path parentless = (Path) java.lang.reflect.Proxy.newProxyInstance(
                 Path.class.getClassLoader(),
                 new Class<?>[] { Path.class },
-                (proxy, method, args) -> switch (method.getName()) {
+                (_, method, _) -> switch (method.getName()) {
                     case "getParent" -> null;
                     case "toString" -> unsafe;
                     default -> throw new UnsupportedOperationException(method.getName());
@@ -1200,6 +1420,7 @@ class ClientMainTest {
         assertThat(ClientCommand.selectBackgroundJavaBinary(benignBare)).isEqualTo(benignBare);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0091")
     @Test
     @org.junit.jupiter.api.Tag("fs-links")
     @DisplayName("selectBackgroundJavaBinary rejects POSIX symlink ancestors and symlinked javaw")
@@ -1209,9 +1430,14 @@ class ClientMainTest {
         Files.writeString(outsideBin.resolve("java"), "bin", StandardCharsets.UTF_8);
         Path linkBin = tempDir.resolve("link-bin");
         Files.createSymbolicLink(linkBin, outsideBin);
-        assertThat(ClientCommand.selectBackgroundJavaBinary(linkBin.resolve("java"))).isNull();
+        try {
+            assertThat(ClientCommand.selectBackgroundJavaBinary(linkBin.resolve("java"))).isNull();
+        } finally {
+            Files.deleteIfExists(linkBin);
+        }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0092")
     @Test
     @DisplayName("ClientCommand uses monotonic nanoClock immune to wall-clock jumps and bounds daemon --stop timeout cleanly")
     void daemonWaitNextIsImmuneToWallClockJumpAndDaemonStopTimesOutCleanly(@TempDir Path tempDir) throws Exception {
@@ -1230,8 +1456,10 @@ class ClientMainTest {
         java.util.concurrent.atomic.AtomicInteger waitCalls = new java.util.concurrent.atomic.AtomicInteger();
         org.springframework.core.task.SimpleAsyncTaskExecutor exec =
             new org.springframework.core.task.SimpleAsyncTaskExecutor("mono-ipc-");
+        exec.setVirtualThreads(true);
 
-        try (io.github.jaeseongs95.opermand.client.daemon.DaemonIpcServer mockSrv =
+        try (exec;
+             io.github.jaeseongs95.opermand.client.daemon.DaemonIpcServer mockSrv =
                  new io.github.jaeseongs95.opermand.client.daemon.DaemonIpcServer(stateDir, JSON, fs, exec, req -> {
                      String cmd = req.path("command").asString("");
                      if ("wait_next".equals(cmd)) {
@@ -1263,7 +1491,7 @@ class ClientMainTest {
                      }
                      return Map.of("ok", true);
                  })) {
-            java.util.Objects.requireNonNull(mockSrv);
+            assertThat(mockSrv.transport()).isIn("unix", "loopback");
             ByteArrayOutputStream outBuf = new ByteArrayOutputStream();
             ByteArrayOutputStream errBuf = new ByteArrayOutputStream();
             ClientCommand waitCmd = new ClientCommand(
@@ -1280,7 +1508,7 @@ class ClientMainTest {
                 },
                 new Sha256Digester(),
                 new io.github.jaeseongs95.opermand.client.autostart.ProcessCommandRunner(),
-                ms -> {},
+                _ -> {},
                 50L,
                 monoNanos::get
             );
@@ -1310,7 +1538,7 @@ class ClientMainTest {
                 },
                 new Sha256Digester(),
                 new io.github.jaeseongs95.opermand.client.autostart.ProcessCommandRunner(),
-                ms -> fastStopNanos.addAndGet(java.util.concurrent.TimeUnit.SECONDS.toNanos(6L)),
+                _ -> fastStopNanos.addAndGet(java.util.concurrent.TimeUnit.SECONDS.toNanos(6L)),
                 50L,
                 fastStopNanos::get
             );
@@ -1336,15 +1564,18 @@ class ClientMainTest {
                     @Override public ObservedOperation observeByKey(URI o, String a, String k, long w) { throw new AssertionError(); }
                 },
                 new Sha256Digester(), new io.github.jaeseongs95.opermand.client.autostart.ProcessCommandRunner(),
-                ms -> { throw new InterruptedException("cancel-stop"); }, 50L, System::nanoTime
+                _ -> { throw new InterruptedException("cancel-stop"); }, 50L, System::nanoTime
             );
             try {
                 assertThat(intStopCmd.run(new String[]{
                     "daemon", "--stop", "--state-dir", stateDir.toString(), "--inbox", inboxFile.toString()
                 })).isEqualTo(1);
                 assertThat(Thread.currentThread().isInterrupted()).isTrue();
+                JsonNode intStopJson = JSON.readTree(intOut.toString(StandardCharsets.UTF_8));
+                assertThat(intStopJson.path("ok").asBoolean()).isFalse();
+                assertThat(intStopJson.path("timedOut").asBoolean()).isTrue();
             } finally {
-                Thread.interrupted();
+                boolean _ = Thread.interrupted();
             }
         }
 
@@ -1361,11 +1592,14 @@ class ClientMainTest {
         java.nio.channels.FileLock heldLock = lockCh.lock();
         java.util.concurrent.atomic.AtomicReference<io.github.jaeseongs95.opermand.client.daemon.DaemonIpcServer> srvRef =
             new java.util.concurrent.atomic.AtomicReference<>();
-        try {
-            io.github.jaeseongs95.opermand.client.daemon.DaemonIpcServer oneShotSrv =
-                new io.github.jaeseongs95.opermand.client.daemon.DaemonIpcServer(lockStateDir, JSON, fs, exec, req -> {
+        org.springframework.core.task.SimpleAsyncTaskExecutor exec2 =
+            new org.springframework.core.task.SimpleAsyncTaskExecutor("lock-stop-ipc-");
+        exec2.setVirtualThreads(true);
+        try (exec2;
+             io.github.jaeseongs95.opermand.client.daemon.DaemonIpcServer oneShotSrv =
+                new io.github.jaeseongs95.opermand.client.daemon.DaemonIpcServer(lockStateDir, JSON, fs, exec2, req -> {
                     if ("shutdown".equals(req.path("command").asString(""))) {
-                        exec.execute(() -> {
+                        exec2.execute(() -> {
                             try {
                                 srvRef.get().close();
                             } catch (java.io.IOException ex) {
@@ -1375,7 +1609,7 @@ class ClientMainTest {
                         return Map.of("ok", true, "stopping", true, "pid", 999_999_999L);
                     }
                     return Map.of("ok", true);
-                });
+                })) {
             srvRef.set(oneShotSrv);
             java.util.concurrent.atomic.AtomicInteger polls = new java.util.concurrent.atomic.AtomicInteger();
             ByteArrayOutputStream lockStopOut = new ByteArrayOutputStream();
@@ -1389,7 +1623,7 @@ class ClientMainTest {
                     @Override public ObservedOperation observeByKey(URI o, String a, String k, long w) { throw new AssertionError(); }
                 },
                 new Sha256Digester(), new io.github.jaeseongs95.opermand.client.autostart.ProcessCommandRunner(),
-                ms -> {
+                _ -> {
                     if (polls.incrementAndGet() >= 2 && lockCh.isOpen()) {
                         try {
                             heldLock.release();
@@ -1398,7 +1632,7 @@ class ClientMainTest {
                             LOG.debug("Ignoring daemon lock release error during stop test", ex);
                         }
                     }
-                    Thread.sleep(10L);
+                    java.util.concurrent.locks.LockSupport.parkNanos(java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(10L));
                 }, 50L, System::nanoTime
             );
             assertThat(lockStopCmd.run(new String[]{
@@ -1417,24 +1651,29 @@ class ClientMainTest {
         fs.ensureOwnerDirectory(noLockDir);
         java.util.concurrent.atomic.AtomicReference<io.github.jaeseongs95.opermand.client.daemon.DaemonIpcServer> noLockSrvRef =
             new java.util.concurrent.atomic.AtomicReference<>();
-        io.github.jaeseongs95.opermand.client.daemon.DaemonIpcServer noLockSrv =
-            new io.github.jaeseongs95.opermand.client.daemon.DaemonIpcServer(noLockDir, JSON, fs, exec, req -> {
-                if ("shutdown".equals(req.path("command").asString(""))) {
-                    exec.execute(() -> {
-                        try {
-                            noLockSrvRef.get().close();
-                        } catch (java.io.IOException ex) {
-                            LOG.debug("Ignoring IPC server close error during missing-lock stop test", ex);
-                        }
-                    });
-                    return Map.of("ok", true, "stopping", true, "pid", -1L);
-                }
-                return Map.of("ok", true);
-            });
-        noLockSrvRef.set(noLockSrv);
-        assertThat(invoke(testEnv(Map.of()), InputStream.nullInputStream(), new StubTransport(),
-            "daemon", "--stop", "--state-dir", noLockDir.toString(), "--inbox", noLockDir.resolve("inbox.jsonl").toString()
-        ).exitCode).isZero();
+        org.springframework.core.task.SimpleAsyncTaskExecutor exec3 =
+            new org.springframework.core.task.SimpleAsyncTaskExecutor("no-lock-ipc-");
+        exec3.setVirtualThreads(true);
+        try (exec3;
+             io.github.jaeseongs95.opermand.client.daemon.DaemonIpcServer noLockSrv =
+                new io.github.jaeseongs95.opermand.client.daemon.DaemonIpcServer(noLockDir, JSON, fs, exec3, req -> {
+                    if ("shutdown".equals(req.path("command").asString(""))) {
+                        exec3.execute(() -> {
+                            try {
+                                noLockSrvRef.get().close();
+                            } catch (java.io.IOException ex) {
+                                LOG.debug("Ignoring IPC server close error during missing-lock stop test", ex);
+                            }
+                        });
+                        return Map.of("ok", true, "stopping", true, "pid", -1L);
+                    }
+                    return Map.of("ok", true);
+                })) {
+            noLockSrvRef.set(noLockSrv);
+            assertThat(invoke(testEnv(Map.of()), InputStream.nullInputStream(), new StubTransport(),
+                "daemon", "--stop", "--state-dir", noLockDir.toString(), "--inbox", noLockDir.resolve("inbox.jsonl").toString()
+            ).exitCode).isZero();
+        }
 
         String nonObjCallTool = "{\"conversationId\":\"c1\",\"hookEventName\":\"PostToolUse\",\"tool_name\":\"call_mcp_tool\",\"tool_input\":\"not-json-obj\"}";
         assertThat(invoke(testEnv(Map.of()), new ByteArrayInputStream(nonObjCallTool.getBytes(StandardCharsets.UTF_8)),
@@ -1516,39 +1755,49 @@ class ClientMainTest {
         Files.createDirectories(dirLockStop.resolve("daemon.lock"));
         java.util.concurrent.atomic.AtomicReference<io.github.jaeseongs95.opermand.client.daemon.DaemonIpcServer> dirLockSrvRef =
             new java.util.concurrent.atomic.AtomicReference<>();
-        io.github.jaeseongs95.opermand.client.daemon.DaemonIpcServer dirLockSrv =
-            new io.github.jaeseongs95.opermand.client.daemon.DaemonIpcServer(dirLockStop, JSON, fs, exec, req -> {
-                if ("shutdown".equals(req.path("command").asString(""))) {
-                    exec.execute(() -> {
-                        try {
-                            dirLockSrvRef.get().close();
-                        } catch (java.io.IOException ex) {
-                            LOG.debug("Ignoring IPC server close error during directory-lock stop test", ex);
-                        }
-                    });
-                    return Map.of("ok", true, "stopping", true, "pid", -1L);
-                }
-                return Map.of("ok", true);
-            });
-        dirLockSrvRef.set(dirLockSrv);
-        java.util.concurrent.atomic.AtomicLong dirLockNanos = new java.util.concurrent.atomic.AtomicLong(0L);
-        ClientCommand dirLockCmd = new ClientCommand(
-            testEnv(Map.of()), JSON, FIXED_CLOCK,
-            new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8),
-            new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8),
-            InputStream.nullInputStream(), new StubTransport(),
-            new io.github.jaeseongs95.opermand.client.watch.OperationObserver() {
-                @Override public ObservedOperation observeById(URI o, String a, String id, long w) { throw new AssertionError(); }
-                @Override public ObservedOperation observeByKey(URI o, String a, String k, long w) { throw new AssertionError(); }
-            },
-            new Sha256Digester(), new io.github.jaeseongs95.opermand.client.autostart.ProcessCommandRunner(),
-            ms -> dirLockNanos.addAndGet(java.util.concurrent.TimeUnit.SECONDS.toNanos(6L)), 50L, dirLockNanos::get
-        );
-        assertThat(dirLockCmd.run(new String[]{
-            "daemon", "--stop", "--state-dir", dirLockStop.toString(), "--inbox", dirLockStop.resolve("inbox.jsonl").toString()
-        })).isEqualTo(1);
+        org.springframework.core.task.SimpleAsyncTaskExecutor exec4 =
+            new org.springframework.core.task.SimpleAsyncTaskExecutor("dir-lock-ipc-");
+        exec4.setVirtualThreads(true);
+        try (exec4;
+             io.github.jaeseongs95.opermand.client.daemon.DaemonIpcServer dirLockSrv =
+                new io.github.jaeseongs95.opermand.client.daemon.DaemonIpcServer(dirLockStop, JSON, fs, exec4, req -> {
+                    if ("shutdown".equals(req.path("command").asString(""))) {
+                        exec4.execute(() -> {
+                            try {
+                                dirLockSrvRef.get().close();
+                            } catch (java.io.IOException ex) {
+                                LOG.debug("Ignoring IPC server close error during directory-lock stop test", ex);
+                            }
+                        });
+                        return Map.of("ok", true, "stopping", true, "pid", -1L);
+                    }
+                    return Map.of("ok", true);
+                })) {
+            dirLockSrvRef.set(dirLockSrv);
+            java.util.concurrent.atomic.AtomicLong dirLockNanos = new java.util.concurrent.atomic.AtomicLong(0L);
+            ByteArrayOutputStream dirLockOut = new ByteArrayOutputStream();
+            ClientCommand dirLockCmd = new ClientCommand(
+                testEnv(Map.of()), JSON, FIXED_CLOCK,
+                new PrintStream(dirLockOut, true, StandardCharsets.UTF_8),
+                new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8),
+                InputStream.nullInputStream(), new StubTransport(),
+                new io.github.jaeseongs95.opermand.client.watch.OperationObserver() {
+                    @Override public ObservedOperation observeById(URI o, String a, String id, long w) { throw new AssertionError(); }
+                    @Override public ObservedOperation observeByKey(URI o, String a, String k, long w) { throw new AssertionError(); }
+                },
+                new Sha256Digester(), new io.github.jaeseongs95.opermand.client.autostart.ProcessCommandRunner(),
+                _ -> dirLockNanos.addAndGet(java.util.concurrent.TimeUnit.SECONDS.toNanos(6L)), 50L, dirLockNanos::get
+            );
+            assertThat(dirLockCmd.run(new String[]{
+                "daemon", "--stop", "--state-dir", dirLockStop.toString(), "--inbox", dirLockStop.resolve("inbox.jsonl").toString()
+            })).isEqualTo(1);
+            JsonNode dirLockJson = JSON.readTree(dirLockOut.toString(StandardCharsets.UTF_8));
+            assertThat(dirLockJson.path("ok").asBoolean()).isFalse();
+            assertThat(dirLockJson.path("timedOut").asBoolean()).isTrue();
+        }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0093")
     @Test
     @DisplayName("isDaemonLockReleased and waiter slot reject NTFS junctions and symlinks fail-closed")
     void daemonLockProbeAndWaiterSlotRejectReparsePointsAndJunctions(@TempDir Path tempDir) throws Exception {
@@ -1579,21 +1828,26 @@ class ClientMainTest {
 
         io.github.jaeseongs95.opermand.client.TestClientFsLinks.createDirectoryLink(linkedParent, outsideTarget);
         io.github.jaeseongs95.opermand.client.TestClientFsLinks.createDirectoryLink(linkedWaiters, outsideWaiters);
+        try {
+            // Direct linked stateDir and nested child under linked ancestor must both fail closed (false)
+            assertThat(ClientCommand.isDaemonLockReleased(linkedParent)).isFalse();
+            assertThat(ClientCommand.isDaemonLockReleased(linkedParent.resolve("nested"))).isFalse();
 
-        // Direct linked stateDir and nested child under linked ancestor must both fail closed (false)
-        assertThat(ClientCommand.isDaemonLockReleased(linkedParent)).isFalse();
-        assertThat(ClientCommand.isDaemonLockReleased(linkedParent.resolve("nested"))).isFalse();
-
-        // --wait with junction/symlink waiters directory must fail closed without creating any lock file in outsideWaiters
-        Path junctionInbox = linkedWaitersParent.resolve("inbox.jsonl");
-        InvocationResult junctionWait = invoke(testEnv(Map.of()), InputStream.nullInputStream(), new StubTransport(),
-            "--inbox", junctionInbox.toString(), "--host", "claude-code", "--session", "s-junc", "--wait", "--wait-timeout-ms", "100");
-        assertThat(junctionWait.exitCode).isZero();
-        try (var stream = Files.list(outsideWaiters)) {
-            assertThat(stream.toList()).isEmpty();
+            // --wait with junction/symlink waiters directory must fail closed without creating any lock file in outsideWaiters
+            Path junctionInbox = linkedWaitersParent.resolve("inbox.jsonl");
+            InvocationResult junctionWait = invoke(testEnv(Map.of()), InputStream.nullInputStream(), new StubTransport(),
+                "--inbox", junctionInbox.toString(), "--host", "claude-code", "--session", "s-junc", "--wait", "--wait-timeout-ms", "100");
+            assertThat(junctionWait.exitCode).isZero();
+            try (var stream = Files.list(outsideWaiters)) {
+                assertThat(stream.toList()).isEmpty();
+            }
+        } finally {
+            Files.deleteIfExists(linkedWaiters);
+            Files.deleteIfExists(linkedParent);
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0094")
     @Test
     @DisplayName("CLI upload, autostart, and --token-file enforce safe paths, size caps, and script wrapper restrictions")
     void cliUploadAutostartAndTokenFileBoundaries(@TempDir Path tempDir) throws Exception {
@@ -1637,7 +1891,93 @@ class ClientMainTest {
         locks.clear();
     }
 
+    private static void assertCliError(InvocationResult result, String expectedErrorCode, String expectedMessageFragment) {
+        assertThat(result.exitCode).isEqualTo(1);
+        assertThat(result.err)
+            .contains("\"error\":\"" + expectedErrorCode + "\"")
+            .contains(expectedMessageFragment);
+    }
+
     private record InvocationResult(int exitCode, String out, String err) {
+    }
+
+    private static ClientCommand createWatchCommand(
+        StandardEnvironment env,
+        ByteArrayOutputStream outBuf,
+        io.github.jaeseongs95.opermand.client.watch.OperationObserver observer
+    ) {
+        return new ClientCommand(
+            env,
+            JSON,
+            FIXED_CLOCK,
+            new PrintStream(outBuf, true, StandardCharsets.UTF_8),
+            new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8),
+            InputStream.nullInputStream(),
+            new StubTransport(),
+            observer,
+            new Sha256Digester(),
+            new io.github.jaeseongs95.opermand.client.autostart.ProcessCommandRunner(),
+            _ -> {}
+        );
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0095")
+    @Test
+    @DisplayName("Routes only lightweight non-waiting hook invocations through fast path and keeps subcommands and --wait on full runner")
+    void fastHookPathClassificationAndExecution(@TempDir Path tempDir) {
+        Path inboxFile = tempDir.resolve("fast-inbox.jsonl");
+        assertThat(ClientCommand.isFastHookInvocation(new String[] {"--host", "claude-code", "--inbox", inboxFile.toString()})).isTrue();
+        assertThat(ClientCommand.isFastHookInvocation(new String[] {"--host", "claude-code", "--wait", "--inbox", inboxFile.toString()})).isFalse();
+        assertThat(ClientCommand.isFastHookInvocation(new String[] {"--host", "claude-code", "--token-stdin"})).isFalse();
+        assertThat(ClientCommand.isFastHookInvocation(new String[] {"--host", "claude-code", "--help"})).isFalse();
+        assertThat(ClientCommand.isFastHookInvocation(new String[] {"doctor"})).isFalse();
+        assertThat(ClientCommand.isFastHookInvocation(new String[] {"daemon", "status"})).isFalse();
+        assertThat(ClientCommand.isFastHookInvocation(new String[] {"--inbox", inboxFile.toString()})).isFalse();
+        assertThat(ClientCommand.isFastHookInvocation(new String[] {"--host"})).isFalse();
+
+        // Record a notice via standard runner, then consume via fast-path ClientCliRunner hook invocation.
+        StandardEnvironment env = testEnv(Map.of());
+        InvocationResult rec = invoke(env, InputStream.nullInputStream(), new StubTransport(),
+            "--inbox", inboxFile.toString(),
+            "record", "--host", "claude-code", "--session", "fast-cc-1", "--request-id", "req-fast-1",
+            "--receipt", "r-fast-1", "--claim", "c-fast-1", "--outcome", "COMPLETED"
+        );
+        assertThat(rec.exitCode).isZero();
+
+        ByteArrayOutputStream outBuf = new ByteArrayOutputStream();
+        ByteArrayOutputStream errBuf = new ByteArrayOutputStream();
+        byte[] stdin = "{\"session_id\":\"fast-cc-1\",\"hook_event_name\":\"UserPromptSubmit\"}".getBytes(StandardCharsets.UTF_8);
+        int code = new ClientCliRunner(
+            new PrintStream(outBuf, true, StandardCharsets.UTF_8),
+            new PrintStream(errBuf, true, StandardCharsets.UTF_8),
+            new ByteArrayInputStream(stdin)
+        ).run(new String[] {"--host", "claude-code", "--inbox", inboxFile.toString()});
+        assertThat(code).isZero();
+        assertThat(outBuf.toString(StandardCharsets.UTF_8))
+            .contains("\"hookEventName\":\"UserPromptSubmit\"", "r-fast-1", "c-fast-1");
+        assertThat(errBuf.toString(StandardCharsets.UTF_8)).isBlank();
+    }
+
+    private static io.github.jaeseongs95.opermand.client.watch.OperationObserver createPendingThenFailedObserver(
+        String opId,
+        String opKey,
+        java.util.concurrent.atomic.AtomicInteger polls
+    ) {
+        return new io.github.jaeseongs95.opermand.client.watch.OperationObserver() {
+            @Override
+            public ObservedOperation observeById(URI origin, String auth, String id, long waitMs) {
+                assertThat(auth).isEqualTo("Bearer secret-device-token-never-in-argv");
+                if (polls.getAndIncrement() == 0) {
+                    return new ObservedOperation(opId, opKey, "prod", "pending", null, null, null, true);
+                }
+                return new ObservedOperation(opId, opKey, "prod", "failed", true, "NON_ZERO_EXIT", 2, false);
+            }
+
+            @Override
+            public ObservedOperation observeByKey(URI origin, String auth, String key, long waitMs) {
+                return observeById(origin, auth, opId, waitMs);
+            }
+        };
     }
 
     private static final class StubTransport implements UploadTransport {

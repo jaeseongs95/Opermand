@@ -8,6 +8,7 @@ import java.util.Set;
 import io.modelcontextprotocol.spec.McpSchema.CallToolRequest;
 import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
 
+import io.github.jaeseongs95.opermand.app.artifact.ArtifactRefusal;
 import io.github.jaeseongs95.opermand.app.artifact.StagedActionKind;
 import io.github.jaeseongs95.opermand.app.file.DirectTransferService;
 import io.github.jaeseongs95.opermand.app.file.StagedFileService;
@@ -25,6 +26,7 @@ import io.github.jaeseongs95.opermand.domain.error.ArtifactErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
 import io.github.jaeseongs95.opermand.domain.id.ArtifactUuid;
+import io.github.jaeseongs95.opermand.domain.id.OperationId;
 import io.github.jaeseongs95.opermand.domain.id.OwnerId;
 import io.github.jaeseongs95.opermand.domain.id.TargetId;
 import io.github.jaeseongs95.opermand.domain.operation.Elevation;
@@ -132,12 +134,12 @@ public final class FilesMcpTool implements McpTool {
 
         StagedPlacement placement = stagedFiles.place(new StagedPlacementRequest(
             callerOwner, uuid, kind, opKeyRaw, resolved, expectedRev, remotePath, overwrite, elevation));
-        if (placement instanceof StagedPlacement.Refused refused) {
-            throw new ArtifactRefusedException(refused.refusal());
-        }
-        StagedPlacement.Placed placed = (StagedPlacement.Placed) placement;
+        OperationId operationId = switch (placement) {
+            case StagedPlacement.Refused(ArtifactRefusal refusal) -> throw new ArtifactRefusedException(refusal);
+            case StagedPlacement.Placed placed -> placed.operation();
+        };
         StagedFileView view = stagedFiles.stat(callerOwner, uuid);
-        Operation op = journal.find(placed.operation()).orElse(null);
+        Operation op = journal.find(operationId).orElse(null);
         return presenter.presentFilesData(wireAction, uuid.text(), view, op);
     }
 

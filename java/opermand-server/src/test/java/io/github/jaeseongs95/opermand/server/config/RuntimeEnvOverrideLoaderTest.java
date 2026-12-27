@@ -28,10 +28,13 @@ import io.github.jaeseongs95.opermand.app.storage.AclPrivateStorage;
 import io.github.jaeseongs95.opermand.app.storage.PosixPrivateStorage;
 import io.github.jaeseongs95.opermand.app.storage.PrivateStorages;
 import io.github.jaeseongs95.opermand.app.storage.UnsafeStorageException;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+@VeridgerKind("UNIT")
 class RuntimeEnvOverrideLoaderTest {
 
     private static PrivateStorages privateStorages() {
@@ -51,12 +54,15 @@ class RuntimeEnvOverrideLoaderTest {
             byte[] bytes = content.getBytes(StandardCharsets.UTF_8);
             java.nio.ByteBuffer buf = java.nio.ByteBuffer.wrap(bytes);
             while (buf.hasRemaining()) {
-                channel.write(buf);
+                if (channel.write(buf) <= 0) {
+                    throw new IOException("File channel write made no progress");
+                }
             }
         }
         return file;
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4361")
     @Test
     @DisplayName("RuntimeEnvOverrideLoader overrides systemEnvironment for editable keys only and preserves CLI/explicit precedence")
     void overridesSystemEnvironmentForEditableKeysOnly(@TempDir Path dataDir) throws IOException {
@@ -94,6 +100,7 @@ class RuntimeEnvOverrideLoaderTest {
         assertThat(env.getProperty("BRIDGE_DATA_DIR")).isEqualTo(dataDir.toString());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4362")
     @Test
     @DisplayName("RuntimeEnvOverrideLoader applies the admin console's OAuth state keys but never the terminal-only force-off or key directory")
     void appliesOAuthConsoleKeysButNotTerminalOnlyKeys(@TempDir Path dataDir) throws IOException {
@@ -129,6 +136,7 @@ class RuntimeEnvOverrideLoaderTest {
         assertThat(env.getProperty("BRIDGE_OAUTH_KEY_DIRECTORY")).as("key directory stays terminal-only").isEqualTo("/var/lib/opermand/oauth-keys");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4363")
     @Test
     @DisplayName("RuntimeEnvOverrideLoader decodes POSIX single-quote escapes written by EnvironmentFileEditor")
     void decodesPosixSingleQuoteEscapesOnLoad(@TempDir Path dataDir) throws IOException {
@@ -148,6 +156,7 @@ class RuntimeEnvOverrideLoaderTest {
         assertThat(env.getProperty("BRIDGE_TARGET_DISPLAY_NAME")).isEqualTo("It's 'quoted' & ''done''");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4364")
     @Test
     @DisplayName("RuntimeEnvOverrideLoader drops editable values containing Spring ${...} placeholders to prevent secret expansion and startup crashes")
     void ignoresDisallowedSpringPlaceholderValues(@TempDir Path dataDir) throws IOException {
@@ -173,6 +182,7 @@ class RuntimeEnvOverrideLoaderTest {
         assertThat(env.getProperty("BRIDGE_UI_ENABLED")).isEqualTo("true");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4365")
     @Test
     @DisplayName("RuntimeEnvOverrideLoader skips when disabled, when explicit opermand.env.file is set, or when override file is absent")
     void skipsWhenDisabledExplicitOrAbsent(@TempDir Path dataDir) throws IOException {
@@ -206,6 +216,7 @@ class RuntimeEnvOverrideLoaderTest {
         assertThat(explicitEnv.getPropertySources().contains(RuntimeEnvOverrideLoader.PROPERTY_SOURCE_NAME)).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4366")
     @Test
     @DisplayName("RuntimeEnvOverrideLoader rejects directory, oversized file, and world-readable permissions")
     void rejectsUnsafeOverrideFiles(@TempDir Path dataDir) throws Exception {
@@ -244,6 +255,7 @@ class RuntimeEnvOverrideLoaderTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4367")
     @Test
     @Tag("windows-only")
     @DisplayName("RuntimeEnvOverrideLoader rejects unprivileged Windows NTFS junctions on ancestor directories")
@@ -262,6 +274,7 @@ class RuntimeEnvOverrideLoaderTest {
             .hasMessageContaining("unsafe");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4368")
     @Test
     @DisplayName("RuntimeEnvOverrideLoader rejects UNC, mixed-slash UNC, Win32 device, drive-relative, and reserved device BRIDGE_DATA_DIR values before any OS I/O")
     void rejectsUncMixedSlashAndDeviceDataDirsBeforeIo() {
@@ -292,6 +305,7 @@ class RuntimeEnvOverrideLoaderTest {
             .hasCauseInstanceOf(UnsafeStorageException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4369")
     @Test
     @DisplayName("RuntimeEnvOverrideLoader ignores empty numeric/boolean overrides so BridgeProperties binds cleanly on restart")
     void ignoresEmptyScalarOverridesDuringRestartBinding(@TempDir Path dataDir) throws Exception {
@@ -319,6 +333,37 @@ class RuntimeEnvOverrideLoaderTest {
         assertThat(bound.admin().session().idle().seconds()).isEqualTo(1800L);
         assertThat(bound.oauth().access().token().ttl().seconds()).isEqualTo(900L);
         assertThat(bound.oauth().enabled()).isFalse();
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4267")
+    @Test
+    @DisplayName("RuntimeEnvOverrideLoader rejects malformed UTF-8 and drops values containing control characters")
+    void rejectsMalformedUtf8AndIgnoresControlChars(@TempDir Path dataDir) throws Exception {
+        Path badUtf8 = dataDir.resolve("bad-utf8-override.env");
+        try (var channel = privateStorages().open(
+            badUtf8,
+            Set.of(java.nio.file.StandardOpenOption.CREATE_NEW, java.nio.file.StandardOpenOption.WRITE)
+        )) {
+            byte[] badBytes = new byte[] {'B', 'R', 'I', 'D', 'G', 'E', '_', 'D', 'I', 'S', 'P', 'L', 'A', 'Y', '_', 'N', 'A', 'M', 'E', '=', (byte) 0xC3, (byte) 0x28, '\n'};
+            java.nio.ByteBuffer buf = java.nio.ByteBuffer.wrap(badBytes);
+            while (buf.hasRemaining()) {
+                if (channel.write(buf) <= 0) {
+                    throw new IOException("File channel write made no progress");
+                }
+            }
+        }
+        RuntimeEnvOverrideLoader loader = new RuntimeEnvOverrideLoader(privateStorages());
+        StandardEnvironment env = new StandardEnvironment();
+        assertThatThrownBy(() -> loader.loadInto(env, badUtf8))
+            .isInstanceOf(java.io.UncheckedIOException.class)
+            .hasCauseInstanceOf(java.nio.charset.CharacterCodingException.class);
+
+        writeOwnerOnlyOverride(dataDir, "BRIDGE_DISPLAY_NAME=\"bad\u0007name\"\nBRIDGE_UI_ENABLED=true\n");
+        StandardEnvironment ctrlEnv = new StandardEnvironment();
+        ctrlEnv.getPropertySources().addFirst(new MapPropertySource("test", Map.of("BRIDGE_DATA_DIR", dataDir.toString())));
+        loader.postProcessEnvironment(ctrlEnv, new SpringApplication());
+        assertThat(ctrlEnv.getProperty("BRIDGE_DISPLAY_NAME")).isNull();
+        assertThat(ctrlEnv.getProperty("BRIDGE_UI_ENABLED")).isEqualTo("true");
     }
 
     private static void grantEveryoneReadAcl(Path file) throws IOException {

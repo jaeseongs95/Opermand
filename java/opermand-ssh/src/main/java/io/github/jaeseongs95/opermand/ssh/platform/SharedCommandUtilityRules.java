@@ -1,5 +1,6 @@
 package io.github.jaeseongs95.opermand.ssh.platform;
 
+import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 import java.net.URI;
 import java.util.ArrayDeque;
 import java.util.Deque;
@@ -14,35 +15,44 @@ import java.util.Set;
  */
 final class SharedCommandUtilityRules {
 
-    private static final Set<String> TAR_UNSAFE_FLAGS = Set.of(
-        "--to-command", "--checkpoint-action", "--use-compress-program", "--rsh-command",
-        "--new-volume-script", "--info-script", "--files-from",
-        "--extract", "--get", "--create", "--append", "--update", "--catenate", "--concatenate", "--delete",
-        "-I", "-F", "-T", "-x", "-c", "-r", "-u", "-A", "-W"
-    );
     private static final Set<String> TAR_SAFE_LONG_FLAGS = Set.of(
         "--list", "--verbose", "--gzip", "--bzip2", "--xz", "--zstd", "--file", "--directory",
         "--numeric-owner", "--utc", "--full-time", "--force-local", "--version", "--help"
     );
     private static final Set<String> TAR_SAFE_LONG_VALUE_PREFIXES = Set.of("--file=", "--directory=");
-    private static final Set<Character> TAR_VALUE_SHORT_FLAGS = Set.of('C', 'b', 'g', 'H', 'K', 'L', 'N', 'V', 'X');
+    private static final Set<Character> TAR_SAFE_BOOLEAN_SHORT_FLAGS = Set.of('v', 'z', 'j', 'J');
 
     private enum TarArgKind {
         ARCHIVE,
         VALUE
     }
 
-    private static final Set<String> SORT_UNSAFE_FLAGS = Set.of("-o", "--output", "/o", "--compress-program");
-    private static final Set<String> SORT_SAFE_LONG_FLAGS = Set.of(
+    private static final class TarScanState {
+        boolean explicitReadOnly;
+        boolean forceLocal;
+        boolean sawRemoteColonSpec;
+        boolean optionsEnded;
+        boolean sawOldCluster;
+        boolean sawArchiveFlag;
+        final Deque<TarArgKind> pendingArgs = new ArrayDeque<>();
+    }
+
+    private static final Set<String> SORT_SAFE_LONG_BOOLEAN_FLAGS = Set.of(
         "--reverse", "--numeric-sort", "--general-numeric-sort", "--human-numeric-sort", "--month-sort", "--version-sort", "--unique",
-        "--ignore-case", "--ignore-leading-blanks", "--dictionary-order", "--stable", "--check", "--merge", "--key", "--field-separator",
+        "--ignore-case", "--ignore-leading-blanks", "--dictionary-order", "--ignore-nonprinting", "--stable", "--check", "--merge",
         "--zero-terminated", "--version", "--help"
     );
-    private static final Set<String> SORT_SAFE_LONG_VALUE_PREFIXES = Set.of("--key=", "--field-separator=", "--check=");
-
-    private static final Set<String> GIT_UNSAFE_FLAGS = Set.of(
-        "-c", "-C", "-u", "--config", "--config-env", "--exec-path", "--upload-pack", "--receive-pack", "--output", "-o", "--ext-diff", "--paginate", "--no-index"
+    private static final Set<String> SORT_SAFE_LONG_VALUE_FLAGS = Set.of(
+        "--key", "--field-separator", "--buffer-size", "--parallel", "--sort", "--batch-size"
     );
+    private static final Set<String> SORT_SAFE_LONG_VALUE_PREFIXES = Set.of(
+        "--key=", "--field-separator=", "--check=", "--buffer-size=", "--parallel=", "--sort=", "--batch-size="
+    );
+    private static final Set<Character> SORT_SAFE_SHORT_BOOLEAN_FLAGS = Set.of(
+        'b', 'c', 'C', 'd', 'f', 'g', 'h', 'i', 'm', 'M', 'n', 'r', 'R', 's', 'u', 'V', 'z'
+    );
+    private static final Set<Character> SORT_SAFE_SHORT_VALUE_FLAGS = Set.of('k', 't', 'S');
+
     private static final Set<String> GIT_SAFE_GLOBAL_INFO_FLAGS = Set.of("--version", "-v", "--help", "-h");
     private static final Set<String> GIT_SAFE_GLOBAL_FLAGS = Set.of("--no-pager", "--version", "-v", "--help", "-h");
     private static final Set<String> GIT_READ_ONLY_SUBCOMMANDS = Set.of(
@@ -51,19 +61,24 @@ final class SharedCommandUtilityRules {
         "version", "help"
     );
     private static final Set<String> GIT_HELP_SAFE_FLAGS = Set.of("--all", "-a", "--guides", "-g");
-    private static final Set<String> GIT_SAFE_LONG_FLAGS = Set.of(
+    private static final Set<String> GIT_SAFE_LONG_BOOLEAN_FLAGS = Set.of(
         "--version", "--no-pager", "--oneline", "--stat", "--short", "--porcelain", "--branch", "--all", "--graph",
-        "--decorate", "--name-only", "--name-status", "--cached", "--staged", "--format", "--pretty", "--max-count", "--since", "--until",
-        "--author", "--grep", "--abbrev-commit", "--no-merges", "--show-toplevel", "--is-inside-work-tree", "--shortstat", "--numstat",
-        "--summary", "--word-diff", "--color", "--no-color", "--patch", "--unified", "--abbrev-ref", "--tags", "--count"
+        "--decorate", "--name-only", "--name-status", "--cached", "--staged", "--pretty", "--abbrev-commit", "--no-merges",
+        "--show-toplevel", "--is-inside-work-tree", "--shortstat", "--numstat", "--summary", "--word-diff",
+        "--color", "--no-color", "--patch", "--unified", "--abbrev-ref", "--tags"
+    );
+    private static final Set<String> GIT_SAFE_LONG_VALUE_FLAGS = Set.of(
+        "--format", "--max-count", "--since", "--until", "--author", "--grep"
     );
     private static final Set<String> GIT_SAFE_LONG_VALUE_PREFIXES = Set.of(
-        "--format=", "--pretty=", "--max-count=", "--since=", "--until=", "--author=", "--grep=", "--word-diff=", "--color=", "--unified=", "--decorate="
+        "--format=", "--pretty=", "--max-count=", "--since=", "--until=", "--author=", "--grep=", "--word-diff=",
+        "--color=", "--unified=", "--decorate=", "--count="
     );
     private static final Set<Character> GIT_SAFE_SHORT_FLAGS = Set.of(
         's', 'n', 'p', 'q', 'v', 'a', 'b', 'r', 'd', 't', 'l', 'z',
         '0', '1', '2', '3', '4', '5', '6', '7', '8', '9'
     );
+    private static final Set<String> GIT_BOOLEAN_DASH_N_SUBCOMMANDS = Set.of("shortlog", "blame");
 
     private static final Set<String> RSYNC_SAFE_LONG_FLAGS = Set.of(
         "--dry-run", "--list-only", "--verbose", "--stats", "--human-readable", "--version", "--help"
@@ -75,12 +90,12 @@ final class SharedCommandUtilityRules {
     );
 
     boolean isExplicitHttpUrl(String value) {
-        if (value == null || value.isEmpty()) {
+        if (value == null || value.isEmpty() || Utf8Text.hasInvalidOrHiddenCharacters(value)) {
             return false;
         }
         for (int i = 0; i < value.length(); ) {
             int cp = value.codePointAt(i);
-            if (Character.isWhitespace(cp) || Character.isSpaceChar(cp) || Character.isISOControl(cp) || cp == '\ufeff') {
+            if (Character.isWhitespace(cp) || Character.isSpaceChar(cp)) {
                 return false;
             }
             i += Character.charCount(cp);
@@ -88,7 +103,7 @@ final class SharedCommandUtilityRules {
         try {
             URI uri = URI.create(value);
             String scheme = uri.getScheme();
-            if (scheme == null || (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme))) {
+            if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) {
                 return false;
             }
             String host = uri.getHost();
@@ -99,129 +114,172 @@ final class SharedCommandUtilityRules {
     }
 
     boolean isUnsafeTarArgs(List<String> args, boolean allowWindowsDrive) {
-        boolean forceLocal = false;
-        boolean sawRemoteColonSpec = false;
-        boolean optionsEnded = false;
-        boolean sawOldCluster = false;
-        Deque<TarArgKind> pendingArgs = new ArrayDeque<>();
-
+        if (args.isEmpty()) {
+            return false;
+        }
+        TarScanState state = new TarScanState();
         for (int i = 0; i < args.size(); i++) {
-            String arg = args.get(i);
-            if (!pendingArgs.isEmpty()) {
-                TarArgKind expected = pendingArgs.pollFirst();
-                if (expected == TarArgKind.ARCHIVE && hasRemoteColonSpec(arg, allowWindowsDrive)) {
-                    sawRemoteColonSpec = true;
-                }
-                continue;
-            }
-            if (!optionsEnded && "--".equals(arg)) {
-                optionsEnded = true;
-                continue;
-            }
-            if (!optionsEnded && arg.startsWith("-") && arg.length() > 1) {
-                if (arg.startsWith("--")) {
-                    if (matchesPosixFlag(arg, TAR_UNSAFE_FLAGS) || !isAllowedLongFlag(arg, TAR_SAFE_LONG_FLAGS, TAR_SAFE_LONG_VALUE_PREFIXES)) {
-                        return true;
-                    }
-                    if ("--force-local".equals(arg)) {
-                        forceLocal = true;
-                    } else if ("--file".equals(arg)) {
-                        pendingArgs.addLast(TarArgKind.ARCHIVE);
-                    } else if ("--directory".equals(arg)) {
-                        pendingArgs.addLast(TarArgKind.VALUE);
-                    } else if (arg.startsWith("--file=") && hasRemoteColonSpec(arg.substring("--file=".length()), allowWindowsDrive)) {
-                        sawRemoteColonSpec = true;
-                    }
-                    continue;
-                }
-                TarShortClusterResult cluster = inspectTarShortCluster(arg, allowWindowsDrive, pendingArgs);
-                if (cluster == TarShortClusterResult.UNSAFE) {
-                    return true;
-                }
-                if (cluster == TarShortClusterResult.REMOTE_SPEC) {
-                    sawRemoteColonSpec = true;
-                }
-                continue;
-            }
-            if (i == 0 && !arg.startsWith("-")) {
-                sawOldCluster = true;
-                if (isUnsafeTarOldCluster(arg, pendingArgs)) {
-                    return true;
-                }
-                continue;
-            }
-            if (!sawOldCluster && hasRemoteColonSpec(arg, allowWindowsDrive)) {
-                sawRemoteColonSpec = true;
-            }
-        }
-        return sawRemoteColonSpec && !forceLocal;
-    }
-
-    private enum TarShortClusterResult {
-        SAFE,
-        REMOTE_SPEC,
-        UNSAFE
-    }
-
-    private static TarShortClusterResult inspectTarShortCluster(String arg, boolean allowWindowsDrive, Deque<TarArgKind> pendingArgs) {
-        for (int k = 1; k < arg.length(); k++) {
-            char ch = arg.charAt(k);
-            if (isUnsafeTarShortFlag(ch)) {
-                return TarShortClusterResult.UNSAFE;
-            }
-            if (ch == 'f') {
-                if (k + 1 < arg.length()) {
-                    return hasRemoteColonSpec(arg.substring(k + 1), allowWindowsDrive)
-                        ? TarShortClusterResult.REMOTE_SPEC
-                        : TarShortClusterResult.SAFE;
-                }
-                pendingArgs.addLast(TarArgKind.ARCHIVE);
-                return TarShortClusterResult.SAFE;
-            }
-            if (TAR_VALUE_SHORT_FLAGS.contains(ch)) {
-                if (k + 1 == arg.length()) {
-                    pendingArgs.addLast(TarArgKind.VALUE);
-                }
-                return TarShortClusterResult.SAFE;
-            }
-        }
-        return TarShortClusterResult.SAFE;
-    }
-
-    private static boolean isUnsafeTarShortFlag(char ch) {
-        return ch == 'I' || ch == 'F' || ch == 'T' || ch == 'x' || ch == 'c' || ch == 'r' || ch == 'u' || ch == 'A' || ch == 'W';
-    }
-
-    private static boolean isUnsafeTarOldCluster(String cluster, Deque<TarArgKind> pendingArgs) {
-        for (int k = 0; k < cluster.length(); k++) {
-            char ch = cluster.charAt(k);
-            if (isUnsafeTarShortFlag(ch)) {
+            if (isUnsafeTarToken(i, args.get(i), allowWindowsDrive, state)) {
                 return true;
             }
+        }
+        return !state.explicitReadOnly || !state.pendingArgs.isEmpty() || (state.sawRemoteColonSpec && !state.forceLocal);
+    }
+
+    private boolean isUnsafeTarToken(int index, String arg, boolean allowWindowsDrive, TarScanState state) {
+        if (!state.pendingArgs.isEmpty()) {
+            consumeTarPendingArg(arg, allowWindowsDrive, state);
+            return false;
+        }
+        if (!state.optionsEnded && "--".equals(arg)) {
+            state.optionsEnded = true;
+            return false;
+        }
+        if (!state.optionsEnded && arg.startsWith("-") && arg.length() > 1) {
+            return arg.startsWith("--")
+                ? isUnsafeTarLongFlag(arg, allowWindowsDrive, state)
+                : isUnsafeTarShortCluster(arg, allowWindowsDrive, state);
+        }
+        if (index == 0 && !arg.startsWith("-")) {
+            state.sawOldCluster = true;
+            return isUnsafeTarOldCluster(arg, state);
+        }
+        if ((!state.sawOldCluster || !state.sawArchiveFlag) && hasRemoteColonSpec(arg, allowWindowsDrive)) {
+            state.sawRemoteColonSpec = true;
+        }
+        return false;
+    }
+
+    private static void consumeTarPendingArg(String arg, boolean allowWindowsDrive, TarScanState state) {
+        TarArgKind expected = state.pendingArgs.pollFirst();
+        if (expected == TarArgKind.ARCHIVE && hasRemoteColonSpec(arg, allowWindowsDrive)) {
+            state.sawRemoteColonSpec = true;
+        }
+    }
+
+    private boolean isUnsafeTarLongFlag(String arg, boolean allowWindowsDrive, TarScanState state) {
+        if (!isAllowedLongFlag(arg, TAR_SAFE_LONG_FLAGS, TAR_SAFE_LONG_VALUE_PREFIXES)) {
+            return true;
+        }
+        if ("--list".equals(arg) || "--version".equals(arg) || "--help".equals(arg)) {
+            state.explicitReadOnly = true;
+        } else if ("--force-local".equals(arg)) {
+            state.forceLocal = true;
+        } else if ("--file".equals(arg)) {
+            state.sawArchiveFlag = true;
+            state.pendingArgs.addLast(TarArgKind.ARCHIVE);
+        } else if ("--directory".equals(arg)) {
+            state.pendingArgs.addLast(TarArgKind.VALUE);
+        } else if (arg.startsWith("--file=")) {
+            state.sawArchiveFlag = true;
+            if (hasRemoteColonSpec(arg.substring("--file=".length()), allowWindowsDrive)) {
+                state.sawRemoteColonSpec = true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isUnsafeTarShortCluster(String arg, boolean allowWindowsDrive, TarScanState state) {
+        for (int k = 1; k < arg.length(); k++) {
+            char ch = arg.charAt(k);
+            if (ch == 't') {
+                state.explicitReadOnly = true;
+                continue;
+            }
+            if (TAR_SAFE_BOOLEAN_SHORT_FLAGS.contains(ch)) {
+                continue;
+            }
             if (ch == 'f') {
-                pendingArgs.addLast(TarArgKind.ARCHIVE);
-            } else if (TAR_VALUE_SHORT_FLAGS.contains(ch)) {
-                pendingArgs.addLast(TarArgKind.VALUE);
+                state.sawArchiveFlag = true;
+                if (k + 1 < arg.length()) {
+                    state.sawRemoteColonSpec |= hasRemoteColonSpec(arg.substring(k + 1), allowWindowsDrive);
+                } else {
+                    state.pendingArgs.addLast(TarArgKind.ARCHIVE);
+                }
+                return false;
+            }
+            if (ch == 'C') {
+                if (k + 1 == arg.length()) {
+                    state.pendingArgs.addLast(TarArgKind.VALUE);
+                }
+                return false;
+            }
+            return true;
+        }
+        return false;
+    }
+
+    private static boolean isUnsafeTarOldCluster(String cluster, TarScanState state) {
+        for (int k = 0; k < cluster.length(); k++) {
+            char ch = cluster.charAt(k);
+            if (ch == 't') {
+                state.explicitReadOnly = true;
+            } else if (ch == 'f') {
+                state.sawArchiveFlag = true;
+                state.pendingArgs.addLast(TarArgKind.ARCHIVE);
+            } else if (ch == 'C') {
+                state.pendingArgs.addLast(TarArgKind.VALUE);
+            } else if (!TAR_SAFE_BOOLEAN_SHORT_FLAGS.contains(ch)) {
+                return true;
             }
         }
         return false;
     }
 
     boolean isUnsafeSortArgs(List<String> args, boolean rejectSlashO) {
-        boolean optionsEnded = false;
-        for (String arg : args) {
-            if (rejectSlashO && arg.toLowerCase(Locale.ROOT).startsWith("/o")) {
-                return true;
+        if (rejectSlashO) {
+            for (String arg : args) {
+                if (arg.toLowerCase(Locale.ROOT).startsWith("/o")) {
+                    return true;
+                }
             }
+        }
+        boolean optionsEnded = false;
+        for (int i = 0; i < args.size(); i++) {
+            String arg = args.get(i);
             if (!optionsEnded && "--".equals(arg)) {
                 optionsEnded = true;
                 continue;
             }
-            if (!optionsEnded && (matchesPosixFlag(arg, SORT_UNSAFE_FLAGS) || !isAllowedLongFlag(arg, SORT_SAFE_LONG_FLAGS, SORT_SAFE_LONG_VALUE_PREFIXES))) {
-                return true;
+            if (!optionsEnded && arg.startsWith("--")) {
+                int next = inspectSafeSortLongOption(args, i, arg);
+                if (next < 0) {
+                    return true;
+                }
+                i = next;
+            } else if (!optionsEnded && arg.startsWith("-") && arg.length() > 1) {
+                int next = inspectSafeSortShortBundle(args, i, arg);
+                if (next < 0) {
+                    return true;
+                }
+                i = next;
             }
         }
         return false;
+    }
+
+    private int inspectSafeSortLongOption(List<String> args, int index, String arg) {
+        if (SORT_SAFE_LONG_VALUE_FLAGS.contains(arg)) {
+            return index + 1 < args.size() ? index + 1 : -1;
+        }
+        return isAllowedLongFlag(arg, SORT_SAFE_LONG_BOOLEAN_FLAGS, SORT_SAFE_LONG_VALUE_PREFIXES) ? index : -1;
+    }
+
+    private static int inspectSafeSortShortBundle(List<String> args, int index, String arg) {
+        for (int k = 1; k < arg.length(); k++) {
+            char flag = arg.charAt(k);
+            if (SORT_SAFE_SHORT_BOOLEAN_FLAGS.contains(flag)) {
+                continue;
+            }
+            if (SORT_SAFE_SHORT_VALUE_FLAGS.contains(flag)) {
+                if (k + 1 < arg.length()) {
+                    return index;
+                }
+                return index + 1 < args.size() ? index + 1 : -1;
+            }
+            return -1;
+        }
+        return index;
     }
 
     boolean isUnsafeGitArgs(List<String> args) {
@@ -263,13 +321,20 @@ final class SharedCommandUtilityRules {
                 optionsEnded = true;
                 continue;
             }
+            if (!optionsEnded && arg.startsWith("--")) {
+                int next = inspectSafeGitLongOption(subcommand, isDiff, args, i, arg);
+                if (next < 0) {
+                    return true;
+                }
+                i = next;
+                continue;
+            }
             if (!optionsEnded && arg.startsWith("-") && arg.length() > 1) {
-                if (matchesPosixFlag(arg, GIT_UNSAFE_FLAGS) || !isAllowedLongFlag(arg, GIT_SAFE_LONG_FLAGS, GIT_SAFE_LONG_VALUE_PREFIXES)) {
+                int next = inspectSafeGitShortBundle(subcommand, isDiff, args, i, arg);
+                if (next < 0) {
                     return true;
                 }
-                if (!arg.startsWith("--") && hasUnsafeGitShortFlag(arg)) {
-                    return true;
-                }
+                i = next;
                 continue;
             }
             if (isDiff) {
@@ -282,13 +347,36 @@ final class SharedCommandUtilityRules {
         return false;
     }
 
-    private static boolean hasUnsafeGitShortFlag(String arg) {
+    private int inspectSafeGitLongOption(String subcommand, boolean isDiff, List<String> args, int index, String arg) {
+        if ("--count".equals(arg)) {
+            if ("rev-list".equals(subcommand)) {
+                return index;
+            }
+            return !isDiff && index + 1 < args.size() ? index + 1 : -1;
+        }
+        if (GIT_SAFE_LONG_VALUE_FLAGS.contains(arg)) {
+            return !isDiff && index + 1 < args.size() ? index + 1 : -1;
+        }
+        return isAllowedLongFlag(arg, GIT_SAFE_LONG_BOOLEAN_FLAGS, GIT_SAFE_LONG_VALUE_PREFIXES) ? index : -1;
+    }
+
+    private static int inspectSafeGitShortBundle(String subcommand, boolean isDiff, List<String> args, int index, String arg) {
         for (int k = 1; k < arg.length(); k++) {
-            if (!GIT_SAFE_SHORT_FLAGS.contains(arg.charAt(k))) {
-                return true;
+            char flag = arg.charAt(k);
+            if (!GIT_SAFE_SHORT_FLAGS.contains(flag)) {
+                return -1;
+            }
+            if (flag == 'n' && !GIT_BOOLEAN_DASH_N_SUBCOMMANDS.contains(subcommand)) {
+                if (isDiff) {
+                    return -1;
+                }
+                if (k + 1 < arg.length()) {
+                    return index;
+                }
+                return index + 1 < args.size() ? index + 1 : -1;
             }
         }
-        return false;
+        return index;
     }
 
     private static boolean isSuspiciousNonRepoDiffOperand(String arg) {
@@ -365,27 +453,6 @@ final class SharedCommandUtilityRules {
             return arg.indexOf(':', 2) >= 0;
         }
         return true;
-    }
-
-    boolean matchesPosixFlag(String arg, Set<String> flags) {
-        if (flags.contains(arg)) {
-            return true;
-        }
-        int eq = arg.indexOf('=');
-        if (eq > 0 && flags.contains(arg.substring(0, eq))) {
-            return true;
-        }
-        if (arg.length() > 2 && arg.charAt(0) == '-' && arg.charAt(1) != '-') {
-            if (flags.contains(arg.substring(0, 2))) {
-                return true;
-            }
-            for (int k = 1; k < arg.length(); k++) {
-                if (flags.contains("-" + arg.charAt(k))) {
-                    return true;
-                }
-            }
-        }
-        return false;
     }
 
     boolean isAllowedLongFlag(String arg, Set<String> safeExact, Set<String> safePrefixes) {

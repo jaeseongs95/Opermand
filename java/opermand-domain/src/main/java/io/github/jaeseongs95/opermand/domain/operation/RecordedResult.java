@@ -6,7 +6,7 @@ import java.util.Objects;
 /** What the operation kept of how it ended: nothing (it never reached an executor), the executor's outcome, or the refusal that stopped it before dispatch. */
 public sealed interface RecordedResult permits RecordedResult.NoResult, RecordedResult.Executed, RecordedResult.Refused {
 
-    /** The operation ended without an executor: denied, expired, cancelled before dispatch, or settled by recovery. */
+    /** The operation ended without an executor: denied, expired, canceled before dispatch, or settled by recovery. */
     record NoResult() implements RecordedResult {
     }
 

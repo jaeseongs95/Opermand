@@ -9,6 +9,8 @@ import java.time.Instant;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -34,11 +36,14 @@ import io.github.jaeseongs95.opermand.domain.operation.Deadline;
 import io.github.jaeseongs95.opermand.domain.operation.NewOperation;
 import io.github.jaeseongs95.opermand.domain.operation.Operation;
 import io.github.jaeseongs95.opermand.domain.operation.OperationState;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * How operations enter, are approved, denied, expire and are observed, with the real journal over the embedded H2 database (stage 3 design 8.2 groups G2, G5, G6;
  * cases B-233 to B-235, B-238, B-234, B-242, B-193, A-142, A-144 to A-146, A-470). Only the SSH executor, the audit port and the target platform are plain test classes.
  */
+@VeridgerKind("INT")
 @UseCaseTest
 class OperationIntakeTest {
 
@@ -74,28 +79,32 @@ class OperationIntakeTest {
 
     private static RequestRefusedException refusalOf(CompletionStage<?> stage) {
         CompletableFuture<?> future = stage.toCompletableFuture();
-        future.handle((value, error) -> null).join();
+        future.handle((_, _) -> null).join();
         assertThat(future).isCompletedExceptionally();
         Throwable error = future.exceptionNow();
         assertThat(error).isInstanceOf(RequestRefusedException.class);
         return (RequestRefusedException) error;
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1080")
     @Test
     @DisplayName("the same key and contract is one operation: a second and a parallel submit return the same identity, and the journal holds one row for the key")
     void theSameKeyIsOneOperation() throws Exception {
         NewOperation spec = kit.command("touch same-key");
         Operation first = intake.submit(spec);
-        CompletableFuture<Operation> parallel = CompletableFuture.supplyAsync(() -> intake.submit(spec));
-        CompletableFuture<Operation> another = CompletableFuture.supplyAsync(() -> intake.submit(spec));
-        assertThat(parallel.get(20, TimeUnit.SECONDS).id()).isEqualTo(first.id());
-        assertThat(another.get(20, TimeUnit.SECONDS).id()).isEqualTo(first.id());
+        try (ExecutorService submitExec = Executors.newVirtualThreadPerTaskExecutor()) {
+            CompletableFuture<Operation> parallel = CompletableFuture.supplyAsync(() -> intake.submit(spec), submitExec);
+            CompletableFuture<Operation> another = CompletableFuture.supplyAsync(() -> intake.submit(spec), submitExec);
+            assertThat(parallel.get(20, TimeUnit.SECONDS).id()).isEqualTo(first.id());
+            assertThat(another.get(20, TimeUnit.SECONDS).id()).isEqualTo(first.id());
+        }
         assertThat(intake.submit(spec).id()).isEqualTo(first.id());
         assertThat(journal.findByRequestKey(spec.requestKey()).orElseThrow().id()).isEqualTo(first.id());
         assertThat(audit.actionsOf(first.id())).containsExactly(AuditAction.SUBMITTED);
         intake.deny(first.id());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1081")
     @Test
     @DisplayName("the same key with a changed command is OPERATION_KEY_CONFLICT, and an independent key is accepted; the first operation is untouched")
     void aChangedContractForAKnownKeyIsRefused() {
@@ -110,6 +119,7 @@ class OperationIntakeTest {
         intake.deny(independent.id());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1082")
     @Test
     @DisplayName("an operation for a target revision that is not the current one is TARGET_REVISION_CONFLICT, a switched-off target is TARGET_UNAVAILABLE, and nothing is written")
     void theTargetIsCheckedAtTheDoor() {
@@ -126,6 +136,7 @@ class OperationIntakeTest {
         assertThat(journal.findByRequestKey(disabled.requestKey())).isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1083")
     @Test
     @DisplayName("a request in a maintenance window is MAINTENANCE_ACTIVE and writes nothing, so the same key is accepted after the window")
     void aRefusedRequestFreesItsKey() {
@@ -144,6 +155,7 @@ class OperationIntakeTest {
         intake.deny(accepted.id());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1084")
     @Test
     @DisplayName("an audit that does not become durable stops the approval with StepFailed(START_AUDIT, AUDIT_FAILED): the operation stays pending, nothing runs, and the approval works when the audit does")
     void anApprovalNeedsItsAudit() throws Exception {
@@ -162,6 +174,7 @@ class OperationIntakeTest {
         assertThat(executor.requestsSent()).isEqualTo(1);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1085")
     @Test
     @DisplayName("a denied operation never runs, is audited and announced once, and cannot be approved afterwards")
     void aDeniedOperationNeverRuns() {
@@ -177,6 +190,7 @@ class OperationIntakeTest {
         assertThat(executor.requestsSent()).isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1086")
     @Test
     @DisplayName("an operation whose deadline passes while it waits for the owner expires by its own timer, wakes the observer, is audited, and can no longer be approved")
     void aPendingOperationExpiresByItsTimer() throws Exception {
@@ -192,6 +206,7 @@ class OperationIntakeTest {
         assertThat(executor.requestsSent()).isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1087")
     @Test
     @DisplayName("an observer that waits for a change is woken by the approval and sees the new state, not a timeout")
     void anObserverIsWokenByTheApproval() throws Exception {
@@ -205,6 +220,7 @@ class OperationIntakeTest {
         kit.awaitTerminal(pending.id());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1088")
     @Test
     @DisplayName("an observe without a wait returns the running operation at once; an observer that aborts ends only its wait with OPERATION_OBSERVER_ABORTED and the operation runs on")
     void observeReturnsRunningAndAnAbortCancelsNothing() throws Exception {
@@ -230,9 +246,10 @@ class OperationIntakeTest {
         assertThat(kit.awaitTerminal(running.id()).state()).isEqualTo(OperationState.COMPLETED);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1089")
     @Test
     @DisplayName("an observer that waited, and a cancel, are TARGET_REVISION_CONFLICT when the target changed since the operation was approved")
-    void aChangedTargetIsAConflictAfterTheWaitAndForACancel() throws Exception {
+    void aChangedTargetIsAConflictAfterTheWaitAndForACancel() {
         Operation pending = intake.submit(kit.command("touch moved-target"));
         CompletionStage<Observation> waiting = operations.observe(pending.id(), Duration.ofMillis(300), new CancelSource());
         targets.change("Web changed while observed");

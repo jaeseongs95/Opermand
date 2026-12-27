@@ -60,8 +60,9 @@ static void w64(uint8_t *p, uint64_t v)
 }
 static uint64_t now_ms(void)
 {
-    struct timespec t;
-    clock_gettime(CLOCK_MONOTONIC, &t);
+    struct timespec t = {0};
+    if (clock_gettime(CLOCK_MONOTONIC, &t) != 0)
+        return 0;
     return (uint64_t)t.tv_sec * 1000 + (uint64_t)t.tv_nsec / 1000000;
 }
 static void header(uint8_t *p, uint8_t kind, uint32_t n, uint64_t seq)
@@ -479,7 +480,7 @@ agni *agni_new(int fd, const agni_ops *ops, const uint8_t digest[32])
     socklen_t len = sizeof(type);
     struct sockaddr_storage addr;
     socklen_t alen = sizeof(addr);
-    if (fd < 3 || !ops || !ops->guard || !ops->send || !ops->map_key || !ops->geometry ||
+    if (fd < 3 || !ops || !digest || !ops->guard || !ops->send || !ops->map_key || !ops->geometry ||
         !ops->pointer_supported || getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &len) ||
         type != SOCK_STREAM || getsockname(fd, (struct sockaddr *)&addr, &alen) ||
         addr.ss_family != AF_UNIX)

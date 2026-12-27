@@ -19,6 +19,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 import javax.sql.DataSource;
 
@@ -32,12 +33,15 @@ import io.github.jaeseongs95.opermand.domain.id.Sha256Digester;
 import io.github.jaeseongs95.opermand.store.migration.MigrationException.Reason;
 import io.github.jaeseongs95.opermand.store.migration.MigrationRunner.Phase;
 import io.github.jaeseongs95.opermand.store.sql.SqlBuilder;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * the migration runner on a real embedded H2 database (no compatibility mode), with scripts the test writes. The format is the
  * common one of the three products: one history row per attempt, the first statement claims the number as FAILED, the last turns the own row to SUCCEEDED, numbers are
  * consecutive, a changed file stops before anything is applied.
  */
+@VeridgerKind("MIG")
 class MigrationRunnerTest {
 
     private DataSource database;
@@ -57,6 +61,7 @@ class MigrationRunnerTest {
 
     // ---- the history ----
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0236")
     @Test
     @DisplayName("every attempt is one history row with the file name, the SHA-256 of the file, the time of the injected Clock and SUCCEEDED; the key is (version, attempt)")
     void everyAttemptIsOneRow() {
@@ -80,6 +85,7 @@ class MigrationRunnerTest {
             "0".repeat(64), LocalDateTime.ofInstant(NOW, ZoneOffset.UTC))).as("a second attempt of a number is a row of its own").isEqualTo(1);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0237")
     @Test
     @DisplayName("a number that was applied is not read again: the second run applies nothing and adds no row")
     void aSecondRunAppliesNothing() {
@@ -93,6 +99,7 @@ class MigrationRunnerTest {
 
     // ---- failure, retry, claim ----
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0238")
     @Test
     @DisplayName("a failing script leaves a FAILED row that holds its number, the script's own effects are rolled back, and the rows of the others stay")
     void aFailedScriptLeavesAFailedRow() {
@@ -106,6 +113,7 @@ class MigrationRunnerTest {
         assertThat(count(jdbc, "SELECT COUNT(*) FROM t1")).as("the first statement of the failed script was rolled back").isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0239")
     @Test
     @DisplayName("a retry is the next attempt, a FAILED row is never deleted or changed, and a number that failed twice succeeds as attempt 3")
     void aRetryIsTheNextAttempt() {
@@ -127,6 +135,7 @@ class MigrationRunnerTest {
         assertThat(count(jdbc, "SELECT COUNT(*) FROM t1 WHERE id = 2")).isEqualTo(1);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0240")
     @Test
     @DisplayName("the first statement claims the number as FAILED, the last turns only the own row to SUCCEEDED; a FAILED row of an earlier attempt is not touched")
     void theClaimIsFirstAndOnlyTheOwnRowIsTurned() {
@@ -138,7 +147,7 @@ class MigrationRunnerTest {
         assertThat(runner.run(Phase.EXPAND, List.of(tables, looking))).isEqualTo(1);
 
         List<String> seenDuringTheScript = jdbc.query("SELECT version, attempt, outcome FROM seen ORDER BY version, attempt",
-            (rows, number) -> rows.getLong("version") + "/" + rows.getInt("attempt") + "/" + rows.getString("outcome"));
+            (rows, _) -> rows.getLong("version") + "/" + rows.getInt("attempt") + "/" + rows.getString("outcome"));
         assertThat(seenDuringTheScript).as("while it ran, the own row (2, 2) was already there as FAILED, the others were as they were")
             .containsExactly("1/1/SUCCEEDED", "2/1/FAILED", "2/2/FAILED");
         assertThat(history(jdbc, Phase.EXPAND)).containsExactly("1/1/SUCCEEDED", "2/1/FAILED", "2/2/SUCCEEDED");
@@ -146,6 +155,7 @@ class MigrationRunnerTest {
 
     // ---- numbers and files ----
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0241")
     @Test
     @DisplayName("numbers are consecutive from 1: a missing number, a start above 1 and a lower number that was never applied are refused with MIGRATION_OUT_OF_ORDER")
     void numbersAreConsecutive() {
@@ -156,7 +166,7 @@ class MigrationRunnerTest {
         for (List<MigrationScript> scripts : List.of(List.of(one, three), List.of(two))) {
             assertThatThrownBy(() -> runner.run(Phase.EXPAND, scripts)).isInstanceOfSatisfying(MigrationException.class,
                 failure -> assertThat(failure.reason()).isEqualTo(Reason.MIGRATION_OUT_OF_ORDER));
-            assertThat(schemaExists(jdbc, Migrations.SCHEMA)).as("nothing was applied, not even the history").isFalse();
+            assertThat(schemaExists(jdbc)).as("nothing was applied, not even the history").isFalse();
             assertThat(tableExists(jdbc, "PUBLIC", "t1")).isFalse();
         }
 
@@ -169,6 +179,7 @@ class MigrationRunnerTest {
         assertThat(tableExists(jdbc, "PUBLIC", "t2")).as("the lower number was not applied").isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0242")
     @Test
     @DisplayName("a changed file stops the run with MIGRATION_CHANGED before anything is applied, and adds no history row")
     void aChangedFileStopsBeforeAnything() {
@@ -181,6 +192,7 @@ class MigrationRunnerTest {
         assertThat(tableExists(jdbc, "PUBLIC", "t2")).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0243")
     @Test
     @DisplayName("a number of the history whose file is not in the jar stops the run with MIGRATION_MISSING and changes nothing")
     void aMissingFileStopsTheRun() {
@@ -195,6 +207,7 @@ class MigrationRunnerTest {
 
     // ---- expand and contract ----
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0244")
     @Test
     @DisplayName("expand and contract have their own history table; the contract table does not exist until a contract run")
     void expandAndContractAreSeparate() {
@@ -213,6 +226,7 @@ class MigrationRunnerTest {
 
     // ---- placeholder ----
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0245")
     @Test
     @DisplayName("${long_text} becomes the declaration that the SqlBuilder dialect gives for the product; a 400,000 character text with Korean survives, and the digest is that of the file before the replacement")
     void theLongTextPlaceholderIsReplaced() {
@@ -226,11 +240,12 @@ class MigrationRunnerTest {
             .containsEntry("CHARACTER_MAXIMUM_LENGTH", 2_147_483_647L);
         jdbc.update("INSERT INTO long_t (id, body) VALUES (1, ?)", text);
         assertThat(jdbc.queryForObject("SELECT body FROM long_t WHERE id = 1", String.class)).isEqualTo(text);
-        assertThat(jdbc.queryForObject("SELECT digest FROM " + Phase.EXPAND.table() + " WHERE version = 1", String.class).strip()).isEqualTo(sha256(sql));
+        assertThat(Objects.requireNonNull(jdbc.queryForObject("SELECT digest FROM " + Phase.EXPAND.table() + " WHERE version = 1", String.class)).strip()).isEqualTo(sha256(sql));
     }
 
     // ---- encoding ----
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0246")
     @Test
     @DisplayName("the encoding check passes on the embedded H2 database (the negative path needs a database in another encoding and is not tested here)")
     void theEncodingCheckPasses() throws SQLException {
@@ -251,6 +266,7 @@ class MigrationRunnerTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0247")
     @Test
     @DisplayName("Splits scripts containing -- comments, /* block comments */, escaped single/double quotes, and compensates created table/index on mid-script failure")
     void splitsCommentsQuotesAndCompensatesDdlOnFailure() {
@@ -276,13 +292,14 @@ class MigrationRunnerTest {
         assertThat(tableExists(jdbc, "PUBLIC", "comp_tbl")).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0248")
     @Test
     @DisplayName("Legacy pre-sanitization digests are accepted for sanitized expand scripts only, while tampered digests still fail")
     void acceptsLegacyPreSanitizationDigestsForExpandOnly() {
         List<MigrationScript> scripts = java.util.stream.LongStream.rangeClosed(1, 21)
             .mapToObj(version -> script(version, "CREATE TABLE legacy_t_" + version + " (id INTEGER NOT NULL)"))
             .toList();
-        runner.run(Phase.EXPAND, List.of(scripts.get(0)));
+        runner.run(Phase.EXPAND, List.of(scripts.getFirst()));
 
         Map<Long, String> legacyDigests = Map.of(
             1L, "a8f56dc89a44bdaf2cffd565257a49d684a23c350d284306ad8b22279d942214",

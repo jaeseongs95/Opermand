@@ -25,8 +25,11 @@ import io.github.jaeseongs95.opermand.domain.id.Sha256Digester;
 import io.github.jaeseongs95.opermand.domain.id.TargetId;
 import io.github.jaeseongs95.opermand.domain.target.TargetRevision;
 import io.github.jaeseongs95.opermand.store.StoreTest;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /** Store-backed tests for {@link JdbcDesktopLeaseStore} and {@link DesktopLeaseService} (V12, stage 4 design B-13). */
+@VeridgerKind("INT")
 @StoreTest
 @Import(JdbcDesktopLeaseStore.class)
 class JdbcDesktopLeaseStoreTest {
@@ -37,6 +40,7 @@ class JdbcDesktopLeaseStoreTest {
         this.store = store;
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0653")
     @Test
     @DisplayName("desktop_lease enforces key idempotency, input conflict, closed/expired non-reopen, and startup expiration")
     void desktopLeaseLifecycleAcrossRestart() {
@@ -76,7 +80,7 @@ class JdbcDesktopLeaseStoreTest {
         assertThatThrownBy(() -> service.open(key1, target, rev, DesktopLeaseBackend.RFB))
             .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(DesktopErrorCode.DESKTOP_STALE_LEASE));
 
-        DesktopLeaseRecord second = service.open(key2, target, rev, DesktopLeaseBackend.XVNC, Duration.ofMinutes(10));
+        service.open(key2, target, rev, DesktopLeaseBackend.XVNC, Duration.ofMinutes(10));
         assertThat(service.countOpen()).isEqualTo(1L);
 
         now.set(now.get().plusSeconds(30));

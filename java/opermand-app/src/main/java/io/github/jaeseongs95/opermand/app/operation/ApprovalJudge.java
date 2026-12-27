@@ -1,6 +1,5 @@
 package io.github.jaeseongs95.opermand.app.operation;
 
-import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -41,7 +40,7 @@ import io.github.jaeseongs95.opermand.domain.text.CommandText;
 
 /**
  * Judges a new operation at intake by the owner's rule: reads the current policy and the grammar and classification of the target's platform, hands them
- * to the pure {@link RuleApprovalPolicy} and returns the {@link Admission}, whose kind is the first state the operation is stored in. The judgement is the same one every
+ * to the pure {@link RuleApprovalPolicy} and returns the {@link Admission}, whose kind is the first state the operation is stored in. The judgment is the same one every
  * entrance gets, because {@link OperationIntake#submit} calls it.
  *
  * <p>The rule is looked up with the target's write profile, whatever profile the operation uses, so the owner's deny list reaches a read-only command on the read profile
@@ -49,7 +48,6 @@ import io.github.jaeseongs95.opermand.domain.text.CommandText;
  * submitted for it is judged like any other: deny list, allow list, the owner. A submitted source is judged without its text, which the intake does not hold (only its launcher and arguments); it never runs by rule alone, so a denied word in the
  * source body is not seen here; the owner reads the source before approving.
  */
-@Service
 public class ApprovalJudge {
 
     private final CommandPolicyStore policies;
@@ -119,7 +117,7 @@ public class ApprovalJudge {
                 readProfile && isReadOnly(platform, command.command()));
             case SourceInput source -> {
                 ApprovalSubject subject = submitted(platform, source);
-                yield rules.decideCommand(lookup, subject, lookup instanceof RuleLookup.Rule found && subject.deniedBy(found.rule()), false);
+                yield rules.decideCommand(lookup, subject, lookup instanceof RuleLookup.Rule(var rule) && subject.deniedBy(rule), false);
             }
             case UploadInput upload -> rules.decideUpload(
                 lookup,
@@ -138,16 +136,16 @@ public class ApprovalJudge {
     /** Automatic uploads/downloads fail closed unless the target confines transfers to a non-root directory (or testServer bypasses policy). */
     private static boolean hasConfinedTransferRoot(ResolvedTarget target) {
         return switch (target.target().os()) {
-            case LINUX -> target.target().allowedRoot() instanceof Setting.Given<PosixRemotePath> root
-                && !root.value().basename().isEmpty();
-            case WINDOWS -> target.target().windows().workdir() instanceof Setting.Given<WindowsDirectory> workdir
-                && !workdir.value().isDriveRoot();
+            case LINUX -> target.target().allowedRoot() instanceof Setting.Given<PosixRemotePath>(PosixRemotePath root)
+                && !root.basename().isEmpty();
+            case WINDOWS -> target.target().windows().workdir() instanceof Setting.Given<WindowsDirectory>(WindowsDirectory workdir)
+                && !workdir.isDriveRoot();
         };
     }
 
     /** Whether the owner's deny list forbids the command, as the target's platform reads names (2.x {@code deniedForTarget}: Windows compares the last path segment in lower case). */
     private static boolean deniedOnTarget(TargetPlatform platform, RuleLookup lookup, CommandText command) {
-        return lookup instanceof RuleLookup.Rule found && platform.deniesName(found.rule(), command);
+        return lookup instanceof RuleLookup.Rule(var rule) && platform.deniesName(rule, command);
     }
 
     private static boolean isReadOnly(TargetPlatform platform, CommandText command) {

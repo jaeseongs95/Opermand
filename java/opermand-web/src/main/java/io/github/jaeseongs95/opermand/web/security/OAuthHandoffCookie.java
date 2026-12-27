@@ -29,6 +29,10 @@ public final class OAuthHandoffCookie {
         clear(response, secure);
     }
 
+    public String readCookie(HttpServletRequest request) {
+        return read(request, secure);
+    }
+
     public static boolean useSecureCookie(HttpServletRequest request, WebSecuritySettings settings) {
         if (request != null && request.isSecure()) {
             return true;
@@ -63,7 +67,11 @@ public final class OAuthHandoffCookie {
         response.addHeader(HttpHeaders.SET_COOKIE, cookie.toString());
     }
 
-    public static String read(HttpServletRequest request) {
+    public static String read(HttpServletRequest request, WebSecuritySettings settings) {
+        return read(request, useSecureCookie(request, settings));
+    }
+
+    public static String read(HttpServletRequest request, boolean secure) {
         if (request == null) {
             return null;
         }
@@ -71,18 +79,23 @@ public final class OAuthHandoffCookie {
         if (cookies == null || cookies.length == 0) {
             return null;
         }
-        String fallback = null;
+        String expectedName = cookieName(secure);
+        String matched = null;
+        int seen = 0;
         for (Cookie cookie : cookies) {
-            if (cookie == null || cookie.getValue() == null || cookie.getValue().isBlank()) {
+            if (cookie == null || !expectedName.equals(cookie.getName())) {
                 continue;
             }
-            if (HOST_COOKIE_NAME.equals(cookie.getName())) {
-                return cookie.getValue().trim();
+            seen++;
+            if (seen > 1) {
+                return null;
             }
-            if (LOOPBACK_COOKIE_NAME.equals(cookie.getName())) {
-                fallback = cookie.getValue().trim();
+            String value = cookie.getValue();
+            if (value == null || value.isBlank() || !value.trim().equals(value)) {
+                return null;
             }
+            matched = value;
         }
-        return fallback;
+        return matched;
     }
 }

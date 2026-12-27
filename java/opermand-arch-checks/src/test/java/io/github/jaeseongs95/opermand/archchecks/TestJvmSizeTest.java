@@ -7,6 +7,8 @@ import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * the processors and the heap of the test JVM that Gradle forked are the ones the run stated with -Pportal.test.cpus and
@@ -14,6 +16,7 @@ import org.junit.jupiter.api.Test;
  * (its command line and Runtime), not at the build script. The build hands over what the run stated as the system properties portal.test.stated.cpus and
  * portal.test.stated.heap, and leaves them out when the run stated nothing.
  */
+@VeridgerKind("INT")
 class TestJvmSizeTest {
 
     private static final Pattern SIZE = Pattern.compile("([1-9][0-9]*)([kKmMgG]?)");
@@ -26,6 +29,7 @@ class TestJvmSizeTest {
         return ManagementFactory.getRuntimeMXBean().getInputArguments();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0393")
     @Test
     void theProcessorCountIsTheStatedOneAndOtherwiseNotLimited() {
         List<String> flags = jvmArguments().stream().filter(argument -> argument.startsWith("-XX:ActiveProcessorCount")).toList();
@@ -37,6 +41,7 @@ class TestJvmSizeTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0394")
     @Test
     void theHeapIsTheStatedOneAndOtherwiseGradlesOwnDefault() {
         List<String> flags = jvmArguments().stream().filter(argument -> argument.startsWith("-Xmx")).toList();
@@ -45,15 +50,15 @@ class TestJvmSizeTest {
             assertThat(flags).isSubsetOf("-Xmx512m");
         } else {
             assertThat(flags).containsExactly("-Xmx" + STATED_HEAP);
-            long stated = bytes(STATED_HEAP);
+            long stated = bytes();
             // The collector may leave one survivor space out of Runtime.maxMemory, so the value lies a little under -Xmx, never over.
             assertThat(Runtime.getRuntime().maxMemory()).isLessThanOrEqualTo(stated).isGreaterThan(stated / 10 * 9);
         }
     }
 
-    private static long bytes(String size) {
-        Matcher matcher = SIZE.matcher(size);
-        assertThat(matcher.matches()).as(size).isTrue();
+    private static long bytes() {
+        Matcher matcher = SIZE.matcher(STATED_HEAP);
+        assertThat(matcher.matches()).as(STATED_HEAP).isTrue();
         long number = Long.parseLong(matcher.group(1));
         return switch (matcher.group(2).toLowerCase(java.util.Locale.ROOT)) {
             case "k" -> number * 1024;

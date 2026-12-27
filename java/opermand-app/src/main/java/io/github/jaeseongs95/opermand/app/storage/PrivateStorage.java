@@ -38,6 +38,11 @@ public interface PrivateStorage {
      * Rules override this check to reject group/other POSIX bits or non-owner ACL allow entries with {@link UnsafeStorageException}.
      */
     default void verifyOwnerOnly(Path file) throws IOException {
+        throw new UnsafeStorageException(
+            String.valueOf(file),
+            UnsafeStorageException.Reason.ACCESS_CONTROL,
+            getClass().getName() + " must implement verifyOwnerOnly"
+        );
     }
 
     /**
@@ -45,5 +50,10 @@ public interface PrivateStorage {
      * and is restricted to its owner only.
      */
     default void verifyOwnerOnlyDirectory(Path directory) throws IOException {
+        throw new UnsafeStorageException(
+            String.valueOf(directory),
+            UnsafeStorageException.Reason.ACCESS_CONTROL,
+            getClass().getName() + " must implement verifyOwnerOnlyDirectory"
+        );
     }
 }

@@ -16,12 +16,16 @@ import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+import org.jspecify.annotations.NonNull;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import io.github.jaeseongs95.opermand.desktop.model.DesktopFailureClassifier;
 import io.github.jaeseongs95.opermand.domain.error.DesktopErrorCode;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
+@VeridgerKind("SEC")
 class GuardedRfbSocketTest {
 
     private static final byte[] BANNER_33 = "RFB 003.003\n".getBytes(StandardCharsets.US_ASCII);
@@ -31,6 +35,7 @@ class GuardedRfbSocketTest {
 
     private final DesktopFailureClassifier classifier = new DesktopFailureClassifier();
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0200")
     @Test
     @DisplayName("Delegates socket options, addresses, half-close operations, and close state to underlying TCP socket")
     void delegatesSocketPropertiesAndHalfCloseOperations() throws Exception {
@@ -38,7 +43,7 @@ class GuardedRfbSocketTest {
              Socket rawClient = new Socket(InetAddress.getLoopbackAddress(), server.getLocalPort());
              Socket accepted = server.accept()) {
             GuardedRfbSocket guarded = new GuardedRfbSocket(rawClient, classifier, true, 1024);
-            try {
+            try (guarded) {
                 assertThat(accepted.isConnected()).isTrue();
                 assertThat(guarded.isConnected()).isTrue();
                 assertThat(guarded.isClosed()).isFalse();
@@ -60,14 +65,13 @@ class GuardedRfbSocketTest {
                 assertThat(rawClient.isOutputShutdown()).isTrue();
                 guarded.shutdownInput();
                 assertThat(rawClient.isInputShutdown()).isTrue();
-            } finally {
-                guarded.close();
             }
             assertThat(guarded.isClosed()).isTrue();
             assertThat(rawClient.isClosed()).isTrue();
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0201")
     @Test
     @DisplayName("Handles single-byte reads, zero-length reads, partial pending-buffer reads, EOF, and split banner writes")
     void handlesSingleByteZeroLengthPartialPendingAndEofBannerReads() throws Exception {
@@ -96,7 +100,7 @@ class GuardedRfbSocketTest {
             assertThat(in.read(buf, 0, 0)).isZero();
             assertThatThrownBy(() -> in.read(buf, -1, 1)).isInstanceOf(IndexOutOfBoundsException.class);
 
-            assertThat(in.read()).isEqualTo((int) 'R');
+            assertThat(in.read()).isEqualTo('R');
             int secondChunk = in.read(buf, 0, 5);
             assertThat(secondChunk).isEqualTo(5);
             assertThat(new String(buf, 0, 5, StandardCharsets.US_ASCII)).isEqualTo("FB 00");
@@ -113,13 +117,14 @@ class GuardedRfbSocketTest {
             assertThat(mem.writtenBytes()).containsExactly(BANNER_UNKNOWN);
 
             // Unknown client minor version (-1) is rejected rather than bypassing handshake guards.
-            assertGuardFailure(
+            assertReadGuardFailure(
                 () -> in.read(buf, 0, 4),
                 DesktopErrorCode.DESKTOP_UNSUPPORTED_RFB_VERSION
             );
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0202")
     @Test
     @DisplayName("Enforces RFB 3.3 security types, reason-length boundaries, VNC auth, and passthrough fallback")
     void handlesRfb33SecurityNegotiationAndBoundaries() throws Exception {
@@ -153,7 +158,7 @@ class GuardedRfbSocketTest {
             try (GuardedRfbSocket guarded = openMemory(oversizedWire, false, 1024)) {
                 assertThat(readFully(guarded.getInputStream(), 12)).containsExactly(BANNER_33);
                 guarded.getOutputStream().write(BANNER_33);
-                assertGuardFailure(
+                assertReadGuardFailure(
                     () -> guarded.getInputStream().read(new byte[8], 0, 8),
                     DesktopErrorCode.DESKTOP_INVALID_FRAME
                 );
@@ -202,7 +207,7 @@ class GuardedRfbSocketTest {
             try (GuardedRfbSocket guarded = openMemory(rfb33Other, false, 16)) {
                 assertThat(readFully(guarded.getInputStream(), 12)).containsExactly(BANNER_33);
                 guarded.getOutputStream().write(BANNER_33);
-                assertGuardFailure(
+                assertReadGuardFailure(
                     () -> guarded.getInputStream().read(new byte[4], 0, 4),
                     DesktopErrorCode.DESKTOP_UNSUPPORTED_SECURITY
                 );
@@ -210,6 +215,7 @@ class GuardedRfbSocketTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0203")
     @Test
     @DisplayName("Enforces RFB 3.7 and 3.8 security list filtering, choice sequencing, client NONE block, and SecurityResult bounds")
     void handlesRfb37And38SecurityNegotiationFilteringAndSecurityChoiceGuards() throws Exception {
@@ -240,7 +246,7 @@ class GuardedRfbSocketTest {
             try (GuardedRfbSocket guarded = openMemory(rfb37Other, false, 4)) {
                 assertThat(readFully(guarded.getInputStream(), 12)).containsExactly(BANNER_37);
                 guarded.getOutputStream().write(BANNER_37);
-                assertGuardFailure(
+                assertReadGuardFailure(
                     () -> guarded.getInputStream().read(new byte[2], 0, 2),
                     DesktopErrorCode.DESKTOP_UNSUPPORTED_SECURITY
                 );
@@ -295,7 +301,7 @@ class GuardedRfbSocketTest {
             assertThat(readFully(guarded.getInputStream(), 2)).containsExactly(1, 2);
 
             // Reading before sending client security choice fails immediately
-            assertGuardFailure(
+            assertReadGuardFailure(
                 () -> guarded.getInputStream().read(new byte[4], 0, 4),
                 DesktopErrorCode.DESKTOP_INVALID_FRAME
             );
@@ -322,13 +328,14 @@ class GuardedRfbSocketTest {
             guarded.getOutputStream().write(BANNER_38);
             assertThat(readFully(guarded.getInputStream(), 2)).containsExactly(1, 1);
             guarded.getOutputStream().write(1);
-            assertGuardFailure(
+            assertReadGuardFailure(
                 () -> guarded.getInputStream().read(new byte[8], 0, 8),
                 DesktopErrorCode.DESKTOP_INVALID_FRAME
             );
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0204")
     @Test
     @DisplayName("Enforces ServerInit zero/oversized dimensions, exact pixel and name caps, and truncated readExact EOF")
     void enforcesServerInitPixelAndNameBoundariesAndExactEof() throws Exception {
@@ -344,7 +351,7 @@ class GuardedRfbSocketTest {
                 assertThat(readFully(guarded.getInputStream(), 12)).containsExactly(BANNER_33);
                 guarded.getOutputStream().write(BANNER_33);
                 assertThat(readFully(guarded.getInputStream(), 4)).containsExactly(0, 0, 0, 1);
-                assertGuardFailure(
+                assertReadGuardFailure(
                     () -> guarded.getInputStream().read(new byte[24], 0, 24),
                     DesktopErrorCode.DESKTOP_FRAME_LIMIT
                 );
@@ -387,6 +394,7 @@ class GuardedRfbSocketTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0205")
     @Test
     @DisplayName("Blocks post-ServerInit DesktopSize, ExtendedDesktopSize, ServerCutText, ZLib, RRE, and CopyRect OOM/overflow attacks before allocation")
     void blocksPostServerInitOversizedResizeClipboardAndRectAttacks() throws Exception {
@@ -511,7 +519,7 @@ class GuardedRfbSocketTest {
         // 7. Unknown server message type and unsupported encoding rejected with exact error codes
         byte[] unknownMsg = wireAfterInit(2, 2, out -> out.writeByte(99));
         try (GuardedRfbSocket guarded = openPostInit(unknownMsg, 16)) {
-            assertGuardFailure(() -> guarded.getInputStream().read(), DesktopErrorCode.DESKTOP_UNSUPPORTED_MESSAGE);
+            assertReadGuardFailure(() -> guarded.getInputStream().read(), DesktopErrorCode.DESKTOP_UNSUPPORTED_MESSAGE);
         }
 
         byte[] unknownEnc = wireAfterInit(2, 2, out -> {
@@ -529,6 +537,7 @@ class GuardedRfbSocketTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0206")
     @Test
     @DisplayName("Streams all valid post-ServerInit RFB messages and encodings cleanly while tracking SetPixelFormat bpp changes")
     void streamsAllValidPostServerInitMessagesAndEncodingsWithoutCorruption() throws Exception {
@@ -555,28 +564,28 @@ class GuardedRfbSocketTest {
             out.writeShort(0);
 
             // 5. Multi-rectangle FramebufferUpdate (bpp=2 after SetPixelFormat 16bpp):
-            //    RAW(2x2), COPYRECT(2x2), RRE(2x2, 1 subrect), HEXTILE(17x17 -> 4 tiles covering RAW, BG, BG+FG+subrect, coloured subrect),
+            //    RAW(2x2), COPYRECT(2x2), RRE(2x2, 1 subrect), HEXTILE(17x17 -> 4 tiles covering RAW, BG, BG+FG+subrect, colored subrect),
             //    HEXTILE(0x0), ZLIB(2x2, 3 bytes), DESKTOP_SIZE(4x4), EXTENDED_DESKTOP_SIZE(4x4, 1 screen), CURSOR(2x2), CURSOR(0x0)
             out.writeByte(0);
             out.writeByte(0);
             out.writeShort(10);
 
             // Rect 1: RAW 2x2 at 16bpp (2 bytes/pixel) -> 8 payload bytes
-            writeRectHeader(out, 0, 0, 2, 2, 0);
+            writeOriginRectHeader(out, 2, 2, 0);
             out.write(new byte[]{1, 2, 3, 4, 5, 6, 7, 8});
 
             // Rect 2: COPYRECT 2x2 -> 4 payload bytes
-            writeRectHeader(out, 0, 0, 2, 2, 1);
+            writeOriginRectHeader(out, 2, 2, 1);
             out.writeShort(1);
             out.writeShort(2);
 
             // Rect 3: RRE 2x2, 1 subrect -> 4 (count) + 2 (bg) + 1*(2+8) = 16 bytes
-            writeRectHeader(out, 0, 0, 2, 2, 2);
+            writeOriginRectHeader(out, 2, 2, 2);
             out.writeInt(1);
             out.write(new byte[2 + 10]);
 
             // Rect 4: HEXTILE 17x17 (tiles: 16x16, 1x16, 16x1, 1x1) at 2 bpp
-            writeRectHeader(out, 0, 0, 17, 17, 5);
+            writeOriginRectHeader(out, 17, 17, 5);
             // Tile (0,0) 16x16: RAW (1) -> 16*16*2 = 512 bytes
             out.writeByte(1);
             out.write(new byte[512]);
@@ -588,33 +597,33 @@ class GuardedRfbSocketTest {
             out.write(new byte[4]);
             out.writeByte(1);
             out.write(new byte[2]);
-            // Tile (1,1) 1x1: AnySubrects+Coloured (8|16=24) -> 1 (count=2) + 2*(2+2) = 9 bytes
+            // Tile (1,1) 1x1: AnySubrects+Colored (8|16=24) -> 1 (count=2) + 2*(2+2) = 9 bytes
             out.writeByte(24);
             out.writeByte(2);
             out.write(new byte[8]);
 
             // Rect 5: HEXTILE 0x0 -> 0 tile bytes
-            writeRectHeader(out, 0, 0, 0, 0, 5);
+            writeOriginRectHeader(out, 0, 0, 5);
 
             // Rect 6: ZLIB 2x2 -> 4 (len=3) + 3 bytes
-            writeRectHeader(out, 0, 0, 2, 2, 6);
+            writeOriginRectHeader(out, 2, 2, 6);
             out.writeInt(3);
             out.write(new byte[]{0x78, (byte) 0x9C, 0x03});
 
             // Rect 7: DESKTOP_SIZE 4x4
-            writeRectHeader(out, 0, 0, 4, 4, -223);
+            writeOriginRectHeader(out, 4, 4, -223);
 
             // Rect 8: EXTENDED_DESKTOP_SIZE 4x4, 1 screen -> 1 + 3 + 16 = 20 bytes
-            writeRectHeader(out, 0, 0, 4, 4, -308);
+            writeOriginRectHeader(out, 4, 4, -308);
             out.writeByte(1);
             out.write(new byte[3 + 16]);
 
             // Rect 9: CURSOR 2x2 at 2 bpp -> 4*2 + ((2+7)/8)*2 = 10 bytes
-            writeRectHeader(out, 0, 0, 2, 2, -239);
+            writeOriginRectHeader(out, 2, 2, -239);
             out.write(new byte[10]);
 
             // Rect 10: CURSOR 0x0 -> 0 bytes
-            writeRectHeader(out, 0, 0, 0, 0, -239);
+            writeOriginRectHeader(out, 0, 0, -239);
         });
 
         byte[] fullWire = wire(out -> {
@@ -623,7 +632,7 @@ class GuardedRfbSocketTest {
             out.writeByte(2); // VNC_AUTH
             out.write(new byte[16]); // challenge
             out.writeInt(0); // SecurityResult OK
-            writeServerInitWithBpp(out, 4, 4, 32, 0);
+            writeServerInit32bpp(out, 4, 4);
             out.write(bodyWire);
         });
 
@@ -694,6 +703,96 @@ class GuardedRfbSocketTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0207")
+    @Test
+    @DisplayName("Tracks unsigned ClientCutText lengths >= 2^31 without sign-flipping and defers SetPixelFormat bpp until raw write succeeds")
+    void clientCutTextUnsignedLengthAndDeferredSetPixelFormat() throws Exception {
+        for (int unsignedLen : new int[]{0xFFFFFFF0, 0x80000001}) {
+            byte[] serverWire = wireAfterInit(4, 4, out -> {
+                // RAW 2x2 at initial 32bpp (4 bytes/pixel) -> 16 bytes
+                out.writeByte(0);
+                out.writeByte(0);
+                out.writeShort(1);
+                writeOriginRectHeader(out, 2, 2, 0);
+                byte[] pixels = new byte[16];
+                java.util.Arrays.fill(pixels, (byte) 0x7F);
+                out.write(pixels);
+            });
+            try (GuardedRfbSocket guarded = openPostInit(serverWire, 64)) {
+                OutputStream out = guarded.getOutputStream();
+                // ClientCutText with unsigned length >= 2^31 followed by 20 bytes resembling SetPixelFormat(bpp=8).
+                // With sign-flip bug (0xFFFFFFF0 -> 16), those 20 bytes would exit body early and corrupt bpp to 8 (1 bpp)!
+                byte[] payload = wire(cout -> {
+                    cout.writeByte(6);
+                    cout.write(new byte[3]);
+                    cout.writeInt(unsignedLen);
+                    cout.write(new byte[16]);
+                    cout.writeByte(0); // fake SetPixelFormat type
+                    cout.write(new byte[3]);
+                    cout.writeByte(8); // fake bpp=8
+                    cout.write(new byte[15]);
+                });
+                out.write(payload);
+                // If bpp stayed 4 (32bpp), reading the 12-byte header + 16-byte RAW payload succeeds with EOF right after.
+                byte[] frame = readFully(guarded.getInputStream(), 4 + 12 + 16);
+                assertThat(frame).hasSize(32);
+                assertThat(guarded.getInputStream().read()).isEqualTo(-1);
+            }
+        }
+
+        // SetPixelFormat whose underlying write fails must NOT mutate bytesPerPixel from 4 (32bpp) to 1 (8bpp).
+        byte[] serverWire = wireAfterInit(4, 4, out -> {
+            out.writeByte(0);
+            out.writeByte(0);
+            out.writeShort(1);
+            writeOriginRectHeader(out, 2, 2, 0);
+            byte[] pixels = new byte[16];
+            java.util.Arrays.fill(pixels, 4, 16, (byte) 0x7F);
+            out.write(pixels);
+        });
+        AtomicBoolean failWrite = new AtomicBoolean(true);
+        Socket failingWriteSocket = new Socket() {
+            private final InputStream in = new ByteArrayInputStream(serverWire);
+            private final OutputStream out = new OutputStream() {
+                @Override public void write(int b) throws IOException {
+                    if (failWrite.get()) {
+                        throw new IOException("simulated write failure");
+                    }
+                }
+                @Override public void write(byte @NonNull [] b, int off, int len) throws IOException {
+                    if (failWrite.get()) {
+                        throw new IOException("simulated write failure");
+                    }
+                }
+            };
+            @Override public InputStream getInputStream() { return in; }
+            @Override public OutputStream getOutputStream() { return out; }
+            @Override public void close() { }
+        };
+        try (GuardedRfbSocket guarded = new GuardedRfbSocket(failingWriteSocket, classifier, true, 64)) {
+            readFully(guarded.getInputStream(), 12);
+            failWrite.set(false);
+            guarded.getOutputStream().write(BANNER_33);
+            readFully(guarded.getInputStream(), 4);
+            guarded.getOutputStream().write(1);
+            readFully(guarded.getInputStream(), 24);
+            byte[] setPixelFormat8bpp = new byte[20];
+            setPixelFormat8bpp[0] = 0;
+            setPixelFormat8bpp[4] = 8;
+            failWrite.set(true);
+            assertThatThrownBy(() -> guarded.getOutputStream().write(setPixelFormat8bpp))
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining("simulated write failure");
+            // Subsequent unrelated write that succeeds must NOT commit stale pendingSetPixelFormatBpp=8.
+            failWrite.set(false);
+            guarded.getOutputStream().write(new byte[]{2, 0, 0, 0});
+            // Subsequent RAW 2x2 must still expect 16 bytes (32bpp), not 4 bytes (8bpp) + 0x7F msgType.
+            byte[] frame = readFully(guarded.getInputStream(), 4 + 12 + 16);
+            assertThat(frame).hasSize(32);
+            assertThat(guarded.getInputStream().read()).isEqualTo(-1);
+        }
+    }
+
     private GuardedRfbSocket openPostInit(byte[] serverWire, long maxPixels) throws IOException {
         GuardedRfbSocket guarded = openMemory(serverWire, true, maxPixels);
         readFully(guarded.getInputStream(), 12);
@@ -708,25 +807,25 @@ class GuardedRfbSocketTest {
         return wire(out -> {
             out.write(BANNER_33);
             out.writeInt(1); // NONE
-            writeServerInitWithBpp(out, width, height, 32, 0);
+            writeServerInit32bpp(out, width, height);
             postInitWriter.write(out);
         });
     }
 
-    private static void writeRectHeader(DataOutputStream out, int x, int y, int w, int h, int encoding) throws IOException {
-        out.writeShort(x);
-        out.writeShort(y);
+    private static void writeOriginRectHeader(DataOutputStream out, int w, int h, int encoding) throws IOException {
+        out.writeShort(0);
+        out.writeShort(0);
         out.writeShort(w);
         out.writeShort(h);
         out.writeInt(encoding);
     }
 
-    private static void writeServerInitWithBpp(DataOutputStream out, int width, int height, int bpp, int nameLength) throws IOException {
+    private static void writeServerInit32bpp(DataOutputStream out, int width, int height) throws IOException {
         out.writeShort(width);
         out.writeShort(height);
-        out.writeByte(bpp);
+        out.writeByte(32);
         out.write(new byte[15]);
-        out.writeInt(nameLength);
+        out.writeInt(0);
     }
 
     private GuardedRfbSocket openMemory(byte[] serverBytes, boolean allowNone, long maxPixels) throws IOException {
@@ -761,6 +860,21 @@ class GuardedRfbSocketTest {
             .isInstanceOf(GuardedRfbSocket.RfbGuardException.class)
             .satisfies(ex -> assertThat(((GuardedRfbSocket.RfbGuardException) ex).failure().errorCode())
                 .isEqualTo(expectedCode));
+    }
+
+    @FunctionalInterface
+    private interface IntIoSupplier {
+        int get() throws IOException;
+    }
+
+    private static void assertReadGuardFailure(IntIoSupplier readCall, DesktopErrorCode expectedCode) {
+        assertGuardFailure(
+            () -> {
+                int n = readCall.get();
+                throw new AssertionError("Expected RFB guard failure but read returned " + n);
+            },
+            expectedCode
+        );
     }
 
     @FunctionalInterface
@@ -805,7 +919,7 @@ class GuardedRfbSocketTest {
                 }
 
                 @Override
-                public void write(byte[] b, int off, int len) {
+                public void write(byte @NonNull [] b, int off, int len) {
                     out.write(b, off, len);
                 }
 

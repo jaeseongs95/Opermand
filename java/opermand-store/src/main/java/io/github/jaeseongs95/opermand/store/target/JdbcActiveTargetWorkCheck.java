@@ -3,9 +3,7 @@ package io.github.jaeseongs95.opermand.store.target;
 import java.sql.Types;
 import java.util.Objects;
 
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.jdbc.core.simple.JdbcClient;
-import org.springframework.stereotype.Repository;
 
 import io.github.jaeseongs95.opermand.app.desktop.DesktopLeaseStore;
 import io.github.jaeseongs95.opermand.app.target.ActiveTargetWorkCheck;
@@ -14,7 +12,6 @@ import io.github.jaeseongs95.opermand.domain.id.TargetId;
 /**
  * Checks whether a target server has non-terminal operations or open remote desktop leases before allowing detachment.
  */
-@Repository
 public class JdbcActiveTargetWorkCheck implements ActiveTargetWorkCheck {
 
     private static final String ACTIVE_OPS_SQL = """
@@ -27,9 +24,9 @@ public class JdbcActiveTargetWorkCheck implements ActiveTargetWorkCheck {
     private final JdbcClient jdbc;
     private final DesktopLeaseStore desktopLeases;
 
-    public JdbcActiveTargetWorkCheck(JdbcClient jdbc, ObjectProvider<DesktopLeaseStore> desktopLeases) {
+    public JdbcActiveTargetWorkCheck(JdbcClient jdbc, DesktopLeaseStore desktopLeases) {
         this.jdbc = Objects.requireNonNull(jdbc, "jdbc");
-        this.desktopLeases = Objects.requireNonNull(desktopLeases, "desktopLeases").getIfAvailable();
+        this.desktopLeases = Objects.requireNonNull(desktopLeases, "desktopLeases");
     }
 
     @Override
@@ -39,7 +36,7 @@ public class JdbcActiveTargetWorkCheck implements ActiveTargetWorkCheck {
             .param("targetId", targetId.value(), Types.VARCHAR)
             .query(Long.class)
             .single();
-        long openLeases = desktopLeases != null ? desktopLeases.countOpenForTarget(targetId) : 0L;
-        return new TargetBusyStatus(activeOps != null ? activeOps : 0L, openLeases);
+        long openLeases = desktopLeases.countOpenForTarget(targetId);
+        return new TargetBusyStatus(activeOps, openLeases);
     }
 }

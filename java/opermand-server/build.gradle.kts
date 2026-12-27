@@ -1,6 +1,6 @@
-// Assembly: the executable jar. Two web servers (MCP 39124, admin 39125) run as two child contexts of one parent context; the arrangement is chosen by
-// the spike test PortsSpikeTest.
+// Assembly: the executable jar. Two web servers (MCP 39124, admin 39125) run as two child contexts of one parent context.
 plugins {
+    id("opermand.product-module")
     id("org.springframework.boot")
 }
 
@@ -80,6 +80,15 @@ tasks.named<org.springframework.boot.gradle.tasks.bundling.BootJar>("bootJar") {
         attributes(
             "Implementation-Version" to project.version,
             "Enable-Native-Access" to "ALL-UNNAMED"
+        )
+    }
+}
+
+extensions.configure<org.sonarqube.gradle.SonarExtension> {
+    properties {
+        property(
+            "sonar.coverage.jacoco.xmlReportPaths",
+            layout.projectDirectory.file("../build/reports/jacoco/root/jacocoRootReport.xml").asFile.absolutePath
         )
     }
 }

@@ -15,6 +15,7 @@ import io.github.jaeseongs95.opermand.app.remote.TransferLimits;
 import io.github.jaeseongs95.opermand.app.remote.UnconfirmedCause;
 import io.github.jaeseongs95.opermand.app.remote.WorkingDirectory;
 import io.github.jaeseongs95.opermand.domain.error.ExecutionErrorCode;
+import io.github.jaeseongs95.opermand.domain.error.ExecutionFailure;
 import io.github.jaeseongs95.opermand.domain.error.TransferErrorCode;
 import io.github.jaeseongs95.opermand.domain.operation.ExecutionOutcome;
 import io.github.jaeseongs95.opermand.domain.operation.ExecutionReason;
@@ -27,7 +28,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.Objects;
 import java.util.regex.Pattern;
-import org.springframework.stereotype.Component;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.util.unit.DataSize;
 
 /**
@@ -41,10 +43,15 @@ import org.springframework.util.unit.DataSize;
  * without following links, rejecting any reparse point or directory target. On success the displaced original remains at
  * {@code backupName} so {@link io.github.jaeseongs95.opermand.ssh.sftp.AtomicReplacer} can read back the replaced file
  * over SFTP and either delete the backup or roll back.
+ *
+ * <p><b>Threat-model constraint:</b> Win32 {@code ReplaceFileW} operates on path names rather than pinned open file
+ * handles, so a hostile co-tenant with write access to an ancestor directory could theoretically swap a path component
+ * between the {@code GetAttributes} check and {@code File.Replace}. Target directories used for metadata-preserving
+ * replacement must therefore be restricted to trusted owners (no untrusted concurrent directory writers).
  */
-@Component
 public final class WindowsMetadataPreservingReplacer implements MetadataPreservingReplacer {
 
+    private static final Logger LOG = LoggerFactory.getLogger(WindowsMetadataPreservingReplacer.class);
     private static final int EXIT_UNSAFE_PATH = 3;
     private static final int EXIT_FILE_CHANGED = 4;
     private static final int EXIT_PERMISSION_DENIED = 5;
@@ -52,7 +59,8 @@ public final class WindowsMetadataPreservingReplacer implements MetadataPreservi
     private static final int EXIT_RESTORE_UNCONFIRMED = 7;
 
     private static final int MAX_SIBLING_NAME_LENGTH = 255;
-    private static final Pattern SAFE_SIBLING_NAME = Pattern.compile("^[A-Za-z0-9._-]+$");
+    private static final Pattern SAFE_TEMP_NAME = Pattern.compile("^\\.opermand-[0-9a-f]+\\.part$");
+    private static final Pattern SAFE_BACKUP_NAME = Pattern.compile("^\\.opermand-bak-[0-9a-f]+$");
 
     private static final String DST_PLACEHOLDER = "@@DST@@";
     private static final String TMP_PLACEHOLDER = "@@TMP@@";
@@ -68,9 +76,9 @@ public final class WindowsMetadataPreservingReplacer implements MetadataPreservi
      */
     private static final String SCRIPT = ("""
         $ErrorActionPreference='Stop';
-        $dst=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('@@DST@@')).Replace('/','\\');
-        $tmpName=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('@@TMP@@'));
-        $bakName=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('@@BAK@@'));
+        $dst=[Text.UTF8Encoding]::new($false,$true).GetString([Convert]::FromBase64String('@@DST@@')).Replace('/','\\');
+        $tmpName=[Text.UTF8Encoding]::new($false,$true).GetString([Convert]::FromBase64String('@@TMP@@'));
+        $bakName=[Text.UTF8Encoding]::new($false,$true).GetString([Convert]::FromBase64String('@@BAK@@'));
         if($dst -notmatch '^[A-Za-z]:\\\\.' -or $dst.IndexOf(':',2) -ge 0 -or $tmpName -notmatch '^\\.opermand-[0-9a-f]+\\.part$' -or $bakName -notmatch '^\\.opermand-bak-[0-9a-f]+$'){exit %d};
         $dir=[IO.Path]::GetDirectoryName($dst);
         $src=[IO.Path]::Combine($dir,$tmpName);
@@ -101,7 +109,7 @@ public final class WindowsMetadataPreservingReplacer implements MetadataPreservi
         catch{exit %d};
         if($bakExists){if($ba -band [IO.FileAttributes]::ReparsePoint){exit %d};exit %d};
         # Best-effort TakeOwnership grant for non-elevated tokens lacking SeRestorePrivilege; File.Replace below fails closed.
-        try{$fi=New-Object IO.FileInfo($src);$sc=$fi.GetAccessControl([Security.AccessControl.AccessControlSections]::Access);$sc.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule([Security.Principal.WindowsIdentity]::GetCurrent().User,[Security.AccessControl.FileSystemRights]::TakeOwnership,[Security.AccessControl.AccessControlType]::Allow)));$fi.SetAccessControl($sc)}catch{$null=$_};
+        try{$fi=New-Object IO.FileInfo($src);$sc=$fi.GetAccessControl([Security.AccessControl.AccessControlSections]::Access);$sc.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule([Security.Principal.WindowsIdentity]::GetCurrent().User,[Security.AccessControl.FileSystemRights]::TakeOwnership,[Security.AccessControl.AccessControlType]::Allow)));$fi.SetAccessControl($sc)}catch [UnauthorizedAccessException],[Security.AccessControl.PrivilegeNotHeldException]{Write-Verbose ('TakeOwnership grant skipped: ' + $_.Exception.GetType().Name)}catch{exit %d};
         try{[IO.File]::Replace($src,$dst,$bak,$false);exit 0}
         catch [UnauthorizedAccessException]{$bp=$true;try{[void][IO.File]::GetAttributes($bak)}catch [IO.FileNotFoundException]{$bp=$false}catch{$bp=$true};if($bp){exit %d};exit %d}
         catch{$bp=$true;try{[void][IO.File]::GetAttributes($bak)}catch [IO.FileNotFoundException]{$bp=$false}catch{$bp=$true};if($bp){exit %d};exit %d}
@@ -111,6 +119,7 @@ public final class WindowsMetadataPreservingReplacer implements MetadataPreservi
             EXIT_UNSAFE_PATH, EXIT_UNSAFE_PATH, EXIT_UNSAFE_PATH,
             EXIT_FILE_CHANGED, EXIT_PERMISSION_DENIED, EXIT_STAGING_UNAVAILABLE, EXIT_UNSAFE_PATH,
             EXIT_FILE_CHANGED, EXIT_PERMISSION_DENIED, EXIT_STAGING_UNAVAILABLE, EXIT_UNSAFE_PATH, EXIT_FILE_CHANGED,
+            EXIT_STAGING_UNAVAILABLE,
             EXIT_RESTORE_UNCONFIRMED, EXIT_PERMISSION_DENIED,
             EXIT_RESTORE_UNCONFIRMED, EXIT_STAGING_UNAVAILABLE
         );
@@ -142,7 +151,7 @@ public final class WindowsMetadataPreservingReplacer implements MetadataPreservi
         if (!(targetPath instanceof WindowsRemotePath)) {
             return new Refused(TransferErrorCode.INVALID_REQUEST, new FileDiagnostic.None());
         }
-        if (!isSafeSiblingName(tempName) || !isSafeSiblingName(backupName)) {
+        if (isUnsafeSiblingName(tempName, SAFE_TEMP_NAME) || isUnsafeSiblingName(backupName, SAFE_BACKUP_NAME)) {
             return new Refused(TransferErrorCode.UNSAFE_PATH, new FileDiagnostic.None());
         }
         String script = SCRIPT
@@ -154,12 +163,12 @@ public final class WindowsMetadataPreservingReplacer implements MetadataPreservi
         ExecutionControl control = new ExecutionControl(new CancelSource(), () -> { });
         ExecutionOutcome outcome = executor.run(
             new RemoteExecution(target, command, executionLimits, ExecReply.NOT_AWAITED),
-            frame -> new SinkResult.Accepted(),
+            _ -> new SinkResult.Accepted(),
             control).outcome();
         if (outcome.reason() == ExecutionReason.EXIT
-            && outcome.exit() instanceof ExitStatus.Exited exited
+            && outcome.exit() instanceof ExitStatus.Exited(int code)
             && outcome.failure().code() != ExecutionErrorCode.SSH_CONNECT_FAILED) {
-            return switch (exited.code()) {
+            return switch (code) {
                 case 0 -> new Replaced(ReplaceMethod.WINDOWS_REPLACE_FILE);
                 case EXIT_UNSAFE_PATH -> new Refused(TransferErrorCode.UNSAFE_PATH, new FileDiagnostic.None());
                 case EXIT_FILE_CHANGED -> new Refused(TransferErrorCode.FILE_CHANGED, new FileDiagnostic.None());
@@ -169,15 +178,21 @@ public final class WindowsMetadataPreservingReplacer implements MetadataPreservi
                 default -> new Unconfirmed(new UnconfirmedCause.RestoreUnconfirmed(backupName));
             };
         }
+        if (outcome.failure() instanceof ExecutionFailure.Classified(var stage, var code, var remoteOutcome)
+            && code == ExecutionErrorCode.SSH_CONNECT_FAILED) {
+            LOG.warn("Windows metadata-preserving replace could not connect to target {} (stage={}, remoteOutcome={}, backup={})",
+                target.id().value(), stage, remoteOutcome, backupName);
+        } else {
+            LOG.warn("Windows metadata-preserving replace ended unconfirmed for target {} (reason={}, exit={}, failure={}, backup={})",
+                target.id().value(), outcome.reason(), outcome.exit(), outcome.failure(), backupName);
+        }
         return new Unconfirmed(new UnconfirmedCause.RestoreUnconfirmed(backupName));
     }
 
-    private static boolean isSafeSiblingName(String name) {
-        return !name.isEmpty()
-            && name.length() <= MAX_SIBLING_NAME_LENGTH
-            && SAFE_SIBLING_NAME.matcher(name).matches()
-            && !".".equals(name)
-            && !name.contains("..");
+    private static boolean isUnsafeSiblingName(String name, Pattern pattern) {
+        return name.isEmpty()
+            || name.length() > MAX_SIBLING_NAME_LENGTH
+            || !pattern.matcher(name).matches();
     }
 
     private static String encodeUtf8Base64(String text) {

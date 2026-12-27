@@ -25,13 +25,16 @@ import tools.jackson.databind.json.JsonMapper;
 import io.github.jaeseongs95.opermand.app.session.AdminSessionRevocationReason;
 import io.github.jaeseongs95.opermand.domain.id.StreamDigest;
 import io.github.jaeseongs95.opermand.web.security.BrowserSessionAdapter;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
- * End-to-end integration test proving persistent admin sessions work seamlessly with real JDBC
- * migrations (V1..V16 {@code JdbcAdminSessionStore}) across expiration, downward TTL clamping,
- * config/mode changes, token replay, client fingerprint mismatch, and logout — returning clean
- * 401/302 responses and clearing cookies instead of throwing DB constraint HTTP 500 errors.
+ * End-to-end integration test proving persistent admin sessions work with real JDBC migrations
+ * (V1–V16 {@code JdbcAdminSessionStore}) across expiration, downward TTL clamping, config/mode changes,
+ * token replay, client fingerprint mismatch, and logout. Rejected requests return clean 401/302 responses
+ * and clear cookies instead of throwing DB constraint HTTP 500 errors.
  */
+@VeridgerKind("INT")
 class PersistentSessionJdbcIntegrationTest {
 
     private static final String MCP_TOKEN = "mcp-jdbc-session-token";
@@ -55,6 +58,7 @@ class PersistentSessionJdbcIntegrationTest {
     private record Reply(int status, HttpHeaders headers, String body) {
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0996")
     @Test
     @DisplayName("Real JDBC persistent sessions handle expiration, TTL clamp, config mismatch, replay, client mismatch, and logout cleanly")
     void persistentSessionLifecycleOverRealJdbc(@TempDir Path root) throws Exception {
@@ -108,7 +112,7 @@ class PersistentSessionJdbcIntegrationTest {
             String clampCookie = loginAndExtractPersistentCookie(adminHttp);
             String clampFamilyId = familyIdForCookie(jdbc, clampCookie);
             String csrf = MAPPER.readTree(getWithCookie(adminHttp, "/api/session", clampCookie, CHROME_WIN).body()).get("csrfToken").asString();
-            Reply policyRes = postJsonWithCookie(adminHttp, "/api/session/policy", clampCookie, ADMIN_ORIGIN, csrf, CHROME_WIN, "{\"ttlMinutes\":15}");
+            Reply policyRes = postJsonWithCookie(adminHttp, "/api/session/policy", clampCookie, csrf, "{\"ttlMinutes\":15}");
             assertThat(policyRes.status()).isEqualTo(200);
             LocalDateTime twentyMinutesAgo = LocalDateTime.ofInstant(Instant.now().minusSeconds(20 * 60L), ZoneOffset.UTC);
             jdbc.update("UPDATE admin_session_family SET created_at = ? WHERE family_id = ?", twentyMinutesAgo, clampFamilyId);
@@ -152,7 +156,7 @@ class PersistentSessionJdbcIntegrationTest {
             String logoutCookie = loginAndExtractPersistentCookie(adminHttp);
             String logoutFamilyId = familyIdForCookie(jdbc, logoutCookie);
             String logoutCsrf = MAPPER.readTree(getWithCookie(adminHttp, "/api/session", logoutCookie, CHROME_WIN).body()).get("csrfToken").asString();
-            Reply logoutRes = postJsonWithCookie(adminHttp, "/logout", logoutCookie, ADMIN_ORIGIN, logoutCsrf, CHROME_WIN, "");
+            Reply logoutRes = postJsonWithCookie(adminHttp, "/logout", logoutCookie, logoutCsrf, "");
             assertThat(logoutRes.status()).isIn(200, 302);
             assertCookieCleared(logoutRes);
             assertThat(reasonOf(jdbc, logoutFamilyId)).isEqualTo(AdminSessionRevocationReason.LOGOUT.wire());
@@ -165,7 +169,7 @@ class PersistentSessionJdbcIntegrationTest {
             .header(HttpHeaders.ORIGIN, ADMIN_ORIGIN)
             .header(HttpHeaders.USER_AGENT, CHROME_WIN)
             .body("token=" + ADMIN_TOKEN)
-            .exchange((req, res) -> new Reply(res.getStatusCode().value(), res.getHeaders(), ""), true);
+            .exchange((_, res) -> new Reply(res.getStatusCode().value(), res.getHeaders(), ""), true);
         assertThat(login.status()).isEqualTo(302);
         List<String> setCookies = login.headers().get(HttpHeaders.SET_COOKIE);
         assertThat(setCookies).isNotNull();
@@ -206,22 +210,22 @@ class PersistentSessionJdbcIntegrationTest {
         return client.get().uri(path)
             .header(HttpHeaders.COOKIE, cookie)
             .header(HttpHeaders.USER_AGENT, ua)
-            .exchange((req, res) -> new Reply(
+            .exchange((_, res) -> new Reply(
                 res.getStatusCode().value(),
                 res.getHeaders(),
                 new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)
             ), true);
     }
 
-    private static Reply postJsonWithCookie(RestClient client, String path, String cookie, String origin, String csrf, String ua, String body) {
+    private static Reply postJsonWithCookie(RestClient client, String path, String cookie, String csrf, String body) {
         return client.post().uri(path)
             .contentType(MediaType.APPLICATION_JSON)
             .header(HttpHeaders.COOKIE, cookie)
-            .header(HttpHeaders.ORIGIN, origin)
+            .header(HttpHeaders.ORIGIN, ADMIN_ORIGIN)
             .header("X-CSRF-TOKEN", csrf)
-            .header(HttpHeaders.USER_AGENT, ua)
+            .header(HttpHeaders.USER_AGENT, CHROME_WIN)
             .body(body)
-            .exchange((req, res) -> new Reply(
+            .exchange((_, res) -> new Reply(
                 res.getStatusCode().value(),
                 res.getHeaders(),
                 new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)

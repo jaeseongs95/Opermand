@@ -12,9 +12,7 @@ import java.util.Optional;
 import java.util.Set;
 
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.jdbc.core.JdbcAggregateOperations;
-import org.springframework.stereotype.Repository;
 
 import io.github.jaeseongs95.opermand.app.attachment.AttachmentLimits;
 import io.github.jaeseongs95.opermand.app.attachment.AttachmentMetadata;
@@ -31,8 +29,9 @@ import io.github.jaeseongs95.opermand.domain.id.Digester;
  * {@link AttachmentStore} over the {@code attachment} metadata table and encrypted {@code PAT1} files. Declares no transactions (Principles 4.4): file and crypto
  * methods touch no database, and metadata methods join the caller's transaction.
  */
-@Repository
 public class JdbcAttachmentStore implements AttachmentStore {
+
+    private static final int BATCH_CHUNK_SIZE = 500;
 
     private final AttachmentRowRepository rows;
     private final JdbcAggregateOperations aggregates;
@@ -43,7 +42,6 @@ public class JdbcAttachmentStore implements AttachmentStore {
     private final Clock clock;
     private final AttachmentLimits limits;
 
-    @Autowired
     public JdbcAttachmentStore(AttachmentRowRepository rows, JdbcAggregateOperations aggregates, AttachmentFiles files, Pat1Envelope envelope,
                                AttachmentIdGenerator ids, Digester digester, Clock clock, ObjectProvider<AttachmentLimits> limits) {
         this(rows, aggregates, files, envelope, ids, digester, clock, limits.getIfAvailable(AttachmentLimits::defaults));
@@ -100,9 +98,12 @@ public class JdbcAttachmentStore implements AttachmentStore {
         }
         List<String> keys = ids.stream().map(AttachmentId::value).distinct().toList();
         Map<AttachmentId, AttachmentMetadata> found = new HashMap<>();
-        for (AttachmentRow row : rows.findAllById(keys)) {
-            AttachmentMetadata metadata = toMetadata(row);
-            found.put(metadata.id(), metadata);
+        for (int start = 0; start < keys.size(); start += BATCH_CHUNK_SIZE) {
+            List<String> slice = keys.subList(start, Math.min(start + BATCH_CHUNK_SIZE, keys.size()));
+            for (AttachmentRow row : rows.findAllById(slice)) {
+                AttachmentMetadata metadata = toMetadata(row);
+                found.put(metadata.id(), metadata);
+            }
         }
         return Map.copyOf(found);
     }
@@ -143,8 +144,11 @@ public class JdbcAttachmentStore implements AttachmentStore {
         }
         List<String> keys = candidates.stream().map(AttachmentId::value).distinct().toList();
         Set<AttachmentId> existing = new HashSet<>();
-        for (AttachmentRow row : rows.findAllById(keys)) {
-            existing.add(new AttachmentId(row.id()));
+        for (int start = 0; start < keys.size(); start += BATCH_CHUNK_SIZE) {
+            List<String> slice = keys.subList(start, Math.min(start + BATCH_CHUNK_SIZE, keys.size()));
+            for (AttachmentRow row : rows.findAllById(slice)) {
+                existing.add(new AttachmentId(row.id()));
+            }
         }
         return Set.copyOf(existing);
     }

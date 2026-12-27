@@ -11,7 +11,6 @@ import org.apache.sshd.client.keyverifier.RejectAllServerKeyVerifier;
 import org.apache.sshd.client.keyverifier.ServerKeyVerifier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.app.remote.SshSettings;
 import io.github.jaeseongs95.opermand.domain.target.ConnectionProfile;
@@ -36,7 +35,6 @@ import io.github.jaeseongs95.opermand.ssh.profile.ProfileConfigException;
  *
  * <p>One policy serves every profile: {@link #verifierFor} builds the small verifier of a profile, and all of them share the one record.
  */
-@Component
 public final class ServerKeyPolicy {
 
     private static final Logger LOG = LoggerFactory.getLogger(ServerKeyPolicy.class);
@@ -62,7 +60,7 @@ public final class ServerKeyPolicy {
         Objects.requireNonNull(profile, "profile");
         return switch (profile.pinnedHostKey()) {
             case Setting.Given<String> given -> new PinnedKeyVerifier(new PinnedFingerprintVerifier(given.value()), recorded);
-            case Setting.Unset<String> unset -> recorded;
+            case Setting.Unset<String> _ -> recorded;
         };
     }
 
@@ -82,6 +80,7 @@ public final class ServerKeyPolicy {
                 throw new ProfileConfigException(ProfileConfigException.Code.KNOWN_HOSTS_UNSAFE, "The file of known hosts " + file + " is not a regular file");
             }
             privateFiles.createPrivateFile(file);
+            // Existing symlinks to regular files are intentionally followed (dangling symlinks were refused above) so operator-managed dotfiles work.
             if (!Files.isRegularFile(file)) {
                 throw new ProfileConfigException(ProfileConfigException.Code.KNOWN_HOSTS_UNSAFE, "The file of known hosts " + file + " is not a regular file");
             }

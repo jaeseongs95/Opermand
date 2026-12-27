@@ -8,6 +8,7 @@ import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.OpenOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
@@ -18,6 +19,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -45,18 +47,27 @@ import io.github.jaeseongs95.opermand.domain.oauth.OAuthKeyState;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthRegistrationKind;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthRevocationReason;
 import io.github.jaeseongs95.opermand.store.StoreTest;
+import io.github.jaeseongs95.opermand.store.TestStorage;
 import io.github.jaeseongs95.opermand.store.UtcTimestamps;
 import tools.jackson.databind.json.JsonMapper;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
+@VeridgerKind("SEC")
 @StoreTest
 class OAuthStoreIntegrationTest {
 
     private final JdbcOAuthRepository repository;
+    private final NamedParameterJdbcTemplate jdbc;
+    private final UtcTimestamps timestamps;
 
-    OAuthStoreIntegrationTest(NamedParameterJdbcTemplate jdbc, UtcTimestamps timestamps) {
-        this.repository = new JdbcOAuthRepository(jdbc, timestamps, JsonMapper.builder().build());
+    OAuthStoreIntegrationTest(NamedParameterJdbcTemplate jdbc, UtcTimestamps timestamps, javax.sql.DataSource dataSource) {
+        this.jdbc = jdbc;
+        this.timestamps = timestamps;
+        this.repository = new JdbcOAuthRepository(jdbc, timestamps, JsonMapper.builder().build(), new io.github.jaeseongs95.opermand.store.sql.SqlBuilder(dataSource));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0540")
     @Test
     void fileSigningKeyStorePersistsLoadsDeletesAndRejectsSymlinks(@TempDir Path tempDir) throws Exception {
         PrivateStorages privateStorages = new PrivateStorages(List.of(new PosixPrivateStorage(), new AclPrivateStorage()));
@@ -88,14 +99,14 @@ class OAuthStoreIntegrationTest {
         int exactPad = 16_384 - validTwoLines.getBytes(StandardCharsets.UTF_8).length;
         Path exactLimitKey = boundaryDir.resolve("ok_exact_limit.ed25519");
         try (var ch = privateStorages.open(exactLimitKey, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
-            ch.write(ByteBuffer.wrap((" ".repeat(exactPad) + validTwoLines).getBytes(StandardCharsets.UTF_8)));
+            writeFully(ch, " ".repeat(exactPad) + validTwoLines);
         }
         assertThat(store.loadAllKeys(boundaryDir)).containsOnlyKeys("ok_exact_limit");
         Files.deleteIfExists(exactLimitKey);
 
         Path overLimitKey = boundaryDir.resolve("ok_over_limit.ed25519");
         try (var ch = privateStorages.open(overLimitKey, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
-            ch.write(ByteBuffer.wrap((" ".repeat(exactPad + 1) + validTwoLines).getBytes(StandardCharsets.UTF_8)));
+            writeFully(ch, " ".repeat(exactPad + 1) + validTwoLines);
         }
         assertThatThrownBy(() -> store.loadAllKeys(boundaryDir))
             .isInstanceOf(UnsafeStorageException.class)
@@ -120,7 +131,7 @@ class OAuthStoreIntegrationTest {
         )) {
             Files.deleteIfExists(badKey);
             try (var ch = privateStorages.open(badKey, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
-                ch.write(ByteBuffer.wrap(badContent.getBytes(StandardCharsets.UTF_8)));
+                writeFully(ch, badContent);
             }
             assertThatThrownBy(() -> store.loadAllKeys(keyDir)).isInstanceOf(UnsafeStorageException.class);
         }
@@ -131,27 +142,11 @@ class OAuthStoreIntegrationTest {
         store.ensureSafeDirectory(orphanDir);
         AtomicBoolean failOnFileCheck = new AtomicBoolean(true);
         java.nio.file.FileStore orphanFileStore = Files.getFileStore(orphanDir);
-        PrivateStorage delegate = List.of(new PosixPrivateStorage(), new AclPrivateStorage()).stream()
+        PrivateStorage delegate = Stream.of(new PosixPrivateStorage(), new AclPrivateStorage())
             .filter(s -> s.supports(orphanFileStore))
             .findFirst()
             .orElseThrow();
-        PrivateStorages failingStorages = new PrivateStorages(List.of(new PrivateStorage() {
-            @Override public boolean supports(java.nio.file.FileStore fs) { return delegate.supports(fs); }
-            @Override public void createFolder(Path dir) throws IOException { delegate.createFolder(dir); }
-            @Override public FileChannel open(Path file, Set<? extends OpenOption> options) throws IOException {
-                return delegate.open(file, options);
-            }
-            @Override public void verifyOwnerOnly(Path file) throws IOException {
-                if (failOnFileCheck.get()) {
-                    throw new UnsafeStorageException(file.toString(), "simulated permission check failure");
-                }
-                delegate.verifyOwnerOnly(file);
-            }
-            @Override public void verifyOwnerOnlyDirectory(Path dir) throws IOException {
-                delegate.verifyOwnerOnlyDirectory(dir);
-            }
-        }));
-        FileOAuthSigningKeyStore failingStore = new FileOAuthSigningKeyStore(failingStorages);
+        FileOAuthSigningKeyStore failingStore = createFailingVerifyStore(delegate, failOnFileCheck);
         assertThatThrownBy(() -> failingStore.generateAndSaveKey(orphanDir, new OAuthKeyId("ok_orphan_1")))
             .isInstanceOf(UnsafeStorageException.class);
         try (var list = Files.list(orphanDir)) {
@@ -175,6 +170,7 @@ class OAuthStoreIntegrationTest {
         assertThat(store.loadAllKeys(keyDir)).isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0541")
     @Test
     void jdbcOAuthRepositorySupportsFullLifecycleAndPruning() {
         Instant t0 = Instant.parse("2026-12-09T10:00:00Z");
@@ -349,6 +345,7 @@ class OAuthStoreIntegrationTest {
         assertThat(repository.findClient(dcrId)).isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0542")
     @Test
     void firstAuthorizedAtAndInvalidateAllUnconsumedAuthCodesPreserveUsedDcrClients() {
         Instant t0 = Instant.parse("2026-12-12T10:00:00Z");
@@ -404,6 +401,7 @@ class OAuthStoreIntegrationTest {
             .doesNotContain(usedDcr.value());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0543")
     @Test
     void adminControlBulkActionsDenyLivePendingConsentsAndRevokeEveryLiveFamily() {
         Instant t0 = Instant.parse("2026-12-12T10:00:00Z");
@@ -458,6 +456,7 @@ class OAuthStoreIntegrationTest {
         assertThat(repository.findTokenFamily(already).orElseThrow().revocationReason()).isEqualTo(OAuthRevocationReason.CLIENT_REVOKED);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0544")
     @Test
     void perClientRevocationSweepsHandoffsAndAuthCodesAndDbQueriesRejectRevokedClients() {
         Instant t0 = Instant.parse("2026-12-12T11:00:00Z");
@@ -515,6 +514,13 @@ class OAuthStoreIntegrationTest {
         assertThat(repository.rotateRefreshTokenIfActive(siblingRtHash, t0)).isZero();
     }
 
+    private static void writeFully(FileChannel channel, String content) throws IOException {
+        ByteBuffer buffer = ByteBuffer.wrap(content.getBytes(StandardCharsets.UTF_8));
+        while (buffer.hasRemaining()) {
+            assertThat(channel.write(buffer)).isPositive();
+        }
+    }
+
     private static AuthCodeRow handoff(String handoffHash, OAuthClientId clientId, Instant issuedAt, Instant expiresAt) {
         return new AuthCodeRow(
             OAuthAuthCodeId.random(), handoffHash, null, clientId, null, null,
@@ -524,6 +530,7 @@ class OAuthStoreIntegrationTest {
         );
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0545")
     @Test
     void fileSigningKeyStoreRejectsAllUncAndDevicePathForms(@TempDir Path tempDir) throws Exception {
         PrivateStorages privateStorages = new PrivateStorages(List.of(new PosixPrivateStorage(), new AclPrivateStorage()));
@@ -545,7 +552,7 @@ class OAuthStoreIntegrationTest {
             Path syntheticUncPath = (Path) java.lang.reflect.Proxy.newProxyInstance(
                 Path.class.getClassLoader(),
                 new Class<?>[]{Path.class},
-                (proxy, method, args) -> {
+                (_, method, _) -> {
                     if ("toString".equals(method.getName())) {
                         return forbiddenRaw;
                     }
@@ -599,12 +606,12 @@ class OAuthStoreIntegrationTest {
         store.ensureSafeDirectory(threeLineDir);
         Path threeLineKey = threeLineDir.resolve("ok_three.ed25519");
         try (var ch = privateStorages.open(threeLineKey, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
-            ch.write(java.nio.ByteBuffer.wrap("line1\nline2\nline3\n".getBytes(StandardCharsets.UTF_8)));
+            writeFully(ch, "line1\nline2\nline3\n");
         }
         assertThatThrownBy(() -> store.loadAllKeys(threeLineDir))
             .isInstanceOf(UnsafeStorageException.class);
 
-        // Existing target .ed25519 refuses overwrite and leaves existing key intact with zero stray temp files
+        // Existing target .ed25519 refuses to overwrite and leaves existing key intact with zero stray temp files
         Path existingDir = tempDir.resolve("existing-target-key");
         var originalKey = store.generateAndSaveKey(existingDir, new OAuthKeyId("ok_dup_1"));
         assertThatThrownBy(() -> store.generateAndSaveKey(existingDir, new OAuthKeyId("ok_dup_1")))
@@ -618,24 +625,7 @@ class OAuthStoreIntegrationTest {
 
         // Post-move verifyOwnerOnly failure removes moved target .ed25519 so zero orphan files remain
         Path postMoveFailDir = tempDir.resolve("post-move-fail-keys");
-        var postMoveFailingStorages = new PrivateStorages(List.of(new io.github.jaeseongs95.opermand.app.storage.PrivateStorage() {
-            private final PrivateStorages delegate = privateStorages;
-            @Override public boolean supports(java.nio.file.FileStore fileStore) { return true; }
-            @Override public void createFolder(Path dir) throws java.io.IOException { delegate.createFolder(dir); }
-            @Override public java.nio.channels.FileChannel open(Path file, Set<? extends java.nio.file.OpenOption> opts) throws java.io.IOException {
-                return delegate.open(file, opts);
-            }
-            @Override public void verifyOwnerOnly(Path file) throws java.io.IOException {
-                if (file.getFileName().toString().endsWith(".ed25519")) {
-                    throw new UnsafeStorageException(file.toString(), "simulated post-move ACL verification failure");
-                }
-                delegate.requireOwnerOnlyFile(file);
-            }
-            @Override public void verifyOwnerOnlyDirectory(Path dir) throws java.io.IOException {
-                delegate.requireOwnerOnlyDirectory(dir);
-            }
-        }));
-        FileOAuthSigningKeyStore postMoveFailStore = new FileOAuthSigningKeyStore(postMoveFailingStorages);
+        FileOAuthSigningKeyStore postMoveFailStore = createPostMoveFailStore(privateStorages);
         assertThatThrownBy(() -> postMoveFailStore.generateAndSaveKey(postMoveFailDir, new OAuthKeyId("ok_post_fail_1")))
             .isInstanceOf(UnsafeStorageException.class)
             .hasMessageContaining("post-move");
@@ -649,6 +639,7 @@ class OAuthStoreIntegrationTest {
         assertThat(io.github.jaeseongs95.opermand.store.storage.PrivateFileVault.isUncOrDevicePath(tempDir.resolve("safe-key.ed25519"))).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0546")
     @Test
     @Tag("fs-links")
     void fileSigningKeyStoreRejectsSymlinkedDirectoriesAndKeyFiles(@TempDir Path tempDir) throws Exception {
@@ -687,6 +678,7 @@ class OAuthStoreIntegrationTest {
             .hasMessageContaining("link");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0547")
     @Test
     @Tag("windows-only")
     void fileSigningKeyStoreRejectsWindowsNtfsJunctionsAcrossAllEntryPoints(@TempDir Path tempDir) throws Exception {
@@ -699,12 +691,7 @@ class OAuthStoreIntegrationTest {
         store.generateAndSaveKey(junctionTarget, keyId);
         Path nestedSub = Files.createDirectory(junctionTarget.resolve("nested"));
 
-        Path junctionDir = tempDir.resolve("oauth-junction-keys");
-        Process mklink = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", junctionDir.toString(), junctionTarget.toString())
-            .redirectErrorStream(true)
-            .start();
-        String mklinkOut = new String(mklink.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-        assertThat(mklink.waitFor()).as("mklink /J output: %s", mklinkOut).isZero();
+        Path junctionDir = TestStorage.createNtfsJunction(tempDir.resolve("oauth-junction-keys"), junctionTarget);
         try {
             assertThat(Files.isDirectory(nestedSub)).isTrue();
             for (Path candidate : List.of(junctionDir, junctionDir.resolve("nested"))) {
@@ -722,6 +709,7 @@ class OAuthStoreIntegrationTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0548")
     @Test
     void fileSigningKeyStoreRefusesDuplicateKeyIdAndDeleteQuietlyHandlesNonEmptyDir(@TempDir Path tempDir) throws Exception {
         PrivateStorages privateStorages = new PrivateStorages(List.of(new PosixPrivateStorage(), new AclPrivateStorage()));
@@ -739,5 +727,221 @@ class OAuthStoreIntegrationTest {
         Files.writeString(nonEmptyDir.resolve("child"), "keep", StandardCharsets.UTF_8);
         FileOAuthSigningKeyStore.deleteQuietly(nonEmptyDir);
         assertThat(Files.isDirectory(nonEmptyDir)).isTrue();
+
+        // deleteKeyFileIfExists on a non-existent directory is a clean no-op and does not create the directory
+        Path absentDir = tempDir.resolve("never-created-keys");
+        store.deleteKeyFileIfExists(absentDir, new OAuthKeyId("ok_absent_dir_key"));
+        assertThat(Files.exists(absentDir)).isFalse();
+
+        // deleteKeyFileIfExists when target key path is a non-empty directory wraps DirectoryNotEmptyException in UncheckedIOException
+        OAuthKeyId blockedKeyId = new OAuthKeyId("ok_dir_blocked_1");
+        Path blockedTarget = Files.createDirectories(keyDir.resolve(blockedKeyId.value() + ".ed25519"));
+        Files.writeString(blockedTarget.resolve("child"), "keep", StandardCharsets.UTF_8);
+        try {
+            assertThatThrownBy(() -> store.deleteKeyFileIfExists(keyDir, blockedKeyId))
+                .isInstanceOf(java.io.UncheckedIOException.class)
+                .hasCauseInstanceOf(IOException.class);
+        } finally {
+            Files.deleteIfExists(blockedTarget.resolve("child"));
+            Files.deleteIfExists(blockedTarget);
+        }
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0549")
+    @Test
+    void fileSigningKeyStoreAcceptsCanonicalDirectorySpellingsAndStillRejectsLinks(@TempDir Path tempDir) throws Exception {
+        PrivateStorages privateStorages = new PrivateStorages(List.of(new PosixPrivateStorage(), new AclPrivateStorage()));
+        FileOAuthSigningKeyStore store = new FileOAuthSigningKeyStore(privateStorages);
+
+        Path longKeyDir = tempDir.resolve("oauthlongkeydir");
+        store.ensureSafeDirectory(longKeyDir);
+        OAuthKeyId keyId = new OAuthKeyId("ok_spelling_1");
+        LoadedSigningKey saved = store.generateAndSaveKey(longKeyDir, keyId);
+
+        // Safe unnormalized spelling resolves to the same real directory without false positive rejection
+        Path unnormalized = tempDir.resolve("oauthlongkeydir").resolve(".").resolve("..").resolve("oauthlongkeydir");
+        store.ensureSafeDirectory(unnormalized);
+        assertThat(store.loadAllKeys(unnormalized)).containsKey(keyId.value());
+        assertThat(store.loadAllKeys(unnormalized).get(keyId.value()).rawPublicKeyBase64Url())
+            .isEqualTo(saved.rawPublicKeyBase64Url());
+
+        // Case-variant directory spelling on case-insensitive volumes must succeed cleanly
+        Path caseVariant = tempDir.resolve("OAUTHLONGKEYDIR");
+        if (Files.exists(caseVariant, LinkOption.NOFOLLOW_LINKS) && Files.isSameFile(longKeyDir, caseVariant)) {
+            store.ensureSafeDirectory(caseVariant);
+            assertThat(store.loadAllKeys(caseVariant)).containsKey(keyId.value());
+        }
+
+        // Windows 8.3 short-path spelling (when enabled on the underlying volume) must succeed cleanly without false positive rejection
+        Path shortNameAlias = tempDir.resolve("OAUTHL~1");
+        if (Files.exists(shortNameAlias, LinkOption.NOFOLLOW_LINKS) && Files.isSameFile(longKeyDir, shortNameAlias)) {
+            store.ensureSafeDirectory(shortNameAlias);
+            assertThat(store.loadAllKeys(shortNameAlias)).containsKey(keyId.value());
+            OAuthKeyId shortKeyId = new OAuthKeyId("ok_short_83_1");
+            store.generateAndSaveKey(shortNameAlias, shortKeyId);
+            assertThat(store.loadAllKeys(longKeyDir)).containsKey(shortKeyId.value());
+            store.deleteKeyFileIfExists(shortNameAlias, shortKeyId);
+            assertThat(store.loadAllKeys(longKeyDir)).doesNotContainKey(shortKeyId.value());
+        }
+
+        // Actual directory link (symlink or NTFS junction) is still rejected
+        Path linkedDir = TestStorage.createDirectoryLink(tempDir.resolve("linked-spelling-keys"), longKeyDir);
+        try {
+            assertThatThrownBy(() -> store.ensureSafeDirectory(linkedDir))
+                .isInstanceOf(UnsafeStorageException.class);
+            assertThatThrownBy(() -> store.loadAllKeys(linkedDir))
+                .isInstanceOf(UnsafeStorageException.class);
+        } finally {
+            Files.deleteIfExists(linkedDir);
+        }
+    }
+
+    private static FileOAuthSigningKeyStore createFailingVerifyStore(PrivateStorage delegate, AtomicBoolean failOnFileCheck) {
+        PrivateStorages failingStorages = new PrivateStorages(List.of(new PrivateStorage() {
+            @Override public boolean supports(java.nio.file.FileStore fs) { return delegate.supports(fs); }
+            @Override public void createFolder(Path dir) throws IOException { delegate.createFolder(dir); }
+            @Override public FileChannel open(Path file, Set<? extends OpenOption> options) throws IOException {
+                return delegate.open(file, options);
+            }
+            @Override public void verifyOwnerOnly(Path file) throws IOException {
+                if (failOnFileCheck.get()) {
+                    throw new UnsafeStorageException(file.toString(), "simulated permission check failure");
+                }
+                delegate.verifyOwnerOnly(file);
+            }
+            @Override public void verifyOwnerOnlyDirectory(Path dir) throws IOException {
+                delegate.verifyOwnerOnlyDirectory(dir);
+            }
+        }));
+        return new FileOAuthSigningKeyStore(failingStorages);
+    }
+
+    private static FileOAuthSigningKeyStore createPostMoveFailStore(PrivateStorages privateStorages) {
+        var postMoveFailingStorages = new PrivateStorages(List.of(new PrivateStorage() {
+            @Override public boolean supports(java.nio.file.FileStore fileStore) { return true; }
+            @Override public void createFolder(Path dir) throws IOException { privateStorages.createFolder(dir); }
+            @Override public FileChannel open(Path file, Set<? extends OpenOption> opts) throws IOException {
+                return privateStorages.open(file, opts);
+            }
+            @Override public void verifyOwnerOnly(Path file) throws IOException {
+                if (file.getFileName().toString().endsWith(".ed25519")) {
+                    throw new UnsafeStorageException(file.toString(), "simulated post-move ACL verification failure");
+                }
+                privateStorages.requireOwnerOnlyFile(file);
+            }
+            @Override public void verifyOwnerOnlyDirectory(Path dir) throws IOException {
+                privateStorages.requireOwnerOnlyDirectory(dir);
+            }
+        }));
+        return new FileOAuthSigningKeyStore(postMoveFailingStorages);
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-SEC-1014")
+    @Test
+    void prunableRefreshTokenAndFamilyQueriesAreMutuallyExclusiveUnionAllWithStableExplain() {
+        Instant t0 = Instant.parse("2026-12-10T00:00:00Z");
+        Instant cutoff = t0.plusSeconds(3600);
+        Instant past = t0.plusSeconds(60);
+        Instant future = t0.plusSeconds(7200);
+        OAuthClientId client = new OAuthClientId("oc_union_all_client");
+        repository.insertClient(new ClientRow(
+            client, null, "Union All Client", List.of("http://127.0.0.1/cb"), OAuthRegistrationKind.MANUAL,
+            OAuthClientAuthMethod.NONE, t0, "owner", null, null, t0
+        ));
+
+        // 1) Revoked-only family (not expired)
+        OAuthFamilyId revokedOnlyFam = OAuthFamilyId.random();
+        repository.insertTokenFamily(new TokenFamilyRow(revokedOnlyFam, client, "oauth:u", "https://mcp.example/mcp", "mcp:tools", "owner", t0, null, future, past, "owner", OAuthRevocationReason.OWNER_REVOKED));
+        String revokedOnlyTok = OAuthTokens.sha256Hex("rt-revoked-only");
+        repository.insertRefreshToken(new RefreshTokenRow(revokedOnlyTok, revokedOnlyFam, t0, null));
+        // 2) Expired-only family (not revoked)
+        OAuthFamilyId expiredOnlyFam = OAuthFamilyId.random();
+        repository.insertTokenFamily(new TokenFamilyRow(expiredOnlyFam, client, "oauth:u", "https://mcp.example/mcp", "mcp:tools", "owner", t0, null, past, null, null, null));
+        String expiredOnlyTok = OAuthTokens.sha256Hex("rt-expired-only");
+        repository.insertRefreshToken(new RefreshTokenRow(expiredOnlyTok, expiredOnlyFam, t0, null));
+        // 3) Both revoked AND expired family (must appear exactly ONCE)
+        OAuthFamilyId bothFam = OAuthFamilyId.random();
+        repository.insertTokenFamily(new TokenFamilyRow(bothFam, client, "oauth:u", "https://mcp.example/mcp", "mcp:tools", "owner", t0, null, past, past, "owner", OAuthRevocationReason.OWNER_REVOKED));
+        String bothTok = OAuthTokens.sha256Hex("rt-both");
+        repository.insertRefreshToken(new RefreshTokenRow(bothTok, bothFam, t0, null));
+        // 4a) Rotated token in live family
+        OAuthFamilyId liveFam = OAuthFamilyId.random();
+        repository.insertTokenFamily(new TokenFamilyRow(liveFam, client, "oauth:u", "https://mcp.example/mcp", "mcp:tools", "owner", t0, null, future, null, null, null));
+        String rotatedLiveTok = OAuthTokens.sha256Hex("rt-rotated-live");
+        String activeLiveTok = OAuthTokens.sha256Hex("rt-active-live");
+        repository.insertRefreshToken(new RefreshTokenRow(rotatedLiveTok, liveFam, t0, past));
+        repository.insertRefreshToken(new RefreshTokenRow(activeLiveTok, liveFam, t0, null));
+        // 4b) Rotated token in recently-revoked (not yet prunable) family
+        OAuthFamilyId recentRevFam = OAuthFamilyId.random();
+        repository.insertTokenFamily(new TokenFamilyRow(recentRevFam, client, "oauth:u", "https://mcp.example/mcp", "mcp:tools", "owner", t0, null, future, future, "owner", OAuthRevocationReason.OWNER_REVOKED));
+        String rotatedRecentRevTok = OAuthTokens.sha256Hex("rt-rotated-recent-rev");
+        String activeRecentRevTok = OAuthTokens.sha256Hex("rt-active-recent-rev");
+        repository.insertRefreshToken(new RefreshTokenRow(rotatedRecentRevTok, recentRevFam, t0, past));
+        repository.insertRefreshToken(new RefreshTokenRow(activeRecentRevTok, recentRevFam, t0, null));
+
+        // 4c) Expired AND recently revoked (revoked_at > cutoff, expires_at <= cutoff) with both active and rotated tokens
+        OAuthFamilyId expRecentRevFam = OAuthFamilyId.random();
+        repository.insertTokenFamily(new TokenFamilyRow(expRecentRevFam, client, "oauth:u", "https://mcp.example/mcp", "mcp:tools", "owner", t0, null, past, future, "owner", OAuthRevocationReason.OWNER_REVOKED));
+        String expRecentRevActiveTok = OAuthTokens.sha256Hex("rt-exp-recent-rev-active");
+        String expRecentRevRotatedTok = OAuthTokens.sha256Hex("rt-exp-recent-rev-rotated");
+        repository.insertRefreshToken(new RefreshTokenRow(expRecentRevActiveTok, expRecentRevFam, t0, null));
+        repository.insertRefreshToken(new RefreshTokenRow(expRecentRevRotatedTok, expRecentRevFam, t0, past));
+
+        // Empty families for family-pruning equivalence (full truth table)
+        OAuthFamilyId emptyRev = OAuthFamilyId.random();
+        OAuthFamilyId emptyExp = OAuthFamilyId.random();
+        OAuthFamilyId emptyBoth = OAuthFamilyId.random();
+        OAuthFamilyId emptyExpRecentRev = OAuthFamilyId.random();
+        OAuthFamilyId emptyLiveRecentRev = OAuthFamilyId.random();
+        repository.insertTokenFamily(new TokenFamilyRow(emptyRev, client, "oauth:u", "https://mcp.example/mcp", "mcp:tools", "owner", t0, null, future, past, "owner", OAuthRevocationReason.OWNER_REVOKED));
+        repository.insertTokenFamily(new TokenFamilyRow(emptyExp, client, "oauth:u", "https://mcp.example/mcp", "mcp:tools", "owner", t0, null, past, null, null, null));
+        repository.insertTokenFamily(new TokenFamilyRow(emptyBoth, client, "oauth:u", "https://mcp.example/mcp", "mcp:tools", "owner", t0, null, past, past, "owner", OAuthRevocationReason.OWNER_REVOKED));
+        repository.insertTokenFamily(new TokenFamilyRow(emptyExpRecentRev, client, "oauth:u", "https://mcp.example/mcp", "mcp:tools", "owner", t0, null, past, future, "owner", OAuthRevocationReason.OWNER_REVOKED));
+        repository.insertTokenFamily(new TokenFamilyRow(emptyLiveRecentRev, client, "oauth:u", "https://mcp.example/mcp", "mcp:tools", "owner", t0, null, future, future, "owner", OAuthRevocationReason.OWNER_REVOKED));
+
+        List<String> prunableTokens = repository.findPrunableRefreshTokenHashes(cutoff, 100);
+        assertThat(prunableTokens).containsExactlyInAnyOrder(
+            revokedOnlyTok, expiredOnlyTok, bothTok, rotatedLiveTok, rotatedRecentRevTok,
+            expRecentRevActiveTok, expRecentRevRotatedTok
+        );
+        assertThat(prunableTokens).doesNotContain(activeLiveTok, activeRecentRevTok);
+
+        List<String> prunableFams = repository.findPrunableTokenFamilyIds(cutoff, 100);
+        assertThat(prunableFams).containsExactlyInAnyOrder(emptyRev.value(), emptyExp.value(), emptyBoth.value(), emptyExpRecentRev.value());
+        assertThat(prunableFams).doesNotContain(emptyLiveRecentRev.value());
+
+        // EXPLAIN plan check against exact production SQL at small volume and high-selectivity larger volume (250+ active live rows)
+        String explainRtSql = "EXPLAIN " + JdbcOAuthRepository.FIND_PRUNABLE_REFRESH_TOKEN_HASHES_SQL;
+        String explainFamSql = "EXPLAIN " + JdbcOAuthRepository.FIND_PRUNABLE_TOKEN_FAMILY_IDS_SQL;
+        String smallPlan = String.join("\n", jdbc.queryForList(explainRtSql, Map.of("cutoff", timestamps.write(cutoff)), String.class));
+        assertThat(smallPlan)
+            .contains("UNION ALL")
+            .doesNotContain("DISTINCT")
+            .doesNotContain("tableScan")
+            .containsIgnoringCase("IX_OAUTH_TFAM_REV_EXP");
+        String smallFamPlan = String.join("\n", jdbc.queryForList(explainFamSql, Map.of("cutoff", timestamps.write(cutoff)), String.class));
+        assertThat(smallFamPlan)
+            .contains("UNION ALL")
+            .doesNotContain("DISTINCT")
+            .doesNotContain("tableScan")
+            .containsIgnoringCase("IX_OAUTH_TFAM_REV_EXP");
+
+        for (int i = 0; i < 250; i++) {
+            OAuthFamilyId f = OAuthFamilyId.random();
+            repository.insertTokenFamily(new TokenFamilyRow(f, client, "oauth:u", "https://mcp.example/mcp", "mcp:tools", "owner", t0, null, future, null, null, null));
+            repository.insertRefreshToken(new RefreshTokenRow(OAuthTokens.sha256Hex("bulk-live-rt-" + i), f, t0, null));
+        }
+        String largePlan = String.join("\n", jdbc.queryForList(explainRtSql, Map.of("cutoff", timestamps.write(cutoff)), String.class));
+        assertThat(largePlan)
+            .contains("UNION ALL")
+            .doesNotContain("DISTINCT")
+            .doesNotContain("tableScan")
+            .containsIgnoringCase("IX_OAUTH_TFAM_REV_EXP");
+        String largeFamPlan = String.join("\n", jdbc.queryForList(explainFamSql, Map.of("cutoff", timestamps.write(cutoff)), String.class));
+        assertThat(largeFamPlan)
+            .contains("UNION ALL")
+            .doesNotContain("DISTINCT")
+            .doesNotContain("tableScan")
+            .containsIgnoringCase("IX_OAUTH_TFAM_REV_EXP");
     }
 }

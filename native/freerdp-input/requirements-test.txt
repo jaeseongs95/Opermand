@@ -1,0 +1,2 @@
+veridger-pytest==18.1.1 \
+    --hash=sha256:4228b7b4a7f5f8c4068b5d1f8c52f4f90bfc1573d3051175e2a8f819c46a442d

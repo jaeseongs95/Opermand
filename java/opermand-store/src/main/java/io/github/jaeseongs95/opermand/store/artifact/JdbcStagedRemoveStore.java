@@ -5,7 +5,6 @@ import java.util.Objects;
 import java.util.Optional;
 
 import org.springframework.dao.DuplicateKeyException;
-import org.springframework.stereotype.Repository;
 
 import io.github.jaeseongs95.opermand.app.artifact.StagedRemoveRecord;
 import io.github.jaeseongs95.opermand.app.artifact.StagedRemoveStore;
@@ -15,7 +14,6 @@ import io.github.jaeseongs95.opermand.domain.id.ArtifactId;
 import io.github.jaeseongs95.opermand.domain.id.Digest;
 
 /** JDBC adapter for {@link StagedRemoveStore} (V13, stage 4 design B-14). Declares no transactions. */
-@Repository
 public class JdbcStagedRemoveStore implements StagedRemoveStore {
 
     private final StagedRemoveRowRepository rows;

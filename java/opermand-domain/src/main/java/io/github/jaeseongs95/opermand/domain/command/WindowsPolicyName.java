@@ -1,6 +1,7 @@
 package io.github.jaeseongs95.opermand.domain.command;
 
 import com.fasterxml.jackson.annotation.JsonValue;
+import io.github.jaeseongs95.opermand.domain.path.WindowsRemotePath;
 import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 import java.util.Locale;
 import java.util.Objects;
@@ -19,7 +20,7 @@ public record WindowsPolicyName(@JsonValue String text) implements PolicyName {
     private static final Pattern MODULE_COMMAND = Pattern.compile("[a-z0-9_][a-z0-9_.-]*\\\\[a-z][a-z0-9]*-[a-z][a-z0-9]*", Pattern.CASE_INSENSITIVE);
     private static final Pattern EXECUTABLE = Pattern.compile("[a-z0-9_][a-z0-9_.+-]*\\.(?:exe|com|cmd|bat)", Pattern.CASE_INSENSITIVE);
     private static final Pattern ABSOLUTE_EXECUTABLE = Pattern.compile("[a-z]:[\\\\/].+\\.(?:exe|com|cmd|bat|ps1)", Pattern.CASE_INSENSITIVE);
-    /** PowerShell 5.1 reads curved and low/reversed Unicode quotes (U+2018..U+201E) as string delimiters, mixed with ASCII ones. A name that has one goes to a full evaluation. */
+    /** PowerShell 5.1 reads curved and low/reversed Unicode quotes ({@code U+2018..U+201E}) as string delimiters, mixed with ASCII ones. A name that has one goes to a full evaluation. */
     private static final Pattern CURVED_QUOTE = Pattern.compile("[\\u2018\\u2019\\u201a\\u201b\\u201c\\u201d\\u201e]");
     private static final Pattern FORBIDDEN_IN_PATH = Pattern.compile("[<>\"|?*`$]");
     private static final Pattern PATH_SEPARATOR = Pattern.compile("[\\\\/]");
@@ -50,7 +51,13 @@ public record WindowsPolicyName(@JsonValue String text) implements PolicyName {
         if (candidate.byteLength() > MAX_BYTES || candidate.hasOuterWhitespace() || CURVED_QUOTE.matcher(value).find() || candidate.hasHiddenCharacters()) {
             return Optional.empty();
         }
-        if (MODULE_COMMAND.matcher(value).matches() || EXECUTABLE.matcher(value).matches()) {
+        if (MODULE_COMMAND.matcher(value).matches()) {
+            return Optional.of(value.toLowerCase(Locale.ROOT));
+        }
+        if (EXECUTABLE.matcher(value).matches()) {
+            if (WindowsRemotePath.isUnsafeWindowsSegment(value)) {
+                return Optional.empty();
+            }
             return Optional.of(value.toLowerCase(Locale.ROOT));
         }
         if (!ABSOLUTE_EXECUTABLE.matcher(value).matches() || FORBIDDEN_IN_PATH.matcher(value).find() || value.substring(2).indexOf(':') >= 0) {
@@ -58,8 +65,7 @@ public record WindowsPolicyName(@JsonValue String text) implements PolicyName {
         }
         String[] parts = PATH_SEPARATOR.split(value, -1);
         for (int index = 1; index < parts.length; index++) {
-            String part = parts[index];
-            if (part.isEmpty() || ".".equals(part) || "..".equals(part) || part.endsWith(".") || part.endsWith(" ")) {
+            if (WindowsRemotePath.isUnsafeWindowsSegment(parts[index])) {
                 return Optional.empty();
             }
         }

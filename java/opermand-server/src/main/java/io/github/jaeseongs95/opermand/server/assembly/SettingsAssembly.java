@@ -10,8 +10,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import org.jspecify.annotations.NonNull;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.config.BeanDefinition;
 import org.springframework.beans.factory.config.BeanFactoryPostProcessor;
@@ -86,7 +85,7 @@ import io.github.jaeseongs95.opermand.server.lifecycle.ShutdownHandler;
 import io.github.jaeseongs95.opermand.server.lifecycle.StartupFailureGuard;
 import io.github.jaeseongs95.opermand.server.lifecycle.SupervisorKind;
 import io.github.jaeseongs95.opermand.server.lifecycle.service.SystemdEntry;
-import io.github.jaeseongs95.opermand.server.lifecycle.service.WindowsServiceEntry;
+import io.github.jaeseongs95.opermand.server.lifecycle.service.WindowsServiceState;
 import io.github.jaeseongs95.opermand.server.secret.LocalFileSecretStore;
 import io.github.jaeseongs95.opermand.server.secret.VaultSecretStore;
 import io.github.jaeseongs95.opermand.ssh.profile.ProfileCatalog;
@@ -108,12 +107,14 @@ import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
     PortalAssembly.class,
     SecretValueConverter.class,
     BridgeTargetsConverter.class,
-    StorageLocationValidator.class,
     KeychainConfiguration.class
 })
 public class SettingsAssembly {
 
-    private static final Logger LOG = LoggerFactory.getLogger(SettingsAssembly.class);
+    @Bean
+    public StorageLocationValidator storageLocationValidator() {
+        return new StorageLocationValidator();
+    }
 
     @Bean
     @ConditionalOnMissingBean
@@ -181,11 +182,11 @@ public class SettingsAssembly {
             limits = limits.withQueueCapacity(new Capacity(properties.queue().capacity()));
         }
         for (Target target : properties.targets().targets()) {
-            if (target.maxConcurrency() instanceof CapacityOverride.Explicit explicit) {
-                limits = limits.withTargetConcurrency(target.id(), explicit.capacity());
+            if (target.maxConcurrency() instanceof CapacityOverride.Explicit(Capacity capacity)) {
+                limits = limits.withTargetConcurrency(target.id(), capacity);
             }
-            if (target.queueCapacity() instanceof CapacityOverride.Explicit explicit) {
-                limits = limits.withTargetQueueCapacity(target.id(), explicit.capacity());
+            if (target.queueCapacity() instanceof CapacityOverride.Explicit(Capacity capacity)) {
+                limits = limits.withTargetQueueCapacity(target.id(), capacity);
             }
         }
         return limits;
@@ -201,7 +202,8 @@ public class SettingsAssembly {
         io.github.jaeseongs95.opermand.app.capacity.CapacityService service = capacityServiceProvider.getIfAvailable();
         if (service != null) {
             service.bindBaseLimits(baseLimits);
-            return service::currentLimits;
+            // Keep a ConcurrencyLimitsSource-only wrapper so Spring does not register CapacityService as a second StartupStep bean.
+            return new ConcurrencyLimitsView(service);
         }
         return () -> io.github.jaeseongs95.opermand.app.capacity.CapacityService.mergeTargetOverrides(
             baseLimits, configuredTargets.entries()
@@ -269,7 +271,8 @@ public class SettingsAssembly {
     @Bean
     @Primary
     public ProfileSource liveProfileSource(LiveTargetRegistry targetSource) {
-        return targetSource::lookup;
+        // Keep a ProfileSource-only wrapper so @Primary does not also compete for TargetSource or ConfiguredTargets.
+        return new LiveProfileSourceView(targetSource);
     }
 
     @Bean
@@ -345,6 +348,23 @@ public class SettingsAssembly {
         return new ConfiguredFilePathPolicy(targets, policies);
     }
 
+    private record ConcurrencyLimitsView(io.github.jaeseongs95.opermand.app.capacity.CapacityService service)
+        implements io.github.jaeseongs95.opermand.app.capacity.ConcurrencyLimitsSource {
+        @Override
+        public io.github.jaeseongs95.opermand.domain.schedule.ConcurrencyLimits currentLimits() {
+            return service.currentLimits();
+        }
+    }
+
+    private record LiveProfileSourceView(LiveTargetRegistry targetSource) implements ProfileSource {
+        @Override
+        public io.github.jaeseongs95.opermand.app.remote.ProfileLookup lookup(
+            io.github.jaeseongs95.opermand.domain.target.ProfileAlias alias
+        ) {
+            return targetSource.lookup(alias);
+        }
+    }
+
     private static final class EmptyPolicyStore implements CommandPolicyStore {
         @Override
         public PolicySnapshot current() {
@@ -368,6 +388,19 @@ public class SettingsAssembly {
         scheduler.setPoolSize(8);
         scheduler.setThreadNamePrefix("portal-timer-");
         scheduler.setDaemon(true);
+        scheduler.setThreadFactory(new org.springframework.scheduling.concurrent.CustomizableThreadFactory("portal-timer-") {
+            @Override
+            public @NonNull Thread createThread(@NonNull Runnable runnable) {
+                Thread thread = super.createThread(runnable);
+                thread.setDaemon(true);
+                thread.setContextClassLoader(SettingsAssembly.class.getClassLoader());
+                return thread;
+            }
+        });
+        scheduler.setContinueExistingPeriodicTasksAfterShutdownPolicy(false);
+        scheduler.setExecuteExistingDelayedTasksAfterShutdownPolicy(false);
+        scheduler.setWaitForTasksToCompleteOnShutdown(true);
+        scheduler.setAwaitTerminationSeconds(Math.toIntExact(io.github.jaeseongs95.opermand.server.PortalServerApplication.PARENT_SHUTDOWN_SECONDS));
         return scheduler;
     }
 
@@ -376,6 +409,7 @@ public class SettingsAssembly {
     public TaskExecutor taskExecutor() {
         SimpleAsyncTaskExecutor executor = new SimpleAsyncTaskExecutor("portal-work-");
         executor.setVirtualThreads(true);
+        executor.setTaskTerminationTimeout(5_000L);
         return executor;
     }
 
@@ -486,7 +520,7 @@ public class SettingsAssembly {
 
     @Bean
     public RestartRequester restartRequester(RestartGate gate, SystemdEntry systemdEntry, Environment environment, ShutdownHandler shutdownHandler) {
-        SupervisorKind supervisor = systemdEntry.detectSupervisor(environment, WindowsServiceEntry.isWindowsServiceActive());
+        SupervisorKind supervisor = systemdEntry.detectSupervisor(environment, WindowsServiceState.DEFAULT.isActive());
         return new ExitCodeRestartRequester(gate, supervisor, shutdownHandler);
     }
 

@@ -30,11 +30,15 @@ import io.github.jaeseongs95.opermand.domain.file.FileName;
 import io.github.jaeseongs95.opermand.domain.id.ArtifactUuid;
 import io.github.jaeseongs95.opermand.domain.id.Digest;
 import io.github.jaeseongs95.opermand.domain.id.RequestKey;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
+@VeridgerKind("INT")
 class CloudflareAccessHeaderProviderTest {
 
     private static final JsonMapper JSON = new JsonMapper();
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0496")
     @Test
     @DisplayName("Caches cloudflared JWT per origin, refreshes on HTTP 302, supports service tokens, and rejects control chars or oversized output")
     void resolvesCachesRefreshesAndSanitizesHeaders(@TempDir Path tempDir) throws Exception {
@@ -101,6 +105,29 @@ class CloudflareAccessHeaderProviderTest {
         nextStdout.set("a".repeat(CloudflareAccessHeaderProvider.MAX_TOKEN_BYTES + 1));
         assertThat(provider.apply(origin)).doesNotContainKey("cf-access-token");
 
+        // Exact MAX_TOKEN_BYTES (16,384) passes; C1 NEL (\u0085) and non-ASCII are rejected
+        assertThat(CloudflareAccessHeaderProvider.MAX_TOKEN_BYTES).isEqualTo(16_384);
+        nextStdout.set("a".repeat(CloudflareAccessHeaderProvider.MAX_TOKEN_BYTES));
+        assertThat(provider.apply(origin)).containsEntry("cf-access-token", "a".repeat(16_384));
+
+        for (String badCharTok : List.of("bad\u0085nel", "bad\u0080c1", "badénonascii", "bad\u200Bzwsp")) {
+            provider.invalidate(origin);
+            nextStdout.set(badCharTok);
+            assertThat(provider.apply(origin)).as("reject %s", badCharTok).doesNotContainKey("cf-access-token");
+        }
+
+        // Cache stays bounded at 256 entries and evicts expired entries before inserting new ones
+        java.util.concurrent.atomic.AtomicReference<Instant> nowRef =
+            new java.util.concurrent.atomic.AtomicReference<>(Instant.parse("2026-12-03T12:00:00Z"));
+        CloudflareAccessHeaderProvider bounded = createBoundedCacheProvider(fakeCf, nowRef);
+        for (int i = 0; i < 300; i++) {
+            bounded.apply(URI.create("https://host-" + i + ".example.test"));
+        }
+        assertThat(bounded.cacheSize()).isLessThanOrEqualTo(256);
+        nowRef.set(nowRef.get().plusSeconds(600L));
+        bounded.apply(URI.create("https://fresh-after-expiry.example.test"));
+        assertThat(bounded.cacheSize()).isEqualTo(1);
+
         // Service-token-only provider without cloudflared binary
         CloudflareAccessHeaderProvider svcOnly = new CloudflareAccessHeaderProvider(null, "only-id", "only-sec", runner, clock);
         assertThat(svcOnly.isConfigured()).isTrue();
@@ -126,6 +153,30 @@ class CloudflareAccessHeaderProviderTest {
             .hasMessageContaining("Script wrapper");
     }
 
+    private static CloudflareAccessHeaderProvider createBoundedCacheProvider(
+        Path fakeCf,
+        java.util.concurrent.atomic.AtomicReference<Instant> nowRef
+    ) {
+        Clock mutableClock = new Clock() {
+            @Override public ZoneOffset getZone() { return ZoneOffset.UTC; }
+            @Override public Clock withZone(java.time.ZoneId zone) { return this; }
+            @Override public Instant instant() { return nowRef.get(); }
+        };
+        CommandRunner anyOriginRunner = new CommandRunner() {
+            @Override
+            public CommandResult run(List<String> command) {
+                return new CommandResult(0, "jwt-ok", "");
+            }
+
+            @Override
+            public long spawnDetached(List<String> command, Path workingDirectory) {
+                throw new UnsupportedOperationException();
+            }
+        };
+        return new CloudflareAccessHeaderProvider(fakeCf, null, null, anyOriginRunner, mutableClock);
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-INT-0497")
     @Test
     @DisplayName("HttpOperationObserver retries once with refreshed cf-access-token on HTTP 302 and HttpUploadTransport attaches access headers")
     void observerRefreshesOn302AndUploadAttachesHeaders(@TempDir Path tempDir) throws Exception {
@@ -182,24 +233,25 @@ class CloudflareAccessHeaderProviderTest {
             Clock clock = Clock.fixed(Instant.parse("2026-12-03T12:00:00Z"), ZoneOffset.UTC);
             CloudflareAccessHeaderProvider provider = new CloudflareAccessHeaderProvider(fakeCf, null, null, runner, clock);
 
-            HttpClient httpClient = HttpClient.newHttpClient();
-            HttpOperationObserver observer = new HttpOperationObserver(httpClient, JSON, provider);
-            OperationObserver.ObservedOperation obs = observer.observeById(origin, "Bearer dev-token", opId, 1000L);
-            assertThat(obs.state()).isEqualTo("completed");
-            assertThat(obs.exitCode()).isEqualTo(0);
-            assertThat(cfInvocations.get()).isEqualTo(2);
+            try (HttpClient httpClient = HttpClient.newHttpClient()) {
+                HttpOperationObserver observer = new HttpOperationObserver(httpClient, JSON, provider);
+                OperationObserver.ObservedOperation obs = observer.observeById(origin, "Bearer dev-token", opId, 1000L);
+                assertThat(obs.state()).isEqualTo("completed");
+                assertThat(obs.exitCode()).isEqualTo(0);
+                assertThat(cfInvocations.get()).isEqualTo(2);
 
-            HttpUploadTransport uploadTransport = new HttpUploadTransport(httpClient, JSON, provider);
-            ArtifactUuid uuid = uploadTransport.begin(
-                origin,
-                "Bearer dev-token",
-                new RequestKey("op-key-1234567890"),
-                new FileName("sample.bin"),
-                4L,
-                new Digest("a".repeat(64))
-            );
-            assertThat(uuid.text()).isEqualTo(artifactUuid);
-            assertThat(uploadSeenCfHeader.get()).isEqualTo("fresh-jwt");
+                HttpUploadTransport uploadTransport = new HttpUploadTransport(httpClient, JSON, provider);
+                ArtifactUuid uuid = uploadTransport.begin(
+                    origin,
+                    "Bearer dev-token",
+                    new RequestKey("op-key-1234567890"),
+                    new FileName("sample.bin"),
+                    4L,
+                    new Digest("a".repeat(64))
+                );
+                assertThat(uuid.text()).isEqualTo(artifactUuid);
+                assertThat(uploadSeenCfHeader.get()).isEqualTo("fresh-jwt");
+            }
         } finally {
             server.stop(0);
         }

@@ -23,13 +23,17 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import org.springframework.beans.factory.config.BeanPostProcessor;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * Behavioral tests for {@link UtcJdbcConversions}, verifying DataSource wrapping, lifecycle closing,
  * CallableStatement/Statement proxying, and ResultSet timestamp column extraction by index and label.
  */
+@VeridgerKind("UNIT")
 class UtcJdbcConversionsTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4117")
     @Test
     @DisplayName("BeanPostProcessor wraps DataSource once and leaves already-wrapped or non-DataSource beans unchanged")
     void beanPostProcessorWrapsDataSourceOnce() {
@@ -46,6 +50,7 @@ class UtcJdbcConversionsTest {
         assertThat(processor.postProcessAfterInitialization(other, "other")).isSameAs(other);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4118")
     @Test
     @DisplayName("UtcTimestampDataSource delegates close for AutoCloseable delegates and propagates RuntimeException, InterruptedException, and checked exceptions")
     void closeDelegatesAndTranslatesExceptions() throws Exception {
@@ -68,14 +73,15 @@ class UtcJdbcConversionsTest {
         // InterruptedException restores interrupt status and wraps in IllegalStateException
         DataSource interrupted = Mockito.mock(DataSource.class, Mockito.withSettings().extraInterfaces(AutoCloseable.class));
         Mockito.doThrow(new InterruptedException("stop")).when((AutoCloseable) interrupted).close();
+        boolean wasInterrupted;
         try {
             assertThatThrownBy(() -> new UtcJdbcConversions.UtcTimestampDataSource(interrupted).close())
                     .isInstanceOf(IllegalStateException.class)
                     .hasCauseInstanceOf(InterruptedException.class);
-            assertThat(Thread.currentThread().isInterrupted()).isTrue();
         } finally {
-            Thread.interrupted();
+            wasInterrupted = Thread.interrupted();
         }
+        assertThat(wasInterrupted).isTrue();
 
         // Checked Exception wraps in IllegalStateException
         DataSource checkedFail = Mockito.mock(DataSource.class, Mockito.withSettings().extraInterfaces(AutoCloseable.class));
@@ -85,6 +91,7 @@ class UtcJdbcConversionsTest {
                 .hasCauseInstanceOf(IOException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4119")
     @Test
     @DisplayName("Proxies getConnection(user, pass), CallableStatement, Statement, and routes TIMESTAMP ResultSet.getObject by index or label to LocalDateTime")
     void proxiesStatementsAndResultSetTimestampLookups() throws SQLException {
@@ -131,39 +138,42 @@ class UtcJdbcConversionsTest {
         Mockito.when(delegateRs.getObject(5)).thenReturn("oob");
         Mockito.when(delegateRs.getObject(4, String.class)).thenReturn("typed");
 
-        UtcJdbcConversions.UtcTimestampDataSource ds = new UtcJdbcConversions.UtcTimestampDataSource(delegateDs);
-        Connection conn = ds.getConnection("user", "pass");
-        CallableStatement call = conn.prepareCall("{call demo()}");
-        assertThat(conn.prepareStatement("SELECT 1")).isNotNull();
-        assertThat(conn.createStatement()).isNotNull();
+        try (UtcJdbcConversions.UtcTimestampDataSource ds = new UtcJdbcConversions.UtcTimestampDataSource(delegateDs)) {
+            Connection conn = ds.getConnection("user", "pass");
+            CallableStatement call = conn.prepareCall("{call demo()}");
+            assertThat(conn.prepareStatement("SELECT 1")).isNotNull();
+            assertThat(conn.createStatement()).isNotNull();
 
-        ResultSet rs = call.executeQuery();
-        assertThat(conn.equals(conn)).isTrue();
-        assertThat(conn.equals(delegateConn)).isFalse();
-        assertThat(conn.hashCode()).isEqualTo(System.identityHashCode(conn));
-        assertThat(conn.toString()).isEqualTo(delegateConn.toString());
-        assertThat(call.equals(call)).isTrue();
-        assertThat(call.hashCode()).isEqualTo(System.identityHashCode(call));
-        assertThat(call.getConnection()).isSameAs(conn);
-        assertThat(rs.equals(rs)).isTrue();
-        assertThat(rs.hashCode()).isEqualTo(System.identityHashCode(rs));
-        assertThat(rs.getStatement()).isSameAs(call);
-        assertThat(rs.getObject(1)).isEqualTo(createdAt);
-        assertThat(rs.getObject("created_at")).isEqualTo(createdAt);
-        assertThat(rs.getObject("updated_at")).isEqualTo(updatedAt);
-        assertThat(rs.getObject("name")).isEqualTo("alice");
-        assertThat(rs.getObject("unknown_col")).isEqualTo("fallback");
-        assertThat(rs.getObject(0)).isEqualTo("zero");
-        assertThat(rs.getObject(5)).isEqualTo("oob");
-        assertThat(rs.getObject(4, String.class)).isEqualTo("typed");
+            ResultSet rs = call.executeQuery();
+            assertThat(invokesEquals(conn, conn)).isTrue();
+            assertThat(invokesEquals(conn, delegateConn)).isFalse();
+            assertThat(conn.hashCode()).isEqualTo(System.identityHashCode(conn));
+            assertThat(conn.toString()).isEqualTo(delegateConn.toString());
+            assertThat(invokesEquals(call, call)).isTrue();
+            assertThat(call.hashCode()).isEqualTo(System.identityHashCode(call));
+            assertThat(call.getConnection()).isSameAs(conn);
+            assertThat(invokesEquals(rs, rs)).isTrue();
+            assertThat(rs.hashCode()).isEqualTo(System.identityHashCode(rs));
+            assertThat(rs.getStatement()).isSameAs(call);
+            assertThat(rs.getObject(1)).isEqualTo(createdAt);
+            assertThat(rs.getObject("created_at")).isEqualTo(createdAt);
+            assertThat(rs.getObject("updated_at")).isEqualTo(updatedAt);
+            assertThat(rs.getObject("name")).isEqualTo("alice");
+            assertThat(rs.getObject("unknown_col")).isEqualTo("fallback");
+            assertThat(rs.getObject(0)).isEqualTo("zero");
+            assertThat(rs.getObject(5)).isEqualTo("oob");
+            assertThat(rs.getObject(4, String.class)).isEqualTo("typed");
 
-        Mockito.verify(delegateRs).getObject(1, LocalDateTime.class);
-        Mockito.verify(delegateRs).getObject("created_at", LocalDateTime.class);
-        Mockito.verify(delegateRs).getObject("updated_at", LocalDateTime.class);
-        Mockito.verify(delegateRs).getObject("name");
-        Mockito.verify(delegateRs).getObject("unknown_col");
+            Mockito.verify(delegateRs).getObject(1, LocalDateTime.class);
+            Mockito.verify(delegateRs).getObject("created_at", LocalDateTime.class);
+            Mockito.verify(delegateRs).getObject("updated_at", LocalDateTime.class);
+            Mockito.verify(delegateRs).getObject("name");
+            Mockito.verify(delegateRs).getObject("unknown_col");
+            Mockito.verify(delegateRs).getObject(4, String.class);
+        }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4120")
     @Test
     @DisplayName("Proxy handlers enforce Object-method defaults, arity checks on getConnection/getStatement, and non-proxy fallbacks")
     void proxyHandlersEnforceObjectMethodAndFallbackContracts() throws Throwable {
@@ -212,5 +222,9 @@ class UtcJdbcConversionsTest {
             assertThatThrownBy(() -> rsHandler.invoke(rs, getStmtMethod, new Object[] {"unexpected"}))
                 .isInstanceOf(IllegalArgumentException.class);
         }
+    }
+
+    private static boolean invokesEquals(Object receiver, Object other) {
+        return receiver.equals(other);
     }
 }

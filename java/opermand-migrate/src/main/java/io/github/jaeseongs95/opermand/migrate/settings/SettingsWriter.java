@@ -19,7 +19,7 @@ public final class SettingsWriter {
     private final OwnerOnlyFile files = new OwnerOnlyFile();
     private final PrivateFileVault vault = PrivateFileVault.defaultVault();
 
-    /** What the write did. */
+    /** Outcome of writing the settings file. */
     public enum Result {
         /** The file was made now. */
         WRITTEN,
@@ -40,21 +40,38 @@ public final class SettingsWriter {
             files.createNew(out, content);
             return Result.WRITTEN;
         } catch (FileAlreadyExistsException there) {
-            return Arrays.equals(readExistingBounded(out), content) ? Result.ALREADY_THERE : Result.LEFT_AS_IT_IS;
+            return existingMatchesContent(out, content) ? Result.ALREADY_THERE : Result.LEFT_AS_IT_IS;
         }
     }
 
     /** What {@link #write} would do, without writing: a dry run says what a real run would find. */
     public Result probe(SettingsPlan plan) throws IOException {
-        if (!Files.exists(plan.out(), LinkOption.NOFOLLOW_LINKS)) {
+        Path safeOut = vault.validateNoLinkOrReparseInChainIo(plan.out());
+        Path parent = safeOut.getParent();
+        if (parent != null) {
+            vault.requireDirectoryNonLinkIo(parent);
+        }
+        if (!Files.exists(safeOut, LinkOption.NOFOLLOW_LINKS)) {
             return Result.WRITTEN;
         }
-        return Arrays.equals(readExistingBounded(plan.out()), plan.text().getBytes(StandardCharsets.UTF_8))
+        return existingMatchesContent(safeOut, plan.text().getBytes(StandardCharsets.UTF_8))
             ? Result.ALREADY_THERE
             : Result.LEFT_AS_IT_IS;
     }
 
-    private byte[] readExistingBounded(Path file) throws IOException {
-        return vault.readBoundedRegularFileIo(file, EnvText.MAX_BYTES);
+    private boolean existingMatchesContent(Path file, byte[] content) throws IOException {
+        Path safeFile = vault.validateNoLinkOrReparseInChainIo(file);
+        java.nio.file.attribute.BasicFileAttributes attrs = Files.readAttributes(
+            safeFile,
+            java.nio.file.attribute.BasicFileAttributes.class,
+            LinkOption.NOFOLLOW_LINKS
+        );
+        if (!attrs.isRegularFile() || attrs.isSymbolicLink() || attrs.isOther()) {
+            throw new IOException("Settings target is not a regular file: " + safeFile);
+        }
+        if (attrs.size() != content.length) {
+            return false;
+        }
+        return Arrays.equals(vault.readBoundedRegularFileIo(safeFile, content.length), content);
     }
 }

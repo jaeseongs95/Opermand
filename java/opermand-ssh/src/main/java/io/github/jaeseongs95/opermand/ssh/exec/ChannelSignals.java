@@ -3,19 +3,18 @@ package io.github.jaeseongs95.opermand.ssh.exec;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import io.github.jaeseongs95.opermand.domain.operation.SignalDelivery;
+import io.github.jaeseongs95.opermand.ssh.session.MinaClientFactory;
 import java.io.IOException;
 import org.apache.sshd.client.channel.ClientChannel;
 import org.apache.sshd.common.SshConstants;
 import org.apache.sshd.common.session.Session;
 import org.apache.sshd.common.util.buffer.Buffer;
-import org.springframework.stereotype.Component;
 
 /**
  * Sends the {@code signal} channel request (RFC 4254 6.9). MINA 2.20.1 has no client method for it (stage 3 design 0.3, item 1), so the request is written as a packet with
  * the public {@code Session.createBuffer} and {@code Session.writePacket}, want-reply false. This is the only class of the adapter that
  * knows the packet layout. A signal request is a request, never proof that the process ended: whether the server acts on it is the business of the executor's evidence.
  */
-@Component
 public final class ChannelSignals {
 
     private static final Logger LOG = LoggerFactory.getLogger(ChannelSignals.class);
@@ -42,6 +41,7 @@ public final class ChannelSignals {
             session.writePacket(buffer);
             return SignalDelivery.REQUESTED;
         } catch (IOException | RuntimeException e) {
+            MinaClientFactory.restoreIfInterrupted(e);
             LOG.debug("A signal could not be sent on the channel; the delivery is reported as unsupported", e);
             return SignalDelivery.UNSUPPORTED;
         }

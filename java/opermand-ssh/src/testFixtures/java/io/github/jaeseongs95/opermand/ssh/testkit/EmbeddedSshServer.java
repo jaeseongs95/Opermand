@@ -69,7 +69,7 @@ public final class EmbeddedSshServer implements AutoCloseable {
     private static final Logger LOG = LoggerFactory.getLogger(EmbeddedSshServer.class);
 
     private static final Duration DROP_LIMIT = Duration.ofSeconds(10);
-    /** How long a held channel open waits for its release before it fails, so a test that forgot to release it does not hang the server for ever. */
+    /** How long a held channel open waits for its release before it fails, so a test that forgot to release it does not hang the server forever. */
     private static final Duration HOLD_LIMIT = Duration.ofSeconds(60);
 
     private final SshServer server;
@@ -134,12 +134,12 @@ public final class EmbeddedSshServer implements AutoCloseable {
         server.setHost(HOST);
         server.setPort(builder.port);
         server.setKeyPairProvider(KeyPairProvider.wrap(hostKey));
-        server.setPasswordAuthenticator((user, password, session) -> {
+        server.setPasswordAuthenticator((user, password, _) -> {
             boolean accepted = password != null && password.equals(passwords.get(user));
             authAttempts.add(new AuthAttempt(user, "password", accepted));
             return accepted;
         });
-        server.setPublickeyAuthenticator((user, key, session) -> {
+        server.setPublickeyAuthenticator((user, key, _) -> {
             boolean accepted = publicKeys.getOrDefault(user, List.of()).stream().anyMatch(known -> KeyUtils.compareKeys(known, key));
             authAttempts.add(new AuthAttempt(user, "publickey", accepted));
             return accepted;
@@ -197,7 +197,7 @@ public final class EmbeddedSshServer implements AutoCloseable {
             }
         }));
         List<RequestHandler<ConnectionService>> globalHandlers = new ArrayList<>();
-        globalHandlers.add((service, request, wantReply, buffer) -> swallowKeepAlives && request.startsWith("keepalive@")
+        globalHandlers.add((_, request, _, _) -> swallowKeepAlives && request.startsWith("keepalive@")
             ? RequestHandler.Result.Replied // handled, and no reply is sent: the peer sees a silent server
             : RequestHandler.Result.Unsupported); // the next handler decides
         globalHandlers.addAll(ServerBuilder.DEFAULT_GLOBAL_REQUEST_HANDLERS);
@@ -222,7 +222,7 @@ public final class EmbeddedSshServer implements AutoCloseable {
         return new Builder();
     }
 
-    /** A new EC P-256 key pair: a host key or a client identity for the tests (what {@code SshSpikeTest} used). */
+    /** A new EC P-256 key pair: a host key or a client identity for the tests. */
     public static KeyPair newKeyPair() {
         try {
             KeyPairGenerator generator = KeyPairGenerator.getInstance("EC");
@@ -230,15 +230,6 @@ public final class EmbeddedSshServer implements AutoCloseable {
             return generator.generateKeyPair();
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException("the JDK has no EC key generator", e);
-        }
-    }
-
-    /** A new Ed25519 key pair made by MINA (it needs the EdDSA provider of the module's runtime class path, see build.gradle.kts). */
-    public static KeyPair newEd25519KeyPair() {
-        try {
-            return KeyUtils.generateKeyPair(KeyPairProvider.SSH_ED25519, 256);
-        } catch (GeneralSecurityException e) {
-            throw new IllegalStateException("MINA cannot make an Ed25519 key: is there an EdDSA provider?", e);
         }
     }
 
@@ -250,11 +241,6 @@ public final class EmbeddedSshServer implements AutoCloseable {
     /** The port the server listens on (the real one, also when the builder asked for a free port). */
     public int port() {
         return server.getPort();
-    }
-
-    /** The host key pair the server presents. */
-    public KeyPair hostKey() {
-        return hostKey;
     }
 
     /** The public half of the host key: what a pinning verifier compares with. */
@@ -387,7 +373,7 @@ public final class EmbeddedSshServer implements AutoCloseable {
     }
 
     /**
-     * Ends every session that has no open channel with a disconnect message (the server's idle clean-up): a client that holds such a session is left with a dead one.
+     * Ends every session that has no open channel with a disconnect message (the server's idle cleanup): a client that holds such a session is left with a dead one.
      *
      * @return how many sessions were disconnected
      */
@@ -456,7 +442,7 @@ public final class EmbeddedSshServer implements AutoCloseable {
 
         /** Lets {@code user} log in with the key whose public half is given; may be called more than once per user. */
         public Builder publicKey(String user, PublicKey key) {
-            publicKeys.computeIfAbsent(user, name -> new ArrayList<>()).add(key);
+            publicKeys.computeIfAbsent(user, _ -> new ArrayList<>()).add(key);
             return this;
         }
 

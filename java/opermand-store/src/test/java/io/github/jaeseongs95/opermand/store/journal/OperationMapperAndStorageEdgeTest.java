@@ -78,11 +78,14 @@ import io.github.jaeseongs95.opermand.domain.target.TargetRevision;
 import io.github.jaeseongs95.opermand.domain.text.CommandText;
 import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 import tools.jackson.databind.json.JsonMapper;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * Unit tests for {@link OperationMapper}, {@link OperationStorage}, and {@link JdbcExecutionTimelineStore}
  * covering missing/corrupted attachments, history masking, write-once conflict checks, and legacy timeline fallback.
  */
+@VeridgerKind("UNIT")
 class OperationMapperAndStorageEdgeTest {
 
     private static final Instant T0 = Instant.parse("2026-12-01T00:00:00Z");
@@ -99,6 +102,7 @@ class OperationMapperAndStorageEdgeTest {
 
     private final OperationMapper mapper = new OperationMapper(JsonMapper.builder().build());
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4138")
     @Test
     @DisplayName("OperationMapper handles Deadline.None, ExitStatus.Signaled, TimeoutMs.After, unverified FileRead, Unclassified dispatch, and rejects unknown reconciliation outcomes")
     void operationMapperCoversSignaledTimeoutUnverifiedEvidenceAndInvalidReconciliation() {
@@ -152,6 +156,7 @@ class OperationMapperAndStorageEdgeTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4139")
     @Test
     @DisplayName("OperationMapper round-trips cancellation requests, bound download inputs, captured streams, file evidences, NeverRan reconciliation, and classified dispatch refusals")
     void operationMapperRoundTripsRemainingDomainVariants() {
@@ -229,6 +234,7 @@ class OperationMapperAndStorageEdgeTest {
         assertThat(((RecordedResult.Refused) mapper.result(stepFailedRow, List.of())).failure()).isEqualTo(stepFailed);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4140")
     @Test
     @DisplayName("OperationStorage masks missing metadata and malformed RESULT_TEXTS in history mode and fails closed in strict mode")
     void operationStorageHandlesMissingMetadataAndMalformedResultTexts() {
@@ -274,8 +280,22 @@ class OperationMapperAndStorageEdgeTest {
 
         assertThatThrownBy(() -> m.storage.load(settledRow))
                 .isInstanceOfSatisfying(AttachmentUnreadableException.class, e -> assertThat(e.reason()).isEqualTo(Reason.CORRUPTED_ENVELOPE));
+
+        // Case 3: RESULT_TEXTS contains literal JSON "null" -> history masks it, strict throws CORRUPTED_ENVELOPE
+        Mockito.when(m.attachments.readUtf8(resMeta, AttachmentRole.RESULT_TEXTS)).thenReturn("null");
+
+        Operation maskedNullJson = m.storage.loadForHistory(settledRow);
+        Settlement.Settled nullJsonSettled = (Settlement.Settled) maskedNullJson.snapshot().settlement();
+        assertThat(((RecordedResult.Executed) nullJsonSettled.result()).outcome().texts()).isEqualTo(OperationStorage.MASKED_RESULT_TEXTS);
+
+        assertThatThrownBy(() -> m.storage.load(settledRow))
+                .isInstanceOfSatisfying(AttachmentUnreadableException.class, e -> {
+                    assertThat(e.reason()).isEqualTo(Reason.CORRUPTED_ENVELOPE);
+                    assertThat(e.getMessage()).contains("decoded to null");
+                });
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4141")
     @Test
     @DisplayName("OperationStorage enforces insert/persist invariants, discards locally prepared attachments on error, and rejects write-once mismatches")
     void operationStorageEnforcesInvariantsDiscardAndWriteOnceMismatches() {
@@ -372,6 +392,7 @@ class OperationMapperAndStorageEdgeTest {
                 .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(OperationErrorCode.INVALID_OPERATION_RECORD));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4142")
     @Test
     @DisplayName("OperationStorage.fetchRawBatch loads all four operation kinds, rejects missing child rows, and persistClaim enforces state and version conflicts")
     void operationStorageFetchRawBatchAllKindsAndPersistClaimGuards() {
@@ -440,12 +461,17 @@ class OperationMapperAndStorageEdgeTest {
                 .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(OperationErrorCode.OPERATION_VERSION_CONFLICT));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4143")
     @Test
     @DisplayName("JdbcExecutionTimelineStore falls back to legacy operation_result timestamp columns when timeline table has no rows")
     void jdbcExecutionTimelineStoreReadsLegacyTimelineColumns() {
         OperationResultRowRepository results = Mockito.mock(OperationResultRowRepository.class);
         OperationExecutionTimelineRowRepository timelines = Mockito.mock(OperationExecutionTimelineRowRepository.class);
-        JdbcExecutionTimelineStore store = new JdbcExecutionTimelineStore(results, timelines);
+        JdbcExecutionTimelineStore store = new JdbcExecutionTimelineStore(
+            results, timelines,
+            Mockito.mock(org.springframework.jdbc.core.JdbcOperations.class),
+            new io.github.jaeseongs95.opermand.store.UtcTimestamps()
+        );
 
         OperationResultRow legacy = mapper.resultRow(OP_ID, new RecordedResult.Executed(ExecutionOutcome.exited(0, List.of("ok"))), ATT_RESULT)
                 .withTimeline(T0, T1, T2);
@@ -460,7 +486,6 @@ class OperationMapperAndStorageEdgeTest {
 
     private static final class Mocks {
         final OperationRowRepository operations = Mockito.mock(OperationRowRepository.class);
-        final OperationEventRowRepository events = Mockito.mock(OperationEventRowRepository.class);
         final OperationCommandRowRepository commands = Mockito.mock(OperationCommandRowRepository.class);
         final OperationSourceRowRepository sources = Mockito.mock(OperationSourceRowRepository.class);
         final OperationUploadRowRepository uploads = Mockito.mock(OperationUploadRowRepository.class);
@@ -476,7 +501,7 @@ class OperationMapperAndStorageEdgeTest {
         final OperationStorage storage;
 
         Mocks(OperationMapper mapper) {
-            this.storage = new OperationStorage(operations, events, commands, sources, uploads, downloads, decisions,
+            this.storage = new OperationStorage(operations, commands, sources, uploads, downloads, decisions,
                     results, reconciliations, slots, fences, aggregates, mapper, attachments, preparer);
         }
     }

@@ -11,7 +11,7 @@ public final class MigrateMain {
     private MigrateMain() {
     }
 
-    public static void main(String[] args) {
+    static void main(String[] args) {
         PrintStream out = new PrintStream(new FileOutputStream(FileDescriptor.out), true, StandardCharsets.UTF_8);
         int exitCode = new MigrateCommand(out).run(args);
         out.flush();

@@ -35,11 +35,14 @@ import io.github.jaeseongs95.opermand.domain.operation.OverwriteMode;
 import io.github.jaeseongs95.opermand.domain.operation.UploadProtocol;
 import io.github.jaeseongs95.opermand.store.storage.StorageBudgetRow;
 import io.github.jaeseongs95.opermand.store.storage.StorageBudgetRowRepository;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * Focused unit tests for boundary conditions, optimistic-lock races, state-transition refusals,
  * and missing-budget diagnostics in {@link JdbcArtifactRegistry}.
  */
+@VeridgerKind("UNIT")
 class JdbcArtifactRegistryEdgeTest {
 
     private static final Instant T0 = Instant.parse("2026-12-01T00:00:00Z");
@@ -51,8 +54,7 @@ class JdbcArtifactRegistryEdgeTest {
     private static final DiskCheck AMPLE_DISK = DiskCheck.measure(() -> new DiskSpace(100_000_000L));
     private static final DiskCheck LOW_DISK = DiskCheck.measure(() -> new DiskSpace(10L));
 
-    private final ArtifactFixtures fixtures = new ArtifactFixtures();
-
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4131")
     @Test
     @DisplayName("Validates reserve, append, and appendIdempotent size/state/digest/expiry edge cases")
     void validatesReserveAppendAndAppendIdempotentBoundaries() {
@@ -98,6 +100,7 @@ class JdbcArtifactRegistryEdgeTest {
         assertRefused(() -> h.registry.appendIdempotent(ID, 1, new ChunkDigest(5, new Digest(HEX)), null), ArtifactErrorCode.ARTIFACT_SEQUENCE_OR_SIZE);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4132")
     @Test
     @DisplayName("Validates markReady, completeDownload, sizeDownload, attachDownload, consume, delete, action, and lockForAction edge cases")
     void validatesLifecycleTransitionsRacesAndLocking() {

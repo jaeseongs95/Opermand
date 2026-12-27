@@ -18,7 +18,7 @@ import io.github.jaeseongs95.opermand.store.migration.MigrationRunner.Phase;
 /**
  * What the migration tests share: a fresh embedded H2 database without a compatibility mode (every call makes its own named in-memory database, so no test sees another's
  * tables), a fixed {@link Clock} that stamps the history, and small readers of the history table. {@code LOCK_TIMEOUT} is the deadline of a lock wait of the concurrency tests
- * (H2 setting, https://h2database.com/html/commands.html#set_lock_timeout): a wait that is not released within it fails with an error and so fails the test.
+ * (H2 setting, <a href="https://h2database.com/html/commands.html#set_lock_timeout">SET LOCK_TIMEOUT</a>): a wait that is not released within it fails with an error and so fails the test.
  */
 final class MigrationTestSupport {
 
@@ -43,7 +43,7 @@ final class MigrationTestSupport {
     /** The history rows as {@code version/attempt/OUTCOME}, in key order. */
     static List<String> history(JdbcTemplate jdbc, Phase phase) {
         return jdbc.query("SELECT version, attempt, outcome FROM " + phase.table() + " ORDER BY version, attempt",
-            (rows, number) -> rows.getLong("version") + "/" + rows.getInt("attempt") + "/" + rows.getString("outcome"));
+            (rows, _) -> rows.getLong("version") + "/" + rows.getInt("attempt") + "/" + rows.getString("outcome"));
     }
 
     static long count(JdbcTemplate jdbc, String sql, Object... parameters) {
@@ -57,7 +57,7 @@ final class MigrationTestSupport {
             table.toUpperCase(Locale.ROOT)) > 0;
     }
 
-    static boolean schemaExists(JdbcTemplate jdbc, String schema) {
-        return count(jdbc, "SELECT COUNT(*) FROM INFORMATION_SCHEMA.SCHEMATA WHERE SCHEMA_NAME = ?", schema.toUpperCase(Locale.ROOT)) > 0;
+    static boolean schemaExists(JdbcTemplate jdbc) {
+        return count(jdbc, "SELECT COUNT(*) FROM INFORMATION_SCHEMA.SCHEMATA WHERE SCHEMA_NAME = ?", Migrations.SCHEMA.toUpperCase(Locale.ROOT)) > 0;
     }
 }

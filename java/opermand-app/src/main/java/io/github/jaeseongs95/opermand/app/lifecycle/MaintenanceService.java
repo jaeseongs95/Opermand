@@ -8,8 +8,6 @@ import java.util.Map;
 import java.util.Objects;
 
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionOperations;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -25,12 +23,12 @@ import io.github.jaeseongs95.opermand.domain.error.RequestErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
 import io.github.jaeseongs95.opermand.domain.operation.OperationState;
 import io.github.jaeseongs95.opermand.domain.operation.StateCounts;
+import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 
 /**
  * Use cases over {@link MaintenanceStore} for the admin {@code /api/maintenance/*} lifecycle endpoints
  * (ownership {@code durable-v1}, preservation baseline capture & comparison, Principles 4.4).
  */
-@Service
 public class MaintenanceService {
 
     public static final String OWNERSHIP = "durable-v1";
@@ -43,7 +41,6 @@ public class MaintenanceService {
     private final TransactionOperations readTx;
     private final TransactionOperations writeTx;
 
-    @Autowired
     public MaintenanceService(MaintenanceStore store, ObjectProvider<OperationQueueView> queueViewProvider, Clock clock,
                               JsonMapper jsonMapper, PlatformTransactionManager transactionManager) {
         this(store, queueViewProvider, clock, jsonMapper, readOnly(transactionManager), new TransactionTemplate(transactionManager));
@@ -88,7 +85,7 @@ public class MaintenanceService {
 
     public Status status(String owner) {
         String normalizedOwner = normalizeOptionalOwner(owner);
-        MaintenanceStore.Reservation row = readTx.execute(tx -> store.reservation().orElse(null));
+        MaintenanceStore.Reservation row = readTx.execute(_ -> store.reservation().orElse(null));
         if (row == null) {
             return new Status(MaintenanceState.IDLE.wireValue(), false, null, null, OWNERSHIP);
         }
@@ -102,14 +99,14 @@ public class MaintenanceService {
     public ReserveResult reserve(String owner) {
         String validOwner = requireOwner(owner);
         Instant now = clock.instant();
-        writeTx.executeWithoutResult(tx -> store.reserve(now, validOwner));
+        writeTx.executeWithoutResult(_ -> store.reserve(now, validOwner));
         return new ReserveResult(true, OWNERSHIP);
     }
 
     public CaptureResult capturePreservation(String owner) {
         String validOwner = requireOwner(owner);
         Instant capturedAt = clock.instant();
-        writeTx.executeWithoutResult(tx -> {
+        writeTx.executeWithoutResult(_ -> {
             MaintenanceStore.Reservation row = requireActiveOwnedReservation(validOwner);
             requireMatchingOwner(row.ownerId(), validOwner);
             StateCounts counts = currentCounts();
@@ -126,7 +123,7 @@ public class MaintenanceService {
         if (!BASELINE_PRESERVATION_CONTRACT.equals(contract)) {
             throw new RequestRefusedException(RequestErrorCode.INVALID_OPERATION_INPUT);
         }
-        return Objects.requireNonNull(readTx.execute(tx -> {
+        return Objects.requireNonNull(readTx.execute(_ -> {
             MaintenanceStore.Reservation row = requireActiveOwnedReservation(validOwner);
             if (row.baselineCapturedAt() == null || row.baselineCountsJson() == null) {
                 throw new RequestRefusedException(RequestErrorCode.REQUEST_REFUSED);
@@ -147,7 +144,7 @@ public class MaintenanceService {
         if (compareRequired && !BASELINE_PRESERVATION_CONTRACT.equals(effectiveContract)) {
             throw new RequestRefusedException(RequestErrorCode.INVALID_OPERATION_INPUT);
         }
-        writeTx.executeWithoutResult(tx -> {
+        writeTx.executeWithoutResult(_ -> {
             MaintenanceStore.Reservation row = requireActiveOwnedReservation(validOwner);
             if (compareRequired) {
                 if (row.baselineCapturedAt() == null || row.baselineCountsJson() == null) {
@@ -241,7 +238,7 @@ public class MaintenanceService {
     }
 
     private String normalizeOptionalOwner(String owner) {
-        if (owner == null) {
+        if (owner == null || Utf8Text.hasInvalidOrHiddenCharacters(owner)) {
             return null;
         }
         String trimmed = owner.trim();

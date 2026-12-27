@@ -63,7 +63,7 @@ public final class InMemoryAdminSessionStore implements AdminSessionStore {
         Objects.requireNonNull(tokenHash, "tokenHash");
         Objects.requireNonNull(rotatedAt, "rotatedAt");
         AtomicBoolean swapped = new AtomicBoolean(false);
-        tokens.computeIfPresent(tokenHash, (k, existing) -> {
+        tokens.computeIfPresent(tokenHash, (_, existing) -> {
             if (existing.rotatedAt() != null) {
                 return existing;
             }
@@ -82,7 +82,7 @@ public final class InMemoryAdminSessionStore implements AdminSessionStore {
         Objects.requireNonNull(familyId, "familyId");
         Objects.requireNonNull(lastSeenAt, "lastSeenAt");
         AtomicBoolean updated = new AtomicBoolean(false);
-        families.computeIfPresent(familyId, (k, existing) -> {
+        families.computeIfPresent(familyId, (_, existing) -> {
             if (existing.isRevoked() || !existing.expiresAt().isAfter(lastSeenAt)) {
                 return existing;
             }
@@ -98,7 +98,7 @@ public final class InMemoryAdminSessionStore implements AdminSessionStore {
         Objects.requireNonNull(authTime, "authTime");
         Objects.requireNonNull(lastSeenAt, "lastSeenAt");
         AtomicBoolean updated = new AtomicBoolean(false);
-        families.computeIfPresent(familyId, (k, existing) -> {
+        families.computeIfPresent(familyId, (_, existing) -> {
             if (existing.isRevoked() || !existing.expiresAt().isAfter(lastSeenAt)) {
                 return existing;
             }
@@ -116,7 +116,7 @@ public final class InMemoryAdminSessionStore implements AdminSessionStore {
         Objects.requireNonNull(revokedAt, "revokedAt");
         Objects.requireNonNull(reason, "reason");
         AtomicBoolean changed = new AtomicBoolean(false);
-        families.computeIfPresent(familyId, (k, existing) -> {
+        families.computeIfPresent(familyId, (_, existing) -> {
             if (existing.isRevoked()) {
                 return existing;
             }

@@ -1,69 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { FakeElement, installUnrefSetTimeout } from './helpers/fake-dom.mjs';
 
-const rawSetTimeout = globalThis.setTimeout;
-globalThis.setTimeout = (fn, ms, ...args) => {
-  const handle = rawSetTimeout(fn, ms, ...args);
-  if (typeof ms === 'number' && ms >= 1000) handle.unref?.();
-  return handle;
-};
+import { veridgerKind, veridgerCase } from '@jaeseongs95/veridger-test-adapter/veridger-sdk.js';
 
-class FakeElement {
-  constructor(tag) {
-    this.tagName = tag.toUpperCase();
-    this.children = [];
-    this.attributes = new Map();
-    this.dataset = {};
-    this.disabled = false;
-    this.isConnected = true;
-    this.listeners = new Map();
-    this.value = '';
-    this.textContent = '';
-    this.className = '';
-    this.type = '';
-    this.id = '';
-    this.scrollCalls = [];
-  }
+veridgerKind('UI');
 
-  setAttribute(k, v) {
-    this.attributes.set(k, String(v));
-    if (k === 'id') this.id = String(v);
-    if (k === 'value') this.value = String(v);
-    if (k === 'type') this.type = String(v);
-  }
-  getAttribute(k) { return this.attributes.get(k) ?? null; }
-  removeAttribute(k) { this.attributes.delete(k); }
-  addEventListener(type, fn) {
-    if (!this.listeners.has(type)) this.listeners.set(type, []);
-    this.listeners.get(type).push(fn);
-  }
-  async click() {
-    if (this.disabled) return;
-    for (const fn of this.listeners.get('click') || []) {
-      await fn({ preventDefault: () => {} });
-    }
-  }
-  async dispatch(type, ev = {}) {
-    for (const fn of this.listeners.get(type) || []) {
-      await fn({ preventDefault: () => {}, ...ev });
-    }
-  }
-  focus() {}
-  scrollIntoView(opts) { this.scrollCalls.push(opts ?? {}); }
-  remove() { this.isConnected = false; }
-  append(...nodes) { this.children.push(...nodes); }
-  replaceChildren(...nodes) { this.children = [...nodes]; }
-  queryAll(pred) {
-    const out = [];
-    const walk = node => {
-      if (!(node instanceof FakeElement)) return;
-      if (pred(node)) out.push(node);
-      for (const ch of node.children) walk(ch);
-    };
-    walk(this);
-    return out;
-  }
-}
+installUnrefSetTimeout(test);
+
 
 const toastRegion = new FakeElement('div');
 globalThis.localStorage = { getItem: () => 'en', setItem: () => {}, removeItem: () => {} };
@@ -91,7 +35,7 @@ function jsonResponse(obj, status = 200) {
 
 const flush = () => new Promise(resolve => setTimeout(resolve, 20));
 
-test('renderDevicesView handles OWNER_REAUTH_REQUIRED on issue and revoke with step-up auto-retry', async () => {
+test('renderDevicesView handles OWNER_REAUTH_REQUIRED on issue and revoke with step-up auto-retry', veridgerCase('SSH_PORTAL-TC-UI-0172', async () => {
   toastRegion.replaceChildren();
   setCsrfToken('dev-csrf-1');
   let issueStepUpDone = false;
@@ -108,14 +52,14 @@ test('renderDevicesView handles OWNER_REAUTH_REQUIRED on issue and revoke with s
       if (!issueStepUpDone) {
         return jsonResponse({ code: 'OWNER_REAUTH_REQUIRED' }, 403);
       }
-      devices = [{ id: 'dev-1', name: 'laptop', createdAt: '2026-12-07T00:00:00Z', revoked: false }];
+      devices = [{ id: 'dev-1', name: 'laptop', createdAt: '2026-12-07T00:00:00Z', revokedAt: null }];
       return jsonResponse({ id: 'dev-1', name: 'laptop', token: 'dev-secret-token-123' });
     }
     if (url === '/api/devices/dev-1/revoke' && method === 'POST') {
       if (!revokeStepUpDone) {
         return jsonResponse({ code: 'OWNER_REAUTH_REQUIRED' }, 403);
       }
-      devices = [{ id: 'dev-1', name: 'laptop', createdAt: '2026-12-07T00:00:00Z', revoked: true }];
+      devices = [{ id: 'dev-1', name: 'laptop', createdAt: '2026-12-07T00:00:00Z', revokedAt: '2026-12-07T01:00:00Z' }];
       return jsonResponse({ revoked: true });
     }
     if (url === '/api/session/reauth' && method === 'POST') {
@@ -146,6 +90,7 @@ test('renderDevicesView handles OWNER_REAUTH_REQUIRED on issue and revoke with s
   await flush();
 
   assert.ok(root.queryAll(n => n.id === 'issued-device-token').length === 1, 'Expected issued token reveal after step-up retry');
+  assert.ok(root.queryAll(n => n.className.includes('status-pill ok')).length === 1, 'Expected active status pill for issued device');
 
   // Revoke device -> OWNER_REAUTH_REQUIRED -> step-up -> retries POST /api/devices/dev-1/revoke
   const revokeBtn = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Revoke')[0];
@@ -160,6 +105,22 @@ test('renderDevicesView handles OWNER_REAUTH_REQUIRED on issue and revoke with s
   await verifyBtn.click();
   await flush();
 
+  assert.equal(
+    root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Revoke').length,
+    0,
+    'Revoked device row must not render a Revoke button'
+  );
+  assert.equal(
+    root.queryAll(n => n.className.includes('status-pill danger')).length,
+    1,
+    'Revoked device row must render a danger status pill'
+  );
+  assert.ok(
+    root.queryAll(n => n.tagName === 'TD' && n.className.includes('cell-action'))
+      .some(td => td.children.some(ch => ch.textContent === '—')),
+    'Revoked device action cell must render em-dash placeholder'
+  );
+
   assert.deepEqual(
     posted.map(p => p.url),
     [
@@ -171,15 +132,15 @@ test('renderDevicesView handles OWNER_REAUTH_REQUIRED on issue and revoke with s
       '/api/devices/dev-1/revoke',
     ]
   );
-});
+}));
 
-test('renderDevicesView scrolls feedback into view and emits error toast on issue and revoke failures', async () => {
+test('renderDevicesView scrolls feedback into view and emits error toast on issue and revoke failures', veridgerCase('SSH_PORTAL-TC-UI-0173', async () => {
   toastRegion.replaceChildren();
   setCsrfToken('dev-csrf-err');
   globalThis.fetch = async (url, opts = {}) => {
     const method = opts.method || 'GET';
     if (url === '/api/devices' && method === 'GET') {
-      return jsonResponse({ devices: [{ id: 'dev-9', name: 'phone', createdAt: '2026-12-07T00:00:00Z', revoked: false }] });
+      return jsonResponse({ devices: [{ id: 'dev-9', name: 'phone', createdAt: '2026-12-07T00:00:00Z', revokedAt: null }] });
     }
     if (url === '/api/devices' && method === 'POST') {
       return jsonResponse({ code: 'DEVICE_LIMIT', detail: 'limit reached' }, 400);
@@ -193,7 +154,7 @@ test('renderDevicesView scrolls feedback into view and emits error toast on issu
   const root = new FakeElement('div');
   await renderDevicesView(root, { session: { mode: 'token', authenticated: true } });
 
-  const feedbackSlot = root.queryAll(n => n.getAttribute('aria-live') === 'polite')[0];
+  const feedbackSlot = root.queryAll(n => n.className === 'card-feedback')[0];
   assert.ok(feedbackSlot);
 
   // Issue error -> scroll + error toast
@@ -210,4 +171,4 @@ test('renderDevicesView scrolls feedback into view and emits error toast on issu
   await flush();
   assert.equal(feedbackSlot.scrollCalls.length, 2);
   assert.ok(toastRegion.children.some(n => n.className.includes('error')));
-});
+}));

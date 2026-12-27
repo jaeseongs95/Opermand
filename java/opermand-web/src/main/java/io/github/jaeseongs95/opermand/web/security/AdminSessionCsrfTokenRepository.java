@@ -4,6 +4,8 @@ import java.util.Objects;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 import org.springframework.security.web.csrf.CsrfToken;
 import org.springframework.security.web.csrf.CsrfTokenRepository;
 import org.springframework.security.web.csrf.DefaultCsrfToken;
@@ -16,22 +18,24 @@ import org.springframework.security.web.csrf.HttpSessionCsrfTokenRepository;
  */
 public final class AdminSessionCsrfTokenRepository implements CsrfTokenRepository {
 
+    public static final String CSRF_HEADER_NAME = "X-CSRF-TOKEN";
+
     private final HttpSessionCsrfTokenRepository delegate = new HttpSessionCsrfTokenRepository();
 
     public AdminSessionCsrfTokenRepository() {
-        delegate.setHeaderName(AdminSecurityConfiguration.CSRF_HEADER_NAME);
+        delegate.setHeaderName(CSRF_HEADER_NAME);
     }
 
     @Override
-    public CsrfToken generateToken(HttpServletRequest request) {
+    public @NonNull CsrfToken generateToken(@NonNull HttpServletRequest request) {
         Objects.requireNonNull(request, "request");
         return AdminPersistentSessionService.currentCsrfToken(request)
-            .<CsrfToken>map(tok -> new DefaultCsrfToken(AdminSecurityConfiguration.CSRF_HEADER_NAME, "_csrf", tok))
+            .<CsrfToken>map(tok -> new DefaultCsrfToken(CSRF_HEADER_NAME, "_csrf", tok))
             .orElseGet(() -> delegate.generateToken(request));
     }
 
     @Override
-    public void saveToken(CsrfToken token, HttpServletRequest request, HttpServletResponse response) {
+    public void saveToken(@Nullable CsrfToken token, @NonNull HttpServletRequest request, @NonNull HttpServletResponse response) {
         if (AdminPersistentSessionService.currentCsrfToken(request).isPresent()) {
             return;
         }
@@ -39,10 +43,10 @@ public final class AdminSessionCsrfTokenRepository implements CsrfTokenRepositor
     }
 
     @Override
-    public CsrfToken loadToken(HttpServletRequest request) {
+    public @Nullable CsrfToken loadToken(@NonNull HttpServletRequest request) {
         Objects.requireNonNull(request, "request");
         return AdminPersistentSessionService.currentCsrfToken(request)
-            .<CsrfToken>map(tok -> new DefaultCsrfToken(AdminSecurityConfiguration.CSRF_HEADER_NAME, "_csrf", tok))
+            .<CsrfToken>map(tok -> new DefaultCsrfToken(CSRF_HEADER_NAME, "_csrf", tok))
             .orElseGet(() -> delegate.loadToken(request));
     }
 }

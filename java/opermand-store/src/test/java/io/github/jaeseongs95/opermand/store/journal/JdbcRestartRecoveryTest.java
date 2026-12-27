@@ -6,6 +6,7 @@ import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -25,7 +26,10 @@ import io.github.jaeseongs95.opermand.domain.operation.Reconciliation;
 import io.github.jaeseongs95.opermand.domain.operation.RecoveryReason;
 import io.github.jaeseongs95.opermand.domain.operation.Settlement;
 import io.github.jaeseongs95.opermand.domain.schedule.ConcurrencyLimits;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
+@VeridgerKind("INT")
 @JournalTest
 class JdbcRestartRecoveryTest {
 
@@ -50,6 +54,7 @@ class JdbcRestartRecoveryTest {
         return ((ClaimResult.Claimed) claimed).operation();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0698")
     @Test
     @DisplayName("S2-ST-04: a restart closes every operation that was in flight: waiting for the owner expires, everything else becomes unknown, nothing is replayed")
     void aRestartClosesWhatWasInFlight() {
@@ -85,26 +90,28 @@ class JdbcRestartRecoveryTest {
                 assertThat(settled.finishedAt()).isEqualTo(RESTART);
             });
             List<OperationEvent> history = journal.events(operation.id());
-            assertThat(history.get(history.size() - 1)).as("the last event is the recovery").isEqualTo(new OperationEvent(read.version(), read.state(), RESTART));
+            assertThat(history.getLast()).as("the last event is the recovery").isEqualTo(new OperationEvent(read.version(), read.state(), RESTART));
         }
         assertThat(journal.find(done.id()).orElseThrow().snapshot()).as("an operation that had ended is not touched").isEqualTo(done.snapshot());
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM operation_slot", Long.class)).as("the slots of the active operations are released").isZero();
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM operation_fence", Long.class)).as("an unknown operation keeps its fence; only the finished one released it").isEqualTo(2);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0699")
     @Test
     @DisplayName("S2-ST-04: a second recovery changes nothing and writes no event")
     void aSecondRecoveryChangesNothing() {
         Operation waiting = fx.pending(journal, fx.command("waiting", "alpha", "echo", new ConflictKey.None()));
         fx.queued(journal, fx.command("queued", "alpha", "echo", new ConflictKey.None()));
         assertThat(recovery.recoverAfterRestart(RESTART)).hasSize(1);
-        long events = jdbc.queryForObject("SELECT COUNT(*) FROM operation_event", Long.class);
+        long events = Objects.requireNonNull(jdbc.queryForObject("SELECT COUNT(*) FROM operation_event", Long.class));
 
         assertThat(recovery.recoverAfterRestart(RESTART.plusSeconds(60))).isEmpty();
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM operation_event", Long.class)).isEqualTo(events);
         assertThat(journal.find(waiting.id()).orElseThrow().state()).isEqualTo(OperationState.EXPIRED);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0700")
     @Test
     @DisplayName("a request key submitted again after the restart gives the same operation in the state unknown, and it is not queued again")
     void theSameKeyAfterTheRestartIsTheUnknownOperation() {
@@ -148,6 +155,7 @@ class JdbcRestartRecoveryTest {
      * states that are terminal, and a queued operation (T19 withdrawn: it stays queued), are what a restart
      * must leave untouched. The 2.x trigger that refused every UPDATE is replaced by a comparison of every stored row before and after, which runs the same on every DBMS.
      */
+    @VeridgerCase("SSH_PORTAL-TC-INT-0701")
     @Test
     @DisplayName("a restart writes nothing for operations that are final, unknown or queued: every row of the journal, its result, slots, fences and the policy keeps its value")
     void aRestartLeavesUnchangedOperationsAlone() {
@@ -187,6 +195,7 @@ class JdbcRestartRecoveryTest {
      * row to close. 2.x kept a result on the rows
      * it changed; in 3.0 an operation has no result before it is settled, so the retained result is the one of the completed operation.
      */
+    @VeridgerCase("SSH_PORTAL-TC-INT-0702")
     @Test
     @DisplayName("a restart closes only what was in flight (a running one is unknown, a pending one expires; queued and completed stay), keeps identity, input and results, and a second recovery changes no row")
     void aRestartChangesOnlyWhatWasInFlightAndTheSecondRecoveryNothing() {
@@ -196,7 +205,7 @@ class JdbcRestartRecoveryTest {
         Operation completed = settled("completed", "gamma", ExecutionOutcome.exited(0, List.of("retained result")));
         List<Map<String, Object>> identity = jdbc.queryForList("SELECT id, request_key, owner_id, target_id, target_revision, input_digest, contract_digest FROM operation ORDER BY id");
         List<Map<String, Object>> inputs = jdbc.queryForList("SELECT * FROM operation_command ORDER BY 1");
-        long events = jdbc.queryForObject("SELECT COUNT(*) FROM operation_event", Long.class);
+        long events = Objects.requireNonNull(jdbc.queryForObject("SELECT COUNT(*) FROM operation_event", Long.class));
 
         List<Operation> first = recovery.recoverAfterRestart(RESTART);
 

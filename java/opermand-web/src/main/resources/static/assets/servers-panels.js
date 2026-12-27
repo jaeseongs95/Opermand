@@ -1,19 +1,41 @@
-import { API_ERROR_CODE, OPERATION_STATE, TARGET_OS, apiRequest, createLinkedAbortController, isAbortError, probeSession, reauthWithToken } from './api.js';
+import {
+  API_ERROR_CODE,
+  DESKTOP_ADMIN_ACTION,
+  DESKTOP_ERROR_CODE,
+  DESKTOP_INPUT_ACTION,
+  OPERATION_STATE,
+  TARGET_OS,
+  apiRequest,
+  createLinkedAbortController,
+  isAbortError,
+  probeSession,
+  reauthWithToken,
+} from './api.js';
 import { COMMAND_IMPORT_DRAFT_KEY } from './command-line-import.js';
 import { renderCommandPolicyPanel } from './command-policy.js';
 import { renderManagedTargetsPanel } from './targets-manage.js';
 import {
+  ALERT_TONE,
   alertBox,
   attachImeSafeEnter,
   createEmptyState,
   createLoadingState,
+  createTabList,
   el,
   makePageHeader,
   mountLiveStepUp,
   runLocked,
   showToast,
+  syncTabSelection,
 } from './dom.js';
 import { formatNumber, formatOpState, t } from './i18n.js';
+
+export const SERVER_TAB = Object.freeze({
+  TARGETS: 'targets',
+  POLICY: 'policy',
+  CAPACITY: 'capacity',
+  DESKTOP: 'desktop',
+});
 
 function hasImportDraft() {
   try {
@@ -59,11 +81,11 @@ const MODIFIER_ONLY_KEYS = new Set([
 
 const TERMINAL_DESKTOP_STATES = new Set(['closed', OPERATION_STATE.EXPIRED, 'terminated']);
 const TERMINAL_DESKTOP_ERROR_CODES = new Set([
-  'DESKTOP_EXPIRED',
-  'DESKTOP_CLOSED',
-  'DESKTOP_STALE_LEASE',
-  'DESKTOP_NOT_FOUND',
-  'DESKTOP_TRANSPORT_CLOSED',
+  DESKTOP_ERROR_CODE.DESKTOP_EXPIRED,
+  DESKTOP_ERROR_CODE.DESKTOP_CLOSED,
+  DESKTOP_ERROR_CODE.DESKTOP_STALE_LEASE,
+  DESKTOP_ERROR_CODE.DESKTOP_NOT_FOUND,
+  DESKTOP_ERROR_CODE.DESKTOP_TRANSPORT_CLOSED,
 ]);
 
 function domKeyToX11Keysym(key) {
@@ -90,18 +112,29 @@ function buildKeyboardActions(ev) {
     mods.push(0xffe1);
   }
   const actions = [];
-  for (const mod of mods) actions.push({ type: 'key', keysym: mod, down: true });
-  actions.push({ type: 'key', keysym, down: true });
-  actions.push({ type: 'key', keysym, down: false });
-  for (let i = mods.length - 1; i >= 0; i--) actions.push({ type: 'key', keysym: mods[i], down: false });
+  for (const mod of mods) actions.push({ type: DESKTOP_INPUT_ACTION.KEY, keysym: mod, down: true });
+  actions.push({ type: DESKTOP_INPUT_ACTION.KEY, keysym, down: true });
+  actions.push({ type: DESKTOP_INPUT_ACTION.KEY, keysym, down: false });
+  for (let i = mods.length - 1; i >= 0; i--) actions.push({ type: DESKTOP_INPUT_ACTION.KEY, keysym: mods[i], down: false });
   return actions;
 }
 
+/**
+ * @param {any} root
+ * @param {{
+ *   registerCleanup?: (fn: () => void) => void,
+ *   isStale?: () => boolean,
+ *   signal?: AbortSignal,
+ *   session?: any,
+ *   onSessionUpdated?: ((session: any) => void) | null,
+ *   initialTab?: string | null,
+ * }} [options]
+ */
 export async function renderServersView(
   root,
   { registerCleanup = () => {}, isStale = () => false, signal = undefined, session = null, onSessionUpdated = null, initialTab = null } = {}
 ) {
-  const feedbackSlot = el('div', { 'aria-live': 'polite' });
+  const feedbackSlot = el('div');
   const targetsSlot = el('div', {}, createLoadingState());
 
   const targetsCard = el('section', {
@@ -135,62 +168,31 @@ export async function renderServersView(
   }, createLoadingState());
 
   const tabSpecs = [
-    { key: 'targets', label: t('sectionTargets'), panel: targetsCard },
-    { key: 'policy', label: t('sectionPolicy'), panel: policyCard },
-    { key: 'capacity', label: t('sectionCapacity'), panel: capacityCard },
-    { key: 'desktop', label: t('sectionDesktop'), panel: desktopCard },
+    { key: SERVER_TAB.TARGETS, label: t('sectionTargets'), panel: targetsCard },
+    { key: SERVER_TAB.POLICY, label: t('sectionPolicy'), panel: policyCard },
+    { key: SERVER_TAB.CAPACITY, label: t('sectionCapacity'), panel: capacityCard },
+    { key: SERVER_TAB.DESKTOP, label: t('sectionDesktop'), panel: desktopCard },
   ];
 
   const validTabs = new Set(tabSpecs.map(spec => spec.key));
   let activeTab = hasImportDraft()
-    ? 'policy'
-    : (initialTab && validTabs.has(initialTab) ? initialTab : 'targets');
-  const tabButtons = new Map();
+    ? SERVER_TAB.POLICY
+    : (initialTab && validTabs.has(initialTab) ? initialTab : SERVER_TAB.TARGETS);
+  let tabButtons = new Map();
 
   function selectTab(nextKey, { focusTab = false } = {}) {
     activeTab = nextKey;
-    for (const spec of tabSpecs) {
-      const selected = spec.key === nextKey;
-      const btn = tabButtons.get(spec.key);
-      if (btn) {
-        btn.setAttribute('aria-selected', String(selected));
-        btn.tabIndex = selected ? 0 : -1;
-        if (selected && focusTab) {
-          btn.focus();
-        }
-      }
-      spec.panel.hidden = !selected;
-    }
+    syncTabSelection(tabSpecs, tabButtons, nextKey, { focusTab });
   }
 
-  const tablist = el('div', {
-    className: 'servers-tablist',
-    role: 'tablist',
-    'aria-label': t('serversTitle'),
-  }, ...tabSpecs.map((spec, idx) => {
-    const btn = el('button', {
-      type: 'button',
-      role: 'tab',
-      className: 'tab-btn',
-      id: `servers-tab-${spec.key}`,
-      'aria-controls': `servers-panel-${spec.key}`,
-      textContent: spec.label,
-      onClick: () => selectTab(spec.key),
-      onKeydown: ev => {
-        let nextIdx = null;
-        if (ev.key === 'ArrowRight') nextIdx = (idx + 1) % tabSpecs.length;
-        else if (ev.key === 'ArrowLeft') nextIdx = (idx - 1 + tabSpecs.length) % tabSpecs.length;
-        else if (ev.key === 'Home') nextIdx = 0;
-        else if (ev.key === 'End') nextIdx = tabSpecs.length - 1;
-        if (nextIdx !== null) {
-          ev.preventDefault();
-          selectTab(tabSpecs[nextIdx].key, { focusTab: true });
-        }
-      },
-    });
-    tabButtons.set(spec.key, btn);
-    return btn;
-  }));
+  const built = createTabList({
+    specs: tabSpecs,
+    label: t('serversTitle'),
+    idPrefix: 'servers',
+    onSelect: selectTab,
+  });
+  tabButtons = built.buttons;
+  const { tablist } = built;
 
   selectTab(activeTab);
 
@@ -206,6 +208,16 @@ export async function renderServersView(
     desktopCard
   );
 
+  /**
+   * @param {Array<{
+   *   id: string,
+   *   displayName?: string,
+   *   enabled?: boolean,
+   *   platform?: string,
+   *   revision?: string,
+   *   capabilities?: Record<string, boolean>,
+   * }>} targets
+   */
   function buildReadOnlyTargetsView(targets) {
     if (!targets.length) {
       return createEmptyState({ title: t('noneText') });
@@ -238,7 +250,7 @@ export async function renderServersView(
     let capacityVersion = cap.version;
     let metricsSeq = 0;
     let metricsAbort = null;
-    const capStatus = el('div', { 'aria-live': 'polite' });
+    const capStatus = el('div');
     const saveBtn = el('button', { type: 'submit', className: 'btn', textContent: t('saveCapacity') });
     const refreshLiveBtn = el('button', {
       type: 'button',
@@ -406,14 +418,14 @@ export async function renderServersView(
             if (isStale()) return;
             capacityVersion = updated.version;
             const msg = t('capacityUpdated', { version: updated.version });
-            capStatus.replaceChildren(alertBox('success', msg));
-            showToast(msg, 'success');
+            capStatus.replaceChildren(alertBox(ALERT_TONE.SUCCESS, msg));
+            showToast(msg, ALERT_TONE.SUCCESS);
             await loadLiveTargetMetrics();
           } catch (err) {
             if (!isStale()) {
-              capStatus.replaceChildren(alertBox('error', err.message));
+              capStatus.replaceChildren(alertBox(ALERT_TONE.ERROR, err.message));
               capStatus.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
-              showToast(err.message, 'error', 4500);
+              showToast(err.message, ALERT_TONE.ERROR, 4500);
             }
           }
         });
@@ -441,7 +453,7 @@ export async function renderServersView(
 
     const desktopHintId = 'desktop-canvas-hint';
     const targetSelect = el('select', { 'aria-label': t('desktopTargetLabel') });
-    const dStatus = el('div', { 'aria-live': 'polite' });
+    const dStatus = el('div');
     const frameMeta = el('p', { className: 'muted small-meta', textContent: t('desktopNoSessionHint') });
     const frameImg = el('img', { className: 'desktop-frame', alt: t('desktopPanelTitle'), hidden: true });
     const canvasWrap = el('div', {
@@ -459,6 +471,8 @@ export async function renderServersView(
     });
     const authInput = el('input', {
       type: 'password',
+      autocomplete: 'off',
+      spellcheck: false,
       placeholder: t('desktopAuthValueLabel'),
       'aria-label': t('desktopAuthLabel'),
     });
@@ -481,7 +495,7 @@ export async function renderServersView(
       if (active?.sessionId && active?.epoch != null) {
         clearDesktopSession(t('desktopNoSessionHint'));
         syncSessionButtons();
-        void apiRequest('/api/desktop/close', {
+        void apiRequest(`/api/desktop/${DESKTOP_ADMIN_ACTION.CLOSE}`, {
           method: 'POST',
           body: { sessionId: active.sessionId, epoch: active.epoch },
           keepalive: true,
@@ -507,10 +521,10 @@ export async function renderServersView(
     const sasBtn = el('button', { type: 'button', className: 'btn secondary small', textContent: t('desktopSasBtn') });
 
     const shortcutSpecs = [
-      { label: 'Esc', actions: [{ type: 'key', keysym: 0xff1b, down: true }, { type: 'key', keysym: 0xff1b, down: false }] },
-      { label: 'Tab', actions: [{ type: 'key', keysym: 0xff09, down: true }, { type: 'key', keysym: 0xff09, down: false }] },
-      { label: 'Ctrl+C', actions: [{ type: 'key', keysym: 0xffe3, down: true }, { type: 'key', keysym: 0x0063, down: true }, { type: 'key', keysym: 0x0063, down: false }, { type: 'key', keysym: 0xffe3, down: false }] },
-      { label: 'Ctrl+V', actions: [{ type: 'key', keysym: 0xffe3, down: true }, { type: 'key', keysym: 0x0076, down: true }, { type: 'key', keysym: 0x0076, down: false }, { type: 'key', keysym: 0xffe3, down: false }] },
+      { label: 'Esc', actions: [{ type: DESKTOP_INPUT_ACTION.KEY, keysym: 0xff1b, down: true }, { type: DESKTOP_INPUT_ACTION.KEY, keysym: 0xff1b, down: false }] },
+      { label: 'Tab', actions: [{ type: DESKTOP_INPUT_ACTION.KEY, keysym: 0xff09, down: true }, { type: DESKTOP_INPUT_ACTION.KEY, keysym: 0xff09, down: false }] },
+      { label: 'Ctrl+C', actions: [{ type: DESKTOP_INPUT_ACTION.KEY, keysym: 0xffe3, down: true }, { type: DESKTOP_INPUT_ACTION.KEY, keysym: 0x0063, down: true }, { type: DESKTOP_INPUT_ACTION.KEY, keysym: 0x0063, down: false }, { type: DESKTOP_INPUT_ACTION.KEY, keysym: 0xffe3, down: false }] },
+      { label: 'Ctrl+V', actions: [{ type: DESKTOP_INPUT_ACTION.KEY, keysym: 0xffe3, down: true }, { type: DESKTOP_INPUT_ACTION.KEY, keysym: 0x0076, down: true }, { type: DESKTOP_INPUT_ACTION.KEY, keysym: 0x0076, down: false }, { type: DESKTOP_INPUT_ACTION.KEY, keysym: 0xffe3, down: false }] },
     ];
     const shortcutBtns = shortcutSpecs.map(spec => {
       const btn = el('button', { type: 'button', className: 'btn secondary small', textContent: spec.label });
@@ -572,7 +586,7 @@ export async function renderServersView(
 
     function updateFrameView(res, detailObj, action) {
       const stateText = formatOpState(res.state) || res.state;
-      if (action !== 'close' && TERMINAL_DESKTOP_STATES.has(String(res.state || '').toLowerCase())) {
+      if (action !== DESKTOP_ADMIN_ACTION.CLOSE && TERMINAL_DESKTOP_STATES.has(String(res.state || '').toLowerCase())) {
         clearDesktopSession(t('desktopSessionEnded', { id: res.sessionId, state: stateText }));
         syncSessionButtons();
         return;
@@ -588,9 +602,20 @@ export async function renderServersView(
           geo: detailObj.geometryRevision,
         });
         if (detailObj.data) {
-          frameImg.src = `data:${detailObj.mimeType || 'image/png'};base64,${detailObj.data}`;
-          frameImg.hidden = false;
-          canvasWrap.hidden = false;
+          const allowedDesktopImageMimes = new Set(['image/png', 'image/jpeg', 'image/webp']);
+          const rawMime = (detailObj.mimeType == null || detailObj.mimeType === '')
+            ? 'image/png'
+            : (typeof detailObj.mimeType === 'string' ? detailObj.mimeType.trim().toLowerCase() : '');
+          if (allowedDesktopImageMimes.has(rawMime)) {
+            frameImg.src = `data:${rawMime};base64,${detailObj.data}`;
+            frameImg.hidden = false;
+            canvasWrap.hidden = false;
+          } else {
+            frameImg.removeAttribute('src');
+            frameImg.hidden = true;
+            canvasWrap.hidden = true;
+            dStatus.replaceChildren(alertBox(ALERT_TONE.ERROR, t('requestFailed')));
+          }
         }
       } else if (lastFrame) {
         const plainDetail = res.detail && !res.detail.startsWith('{') ? res.detail : '';
@@ -619,6 +644,11 @@ export async function renderServersView(
       syncSessionButtons();
     }
 
+    /**
+     * @param {string} action
+     * @param {any} payload
+     * @param {{ onRetrySuccess?: (() => any) | null }} [options]
+     */
     async function callDesktop(action, payload, { onRetrySuccess = null } = {}) {
       if (desktopInFlight || desktopUnavailable) return false;
       desktopInFlight = true;
@@ -626,16 +656,16 @@ export async function renderServersView(
       dStatus.replaceChildren();
       try {
         const reqOpts = { method: 'POST', body: payload };
-        if (action === 'status' || action === 'observe') {
+        if (action === DESKTOP_ADMIN_ACTION.STATUS || action === DESKTOP_ADMIN_ACTION.OBSERVE) {
           reqOpts.signal = signal;
         }
         const res = await apiRequest(`/api/desktop/${action}`, reqOpts);
         if (isStale()) {
-          if (action === 'open' && res?.sessionId) {
+          if (action === DESKTOP_ADMIN_ACTION.OPEN && res?.sessionId) {
             const closeBody = res.epoch != null
               ? { sessionId: res.sessionId, epoch: res.epoch }
               : { sessionId: res.sessionId };
-            void apiRequest('/api/desktop/close', {
+            void apiRequest(`/api/desktop/${DESKTOP_ADMIN_ACTION.CLOSE}`, {
               method: 'POST',
               body: closeBody,
               keepalive: true,
@@ -653,7 +683,7 @@ export async function renderServersView(
           }
         }
         updateFrameView(res, parsedDetail, action);
-        if ((action === 'input' || action === 'authenticate') && payload?.sequence != null && lastFrame) {
+        if ((action === DESKTOP_ADMIN_ACTION.INPUT || action === DESKTOP_ADMIN_ACTION.AUTHENTICATE) && payload?.sequence != null && lastFrame) {
           lastFrame.nextInputSequence = Math.max(Number(lastFrame.nextInputSequence ?? 1), Number(payload.sequence) + 1);
         }
         return true;
@@ -669,7 +699,7 @@ export async function renderServersView(
           syncTopbarLangLock(false);
           desktopCard.replaceChildren(
             el('div', { className: 'section-header' }, el('h2', { textContent: t('desktopPanelTitle') })),
-            alertBox('info', t('desktopUnavailable'))
+            alertBox(ALERT_TONE.INFO, t('desktopUnavailable'))
           );
           return false;
         }
@@ -694,14 +724,14 @@ export async function renderServersView(
         }
         if (desktopSession && (TERMINAL_DESKTOP_ERROR_CODES.has(err.code) || err.status === 410)) {
           const endedId = desktopSession.sessionId;
-          const stateLabel = err.code === 'DESKTOP_EXPIRED'
+          const stateLabel = err.code === DESKTOP_ERROR_CODE.DESKTOP_EXPIRED
             ? formatOpState(OPERATION_STATE.EXPIRED)
             : (err.code || formatOpState(OPERATION_STATE.EXPIRED));
           clearDesktopSession(t('desktopSessionEnded', { id: endedId, state: stateLabel }));
         }
-        dStatus.replaceChildren(alertBox('error', err.message));
+        dStatus.replaceChildren(alertBox(ALERT_TONE.ERROR, err.message));
         dStatus.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
-        showToast(err.message, 'error', 4500);
+        showToast(err.message, ALERT_TONE.ERROR, 4500);
         return false;
       } finally {
         desktopInFlight = false;
@@ -718,10 +748,10 @@ export async function renderServersView(
       const seq = Number(lastFrame.nextInputSequence ?? 1);
       const observeAfter = () => (
         desktopSession && !isStale()
-          ? callDesktop('observe', { sessionId: desktopSession.sessionId, epoch: desktopSession.epoch })
+          ? callDesktop(DESKTOP_ADMIN_ACTION.OBSERVE, { sessionId: desktopSession.sessionId, epoch: desktopSession.epoch })
           : Promise.resolve(false)
       );
-      const ok = await callDesktop('input', {
+      const ok = await callDesktop(DESKTOP_ADMIN_ACTION.INPUT, {
         sessionId: desktopSession.sessionId,
         epoch: desktopSession.epoch,
         frameId: lastFrame.frameId,
@@ -745,7 +775,7 @@ export async function renderServersView(
           if (!closeBtn.disabled) {
             closeBtn.focus?.();
           } else {
-            tabButtons.get('desktop')?.focus?.();
+            tabButtons.get(SERVER_TAB.DESKTOP)?.focus?.();
           }
           return;
         }
@@ -766,10 +796,10 @@ export async function renderServersView(
       const seq = Number(lastFrame.nextInputSequence ?? 1);
       const observeAfter = () => (
         desktopSession && !isStale()
-          ? callDesktop('observe', { sessionId: desktopSession.sessionId, epoch: desktopSession.epoch })
+          ? callDesktop(DESKTOP_ADMIN_ACTION.OBSERVE, { sessionId: desktopSession.sessionId, epoch: desktopSession.epoch })
           : Promise.resolve(false)
       );
-      void callDesktop('input', {
+      void callDesktop(DESKTOP_ADMIN_ACTION.INPUT, {
         sessionId: desktopSession.sessionId,
         epoch: desktopSession.epoch,
         frameId: lastFrame.frameId,
@@ -777,8 +807,8 @@ export async function renderServersView(
         sequence: seq,
         requestKey: `click-${Date.now()}-${seq}`,
         actions: [
-          { type: 'pointer', x, y, buttons: 1 },
-          { type: 'pointer', x, y, buttons: 0 },
+          { type: DESKTOP_INPUT_ACTION.POINTER, x, y, buttons: 1 },
+          { type: DESKTOP_INPUT_ACTION.POINTER, x, y, buttons: 0 },
         ],
       }, { onRetrySuccess: observeAfter }).then(ok => ok && observeAfter());
     });
@@ -786,20 +816,20 @@ export async function renderServersView(
     openBtn.addEventListener('click', () => {
       const chosen = selectableTargets.find(tgt => tgt.id === targetSelect.value);
       if (!chosen?.revision) return;
-      void runLocked(openBtn, () => callDesktop('open', { target: chosen.id, expectedTargetRevision: chosen.revision }), { syncDisabled: syncSessionButtons });
+      void runLocked(openBtn, () => callDesktop(DESKTOP_ADMIN_ACTION.OPEN, { target: chosen.id, expectedTargetRevision: chosen.revision }), { syncDisabled: syncSessionButtons });
     });
     statusBtn.addEventListener('click', () => {
       if (!desktopSession) return;
-      void runLocked(statusBtn, () => callDesktop('status', { sessionId: desktopSession.sessionId, epoch: desktopSession.epoch }), { syncDisabled: syncSessionButtons });
+      void runLocked(statusBtn, () => callDesktop(DESKTOP_ADMIN_ACTION.STATUS, { sessionId: desktopSession.sessionId, epoch: desktopSession.epoch }), { syncDisabled: syncSessionButtons });
     });
     observeBtn.addEventListener('click', () => {
       if (!desktopSession) return;
-      void runLocked(observeBtn, () => callDesktop('observe', { sessionId: desktopSession.sessionId, epoch: desktopSession.epoch }), { syncDisabled: syncSessionButtons });
+      void runLocked(observeBtn, () => callDesktop(DESKTOP_ADMIN_ACTION.OBSERVE, { sessionId: desktopSession.sessionId, epoch: desktopSession.epoch }), { syncDisabled: syncSessionButtons });
     });
     closeBtn.addEventListener('click', () => {
       if (!desktopSession) return;
       void runLocked(closeBtn, async () => {
-        const ok = await callDesktop('close', { sessionId: desktopSession.sessionId, epoch: desktopSession.epoch });
+        const ok = await callDesktop(DESKTOP_ADMIN_ACTION.CLOSE, { sessionId: desktopSession.sessionId, epoch: desktopSession.epoch });
         if (ok && !isStale()) {
           clearDesktopSession(t('desktopNoSessionHint'));
           syncSessionButtons();
@@ -813,18 +843,18 @@ export async function renderServersView(
       const afterText = async () => {
         textInput.value = '';
         if (desktopSession && !isStale()) {
-          await callDesktop('observe', { sessionId: desktopSession.sessionId, epoch: desktopSession.epoch });
+          await callDesktop(DESKTOP_ADMIN_ACTION.OBSERVE, { sessionId: desktopSession.sessionId, epoch: desktopSession.epoch });
         }
       };
       await runLocked(sendTextBtn, async () => {
-        const ok = await callDesktop('input', {
+        const ok = await callDesktop(DESKTOP_ADMIN_ACTION.INPUT, {
           sessionId: desktopSession.sessionId,
           epoch: desktopSession.epoch,
           frameId: lastFrame.frameId,
           geometryRevision: lastFrame.geometryRevision,
           sequence: seq,
           requestKey: `text-${Date.now()}-${seq}`,
-          actions: [{ type: 'text', text: textInput.value }],
+          actions: [{ type: DESKTOP_INPUT_ACTION.TEXT, text: textInput.value }],
         }, { onRetrySuccess: afterText });
         if (ok) {
           await afterText();
@@ -836,18 +866,18 @@ export async function renderServersView(
       if (!desktopSession || !lastFrame) return;
       const secret = authInput.value;
       if (!secret) {
-        dStatus.replaceChildren(alertBox('error', t('desktopAuthEmptyError')));
+        dStatus.replaceChildren(alertBox(ALERT_TONE.ERROR, t('desktopAuthEmptyError')));
         return;
       }
       const seq = Number(lastFrame.nextInputSequence ?? 1);
       const afterAuth = async () => {
         authInput.value = '';
         if (desktopSession && !isStale()) {
-          await callDesktop('observe', { sessionId: desktopSession.sessionId, epoch: desktopSession.epoch });
+          await callDesktop(DESKTOP_ADMIN_ACTION.OBSERVE, { sessionId: desktopSession.sessionId, epoch: desktopSession.epoch });
         }
       };
       await runLocked(authBtn, async () => {
-        const ok = await callDesktop('authenticate', {
+        const ok = await callDesktop(DESKTOP_ADMIN_ACTION.AUTHENTICATE, {
           sessionId: desktopSession.sessionId,
           epoch: desktopSession.epoch,
           frameId: lastFrame.frameId,
@@ -869,11 +899,11 @@ export async function renderServersView(
       const seq = Number(lastFrame.nextInputSequence ?? 1);
       const afterSas = async () => {
         if (desktopSession && !isStale()) {
-          await callDesktop('observe', { sessionId: desktopSession.sessionId, epoch: desktopSession.epoch });
+          await callDesktop(DESKTOP_ADMIN_ACTION.OBSERVE, { sessionId: desktopSession.sessionId, epoch: desktopSession.epoch });
         }
       };
       await runLocked(sasBtn, async () => {
-        const ok = await callDesktop('authenticate', {
+        const ok = await callDesktop(DESKTOP_ADMIN_ACTION.AUTHENTICATE, {
           sessionId: desktopSession.sessionId,
           epoch: desktopSession.epoch,
           frameId: lastFrame.frameId,
@@ -956,7 +986,7 @@ export async function renderServersView(
     } else if (!isAbortError(capRes.reason)) {
       capacityCard.replaceChildren(
         el('div', { className: 'section-header' }, el('h2', { textContent: t('capacityTitle') })),
-        alertBox('error', capRes.reason?.message || 'Failed to load capacity')
+        alertBox(ALERT_TONE.ERROR, capRes.reason?.message || t('serversCapacityLoadFailed'))
       );
     }
 
@@ -976,7 +1006,7 @@ export async function renderServersView(
     } else if (!isAbortError(policyRes.reason)) {
       policyCard.replaceChildren(
         el('div', { className: 'section-header' }, el('h2', { textContent: t('commandPolicyTitle') })),
-        alertBox('error', policyRes.reason?.message || 'Failed to load command policy')
+        alertBox(ALERT_TONE.ERROR, policyRes.reason?.message || t('serversPolicyLoadFailed'))
       );
     }
 
@@ -994,14 +1024,14 @@ export async function renderServersView(
     signal,
     session,
     onSessionUpdated,
-    onOpenCapacityTab: () => selectTab('capacity', { focusTab: true }),
+    onOpenCapacityTab: () => selectTab(SERVER_TAB.CAPACITY, { focusTab: true }),
     onTargetsChanged: async () => {
       await refreshSiblingPanels();
     },
     loadFallbackTargets: () => (
       targetsRes.status === 'fulfilled'
         ? buildReadOnlyTargetsView(targets)
-        : alertBox('error', targetsRes.reason?.message || 'Failed to load targets')
+        : alertBox(ALERT_TONE.ERROR, targetsRes.reason?.message || t('serversTargetsLoadFailed'))
     ),
   });
 }

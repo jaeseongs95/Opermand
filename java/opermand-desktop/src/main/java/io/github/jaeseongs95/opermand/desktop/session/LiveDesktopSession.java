@@ -53,6 +53,7 @@ final class LiveDesktopSession {
     boolean closed;
     volatile boolean expired;
     Lifecycle lifecycle = Lifecycle.OPENING;
+    boolean openInFlight = true;
     int activeObserveCount;
     TeardownReceipt teardownReceipt;
 

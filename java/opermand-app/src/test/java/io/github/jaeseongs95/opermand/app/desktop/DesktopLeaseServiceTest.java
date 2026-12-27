@@ -25,7 +25,10 @@ import io.github.jaeseongs95.opermand.domain.id.RequestKey;
 import io.github.jaeseongs95.opermand.domain.id.Sha256Digester;
 import io.github.jaeseongs95.opermand.domain.id.TargetId;
 import io.github.jaeseongs95.opermand.domain.target.TargetRevision;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class DesktopLeaseServiceTest {
 
     private static final TargetId TARGET = new TargetId("alpha");
@@ -64,6 +67,10 @@ class DesktopLeaseServiceTest {
         boolean forceDuplicateOnInsert;
         boolean raceExpireOnClose;
         boolean failExpireCas;
+
+        void setRaceExpireOnClose(boolean value) {
+            raceExpireOnClose = value;
+        }
 
         @Override
         public Optional<DesktopLeaseRecord> findByOperationKey(RequestKey operationKey) {
@@ -147,6 +154,7 @@ class DesktopLeaseServiceTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3960")
     @Test
     @DisplayName("Exercises DesktopLeaseService open/close/expiry/owner isolation/duplicate-insert race and listOpen/expireAllOpen")
     void exercisesDesktopLeaseLifecycleAndEdgeCases() {
@@ -200,10 +208,10 @@ class DesktopLeaseServiceTest {
         // Race-expire during close
         RequestKey key3 = new RequestKey("desk-lease-key-003");
         DesktopLeaseRecord lease3 = service.open(key3, TARGET, REV, DesktopLeaseBackend.XVNC);
-        store.raceExpireOnClose = true;
+        store.setRaceExpireOnClose(true);
         assertThatThrownBy(() -> service.close(lease3.sessionId(), 1L))
             .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(DesktopErrorCode.DESKTOP_EXPIRED));
-        store.raceExpireOnClose = false;
+        store.setRaceExpireOnClose(false);
 
         // expireAllOpenOnStartup
         RequestKey key4 = new RequestKey("desk-lease-key-004");
@@ -217,6 +225,7 @@ class DesktopLeaseServiceTest {
             .isInstanceOf(DuplicateKeyException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3961")
     @Test
     @DisplayName("expireIfOpen handles null id, missing session, non-open state, active transition, and CAS loss")
     void expireIfOpenHandlesBoundaryAndRaceCases() {

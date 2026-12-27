@@ -27,13 +27,18 @@ import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.jspecify.annotations.NonNull;
 import org.slf4j.LoggerFactory;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * The pump of one output stream and what the outcome says of a stream that was not read to its end: an {@code IOException} of the read used to
  * be swallowed and the capture and the outcome were the same as for a stream that ended normally.
  */
+@VeridgerKind("UNIT")
 @Timeout(60)
+@org.junit.jupiter.api.parallel.ResourceLock("logback")
 class OutputPumpTest {
 
     /** A stream that gives {@code first} bytes and then fails with an I/O error, as a channel does that ends abnormally. */
@@ -46,12 +51,12 @@ class OutputPumpTest {
         }
 
         @Override
-        public int read() throws IOException {
+        public int read() {
             throw new UnsupportedOperationException("the pump reads blocks");
         }
 
         @Override
-        public int read(byte[] buffer, int offset, int length) throws IOException {
+        public int read(byte @NonNull [] buffer, int offset, int length) throws IOException {
             if (position >= first.length) {
                 throw new IOException("injected: the channel ended abnormally");
             }
@@ -71,6 +76,7 @@ class OutputPumpTest {
         return pump;
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4185")
     @Test
     @DisplayName("a stream that fails while it is read is done, says that it was not read to its end, and keeps what arrived before the failure")
     void aFailingReadIsKnown() {
@@ -85,6 +91,7 @@ class OutputPumpTest {
         assertThat(pump.capture()).isEqualTo(new StreamCapture.Captured(7, 7, 7, Truncation.COMPLETE));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4186")
     @Test
     @DisplayName("a stream that ends at its end is not a failed read: the capture of a normal end is unchanged")
     void aNormalEndIsNotAFailure() {
@@ -97,12 +104,13 @@ class OutputPumpTest {
         assertThat(accepted.get()).isEqualTo(100);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4187")
     @Test
     @DisplayName("an executor that refuses to read a stream leaves a pump that is done and says that the stream was not read, not one that saw an empty stream")
     void aRefusedReaderIsNotAnEmptyStream() {
-        OutputPump pump = new OutputPump(StreamKind.STDERR, new ByteArrayInputStream(new byte[10]), frame -> new SinkResult.Accepted(), 1000);
+        OutputPump pump = new OutputPump(StreamKind.STDERR, new ByteArrayInputStream(new byte[10]), _ -> new SinkResult.Accepted(), 1000);
 
-        pump.start(task -> {
+        pump.start(_ -> {
             throw new java.util.concurrent.RejectedExecutionException("injected: the executor is full");
         });
 
@@ -110,6 +118,7 @@ class OutputPumpTest {
         assertThat(pump.readFailed()).isTrue();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4188")
     @Test
     @DisplayName("an execution whose command exited and whose output was not read to its end is PARTIAL with a text that says so, never COMPLETE")
     void anOutcomeWithAnUnreadEndIsPartial() {
@@ -131,6 +140,7 @@ class OutputPumpTest {
         assertThat(partial.cleanup()).isEqualTo(CleanupState.COMPLETE);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4189")
     @Test
     @DisplayName("a sink that throws a runtime exception or returns Failed marks sinkFailed, drains remaining bytes, and logs WARN with stream kind and cause")
     void sinkRuntimeFailureAndReturnedFailureAreLoggedWithCause() {
@@ -142,7 +152,7 @@ class OutputPumpTest {
             // 1. Sink throws RuntimeException on the first chunk; subsequent chunks are drained without re-invoking sink
             AtomicInteger runtimeCalls = new AtomicInteger();
             byte[] stdoutBytes = "first-chunk-second-chunk".getBytes(StandardCharsets.UTF_8);
-            OutputPump throwingPump = new OutputPump(StreamKind.STDOUT, new ByteArrayInputStream(stdoutBytes), frame -> {
+            OutputPump throwingPump = new OutputPump(StreamKind.STDOUT, new ByteArrayInputStream(stdoutBytes), _ -> {
                 runtimeCalls.incrementAndGet();
                 throw new IllegalStateException("sink storage failure");
             }, 1_000_000);
@@ -157,7 +167,7 @@ class OutputPumpTest {
             // 2. Sink returns SinkResult.Failed(cause)
             byte[] stderrBytes = "err-payload".getBytes(StandardCharsets.UTF_8);
             OutputPump failedResultPump = new OutputPump(StreamKind.STDERR, new ByteArrayInputStream(stderrBytes),
-                frame -> new SinkResult.Failed(new IOException("sink disk full")), 1_000_000);
+                _ -> new SinkResult.Failed(new IOException("sink disk full")), 1_000_000);
             failedResultPump.start(Runnable::run);
 
             assertThat(failedResultPump.done()).isCompleted();
@@ -167,10 +177,10 @@ class OutputPumpTest {
 
             List<ILoggingEvent> warns = appender.list.stream().filter(e -> e.getLevel() == Level.WARN).toList();
             assertThat(warns).hasSize(2);
-            assertThat(warns.get(0).getFormattedMessage()).contains("STDOUT");
-            assertThat(warns.get(0).getThrowableProxy()).isNotNull();
-            assertThat(warns.get(0).getThrowableProxy().getClassName()).isEqualTo(IllegalStateException.class.getName());
-            assertThat(warns.get(0).getThrowableProxy().getMessage()).isEqualTo("sink storage failure");
+            assertThat(warns.getFirst().getFormattedMessage()).contains("STDOUT");
+            assertThat(warns.getFirst().getThrowableProxy()).isNotNull();
+            assertThat(warns.getFirst().getThrowableProxy().getClassName()).isEqualTo(IllegalStateException.class.getName());
+            assertThat(warns.getFirst().getThrowableProxy().getMessage()).isEqualTo("sink storage failure");
             assertThat(warns.get(1).getFormattedMessage()).contains("STDERR");
             assertThat(warns.get(1).getThrowableProxy()).isNotNull();
             assertThat(warns.get(1).getThrowableProxy().getClassName()).isEqualTo(IOException.class.getName());

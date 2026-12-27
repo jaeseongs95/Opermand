@@ -3,6 +3,7 @@ package io.github.jaeseongs95.opermand.app.execution;
 import java.nio.charset.StandardCharsets;
 import java.util.Objects;
 
+import org.jspecify.annotations.NonNull;
 import tools.jackson.databind.json.JsonMapper;
 
 import io.github.jaeseongs95.opermand.domain.redact.OutputRedactor;
@@ -52,7 +53,8 @@ final class OutputRendering {
 
         @Override
         public boolean equals(Object other) {
-            return other instanceof Rendered that && java.util.Arrays.equals(json, that.json) && java.util.Arrays.equals(text, that.text);
+            return other instanceof Rendered(byte[] otherJson, byte[] otherText)
+                && java.util.Arrays.equals(json, otherJson) && java.util.Arrays.equals(text, otherText);
         }
 
         @Override
@@ -61,7 +63,7 @@ final class OutputRendering {
         }
 
         @Override
-        public String toString() {
+        public @NonNull String toString() {
             return "Rendered[jsonBytes=" + json.length + ", textBytes=" + text.length + "]";
         }
     }

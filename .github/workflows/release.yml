@@ -25,10 +25,6 @@ jobs:
     permissions:
       contents: read
     timeout-minutes: 30
-    env:
-      NEXUS_MIRROR_URL: ${{ secrets.NEXUS_MIRROR_URL }}
-      NEXUS_MIRROR_USER: ${{ secrets.NEXUS_MIRROR_USER }}
-      NEXUS_MIRROR_PASSWORD: ${{ secrets.NEXUS_MIRROR_PASSWORD }}
     outputs:
       should_publish: ${{ steps.release_gate.outputs.should_publish }}
       release_tag: ${{ steps.release_gate.outputs.release_tag }}
@@ -37,10 +33,18 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: '.nvmrc'
+      - name: Configure npm Nexus mirror and install JS test dependencies
+        shell: bash
+        env:
+          NEXUS_MIRROR_URL: ${{ secrets.NEXUS_MIRROR_URL }}
+          NEXUS_NPM_TOKEN: ${{ secrets.NEXUS_NPM_TOKEN }}
+        run: |
+          bash .github/scripts/configure-nexus-npm-mirror.sh
+          npm ci --ignore-scripts --no-audit --no-fund
       - name: Verify release policy, tooling tests, and bilingual release notes
         id: release_gate
         env:
@@ -57,7 +61,7 @@ jobs:
           node --test packaging/release/*.test.mjs
 
           PROJECT_VERSION=$(sed -n 's/^version=//p' java/gradle.properties | head -n 1 | tr -d '\r')
-          if ! printf '%s\n' "$PROJECT_VERSION" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$'; then
+          if ! sh packaging/release/validate-semver.sh "$PROJECT_VERSION"; then
             echo "Invalid version in java/gradle.properties: $PROJECT_VERSION" >&2
             exit 1
           fi
@@ -102,7 +106,7 @@ jobs:
             printf 'should_publish=%s\n' "$SHOULD_PUBLISH"
             printf 'release_tag=%s\n' "$RELEASE_TAG"
           } >> "$GITHUB_OUTPUT"
-      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '25'
@@ -114,10 +118,18 @@ jobs:
             java/gradle/wrapper/gradle-wrapper.properties
       - name: Configure Gradle Nexus mirror
         shell: bash
+        env:
+          NEXUS_MIRROR_URL: ${{ secrets.NEXUS_MIRROR_URL }}
+          NEXUS_MIRROR_USER: ${{ secrets.NEXUS_MIRROR_USER }}
+          NEXUS_MIRROR_PASSWORD: ${{ secrets.NEXUS_MIRROR_PASSWORD }}
         run: bash .github/scripts/configure-nexus-gradle-mirror.sh
       - name: Warm up Gradle dependencies
         shell: bash
         working-directory: java
+        env:
+          NEXUS_MIRROR_URL: ${{ secrets.NEXUS_MIRROR_URL }}
+          NEXUS_MIRROR_USER: ${{ secrets.NEXUS_MIRROR_USER }}
+          NEXUS_MIRROR_PASSWORD: ${{ secrets.NEXUS_MIRROR_PASSWORD }}
         run: |
           set -euo pipefail
           chmod +x ./gradlew
@@ -142,15 +154,15 @@ jobs:
               exit "$status"
             fi
           done
-      - name: Run Admin UI JavaScript unit tests
-        run: |
-          node -v
-          node --test java/opermand-web/src/test/js/*.mjs
       - name: Verify Gradle test suite and dependency licenses
         working-directory: java
+        env:
+          NEXUS_MIRROR_URL: ${{ secrets.NEXUS_MIRROR_URL }}
+          NEXUS_MIRROR_USER: ${{ secrets.NEXUS_MIRROR_USER }}
+          NEXUS_MIRROR_PASSWORD: ${{ secrets.NEXUS_MIRROR_PASSWORD }}
         run: |
           chmod +x ./gradlew
-          ./gradlew --no-daemon --console=plain check checkDependencyLicenses -Pportal.test.require=posix,links
+          ./gradlew --no-daemon --console=plain --parallel --max-workers=2 check checkDependencyLicenses -Pportal.test.require=posix,links -Pportal.test.forks=2 -Pportal.test.cpus=1
 
   build:
     name: Build artifacts, release notes, and attest provenance
@@ -161,15 +173,11 @@ jobs:
       id-token: write
       attestations: write
     timeout-minutes: 30
-    env:
-      NEXUS_MIRROR_URL: ${{ secrets.NEXUS_MIRROR_URL }}
-      NEXUS_MIRROR_USER: ${{ secrets.NEXUS_MIRROR_USER }}
-      NEXUS_MIRROR_PASSWORD: ${{ secrets.NEXUS_MIRROR_PASSWORD }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: '.nvmrc'
@@ -183,7 +191,7 @@ jobs:
             echo "Release tag $RELEASE_TAG does not match java/gradle.properties version $PROJECT_VERSION" >&2
             exit 1
           fi
-      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '25'
@@ -195,10 +203,18 @@ jobs:
             java/gradle/wrapper/gradle-wrapper.properties
       - name: Configure Gradle Nexus mirror
         shell: bash
+        env:
+          NEXUS_MIRROR_URL: ${{ secrets.NEXUS_MIRROR_URL }}
+          NEXUS_MIRROR_USER: ${{ secrets.NEXUS_MIRROR_USER }}
+          NEXUS_MIRROR_PASSWORD: ${{ secrets.NEXUS_MIRROR_PASSWORD }}
         run: bash .github/scripts/configure-nexus-gradle-mirror.sh
       - name: Build JARs and packages
         shell: bash
         working-directory: java
+        env:
+          NEXUS_MIRROR_URL: ${{ secrets.NEXUS_MIRROR_URL }}
+          NEXUS_MIRROR_USER: ${{ secrets.NEXUS_MIRROR_USER }}
+          NEXUS_MIRROR_PASSWORD: ${{ secrets.NEXUS_MIRROR_PASSWORD }}
         run: |
           set -euo pipefail
           chmod +x ./gradlew
@@ -231,9 +247,15 @@ jobs:
           cp java/opermand-client/build/libs/opermand-client.jar dist/
           cp java/opermand-migrate/build/libs/opermand-migrate.jar dist/
           sh packaging/debian/build-deb.sh dist
-          docker run --rm -v "$PWD:/work" -w /work fedora:44@sha256:15da97ed9aa94dd3d92c3925eb89520f6c80e07ea7ee24cba848d1f8b6912b3e sh -eu -c '
+          docker run --rm -v "$PWD:/src:ro" -v "$PWD/dist:/out" fedora:44@sha256:15da97ed9aa94dd3d92c3925eb89520f6c80e07ea7ee24cba848d1f8b6912b3e sh -eu -c '
             dnf install -y -q rpm-build systemd-rpm-macros >/dev/null
-            sh packaging/rpm/build-rpm.sh dist
+            mkdir -p /tmp/work/java/opermand-server/build/libs /tmp/out
+            cp -a /src/packaging /tmp/work/packaging
+            cp /src/java/gradle.properties /tmp/work/java/gradle.properties
+            cp /src/java/opermand-server/build/libs/opermand-server.jar /tmp/work/java/opermand-server/build/libs/opermand-server.jar
+            cd /tmp/work
+            sh packaging/rpm/build-rpm.sh /tmp/out
+            cp /tmp/out/opermand-*.noarch.rpm /out/
           '
           (cd dist && sha256sum opermand-* opermand_* > SHA256SUMS.txt)
           cat dist/SHA256SUMS.txt
@@ -331,7 +353,7 @@ jobs:
           github_sha = os.environ["GITHUB_SHA"]
           release_tag = os.environ["RELEASE_TAG"]
 
-          if not re.fullmatch(r"v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?", release_tag):
+          if not re.fullmatch(r"v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z][0-9A-Za-z]*|[0-9A-Za-z]+(?:-[0-9A-Za-z]+)+)(?:\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z][0-9A-Za-z]*|[0-9A-Za-z]+(?:-[0-9A-Za-z]+)+))*)?", release_tag):
               raise SystemExit(f"Invalid RELEASE_TAG: {release_tag}")
           if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", gh_repo):
               raise SystemExit(f"Invalid GH_REPO: {gh_repo}")
@@ -358,8 +380,8 @@ jobs:
                   line = raw_line.strip()
                   if not line:
                       continue
-                  m = re.fullmatch(r"[0-9a-f]{64}\s+\*?([A-Za-z0-9._-]+)", line)
-                  if not m:
+                  m = re.fullmatch(r"[0-9a-f]{64}\s+\*?([A-Za-z0-9._~+^-]+)", line)
+                  if not m or m.group(1) in (".", "..") or ".." in m.group(1):
                       raise SystemExit(f"Malformed SHA256SUMS.txt line: {line}")
                   checksum_entries.append(m.group(1))
           expected_files = set(checksum_entries) | {"SHA256SUMS.txt"}
@@ -373,7 +395,7 @@ jobs:
           local_sizes = {}
           dist_paths = []
           for name in actual_entries:
-              if not re.fullmatch(r"[A-Za-z0-9._-]+", name):
+              if not re.fullmatch(r"[A-Za-z0-9._~+^-]+", name) or name in (".", "..") or ".." in name:
                   raise SystemExit(f"Unsafe dist filename: {name}")
               full_path = os.path.join("dist", name)
               st = os.lstat(full_path)
@@ -497,15 +519,17 @@ jobs:
 
           if published_existing is not None:
               print(f"Updating existing published release {release_tag} (id={published_existing['id']})")
-              run_cmd(["gh", "release", "upload", release_tag, *dist_paths, "--clobber", "--repo", gh_repo])
+              payload_paths = [p for p in dist_paths if os.path.basename(p) != "SHA256SUMS.txt"]
+              checksum_paths = [p for p in dist_paths if os.path.basename(p) == "SHA256SUMS.txt"]
+              run_cmd(["gh", "release", "upload", release_tag, *payload_paths, "--clobber", "--repo", gh_repo])
+              run_cmd(["gh", "release", "upload", release_tag, *checksum_paths, "--clobber", "--repo", gh_repo])
               edit_cmd = [
                   "gh", "release", "edit", release_tag,
                   "--title", release_tag,
                   "--notes-file", "release-meta/release-notes.md",
+                  "--prerelease" if expected_prerelease else "--prerelease=false",
                   "--repo", gh_repo,
               ]
-              if expected_prerelease:
-                  edit_cmd.append("--prerelease")
               run_cmd(edit_cmd)
           else:
               create_cmd = [

@@ -6,7 +6,6 @@ import java.io.IOException;
 import java.util.Objects;
 import org.apache.sshd.sftp.common.SftpConstants;
 import org.apache.sshd.sftp.common.SftpException;
-import org.springframework.stereotype.Component;
 
 /**
  * Turns the failure of one SFTP request into what the file transfer reports (stage 3 design 4.5, replacing the {@code errno} table of the 2.x file helper,
@@ -25,7 +24,6 @@ import org.springframework.stereotype.Component;
  * login account, so the operating system's own permission check is the first control, and the same check raised false refusals. The codes stay in
  * the enum for the compatibility of the contract. What remains is the race between the checks and the replacement, described in the transfer's class comment.
  */
-@Component
 public class SftpFailureClassifier {
 
     /** Which part of a path a request was about; the same status means something else for a parent directory, the target file and the temporary file. */

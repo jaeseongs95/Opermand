@@ -5,8 +5,6 @@ import java.util.Objects;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionOperations;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -67,7 +65,6 @@ import io.github.jaeseongs95.opermand.domain.id.ArtifactId;
  *
  * <p>The adapter hashes the bytes it read and the use case hashes the bytes it stored; a file whose two digests or sizes differ is not delivered.
  */
-@Service
 public class DownloadService {
 
     private static final Logger LOG = LoggerFactory.getLogger(DownloadService.class);
@@ -83,7 +80,6 @@ public class DownloadService {
     private final Clock clock;
     private final TransactionOperations writeTx;
 
-    @Autowired
     public DownloadService(ArtifactRegistry registry, ArtifactPayloadStore payloads, RemoteFileTransfer transfer, TransferSupport support, TransferOutcomes outcomes,
                            TransferLimits limits, StagingTimes times, Digester digester, Clock clock, PlatformTransactionManager transactionManager) {
         this(registry, payloads, transfer, support, outcomes, limits, times, digester, clock, new TransactionTemplate(transactionManager));
@@ -124,15 +120,15 @@ public class DownloadService {
         try {
             DiskCheck disk = DiskCheck.measure(payloads::usable);
             ArtifactSpec spec = reservationOf(job);
-            reservation = Objects.requireNonNull(writeTx.execute(status -> registry.reserve(spec, clock.instant(), disk)), "reservation");
+            reservation = Objects.requireNonNull(writeTx.execute(_ -> registry.reserve(spec, clock.instant(), disk)), "reservation");
         } catch (RequestRefusedException e) {
             return new DownloadExecution.NotStored(outcomes.portalFailure(e));
         }
-        if (!(reservation instanceof ArtifactReservation.Reserved reserved)) {
+        if (!(reservation instanceof ArtifactReservation.Reserved(ArtifactId id))) {
             return new DownloadExecution.NotStored(outcomes.reservationRefused(ArtifactRefusal.of(reservation)));
         }
 
-        ArtifactSink sink = new ArtifactSink(reserved.id(), payloads, registry, digester, writeTx);
+        ArtifactSink sink = new ArtifactSink(id, payloads, registry, digester, writeTx);
         DownloadResult result;
         try {
             result = transfer.download(new DownloadRequest(remote, input.remotePath(), access, pathPolicy, limits), sink, control);
@@ -140,29 +136,30 @@ public class DownloadService {
             // The artifact is given back and the exception goes on to DownloadOperationRunner, which settles it: a DispatchRefusedException of the dispatch guard, or a
             // RequestRefusedException of a step of the adapter before it touches the target (the Windows command wrapper in the link probe), as refused before dispatch; any other
             // exception as a local failure of the portal.
-            discard(reserved.id());
+            discard(id);
             throw e;
         }
         if (result instanceof DownloadResult.Fetched fetched) {
-            return stored(reserved.id(), sink, fetched, job.operationId());
+            return stored(id, sink, fetched, job.operationId());
         }
-        discard(reserved.id());
+        discard(id);
         if (sink.refusal().isPresent()) {
             // The target announced a size that the budget or the disk cannot take: the same answer as a refused reservation, now that the size is known.
             return new DownloadExecution.NotStored(outcomes.reservationRefused(ArtifactRefusal.of(sink.refusal().orElseThrow())));
         }
-        if (result instanceof DownloadResult.Failed failed && failed.cause() == TransferFailureCause.LOCAL_IO_FAILED && sink.status() instanceof SinkResult.Failed sinkFailed) {
+        if (result instanceof DownloadResult.Failed(TransferFailureCause cause) && cause == TransferFailureCause.LOCAL_IO_FAILED
+            && sink.status() instanceof SinkResult.Failed(Throwable sinkCause)) {
             // The adapter stopped because the sink failed; the use case, which owns the sink, knows the cause.
-            return new DownloadExecution.NotStored(outcomes.localFailure(sinkFailed.cause()));
+            return new DownloadExecution.NotStored(outcomes.localFailure(sinkCause));
         }
         return new DownloadExecution.NotStored(outcomes.download(result, limits.deadline()));
     }
 
     /** The adapter says the file was read to the end; the use case checks what it stored before the artifact is delivered. */
     private DownloadExecution stored(ArtifactId id, ArtifactSink sink, DownloadResult.Fetched fetched, OperationId operationId) {
-        if (sink.status() instanceof SinkResult.Failed failed) {
+        if (sink.status() instanceof SinkResult.Failed(Throwable cause)) {
             discard(id);
-            return new DownloadExecution.NotStored(outcomes.localFailure(failed.cause()));
+            return new DownloadExecution.NotStored(outcomes.localFailure(cause));
         }
         Digest actual = sink.digest();
         if (sink.writtenBytes() != fetched.size() || !actual.equals(fetched.sha256())) {
@@ -170,7 +167,7 @@ public class DownloadService {
             return new DownloadExecution.NotStored(outcomes.downloadNotStored("FILE_CHANGED", "The stored bytes are not what the target confirmed; nothing was delivered."));
         }
         try {
-            ArtifactRecord ready = Objects.requireNonNull(writeTx.execute(status -> {
+            ArtifactRecord ready = Objects.requireNonNull(writeTx.execute(_ -> {
                 ArtifactRecord completed = registry.completeDownload(id, actual);
                 return operationId != null ? registry.attachDownload(id, operationId) : completed;
             }), "ready");
@@ -210,9 +207,9 @@ public class DownloadService {
     /** Removes the bytes and the row, and so the charge. A failure here is logged. When it came after the row was set to {@code DELETING}, a later reap removes the row at once and the start-up check finishes it; when the row could not be set to {@code DELETING}, it stays and a reap removes it when it expires. */
     private void discard(ArtifactId id) {
         try {
-            writeTx.executeWithoutResult(status -> registry.beginDelete(id));
+            writeTx.executeWithoutResult(_ -> registry.beginDelete(id));
             payloads.delete(id);
-            writeTx.executeWithoutResult(status -> registry.release(id, ReleaseReason.REFUSED));
+            writeTx.executeWithoutResult(_ -> registry.release(id, ReleaseReason.REFUSED));
         } catch (RuntimeException e) {
             LOG.warn("The download artifact {} could not be discarded; a later reap or the start-up check removes it (at once when the removal had begun, otherwise at the expiry of the artifact)", id.value(), e);
         }

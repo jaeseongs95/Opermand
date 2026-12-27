@@ -45,7 +45,11 @@ import io.github.jaeseongs95.opermand.ssh.testkit.AdapterFixture;
 import io.github.jaeseongs95.opermand.ssh.testkit.EmbeddedSshServer;
 import io.github.jaeseongs95.opermand.ssh.testkit.ScriptedCommand;
 import jakarta.validation.Validation;
+import jakarta.validation.ValidatorFactory;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
+@VeridgerKind("INT")
 @Timeout(120)
 class MinaSshConnectionTesterAndPoolEvictTest {
 
@@ -65,6 +69,7 @@ class MinaSshConnectionTesterAndPoolEvictTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0856")
     @Test
     @DisplayName("MinaSshConnectionTester reports Reachable on valid handshake, closes session cleanly, and reports sanitized errors on failures")
     void testsConnectivityAndEvictsPoolSlots(@TempDir Path tempDir) throws IOException {
@@ -121,6 +126,7 @@ class MinaSshConnectionTesterAndPoolEvictTest {
         assertThat(((AcquireResult.Failed) second).failure().cause()).isEqualTo(ConnectFailureCause.AUTHENTICATION_FAILED);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0857")
     @Test
     @DisplayName("EnvironmentCredentialSource honors dynamic ProfileMetadataSource for cert and keychainEntry")
     void usesDynamicMetadataSource(@TempDir Path dir) throws IOException {
@@ -131,7 +137,10 @@ class MinaSshConnectionTesterAndPoolEvictTest {
             user = "ops"
             auth = "password"
             """, StandardCharsets.UTF_8);
-        ProfileCatalog catalog = new TomlProfileLoader(Validation.buildDefaultValidatorFactory().getValidator()).load(cfg);
+        ProfileCatalog catalog;
+        try (ValidatorFactory factory = Validation.buildDefaultValidatorFactory()) {
+            catalog = new TomlProfileLoader(factory.getValidator()).load(cfg);
+        }
 
         ProfileAlias dyn = new ProfileAlias("dyn_rw");
         ProfileMetadataSource metadata = alias -> alias.equals(dyn)

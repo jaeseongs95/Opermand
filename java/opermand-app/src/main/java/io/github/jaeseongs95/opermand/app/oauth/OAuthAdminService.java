@@ -6,14 +6,17 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.stereotype.Service;
+import org.springframework.dao.DataAccessException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import io.github.jaeseongs95.opermand.app.audit.AuditAction;
 import io.github.jaeseongs95.opermand.app.audit.AuditActorKind;
 import io.github.jaeseongs95.opermand.app.audit.AuditEvent;
+import io.github.jaeseongs95.opermand.app.audit.AuditFailedException;
 import io.github.jaeseongs95.opermand.app.audit.AuditLog;
 import io.github.jaeseongs95.opermand.app.audit.AuditSubject;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthRecords.ClientRow;
@@ -23,12 +26,14 @@ import io.github.jaeseongs95.opermand.domain.oauth.OAuthClientId;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthFamilyId;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthRegistrationKind;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthRevocationReason;
+import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 
 /**
  * Owner console management service for OAuth 2.1 clients, active token-family connections, and runtime policy updates.
  */
-@Service
 public final class OAuthAdminService {
+
+    private static final Logger LOG = LoggerFactory.getLogger(OAuthAdminService.class);
 
     private final OAuthRepository repository;
     private final OAuthUriPolicy uriPolicy;
@@ -39,6 +44,7 @@ public final class OAuthAdminService {
     private final TransactionTemplate readTx;
     private final Clock clock;
     private final SecureRandom random;
+    private final Object policyLock = new Object();
 
     public OAuthAdminService(
         OAuthServerRuntime runtime,
@@ -68,7 +74,7 @@ public final class OAuthAdminService {
     }
 
     public List<ClientRow> listClients() {
-        List<ClientRow> rows = readTx.execute(status -> repository.listClients());
+        List<ClientRow> rows = readTx.execute(_ -> repository.listClients());
         return rows == null ? List.of() : rows;
     }
 
@@ -79,8 +85,9 @@ public final class OAuthAdminService {
         String createdBy
     ) {
         String normalizedName = validateClientName(clientName);
-        List<String> normalizedUris = validateRedirectUris(redirectUris, OAuthRegistrationKind.MANUAL);
+        List<String> normalizedUris = validateManualRedirectUris(redirectUris);
         Objects.requireNonNull(authMethod, "authMethod");
+        requireValidActor(createdBy, "createdBy");
 
         OAuthClientId clientId = new OAuthClientId(OAuthProtocolConstants.CLIENT_ID_PREFIX + OAuthTokens.randomOpaqueToken(random, 16));
         String oneTimeSecret = authMethod.isConfidential()
@@ -92,8 +99,8 @@ public final class OAuthAdminService {
             clientId, secretHash, normalizedName, normalizedUris,
             OAuthRegistrationKind.MANUAL, authMethod, now, createdBy, null, null, null
         );
-        tx.executeWithoutResult(status -> repository.insertClient(row));
-        auditLog.append(new AuditEvent(
+        tx.executeWithoutResult(_ -> repository.insertClient(row));
+        appendAuditSafely(new AuditEvent(
             AuditAction.OAUTH_CLIENT_ADDED,
             new AuditSubject.OAuthSubject(clientId.value()),
             AuditActorKind.OWNER,
@@ -106,15 +113,16 @@ public final class OAuthAdminService {
     public ClientRow updateManualClient(OAuthClientId clientId, String clientName, List<String> redirectUris, String updatedBy) {
         Objects.requireNonNull(clientId, "clientId");
         String normalizedName = validateClientName(clientName);
-        List<String> normalizedUris = validateRedirectUris(redirectUris, OAuthRegistrationKind.MANUAL);
-        ClientRow updated = tx.execute(status -> {
+        List<String> normalizedUris = validateManualRedirectUris(redirectUris);
+        requireValidActor(updatedBy, "updatedBy");
+        ClientRow updated = tx.execute(_ -> {
             int count = repository.updateManualClient(clientId, normalizedName, normalizedUris);
             if (count != 1) {
                 throw new IllegalArgumentException("Active manual OAuth client not found: " + clientId.value());
             }
             return repository.findClient(clientId).orElseThrow();
         });
-        auditLog.append(new AuditEvent(
+        appendAuditSafely(new AuditEvent(
             AuditAction.OAUTH_CLIENT_EDITED,
             new AuditSubject.OAuthSubject(clientId.value()),
             AuditActorKind.OWNER,
@@ -126,8 +134,9 @@ public final class OAuthAdminService {
 
     public int revokeClient(OAuthClientId clientId, String revokedBy) {
         Objects.requireNonNull(clientId, "clientId");
+        requireValidActor(revokedBy, "revokedBy");
         Instant now = clock.instant();
-        RevokeClientCounts counts = tx.execute(status -> {
+        RevokeClientCounts counts = tx.execute(_ -> {
             // Revoke the client row first, then sweep pending handoffs -> unconsumed auth codes -> token families
             // in forward causal order so concurrent consent approvals or token exchanges cannot advance past revocation.
             int changed = repository.revokeClient(clientId, now, revokedBy);
@@ -140,7 +149,7 @@ public final class OAuthAdminService {
             return new RevokeClientCounts(families, codes, pending);
         });
         RevokeClientCounts resolved = counts == null ? new RevokeClientCounts(0, 0, 0) : counts;
-        auditLog.append(new AuditEvent(
+        appendAuditSafely(new AuditEvent(
             AuditAction.OAUTH_CLIENT_REVOKED,
             new AuditSubject.OAuthSubject(clientId.value()),
             AuditActorKind.OWNER,
@@ -153,18 +162,19 @@ public final class OAuthAdminService {
 
     public List<TokenFamilyRow> listActiveConnections() {
         Instant now = clock.instant();
-        List<TokenFamilyRow> rows = readTx.execute(status -> repository.listActiveTokenFamilies(now));
+        List<TokenFamilyRow> rows = readTx.execute(_ -> repository.listActiveTokenFamilies(now));
         return rows == null ? List.of() : rows;
     }
 
     public void revokeConnection(OAuthFamilyId familyId, String revokedBy) {
         Objects.requireNonNull(familyId, "familyId");
+        requireValidActor(revokedBy, "revokedBy");
         Instant now = clock.instant();
-        int changed = tx.execute(status -> repository.revokeTokenFamily(familyId, now, revokedBy, OAuthRevocationReason.OWNER_REVOKED));
+        int changed = tx.execute(_ -> repository.revokeTokenFamily(familyId, now, revokedBy, OAuthRevocationReason.OWNER_REVOKED));
         if (changed != 1) {
             throw new IllegalArgumentException("Active OAuth connection not found: " + familyId.value());
         }
-        auditLog.append(new AuditEvent(
+        appendAuditSafely(new AuditEvent(
             AuditAction.OAUTH_GRANT_REVOKED,
             new AuditSubject.OAuthSubject(familyId.value()),
             AuditActorKind.OWNER,
@@ -175,6 +185,7 @@ public final class OAuthAdminService {
 
     public boolean updateRuntimePolicy(OAuthRuntimePolicy next, String updatedBy) {
         Objects.requireNonNull(next, "next");
+        requireValidActor(updatedBy, "updatedBy");
         AuditEvent auditEvent = new AuditEvent(
             AuditAction.OAUTH_POLICY_UPDATED,
             new AuditSubject.OAuthSubject(OAuthProtocolConstants.SUBJECT_POLICY),
@@ -182,10 +193,27 @@ public final class OAuthAdminService {
             null,
             buildPolicyUpdateAuditNote(next, updatedBy)
         );
-        boolean persistedToEnv = policyPersistence != null && policyPersistence.persistPolicy(next);
-        policyHolder.update(next);
-        auditLog.append(auditEvent);
+        boolean persistedToEnv;
+        synchronized (policyLock) {
+            persistedToEnv = policyPersistence != null && policyPersistence.persistPolicy(next);
+            policyHolder.update(next);
+        }
+        appendAuditSafely(auditEvent);
         return persistedToEnv;
+    }
+
+    private void appendAuditSafely(AuditEvent event) {
+        try {
+            auditLog.append(event);
+        } catch (AuditFailedException | DataAccessException e) {
+            LOG.warn("Failed to append OAuth admin audit event {} for {}", event.action(), event.subject(), e);
+        }
+    }
+
+    static void requireValidActor(String actor, String field) {
+        if (actor != null && Utf8Text.hasInvalidOrHiddenCharacters(actor)) {
+            throw new IllegalArgumentException(field + " must not contain control, format, or invalid Unicode characters");
+        }
     }
 
     private static String buildPolicyUpdateAuditNote(OAuthRuntimePolicy next, String updatedBy) {
@@ -219,25 +247,35 @@ public final class OAuthAdminService {
         if (OAuthTokenService.containsControlOrFormatChar(raw)) {
             throw new IllegalArgumentException("client_name must not contain control or format characters");
         }
-        String trimmed = raw.trim();
+        Utf8Text text = new Utf8Text(raw);
+        if (text.isBlank()) {
+            throw new IllegalArgumentException("client_name must be 1..200 characters");
+        }
+        String trimmed = text.trimmed().value();
         if (trimmed.isEmpty() || trimmed.length() > 200) {
             throw new IllegalArgumentException("client_name must be 1..200 characters");
         }
         return trimmed;
     }
 
-    private List<String> validateRedirectUris(List<String> uris, OAuthRegistrationKind kind) {
+    private List<String> validateManualRedirectUris(List<String> uris) {
         if (uris == null || uris.isEmpty() || uris.size() > 10) {
             throw new IllegalArgumentException("Between 1 and 10 redirect_uris are required");
         }
         for (String raw : uris) {
-            if (raw != null && OAuthTokenService.containsControlOrFormatChar(raw)) {
+            if (raw == null) {
+                throw new IllegalArgumentException("Redirect URI must be 1..2000 characters");
+            }
+            if (OAuthTokenService.containsControlOrFormatChar(raw)) {
                 throw new IllegalArgumentException("redirect_uri must not contain control or format characters");
             }
+            if (new Utf8Text(raw).hasOuterWhitespace()) {
+                throw new IllegalArgumentException("Redirect URI must not have leading or trailing whitespace");
+            }
         }
-        List<String> cleaned = uris.stream().map(u -> u == null ? "" : u.trim()).distinct().toList();
+        List<String> cleaned = uris.stream().distinct().toList();
         for (String uri : cleaned) {
-            uriPolicy.validateRedirectUriForRegistration(uri, kind);
+            uriPolicy.validateRedirectUriForRegistration(uri, OAuthRegistrationKind.MANUAL);
         }
         return cleaned;
     }

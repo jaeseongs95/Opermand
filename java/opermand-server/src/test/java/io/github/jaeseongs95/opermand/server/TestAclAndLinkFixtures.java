@@ -3,8 +3,7 @@ package io.github.jaeseongs95.opermand.server;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.FileSystems;
+import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -17,12 +16,15 @@ import java.nio.file.attribute.PosixFilePermissions;
 import java.nio.file.attribute.UserPrincipal;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.TimeUnit;
+
+import io.github.jaeseongs95.opermand.testing.TestFsLinks;
 
 /**
- * OS-neutral filesystem test fixtures for {@code opermand-server} using standard Java NIO views and EAFP link creation.
+ * OS-neutral ACL test fixtures for {@code opermand-server}; directory-link and NTFS junction operations delegate to {@link TestFsLinks}.
  */
 public final class TestAclAndLinkFixtures {
+
+    static final int MAX_MKLINK_OUTPUT_BYTES = TestFsLinks.MAX_MKLINK_OUTPUT_BYTES;
 
     private TestAclAndLinkFixtures() {
     }
@@ -62,28 +64,39 @@ public final class TestAclAndLinkFixtures {
         throw new IllegalStateException("No non-owner UserPrincipal found in ancestor ACLs of " + file);
     }
 
-    /** Creates a directory symlink via NIO, falling back to an NTFS junction only when an ACL-only non-POSIX filesystem forbids unprivileged symlinks. */
     public static Path createDirectoryLink(Path link, Path target) throws IOException, InterruptedException {
-        try {
-            Files.createSymbolicLink(link, target);
-            return link;
-        } catch (UnsupportedOperationException | IOException e) {
-            if (!Files.getFileStore(target).supportsFileAttributeView("acl")
-                || FileSystems.getDefault().supportedFileAttributeViews().contains("posix")) {
-                throw e;
-            }
-            return createNtfsJunction(link, target);
-        }
+        return TestFsLinks.createDirectoryLink(link, target);
     }
 
-    /** Creates an unprivileged Windows NTFS junction through the single isolated fixture boundary. */
+    static Path existingAncestor(Path path) {
+        return TestFsLinks.existingAncestor(path);
+    }
+
     public static Path createNtfsJunction(Path link, Path target) throws IOException, InterruptedException {
-        Process p = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", link.toAbsolutePath().toString(), target.toAbsolutePath().toString())
-            .redirectErrorStream(true)
-            .start();
-        String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-        assertThat(p.waitFor(10, TimeUnit.SECONDS)).isTrue();
-        assertThat(p.exitValue()).as("mklink /J output: %s", out).isZero();
-        return link;
+        return TestFsLinks.createNtfsJunction(link, target);
+    }
+
+    record BoundedOutput(String text, boolean truncated) {
+    }
+
+    static BoundedOutput readBoundedOutput(InputStream in, int maxBytes) throws IOException {
+        TestFsLinks.BoundedOutput result = TestFsLinks.readBoundedOutput(in, maxBytes);
+        return new BoundedOutput(result.text(), result.truncated());
+    }
+
+    static String requireSafeJunctionCmdPath(Path path) {
+        return TestFsLinks.validateJunctionPath(path, "junction");
+    }
+
+    static String resolveCmdExecutable(String systemRootEnv, String windirEnv) {
+        String systemRoot = (systemRootEnv != null && !systemRootEnv.isBlank()) ? systemRootEnv : windirEnv;
+        if (systemRoot == null || systemRoot.isBlank()) {
+            throw new IllegalStateException("SystemRoot is not set; refusing bare cmd.exe lookup");
+        }
+        try {
+            return TestFsLinks.resolveWindowsCmdExe(systemRoot).toString();
+        } catch (IOException ex) {
+            throw new IllegalStateException("cmd.exe not found as a regular non-link file under " + systemRoot, ex);
+        }
     }
 }

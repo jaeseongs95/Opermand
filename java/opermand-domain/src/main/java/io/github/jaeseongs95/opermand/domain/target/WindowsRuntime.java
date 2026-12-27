@@ -27,8 +27,8 @@ public record WindowsRuntime(Setting<WindowsDirectory> workdir, Setting<WindowsP
         return !workdir.isGiven() && !python.isGiven();
     }
 
-    CanonicalForm describeTo(CanonicalForm form) {
+    void describeTo(CanonicalForm form) {
         workdir.describeTo(form, "windows.workdir", WindowsDirectory::value);
-        return python.describeTo(form, "windows.python", WindowsPythonExecutable::value);
+        python.describeTo(form, "windows.python", WindowsPythonExecutable::value);
     }
 }

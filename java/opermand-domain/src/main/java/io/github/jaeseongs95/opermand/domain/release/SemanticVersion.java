@@ -16,7 +16,7 @@ import java.util.regex.Pattern;
 public record SemanticVersion(int major, int minor, int patch, List<String> prerelease) implements Comparable<SemanticVersion> {
 
     private static final Pattern SHAPE = Pattern.compile(
-        "v?(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})(?:-([0-9A-Za-z.-]{1,64}))?(?:\\+[0-9A-Za-z.-]{1,64})?");
+        "v?(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})(?:-([0-9A-Za-z.-]{1,64}))?(?:\\+([0-9A-Za-z.-]{1,64}))?");
     private static final Pattern NUMERIC = Pattern.compile("[0-9]+");
 
     public SemanticVersion {
@@ -28,6 +28,9 @@ public record SemanticVersion(int major, int minor, int patch, List<String> prer
             if (identifier.isEmpty() || !identifier.chars().allMatch(c -> c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '-')) {
                 throw new IllegalArgumentException("A pre-release identifier is not empty and has only 0-9 A-Z a-z and a hyphen");
             }
+            if (hasLeadingZeroNumericIdentifier(identifier)) {
+                throw new IllegalArgumentException("A numeric pre-release identifier must not have a leading zero");
+            }
         }
     }
 
@@ -38,13 +41,25 @@ public record SemanticVersion(int major, int minor, int patch, List<String> prer
         if (!matcher.matches()) {
             return Optional.empty();
         }
+        String buildMeta = matcher.group(5);
+        if (buildMeta != null) {
+            for (String segment : buildMeta.split("\\.", -1)) {
+                if (segment.isEmpty()) {
+                    return Optional.empty();
+                }
+            }
+        }
         List<String> prerelease = matcher.group(4) == null ? List.of() : List.of(matcher.group(4).split("\\.", -1));
         for (String identifier : prerelease) {
-            if (identifier.isEmpty()) {
+            if (identifier.isEmpty() || hasLeadingZeroNumericIdentifier(identifier)) {
                 return Optional.empty();
             }
         }
         return Optional.of(new SemanticVersion(Integer.parseInt(matcher.group(1)), Integer.parseInt(matcher.group(2)), Integer.parseInt(matcher.group(3)), prerelease));
+    }
+
+    private static boolean hasLeadingZeroNumericIdentifier(String identifier) {
+        return identifier.length() > 1 && identifier.charAt(0) == '0' && NUMERIC.matcher(identifier).matches();
     }
 
     /** The version without a leading {@code v} and without build metadata, for example {@code 2.4.1-rc.1}. */

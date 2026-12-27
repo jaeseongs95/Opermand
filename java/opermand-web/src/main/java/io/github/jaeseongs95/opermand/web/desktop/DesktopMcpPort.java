@@ -3,6 +3,8 @@ package io.github.jaeseongs95.opermand.web.desktop;
 import java.util.Arrays;
 import java.util.Objects;
 
+import org.jspecify.annotations.NonNull;
+
 import io.github.jaeseongs95.opermand.domain.contract.CloseData;
 import io.github.jaeseongs95.opermand.domain.contract.FrameData;
 import io.github.jaeseongs95.opermand.domain.contract.InputReceipt;
@@ -68,7 +70,7 @@ public interface DesktopMcpPort {
         }
 
         @Override
-        public String toString() {
+        public @NonNull String toString() {
             return "ObservedFrame[frame=" + frame + ", pngBytes=" + pngBytes.length + "]";
         }
     }

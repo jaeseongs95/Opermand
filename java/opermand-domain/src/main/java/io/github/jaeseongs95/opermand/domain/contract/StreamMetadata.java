@@ -13,5 +13,8 @@ public record StreamMetadata(long receivedBytes, long retainedBytes, long cursor
         WireNumber.NON_NEGATIVE.require(receivedBytes, "receivedBytes");
         WireNumber.NON_NEGATIVE.require(retainedBytes, "retainedBytes");
         WireNumber.NON_NEGATIVE.require(cursor, "cursor");
+        if (retainedBytes > receivedBytes) {
+            throw new IllegalArgumentException("Stream retainedBytes must be <= receivedBytes");
+        }
     }
 }

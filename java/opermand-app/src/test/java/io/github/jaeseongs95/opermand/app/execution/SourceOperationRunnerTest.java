@@ -108,10 +108,13 @@ import io.github.jaeseongs95.opermand.domain.text.CommandText;
 import io.github.jaeseongs95.opermand.domain.text.SourceText;
 import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 import tools.jackson.databind.json.JsonMapper;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * Unit and boundary tests for {@link SourcePlanRegistry} and {@link SourceOperationRunner} (stage 4 design B-3).
  */
+@VeridgerKind("UNIT")
 class SourceOperationRunnerTest {
 
     private static final Instant NOW = Instant.parse("2026-11-27T06:00:00Z");
@@ -128,6 +131,7 @@ class SourceOperationRunnerTest {
     private final Digester digester = new Sha256Digester();
     private final JsonMapper json = JsonMapper.builder().build();
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3997")
     @Test
     @DisplayName("SourcePlanRegistry bounds entries by requestCapacity, consumes once on take, and clears on terminal event")
     void registryBoundsConsumesAndClearsOnTerminal() {
@@ -160,11 +164,18 @@ class SourceOperationRunnerTest {
         Operation pending = pendingSourceOperation(OP_ID_2, linux, s2, "[]", "/", Elevation.NONE);
         Operation expired = pending.expire(NOW.plusSeconds(60));
         registry.onTerminal(expired);
-        registry.remove(OP_ID_2);
+        assertThat(registry.size()).isZero();
+        assertThat(registry.totalBytes()).isZero();
+
+        // remove() independently clears an active non-terminal entry without going through onTerminal().
+        registry.register(OP_ID_3, s3);
+        assertThat(registry.size()).isEqualTo(1);
+        registry.remove(OP_ID_3);
         assertThat(registry.size()).isZero();
         assertThat(registry.totalBytes()).isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3998")
     @Test
     @DisplayName("missing private plan (after restart) is refused before dispatch with PRIVATE_PLAN at SOURCE_PLAN")
     void missingPrivatePlanRefusesBeforeDispatch() {
@@ -172,7 +183,7 @@ class SourceOperationRunnerTest {
         ResolvedTarget linux = resolvedLinux(Setting.unset());
         Operation op = startingSourceOperation(OP_ID, linux, source, "[]", "/", Elevation.NONE);
         AtomicInteger execCalls = new AtomicInteger();
-        SourceOperationRunner runner = runner(linux, new SourcePlanRegistry(4), (exec, sink, ctrl) -> {
+        SourceOperationRunner runner = runner(linux, new SourcePlanRegistry(4), (_, _, _) -> {
             execCalls.incrementAndGet();
             return new ExecutionReport(ExecutionOutcome.exited(0, List.of()), ExecutionTimeline.empty());
         }, new FakeManifestStore(false), new FakePayloadStore(digester));
@@ -186,6 +197,7 @@ class SourceOperationRunnerTest {
         assertThat(execCalls.get()).isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3999")
     @Test
     @DisplayName("tampered or mismatched source digest is refused with PRIVATE_PLAN at SOURCE_PLAN")
     void digestMismatchRefusesBeforeDispatch() {
@@ -196,7 +208,7 @@ class SourceOperationRunnerTest {
         SourcePlanRegistry registry = new SourcePlanRegistry(4);
         registry.register(OP_ID, different);
 
-        SourceOperationRunner runner = runner(linux, registry, (exec, sink, ctrl) -> new ExecutionReport(ExecutionOutcome.exited(0, List.of()), ExecutionTimeline.empty()),
+        SourceOperationRunner runner = runner(linux, registry, (_, _, _) -> new ExecutionReport(ExecutionOutcome.exited(0, List.of()), ExecutionTimeline.empty()),
             new FakeManifestStore(false), new FakePayloadStore(digester));
 
         assertThatThrownBy(() -> runner.run(op, CONTROL))
@@ -207,6 +219,7 @@ class SourceOperationRunnerTest {
         assertThat(registry.size()).isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4000")
     @Test
     @DisplayName("malformed argvJson is refused with INVALID_COMMAND at COMMAND_VALIDATION")
     void malformedArgvJsonRefuses() {
@@ -216,7 +229,7 @@ class SourceOperationRunnerTest {
             SourcePlanRegistry registry = new SourcePlanRegistry(4);
             registry.register(OP_ID, source);
             Operation op = startingSourceOperation(OP_ID, linux, source, badJson, "/", Elevation.NONE);
-            SourceOperationRunner runner = runner(linux, registry, (exec, sink, ctrl) -> new ExecutionReport(ExecutionOutcome.exited(0, List.of()), ExecutionTimeline.empty()),
+            SourceOperationRunner runner = runner(linux, registry, (_, _, _) -> new ExecutionReport(ExecutionOutcome.exited(0, List.of()), ExecutionTimeline.empty()),
                 new FakeManifestStore(false), new FakePayloadStore(digester));
             assertThatThrownBy(() -> runner.run(op, CONTROL)).as(badJson)
                 .isInstanceOfSatisfying(DispatchRefusedException.class, e -> {
@@ -226,6 +239,7 @@ class SourceOperationRunnerTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4001")
     @Test
     @DisplayName("Linux SOURCE runs with custom PosixPythonExecutable, parsed argv, cwd, and Elevation.SUDO")
     void linuxSourceRunsWithConfiguredInterpreterAndElevation() {
@@ -249,10 +263,10 @@ class SourceOperationRunnerTest {
             capturedWorkdir.set(workdir);
             return new PreparedCommand("prepared-linux", new StdinBytes(src.value().getBytes(StandardCharsets.UTF_8)), CommandKind.SOURCE);
         });
-        TargetPlatform windowsPlatform = new RecordingPlatform(TargetOs.WINDOWS, (s, a, w, r, e) -> {
+        TargetPlatform windowsPlatform = new RecordingPlatform(TargetOs.WINDOWS, (_, _, _, _, _) -> {
             throw new IllegalStateException("unexpected");
         });
-        SourceOperationRunner runner = new SourceOperationRunner((exec, sink, ctrl) -> {
+        SourceOperationRunner runner = new SourceOperationRunner((exec, _, _) -> {
             capturedExecution.set(exec);
             return new ExecutionReport(ExecutionOutcome.exited(0, List.of()), ExecutionTimeline.empty());
         }, id -> id.equals(LINUX_ID) ? new TargetLookup.Found(linux) : new TargetLookup.NotRegistered(id),
@@ -270,6 +284,7 @@ class SourceOperationRunnerTest {
         assertThat(registry.size()).isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4002")
     @Test
     @DisplayName("Windows SOURCE runs with WindowsPythonExecutable and DriveRoot cwd, and refuses when target lacks Python")
     void windowsSourceRunsWithInterpreterAndRefusesWithoutIt() {
@@ -282,15 +297,15 @@ class SourceOperationRunnerTest {
 
         AtomicReference<SourceRuntime> capturedRuntime = new AtomicReference<>();
         AtomicReference<WorkingDirectory> capturedWorkdir = new AtomicReference<>();
-        TargetPlatform linuxPlatform = new RecordingPlatform(TargetOs.LINUX, (s, a, w, r, e) -> {
+        TargetPlatform linuxPlatform = new RecordingPlatform(TargetOs.LINUX, (_, _, _, _, _) -> {
             throw new IllegalStateException("unexpected");
         });
-        TargetPlatform windowsPlatform = new RecordingPlatform(TargetOs.WINDOWS, (src, args, workdir, runtime, elevation) -> {
+        TargetPlatform windowsPlatform = new RecordingPlatform(TargetOs.WINDOWS, (src, _, workdir, runtime, _) -> {
             capturedRuntime.set(runtime);
             capturedWorkdir.set(workdir);
             return new PreparedCommand("prepared-win", new StdinBytes(src.value().getBytes(StandardCharsets.UTF_8)), CommandKind.SOURCE);
         });
-        SourceOperationRunner runner = new SourceOperationRunner((exec, sink, ctrl) -> new ExecutionReport(ExecutionOutcome.exited(0, List.of()), ExecutionTimeline.empty()),
+        SourceOperationRunner runner = new SourceOperationRunner((_, _, _) -> new ExecutionReport(ExecutionOutcome.exited(0, List.of()), ExecutionTimeline.empty()),
             id -> id.equals(WIN_ID) ? new TargetLookup.Found(winWithPy) : new TargetLookup.NotRegistered(id),
             new TargetPlatformRegistry(List.of(linuxPlatform, windowsPlatform)),
             outputWriter(new FakeManifestStore(false), new FakePayloadStore(digester)), ExecutionLimits.defaults(), registry, digester, json);
@@ -303,19 +318,20 @@ class SourceOperationRunnerTest {
         ResolvedTarget winNoPy = resolvedWindows(Setting.unset());
         Operation opNoPy = startingSourceOperation(OP_ID_2, winNoPy, source, "[]", "C:\\", Elevation.NONE);
         registry.register(OP_ID_2, source);
-        SourceOperationRunner noPyRunner = new SourceOperationRunner((exec, sink, ctrl) -> {
+        SourceOperationRunner missingPythonRunner = new SourceOperationRunner((_, _, _) -> {
             throw new AssertionError("must not execute");
         }, id -> id.equals(WIN_ID) ? new TargetLookup.Found(winNoPy) : new TargetLookup.NotRegistered(id),
             new TargetPlatformRegistry(List.of(linuxPlatform, windowsPlatform)),
             outputWriter(new FakeManifestStore(false), new FakePayloadStore(digester)), ExecutionLimits.defaults(), registry, digester, json);
 
-        assertThatThrownBy(() -> noPyRunner.run(opNoPy, CONTROL))
+        assertThatThrownBy(() -> missingPythonRunner.run(opNoPy, CONTROL))
             .isInstanceOfSatisfying(DispatchRefusedException.class, e -> {
                 assertThat(e.failure().reason()).isEqualTo(DispatchReason.TARGET_CHANGED);
                 assertThat(e.failure().stage()).isEqualTo(DispatchStage.TARGET_GUARD);
             });
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4003")
     @Test
     @DisplayName("output reservation refusal stops before executor, and executor RuntimeException abandons output")
     void outputRefusalAndExecutorFailureAbandonOutput() {
@@ -326,19 +342,19 @@ class SourceOperationRunnerTest {
         SourcePlanRegistry reg1 = new SourcePlanRegistry(4);
         reg1.register(OP_ID, source);
         AtomicInteger calls = new AtomicInteger();
-        SourceOperationRunner refusedRunner = runner(linux, reg1, (exec, sink, ctrl) -> {
+        SourceOperationRunner refusedRunner = runner(linux, reg1, (_, _, _) -> {
             calls.incrementAndGet();
             return new ExecutionReport(ExecutionOutcome.exited(0, List.of()), ExecutionTimeline.empty());
         }, new FakeManifestStore(true), new FakePayloadStore(digester));
 
         ExecutionReport refused = refusedRunner.run(op, CONTROL);
         assertThat(calls.get()).isZero();
-        assertThat(refused.outcome().remoteState().name()).isEqualTo("NOT_DISPATCHED");
+        assertThat(refused.outcome().remoteState()).isEqualTo(io.github.jaeseongs95.opermand.domain.operation.RemoteState.NOT_DISPATCHED);
 
         SourcePlanRegistry reg2 = new SourcePlanRegistry(4);
         reg2.register(OP_ID, source);
         FakeManifestStore manifests = new FakeManifestStore(false);
-        SourceOperationRunner failingRunner = runner(linux, reg2, (exec, sink, ctrl) -> {
+        SourceOperationRunner failingRunner = runner(linux, reg2, (_, _, _) -> {
             throw new IllegalStateException("transport boom");
         }, manifests, new FakePayloadStore(digester));
 
@@ -346,6 +362,7 @@ class SourceOperationRunnerTest {
         assertThat(manifests.markedUnavailable.get()).isTrue();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4004")
     @Test
     @DisplayName("non-SOURCE operation input throws IllegalArgumentException")
     void nonSourceInputThrows() {
@@ -355,11 +372,12 @@ class SourceOperationRunnerTest {
             cmd, new ConflictKey.None(), new Deadline.None());
         Operation op = Operation.admit(spec, OP_ID, NOW, Admission.of(DecisionReason.NO_MATCHING_RULE, OperationKind.COMMAND, 0L))
             .enqueue(new StartAuthority.Owner(), NOW).claim(NOW);
-        SourceOperationRunner runner = runner(linux, new SourcePlanRegistry(4), (e, s, c) -> new ExecutionReport(ExecutionOutcome.exited(0, List.of()), ExecutionTimeline.empty()),
+        SourceOperationRunner runner = runner(linux, new SourcePlanRegistry(4), (_, _, _) -> new ExecutionReport(ExecutionOutcome.exited(0, List.of()), ExecutionTimeline.empty()),
             new FakeManifestStore(false), new FakePayloadStore(digester));
         assertThatThrownBy(() -> runner.run(op, CONTROL)).isInstanceOf(IllegalArgumentException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4005")
     @Test
     @DisplayName("byte-length mismatch, missing target, and platform prepareSource refusal map to expected DispatchReason")
     void byteLengthMismatchMissingTargetAndPrepareFailure() {
@@ -371,7 +389,7 @@ class SourceOperationRunnerTest {
         SourcePlanRegistry lenReg = new SourcePlanRegistry(4);
         lenReg.register(OP_ID, shorter);
         Operation op = startingSourceOperation(OP_ID, linux, approved, "[]", "", Elevation.NONE);
-        SourceOperationRunner lenRunner = runner(linux, lenReg, (e, s, c) -> new ExecutionReport(ExecutionOutcome.exited(0, List.of()), ExecutionTimeline.empty()),
+        SourceOperationRunner lenRunner = runner(linux, lenReg, (_, _, _) -> new ExecutionReport(ExecutionOutcome.exited(0, List.of()), ExecutionTimeline.empty()),
             new FakeManifestStore(false), new FakePayloadStore(digester));
         assertThatThrownBy(() -> lenRunner.run(op, CONTROL))
             .isInstanceOfSatisfying(DispatchRefusedException.class, e -> {
@@ -382,12 +400,12 @@ class SourceOperationRunnerTest {
         // Target disappearing before dispatch refuses with TARGET_CHANGED / TARGET_GUARD.
         SourcePlanRegistry missingTargetReg = new SourcePlanRegistry(4);
         missingTargetReg.register(OP_ID, approved);
-        TargetPlatform linuxPlatform = new RecordingPlatform(TargetOs.LINUX, (src, args, w, r, e) ->
+        TargetPlatform linuxPlatform = new RecordingPlatform(TargetOs.LINUX, (_, _, _, _, _) ->
             new PreparedCommand("ok", new StdinBytes(new byte[0]), CommandKind.SOURCE));
-        TargetPlatform winPlatform = new RecordingPlatform(TargetOs.WINDOWS, (src, args, w, r, e) ->
+        TargetPlatform winPlatform = new RecordingPlatform(TargetOs.WINDOWS, (_, _, _, _, _) ->
             new PreparedCommand("ok", new StdinBytes(new byte[0]), CommandKind.SOURCE));
         SourceOperationRunner missingTargetRunner = new SourceOperationRunner(
-            (e, s, c) -> new ExecutionReport(ExecutionOutcome.exited(0, List.of()), ExecutionTimeline.empty()),
+            (_, _, _) -> new ExecutionReport(ExecutionOutcome.exited(0, List.of()), ExecutionTimeline.empty()),
             TargetLookup.NotRegistered::new,
             new TargetPlatformRegistry(List.of(linuxPlatform, winPlatform)),
             outputWriter(new FakeManifestStore(false), new FakePayloadStore(digester)),
@@ -402,12 +420,12 @@ class SourceOperationRunnerTest {
         for (RuntimeException failure : List.of(new IllegalArgumentException("bad arg"), new RequestRefusedException(CapacityErrorCode.REQUEST_CAPACITY_EXCEEDED))) {
             SourcePlanRegistry prepReg = new SourcePlanRegistry(4);
             prepReg.register(OP_ID, approved);
-            TargetPlatform failingLinux = new RecordingPlatform(TargetOs.LINUX, (src, args, w, r, e) -> {
+            TargetPlatform failingLinux = new RecordingPlatform(TargetOs.LINUX, (_, _, _, _, _) -> {
                 throw failure;
             });
             SourceOperationRunner prepRunner = new SourceOperationRunner(
-                (e, s, c) -> new ExecutionReport(ExecutionOutcome.exited(0, List.of()), ExecutionTimeline.empty()),
-                id -> new TargetLookup.Found(linux),
+                (_, _, _) -> new ExecutionReport(ExecutionOutcome.exited(0, List.of()), ExecutionTimeline.empty()),
+                _ -> new TargetLookup.Found(linux),
                 new TargetPlatformRegistry(List.of(failingLinux, winPlatform)),
                 outputWriter(new FakeManifestStore(false), new FakePayloadStore(digester)),
                 ExecutionLimits.defaults(), prepReg, digester, json);
@@ -419,6 +437,7 @@ class SourceOperationRunnerTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4006")
     @Test
     @DisplayName("RemoteCommandRun workdir resolution and OutputRendering.Rendered value semantics")
     void workdirResolutionAndRenderedValueSemantics() {
@@ -445,18 +464,21 @@ class SourceOperationRunnerTest {
         assertThat(RemoteCommandRun.parseWorkdir(PathSyntax.POSIX, "/")).isEqualTo(new WorkingDirectory.Default());
         assertThatThrownBy(() -> new WorkingDirectory.DriveRoot(new WindowsDirectory("C:\\work"))).isInstanceOf(IllegalArgumentException.class);
 
-        OutputRendering.Rendered r1 = new OutputRendering.Rendered("{\"a\":1}".getBytes(StandardCharsets.UTF_8), "ok".getBytes(StandardCharsets.UTF_8));
-        OutputRendering.Rendered r2 = new OutputRendering.Rendered("{\"a\":1}".getBytes(StandardCharsets.UTF_8), "ok".getBytes(StandardCharsets.UTF_8));
+        byte[] jsonBytes = "{\"a\":1}".getBytes(StandardCharsets.UTF_8);
+        byte[] textBytes = "ok".getBytes(StandardCharsets.UTF_8);
+        OutputRendering.Rendered r1 = new OutputRendering.Rendered(jsonBytes, textBytes);
+        OutputRendering.Rendered r2 = new OutputRendering.Rendered(jsonBytes, textBytes);
         OutputRendering.Rendered diffJson = new OutputRendering.Rendered("{\"a\":2}".getBytes(StandardCharsets.UTF_8), "ok".getBytes(StandardCharsets.UTF_8));
         OutputRendering.Rendered diffText = new OutputRendering.Rendered("{\"a\":1}".getBytes(StandardCharsets.UTF_8), "no".getBytes(StandardCharsets.UTF_8));
-        assertThat(r1).isEqualTo(r2).hasSameHashCodeAs(r2).isNotEqualTo(diffJson).isNotEqualTo(diffText).isNotEqualTo("other");
+        Object other = new Object();
+        assertThat(r1).isEqualTo(r2).hasSameHashCodeAs(r2).isNotEqualTo(diffJson).isNotEqualTo(diffText).isNotEqualTo(other);
         assertThat(r1.toString()).contains("jsonBytes=7").contains("textBytes=2");
     }
 
     private SourceOperationRunner runner(ResolvedTarget resolved, SourcePlanRegistry registry, RemoteExecutor executor, FakeManifestStore manifests, FakePayloadStore payloads) {
-        TargetPlatform linux = new RecordingPlatform(TargetOs.LINUX, (src, args, w, r, e) ->
+        TargetPlatform linux = new RecordingPlatform(TargetOs.LINUX, (src, _, _, _, _) ->
             new PreparedCommand("linux-src", new StdinBytes(src.value().getBytes(StandardCharsets.UTF_8)), CommandKind.SOURCE));
-        TargetPlatform windows = new RecordingPlatform(TargetOs.WINDOWS, (src, args, w, r, e) ->
+        TargetPlatform windows = new RecordingPlatform(TargetOs.WINDOWS, (src, _, _, _, _) ->
             new PreparedCommand("win-src", new StdinBytes(src.value().getBytes(StandardCharsets.UTF_8)), CommandKind.SOURCE));
         TargetSource targets = id -> id.equals(resolved.target().id()) ? new TargetLookup.Found(resolved) : new TargetLookup.NotRegistered(id);
         return new SourceOperationRunner(executor, targets, new TargetPlatformRegistry(List.of(linux, windows)), outputWriter(manifests, payloads),
@@ -464,7 +486,7 @@ class SourceOperationRunnerTest {
     }
 
     private CommandOutputWriter outputWriter(FakeManifestStore manifests, FakePayloadStore payloads) {
-        return new CommandOutputWriter(manifests, payloads, io.github.jaeseongs95.opermand.domain.redact.RedactedText::new, json, digester, CLOCK);
+        return new CommandOutputWriter(manifests, payloads, io.github.jaeseongs95.opermand.domain.redact.RedactedText::new, json, CLOCK);
     }
 
     private Operation pendingSourceOperation(OperationId id, ResolvedTarget resolved, SourceText source, String argvJson, String cwd, Elevation elevation) {

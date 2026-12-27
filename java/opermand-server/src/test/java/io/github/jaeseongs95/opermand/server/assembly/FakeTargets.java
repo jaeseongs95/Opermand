@@ -67,14 +67,6 @@ final class FakeTargets implements TargetSource, ConfiguredTargets {
         return List.of(linux.target(), windows.target());
     }
 
-    void changeLinux(String displayName) {
-        linux = build(LINUX_ID, "web-ro", "web-rw", TargetOs.LINUX, displayName);
-    }
-
-    void disableLinux() {
-        linuxEnabled = false;
-    }
-
     void reset() {
         linux = build(LINUX_ID, "web-ro", "web-rw", TargetOs.LINUX, "Web one");
         windows = build(WINDOWS_ID, "win-ro", "win-rw", TargetOs.WINDOWS, "Windows one");

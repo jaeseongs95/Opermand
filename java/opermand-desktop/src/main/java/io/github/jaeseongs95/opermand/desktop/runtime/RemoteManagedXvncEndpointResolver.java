@@ -64,6 +64,10 @@ public final class RemoteManagedXvncEndpointResolver implements DesktopSessionCo
     private static final int MAX_CAPTURE_BYTES = 4096;
     private static final int MIN_TCP_PORT = 1;
     private static final int MAX_TCP_PORT = 65_535;
+    private static final int MIN_XVNC_DISPLAY = 10;
+    private static final int MAX_XVNC_DISPLAY = 99;
+    private static final long MIN_XVNC_PID = 1L;
+    private static final long MAX_XVNC_PID = 4_194_304L;
     private static final int VNC_PASSWORD_LENGTH = 8;
     private static final String VNC_PASSWORD_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
     private static final Pattern LABELED_PORT = Pattern.compile("(?:^|\\R)RFB_PORT=(\\d{1,5})(?:\\R|$)");
@@ -186,9 +190,9 @@ public final class RemoteManagedXvncEndpointResolver implements DesktopSessionCo
         }
         TargetLookup lookup = targetSource.lookup(target.id());
         RemoteTarget remoteTarget;
-        if (lookup instanceof TargetLookup.Found found) {
-            Target current = found.target().target();
-            remoteTarget = new RemoteTarget(current.id(), found.target().revision(), current.writeProfile(), AccessMode.READ_WRITE);
+        if (lookup instanceof TargetLookup.Found(var resolved)) {
+            Target current = resolved.target();
+            remoteTarget = new RemoteTarget(current.id(), resolved.revision(), current.writeProfile(), AccessMode.READ_WRITE);
         } else if (lookup instanceof TargetLookup.Disabled) {
             TargetRevision teardownRevision = targetRevision != null ? targetRevision : TargetRevision.of("0".repeat(64));
             remoteTarget = new RemoteTarget(target.id(), teardownRevision, target.writeProfile(), AccessMode.READ_WRITE);
@@ -214,8 +218,8 @@ public final class RemoteManagedXvncEndpointResolver implements DesktopSessionCo
             );
             ExecutionOutcome outcome = report.outcome();
             if (outcome.reason() != ExecutionReason.EXIT
-                || !(outcome.exit() instanceof ExitStatus.Exited exited)
-                || exited.code() != 0) {
+                || !(outcome.exit() instanceof ExitStatus.Exited(int code))
+                || code != 0) {
                 LOG.warn(
                     "Remote Xvnc teardown for target {} (display={}, pid={}) did not exit cleanly: reason={}, exit={}, stderr={}",
                     target.id().value(),
@@ -245,7 +249,7 @@ public final class RemoteManagedXvncEndpointResolver implements DesktopSessionCo
 
     private void verifyTargetRevision(TargetId targetId, TargetRevision expectedRevision) {
         TargetLookup lookup = targetSource.lookup(targetId);
-        if (!(lookup instanceof TargetLookup.Found found) || !found.target().revision().equals(expectedRevision)) {
+        if (!(lookup instanceof TargetLookup.Found(var resolved)) || !resolved.revision().equals(expectedRevision)) {
             throw new DispatchRefusedException(
                 DispatchFailure.refused(DispatchReason.TARGET_CHANGED, DispatchStage.TARGET_GUARD)
             );
@@ -271,7 +275,7 @@ public final class RemoteManagedXvncEndpointResolver implements DesktopSessionCo
                 classifier.classify(DesktopErrorCode.DESKTOP_TUNNEL_UNAVAILABLE, true, ExecutionAttempt.UNKNOWN, "")
             );
         }
-        if (outcome.exit() instanceof ExitStatus.Exited exited && exited.code() == 0) {
+        if (outcome.exit() instanceof ExitStatus.Exited(int code) && code == 0) {
             return parseEndpoint(capture.stdoutText(), vncPassword);
         }
         String safeStderr = classifier.sanitizeDetail(capture.stderrText());
@@ -293,8 +297,8 @@ public final class RemoteManagedXvncEndpointResolver implements DesktopSessionCo
         if (candidate != null) {
             int port = Integer.parseInt(candidate);
             if (port >= MIN_TCP_PORT && port <= MAX_TCP_PORT) {
-                int display = parseOptionalInt(LABELED_DISPLAY.matcher(stdout), 10, 99, -1);
-                long pid = parseOptionalLong(LABELED_PID.matcher(stdout), 1L, 4_194_304L, -1L);
+                int display = parseOptionalDisplay(LABELED_DISPLAY.matcher(stdout));
+                long pid = parseOptionalPid(LABELED_PID.matcher(stdout));
                 String authDir = "";
                 Matcher dirMatcher = LABELED_AUTH_DIR.matcher(stdout);
                 if (dirMatcher.find()) {
@@ -308,20 +312,20 @@ public final class RemoteManagedXvncEndpointResolver implements DesktopSessionCo
         );
     }
 
-    private static int parseOptionalInt(Matcher matcher, int min, int max, int fallback) {
+    private static int parseOptionalDisplay(Matcher matcher) {
         if (!matcher.find()) {
-            return fallback;
+            return -1;
         }
         int parsed = Integer.parseInt(matcher.group(1));
-        return parsed >= min && parsed <= max ? parsed : fallback;
+        return parsed >= MIN_XVNC_DISPLAY && parsed <= MAX_XVNC_DISPLAY ? parsed : -1;
     }
 
-    private static long parseOptionalLong(Matcher matcher, long min, long max, long fallback) {
+    private static long parseOptionalPid(Matcher matcher) {
         if (!matcher.find()) {
-            return fallback;
+            return -1L;
         }
         long parsed = Long.parseLong(matcher.group(1));
-        return parsed >= min && parsed <= max ? parsed : fallback;
+        return parsed >= MIN_XVNC_PID && parsed <= MAX_XVNC_PID ? parsed : -1L;
     }
 
     private static String sanitizeAuthDir(String candidate) {

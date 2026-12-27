@@ -6,9 +6,6 @@ import java.util.Objects;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.scheduling.annotation.Scheduled;
-import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionOperations;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -23,7 +20,6 @@ import io.github.jaeseongs95.opermand.app.storage.ReapReport;
  * fails, nothing is deleted and the expired bytes stay as they are (a protection that fails keeps the expired output, and the application does not start without it).
  * An output that cannot be removed is counted and kept for the next run.
  */
-@Component
 public class OutputReaper {
 
     private static final Logger LOG = LoggerFactory.getLogger(OutputReaper.class);
@@ -35,7 +31,6 @@ public class OutputReaper {
     private final TransactionOperations readTx;
     private final TransactionOperations writeTx;
 
-    @Autowired
     public OutputReaper(OutputManifestStore manifests, OutputPayloadStore payloads, ReapGate gate, Clock clock, PlatformTransactionManager transactionManager) {
         this(manifests, payloads, gate, clock, readOnly(transactionManager), new TransactionTemplate(transactionManager));
     }
@@ -62,19 +57,19 @@ public class OutputReaper {
 
     /** One run. The scheduler calls {@link #reapOnSchedule()}; a caller that wants the report calls this. */
     public ReapReport reap() {
-        if (gate.permission() instanceof ReapPermission.Suspended suspended) {
-            return new ReapReport.Suspended(suspended.reason());
+        if (gate.permission() instanceof ReapPermission.Suspended(ReapPermission.SuspendReason reason)) {
+            return new ReapReport.Suspended(reason);
         }
         int removed = 0;
         int failed = 0;
-        List<OutputManifest> expiredOutputs = Objects.requireNonNull(readTx.execute(status -> manifests.expired(clock.instant())), "expired");
+        List<OutputManifest> expiredOutputs = Objects.requireNonNull(readTx.execute(_ -> manifests.expired(clock.instant())), "expired");
         for (OutputManifest expired : expiredOutputs) {
             if (expired.state() == OutputState.PENDING) {
                 continue;
             }
             try {
                 payloads.delete(expired.id());
-                writeTx.executeWithoutResult(status -> manifests.delete(expired.id()));
+                writeTx.executeWithoutResult(_ -> manifests.delete(expired.id()));
                 removed++;
             } catch (RuntimeException e) {
                 failed++;
@@ -85,7 +80,6 @@ public class OutputReaper {
     }
 
     /** One minute after the start and one minute after each run (the interval is a setting of stage 4). */
-    @Scheduled(initialDelay = 60_000L, fixedDelay = 60_000L)
     public void reapOnSchedule() {
         reap();
     }

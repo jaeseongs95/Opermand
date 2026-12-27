@@ -153,7 +153,8 @@
       "reason": "model-assisted risk evaluation (Jev) is excluded in 3.0; command policy rules are deterministic"
     }
   ],
-  "originPattern": "^https://(?:\\[[0-9a-f:]+\\]|[a-z0-9._-]+)(?::[1-9][0-9]{0,4})?$",
+  "originPattern": "^https://(?:\\[[0-9a-f:]+\\]|[a-z0-9._-]+)(?::[1-9][0-9]{0,4})?\\z",
+  "originPatternNote": "Syntactic pre-filter only; semantic validation (port 1..65535, IPv4/IPv6 literal syntax, IDNA/punycode label rules, and originMaxBytes) is enforced separately by AdminOrigin and verified by originVectors.",
   "originMaxBytes": 4096,
   "originVectors": [
     {

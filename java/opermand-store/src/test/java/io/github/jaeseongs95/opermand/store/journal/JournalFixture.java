@@ -56,7 +56,7 @@ final class JournalFixture {
         return Admission.of(DecisionReason.NO_MATCHING_RULE, spec.kind(), 0L);
     }
 
-    /** Stores the operation as pending, for the owner to decide (version 1: the first stored state is the judgement). */
+    /** Stores the operation as pending, for the owner to decide (version 1: the first stored state is the judgment). */
     Operation pending(OperationJournal journal, NewOperation spec) {
         return journal.accept(spec, review(spec)).operation();
     }

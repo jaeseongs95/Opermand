@@ -1,5 +1,8 @@
 package io.github.jaeseongs95.opermand.app.attachment;
 
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Collection;
@@ -41,9 +44,21 @@ public interface AttachmentStore {
      */
     byte[] decrypt(AttachmentMetadata metadata, AttachmentRole expectedRole);
 
-    /** Convenience wrapper decoding the verified plaintext as UTF-8. */
+    /** Convenience wrapper decoding the verified plaintext as strict UTF-8. */
     default String readUtf8(AttachmentMetadata metadata, AttachmentRole expectedRole) {
-        return new String(decrypt(metadata, expectedRole), StandardCharsets.UTF_8);
+        byte[] bytes = decrypt(metadata, expectedRole);
+        try {
+            return StandardCharsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(bytes))
+                .toString();
+        } catch (CharacterCodingException e) {
+            throw new AttachmentUnreadableException(
+                metadata.id(), expectedRole, AttachmentUnreadableException.Reason.CORRUPTED_ENVELOPE,
+                "Attachment payload is not valid UTF-8", e
+            );
+        }
     }
 
     /** Returns attachment ids present on disk whose last-modified instant is at or before {@code cutoff} (file-only). */

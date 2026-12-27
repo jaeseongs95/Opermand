@@ -10,9 +10,9 @@
     "files": [
       {
         "path": "native/freerdp-input/agni.c",
-        "digest": "sha256:ee976fc85892fc444a586cf1a9530b4148aae6d54dc7faa48cb23187aa2f6fef",
-        "size": 19704,
-        "lineCount": 672
+        "digest": "sha256:51f008aad2b44cd0ca9cb2bfe77306e59f942b6b84fc94abac10b5c292a33e43",
+        "size": 19748,
+        "lineCount": 673
       },
       {
         "path": "native/freerdp-input/agni.h",
@@ -22,27 +22,27 @@
       },
       {
         "path": "native/freerdp-input/test_agni.c",
-        "digest": "sha256:6b0071c9d56fdf91b6baa09eede029fcf0ec02d560e79c1239dea2d090dbf8d9",
-        "size": 12560,
-        "lineCount": 455
+        "digest": "sha256:4055c2f1382c4da36978ecf4bd9197ad4e542e34b929df213e05186726fba7e7",
+        "size": 13261,
+        "lineCount": 478
       }
     ],
-    "digest": "sha256:df3cdd0b095791e0ef4adb99ee24a5751a4ad88d7b225f29828eb04875a41fba"
+    "digest": "sha256:7b8b22756d8c38c179a3725c29b8cf75f2b749638277225ff94f3ddf25ea36a0"
   },
-  "afterDigest": "sha256:df3cdd0b095791e0ef4adb99ee24a5751a4ad88d7b225f29828eb04875a41fba",
-  "startedAt": "2026-12-13T22:41:01.350Z",
-  "finishedAt": "2026-12-13T22:41:01.415Z",
+  "afterDigest": "sha256:7b8b22756d8c38c179a3725c29b8cf75f2b749638277225ff94f3ddf25ea36a0",
+  "startedAt": "2026-12-27T08:07:45.033Z",
+  "finishedAt": "2026-12-27T08:07:45.125Z",
   "status": "PASS",
   "exitCode": 0,
   "signal": null,
-  "stdout": "AGNI native protocol: 110 cases passed; partial header/body, UTF8, BE oracle, short/EAGAIN ACK, guards, failed native sends, order, release, noReplay, EOF\n",
+  "stdout": "AGNI native protocol: 114 cases passed; partial header/body, UTF8, BE oracle, short/EAGAIN ACK, guards, failed native sends, order, release, noReplay, EOF, nullGuards\n",
   "stderr": "",
-  "stdoutDigest": "sha256:41bc083d064051f68bf6f0f472118b0b407b64c37e8f39b221102af238425ac4",
+  "stdoutDigest": "sha256:5835617f59f38a3643a4de65a0a7945c3ca8c917d8a7e55d319ca689101d3dd0",
   "stderrDigest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
   "timeoutMs": 30000,
   "executable": "./protocol-test",
   "nodeVersion": "native-C11-GCC13",
   "platform": "linux",
   "environmentNote": "TEST Ubuntu24.04 pinned Docker, ASan+UBSan, CPU1 RAM2GiB",
-  "digest": "sha256:e8a73ac47536257cfd6c4998c23afe5cd232e68d86d24e06a75f171f5a3fd179"
+  "digest": "sha256:7b0cb1d052cafee84ab19461406d9b68fc24934e5a036ecc8df1e3b71b7b8018"
 }

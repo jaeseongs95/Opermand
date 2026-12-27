@@ -16,7 +16,6 @@ import java.util.concurrent.ConcurrentHashMap;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -63,22 +62,27 @@ import io.github.jaeseongs95.opermand.domain.target.TargetOs;
 import io.github.jaeseongs95.opermand.domain.target.Toggle;
 import io.github.jaeseongs95.opermand.domain.target.TtyMode;
 import io.github.jaeseongs95.opermand.domain.target.WindowsRuntime;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class DesktopAdminHandlerTest {
 
+    private static final int MODE_1777 = 0x3FF;
     private static final Instant T0 = Instant.parse("2026-11-30T10:00:00Z");
 
     private final JsonMapper jsonMapper = JsonMapper.builder().build();
     private final Digester digester = new Sha256Digester();
     private final DesktopFailureClassifier classifier = new DesktopFailureClassifier();
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3527")
     @Test
     @DisplayName("Handles open, status, observe, input, authenticate, and close actions via JSON payloads")
-    void handlesAllDesktopActionsAndValidation(@TempDir Path tmpDir) throws Exception {
+    void handlesAllDesktopActionsAndValidation(@TempDir Path tmpDir) {
         Clock clock = Clock.fixed(T0, ZoneOffset.UTC);
         ResolvedTarget target = sampleRfbTarget();
         DesktopSessionCoordinator coordinator = newCoordinator(tmpDir, clock, target,
-            (req, ctrl) -> new ForwardOpenResult.Opened(new ForwardHandle() {
+            (_, _) -> new ForwardOpenResult.Opened(new ForwardHandle() {
                 @Override
                 public int localPort() {
                     return 45901;
@@ -193,70 +197,57 @@ class DesktopAdminHandlerTest {
         assertThat(closeDetail.get("closedForwards").asInt()).isEqualTo(1);
 
         // Additional malformed authenticate/input edge branches (non-boolean confirmed, non-string value, missing keysym down, integer overflow, bad action object)
-        assertThatThrownBy(() -> handler.handle("authenticate", jsonMapper.readTree(
-            "{\"sessionId\":\"s\",\"epoch\":1,\"frameId\":\"f\",\"geometryRevision\":1,\"sequence\":1,\"requestKey\":\"k1\",\"action\":\"sas\",\"confirmed\":\"yes\"}"
-        ), "admin:1")).isInstanceOf(RequestRefusedException.class);
-        assertThatThrownBy(() -> handler.handle("authenticate", jsonMapper.readTree(
-            "{\"sessionId\":\"s\",\"epoch\":1,\"frameId\":\"f\",\"geometryRevision\":1,\"sequence\":1,\"requestKey\":\"k1\",\"action\":\"credential\",\"confirmed\":true,\"value\":123}"
-        ), "admin:1")).isInstanceOf(RequestRefusedException.class);
-        assertThatThrownBy(() -> handler.handle("input", jsonMapper.readTree(
-            "{\"sessionId\":\"s\",\"epoch\":1,\"frameId\":\"f\",\"geometryRevision\":1,\"sequence\":1,\"requestKey\":\"k1\",\"actions\":[\"not-obj\"]}"
-        ), "admin:1")).isInstanceOf(RequestRefusedException.class);
-        assertThatThrownBy(() -> handler.handle("input", jsonMapper.readTree(
-            "{\"sessionId\":\"s\",\"epoch\":1,\"frameId\":\"f\",\"geometryRevision\":1,\"sequence\":1,\"requestKey\":\"k1\",\"actions\":[{\"type\":\"key\",\"keysym\":65,\"down\":\"true\"}]}"
-        ), "admin:1")).isInstanceOf(RequestRefusedException.class);
-        assertThatThrownBy(() -> handler.handle("input", jsonMapper.readTree(
-            "{\"sessionId\":\"s\",\"epoch\":1,\"frameId\":\"f\",\"geometryRevision\":1,\"sequence\":1,\"requestKey\":\"k1\",\"actions\":[{\"type\":\"pointer\",\"x\":999999999999,\"y\":0,\"buttons\":0}]}"
-        ), "admin:1")).isInstanceOf(RequestRefusedException.class);
-        assertThatThrownBy(() -> handler.handle("input", jsonMapper.readTree(
-            "{\"sessionId\":\"s\",\"epoch\":1,\"frameId\":\"f\",\"geometryRevision\":1,\"sequence\":1,\"requestKey\":\"k1\",\"actions\":[{\"type\":\"pointer\",\"x\":-1,\"y\":0,\"buttons\":0}]}"
-        ), "admin:1")).isInstanceOf(RequestRefusedException.class);
-        assertThatThrownBy(() -> handler.handle("input", jsonMapper.readTree(
-            "{\"sessionId\":\"s\",\"epoch\":1,\"frameId\":\"f\",\"geometryRevision\":1,\"sequence\":1,\"requestKey\":\"k1\",\"actions\":[{\"type\":\"text\",\"text\":\"" + "x".repeat(5000) + "\"}]}"
-        ), "admin:1")).isInstanceOf(RequestRefusedException.class);
-        assertThatThrownBy(() -> handler.handle("open", jsonMapper.readTree(
-            "{\"target\":\"linux-rfb\",\"expectedTargetRevision\":\"" + target.revision().hex() + "\",\"operationKey\":\"\"}"
-        ), "admin:1")).isInstanceOf(RequestRefusedException.class);
-        assertThatThrownBy(() -> handler.handle("status", jsonMapper.readTree("{\"sessionId\":123,\"epoch\":1}"), "admin:1"))
-            .isInstanceOf(RequestRefusedException.class);
-        assertThatThrownBy(() -> handler.handle("status", jsonMapper.readTree("{\"sessionId\":\"s\",\"epoch\":\"bad\"}"), "admin:1"))
-            .isInstanceOf(RequestRefusedException.class);
+        assertInvalidInput(handler, "authenticate",
+            "{\"sessionId\":\"s\",\"epoch\":1,\"frameId\":\"f\",\"geometryRevision\":1,\"sequence\":1,\"requestKey\":\"k1\",\"action\":\"sas\",\"confirmed\":\"yes\"}", "admin:1");
+        assertInvalidInput(handler, "authenticate",
+            "{\"sessionId\":\"s\",\"epoch\":1,\"frameId\":\"f\",\"geometryRevision\":1,\"sequence\":1,\"requestKey\":\"k1\",\"action\":\"credential\",\"confirmed\":true,\"value\":123}", "admin:1");
+        assertInvalidInput(handler, "input",
+            "{\"sessionId\":\"s\",\"epoch\":1,\"frameId\":\"f\",\"geometryRevision\":1,\"sequence\":1,\"requestKey\":\"k1\",\"actions\":[\"not-obj\"]}", "admin:1");
+        assertInvalidInput(handler, "input",
+            "{\"sessionId\":\"s\",\"epoch\":1,\"frameId\":\"f\",\"geometryRevision\":1,\"sequence\":1,\"requestKey\":\"k1\",\"actions\":[{\"type\":\"key\",\"keysym\":65,\"down\":\"true\"}]}", "admin:1");
+        assertInvalidInput(handler, "input",
+            "{\"sessionId\":\"s\",\"epoch\":1,\"frameId\":\"f\",\"geometryRevision\":1,\"sequence\":1,\"requestKey\":\"k1\",\"actions\":[{\"type\":\"pointer\",\"x\":999999999999,\"y\":0,\"buttons\":0}]}", "admin:1");
+        assertInvalidInput(handler, "input",
+            "{\"sessionId\":\"s\",\"epoch\":1,\"frameId\":\"f\",\"geometryRevision\":1,\"sequence\":1,\"requestKey\":\"k1\",\"actions\":[{\"type\":\"pointer\",\"x\":9223372036854775808,\"y\":0,\"buttons\":0}]}", "admin:1");
+        assertInvalidInput(handler, "input",
+            "{\"sessionId\":\"s\",\"epoch\":1,\"frameId\":\"f\",\"geometryRevision\":1,\"sequence\":1,\"requestKey\":\"k1\",\"actions\":[{\"type\":\"pointer\",\"x\":-9223372036854775809,\"y\":0,\"buttons\":0}]}", "admin:1");
+        assertInvalidInput(handler, "input",
+            "{\"sessionId\":\"s\",\"epoch\":1,\"frameId\":\"f\",\"geometryRevision\":1,\"sequence\":1,\"requestKey\":\"k1\",\"actions\":[{\"type\":\"pointer\",\"x\":-1,\"y\":0,\"buttons\":0}]}", "admin:1");
+        assertInvalidInput(handler, "input",
+            "{\"sessionId\":\"s\",\"epoch\":1,\"frameId\":\"f\",\"geometryRevision\":1,\"sequence\":1,\"requestKey\":\"k1\",\"actions\":[{\"type\":\"text\",\"text\":\"" + "x".repeat(5000) + "\"}]}", "admin:1");
+        assertInvalidInput(handler, "open",
+            "{\"target\":\"linux-rfb\",\"expectedTargetRevision\":\"" + target.revision().hex() + "\",\"operationKey\":\"\"}", "admin:1");
+        assertInvalidInput(handler, "status", "{\"sessionId\":123,\"epoch\":1}", "admin:1");
+        assertInvalidInput(handler, "status", "{\"sessionId\":\"s\",\"epoch\":\"bad\"}", "admin:1");
+        assertInvalidInput(handler, "status", "{\"sessionId\":\"s\",\"epoch\":9223372036854775808}", "admin:1");
+        assertInvalidInput(handler, "status", "{\"sessionId\":\"s\",\"epoch\":-9223372036854775809}", "admin:1");
 
         // Null payload, null owner, missing fields, null optionalText, non-string optionalText, missing/non-int/underflow int, >128 actions
         assertThatThrownBy(() -> handler.handle("open", null, "admin:1"))
-            .isInstanceOf(RequestRefusedException.class);
+            .isInstanceOf(RequestRefusedException.class)
+            .satisfies(ex -> assertThat(((RequestRefusedException) ex).code()).isEqualTo(DesktopErrorCode.DESKTOP_INVALID_INPUT));
         assertThatThrownBy(() -> handler.handle("open", jsonMapper.readTree("{}"), null))
-            .isInstanceOf(RequestRefusedException.class);
-        assertThatThrownBy(() -> handler.handle("status", jsonMapper.readTree("{\"epoch\":1}"), "admin:1"))
-            .isInstanceOf(RequestRefusedException.class);
-        assertThatThrownBy(() -> handler.handle("status", jsonMapper.readTree("{\"sessionId\":\"\",\"epoch\":1}"), "admin:1"))
-            .isInstanceOf(RequestRefusedException.class);
-        assertThatThrownBy(() -> handler.handle("status", jsonMapper.readTree("{\"sessionId\":\"s\"}"), "admin:1"))
-            .isInstanceOf(RequestRefusedException.class);
-        assertThatThrownBy(() -> handler.handle("open", jsonMapper.readTree(
-            "{\"target\":\"linux-rfb\",\"expectedTargetRevision\":\"" + target.revision().hex() + "\",\"operationKey\":123}"
-        ), "admin:1")).isInstanceOf(RequestRefusedException.class);
-        assertThatThrownBy(() -> handler.handle("authenticate", jsonMapper.readTree(
-            "{\"sessionId\":\"s\",\"epoch\":1,\"frameId\":\"f\",\"geometryRevision\":1,\"sequence\":1,\"requestKey\":\"k1\",\"action\":\"sas\"}"
-        ), "admin:1")).isInstanceOf(RequestRefusedException.class);
-        assertThatThrownBy(() -> handler.handle("input", jsonMapper.readTree(
-            "{\"sessionId\":\"s\",\"epoch\":1,\"frameId\":\"f\",\"geometryRevision\":1,\"sequence\":1,\"requestKey\":\"k1\"}"
-        ), "admin:1")).isInstanceOf(RequestRefusedException.class);
-        assertThatThrownBy(() -> handler.handle("input", jsonMapper.readTree(
-            "{\"sessionId\":\"s\",\"epoch\":1,\"frameId\":\"f\",\"geometryRevision\":1,\"sequence\":1,\"requestKey\":\"k1\",\"actions\":{}}"
-        ), "admin:1")).isInstanceOf(RequestRefusedException.class);
-        assertThatThrownBy(() -> handler.handle("input", jsonMapper.readTree(
-            "{\"sessionId\":\"s\",\"epoch\":1,\"frameId\":\"f\",\"geometryRevision\":1,\"sequence\":1,\"requestKey\":\"k1\",\"actions\":[{\"type\":\"key\",\"keysym\":65}]}"
-        ), "admin:1")).isInstanceOf(RequestRefusedException.class);
-        assertThatThrownBy(() -> handler.handle("input", jsonMapper.readTree(
-            "{\"sessionId\":\"s\",\"epoch\":1,\"frameId\":\"f\",\"geometryRevision\":1,\"sequence\":1,\"requestKey\":\"k1\",\"actions\":[{\"type\":\"pointer\",\"y\":0,\"buttons\":0}]}"
-        ), "admin:1")).isInstanceOf(RequestRefusedException.class);
-        assertThatThrownBy(() -> handler.handle("input", jsonMapper.readTree(
-            "{\"sessionId\":\"s\",\"epoch\":1,\"frameId\":\"f\",\"geometryRevision\":1,\"sequence\":1,\"requestKey\":\"k1\",\"actions\":[{\"type\":\"pointer\",\"x\":\"bad\",\"y\":0,\"buttons\":0}]}"
-        ), "admin:1")).isInstanceOf(RequestRefusedException.class);
-        assertThatThrownBy(() -> handler.handle("input", jsonMapper.readTree(
-            "{\"sessionId\":\"s\",\"epoch\":1,\"frameId\":\"f\",\"geometryRevision\":1,\"sequence\":1,\"requestKey\":\"k1\",\"actions\":[{\"type\":\"pointer\",\"x\":-999999999999,\"y\":0,\"buttons\":0}]}"
-        ), "admin:1")).isInstanceOf(RequestRefusedException.class);
+            .isInstanceOf(RequestRefusedException.class)
+            .satisfies(ex -> assertThat(((RequestRefusedException) ex).code()).isEqualTo(DesktopErrorCode.DESKTOP_INVALID_INPUT));
+        assertInvalidInput(handler, "status", "{\"epoch\":1}", "admin:1");
+        assertInvalidInput(handler, "status", "{\"sessionId\":\"\",\"epoch\":1}", "admin:1");
+        assertInvalidInput(handler, "status", "{\"sessionId\":\"s\"}", "admin:1");
+        assertInvalidInput(handler, "open",
+            "{\"target\":\"linux-rfb\",\"expectedTargetRevision\":\"" + target.revision().hex() + "\",\"operationKey\":123}", "admin:1");
+        assertInvalidInput(handler, "authenticate",
+            "{\"sessionId\":\"s\",\"epoch\":1,\"frameId\":\"f\",\"geometryRevision\":1,\"sequence\":1,\"requestKey\":\"k1\",\"action\":\"sas\"}", "admin:1");
+        assertInvalidInput(handler, "input",
+            "{\"sessionId\":\"s\",\"epoch\":1,\"frameId\":\"f\",\"geometryRevision\":1,\"sequence\":1,\"requestKey\":\"k1\"}", "admin:1");
+        assertInvalidInput(handler, "input",
+            "{\"sessionId\":\"s\",\"epoch\":1,\"frameId\":\"f\",\"geometryRevision\":1,\"sequence\":1,\"requestKey\":\"k1\",\"actions\":{}}", "admin:1");
+        assertInvalidInput(handler, "input",
+            "{\"sessionId\":\"s\",\"epoch\":1,\"frameId\":\"f\",\"geometryRevision\":1,\"sequence\":1,\"requestKey\":\"k1\",\"actions\":[{\"type\":\"key\",\"keysym\":65}]}", "admin:1");
+        assertInvalidInput(handler, "input",
+            "{\"sessionId\":\"s\",\"epoch\":1,\"frameId\":\"f\",\"geometryRevision\":1,\"sequence\":1,\"requestKey\":\"k1\",\"actions\":[{\"type\":\"pointer\",\"y\":0,\"buttons\":0}]}", "admin:1");
+        assertInvalidInput(handler, "input",
+            "{\"sessionId\":\"s\",\"epoch\":1,\"frameId\":\"f\",\"geometryRevision\":1,\"sequence\":1,\"requestKey\":\"k1\",\"actions\":[{\"type\":\"pointer\",\"x\":\"bad\",\"y\":0,\"buttons\":0}]}", "admin:1");
+        assertInvalidInput(handler, "input",
+            "{\"sessionId\":\"s\",\"epoch\":1,\"frameId\":\"f\",\"geometryRevision\":1,\"sequence\":1,\"requestKey\":\"k1\",\"actions\":[{\"type\":\"pointer\",\"x\":-999999999999,\"y\":0,\"buttons\":0}]}", "admin:1");
 
         StringBuilder tooManyActions = new StringBuilder("[");
         for (int i = 0; i < 129; i++) {
@@ -290,45 +281,64 @@ class DesktopAdminHandlerTest {
         ), "admin:2");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3528")
     @Test
     @DisplayName("DesktopAdminHandler maps start timeout to DESKTOP_START_TIMEOUT and expired lease to DESKTOP_EXPIRED")
-    void translatesStartTimeoutAndLeaseExpirationToDistinctErrorCodes(@TempDir Path tmpDir) throws Exception {
+    void translatesStartTimeoutAndLeaseExpirationToDistinctErrorCodes(@TempDir Path tmpDir) {
         Clock clock = Clock.fixed(T0, ZoneOffset.UTC);
         ResolvedTarget target = sampleRfbTarget();
         DesktopSessionCoordinator coordinator = newCoordinator(tmpDir, clock, target,
-            (req, ctrl) -> new ForwardOpenResult.Refused(TransferFailureCause.DEADLINE));
+            (_, _) -> new ForwardOpenResult.Refused(TransferFailureCause.DEADLINE));
         DesktopAdminHandler handler = new DesktopAdminHandler(coordinator, classifier, jsonMapper);
 
         String openJson = "{\"target\":\"linux-rfb\",\"expectedTargetRevision\":\"" + target.revision().hex() + "\"}";
         assertThatThrownBy(() -> handler.handle("open", jsonMapper.readTree(openJson), "admin:1"))
             .isInstanceOf(RequestRefusedException.class)
             .satisfies(ex -> assertThat(((RequestRefusedException) ex).code()).isEqualTo(DesktopErrorCode.DESKTOP_START_TIMEOUT));
+
+        // Expired lease maps to DESKTOP_EXPIRED
+        var now = new java.util.concurrent.atomic.AtomicReference<>(T0);
+        Clock mutableClock = new Clock() {
+            @Override
+            public java.time.ZoneId getZone() {
+                return ZoneOffset.UTC;
+            }
+
+            @Override
+            public Clock withZone(java.time.ZoneId zone) {
+                return this;
+            }
+
+            @Override
+            public java.time.Instant instant() {
+                return now.get();
+            }
+        };
+        RemoteForwarder expForwarder = (_, _) -> new ForwardOpenResult.Opened(new io.github.jaeseongs95.opermand.app.remote.ForwardHandle() {
+            @Override
+            public int localPort() {
+                return 19090;
+            }
+
+            @Override
+            public io.github.jaeseongs95.opermand.domain.operation.CleanupState release() {
+                return io.github.jaeseongs95.opermand.domain.operation.CleanupState.COMPLETE;
+            }
+        });
+        DesktopSessionCoordinator expCoordinator = newCoordinator(tmpDir, mutableClock, target, expForwarder);
+        DesktopAdminHandler expHandler = new DesktopAdminHandler(expCoordinator, classifier, jsonMapper);
+        DesktopActionOutcome opened = expHandler.handle("open", jsonMapper.readTree(openJson), "admin:exp");
+        now.set(T0.plus(Duration.ofHours(2)));
+        assertThatThrownBy(() -> expHandler.handle("observe",
+            jsonMapper.readTree("{\"sessionId\":\"" + opened.sessionId() + "\",\"epoch\":" + opened.epoch() + "}"), "admin:exp"))
+            .isInstanceOf(RequestRefusedException.class)
+            .satisfies(ex -> assertThat(((RequestRefusedException) ex).code()).isEqualTo(DesktopErrorCode.DESKTOP_EXPIRED));
     }
 
-    @Test
-    @DisplayName("DesktopRuntimeConfiguration wires all beans cleanly in Spring ApplicationContextRunner")
-    void springConfigurationWiresCleanly() {
-        InMemoryLeaseStore store = new InMemoryLeaseStore();
-        Clock clock = Clock.fixed(T0, ZoneOffset.UTC);
-        DesktopLeaseService leaseService = new DesktopLeaseService(store, digester, clock);
-        TargetSource targetSource = TargetLookup.NotRegistered::new;
-
-        new ApplicationContextRunner()
-            .withUserConfiguration(DesktopRuntimeConfiguration.class)
-            .withBean(DesktopLeaseService.class, () -> leaseService)
-            .withBean(TargetSource.class, () -> targetSource)
-            .withBean(Digester.class, () -> digester)
-            .withBean(Clock.class, () -> clock)
-            .withBean(JsonMapper.class, () -> jsonMapper)
-            .run(ctx -> {
-                assertThat(ctx).hasNotFailed();
-                assertThat(ctx).hasSingleBean(DesktopRuntimeConfiguration.class);
-                assertThat(ctx).hasSingleBean(DesktopFailureClassifier.class);
-                assertThat(ctx).hasSingleBean(X11PreflightCheck.class);
-                assertThat(ctx).hasSingleBean(OwnedForwardRegistry.class);
-                assertThat(ctx).hasSingleBean(DesktopSessionCoordinator.class);
-                assertThat(ctx).hasSingleBean(DesktopAdminHandler.class);
-            });
+    private void assertInvalidInput(DesktopAdminHandler handler, String action, String json, String owner) {
+        assertThatThrownBy(() -> handler.handle(action, jsonMapper.readTree(json), owner))
+            .isInstanceOf(RequestRefusedException.class)
+            .satisfies(ex -> assertThat(((RequestRefusedException) ex).code()).isEqualTo(DesktopErrorCode.DESKTOP_INVALID_INPUT));
     }
 
     private DesktopSessionCoordinator newCoordinator(
@@ -338,7 +348,7 @@ class DesktopAdminHandlerTest {
         RemoteForwarder forwarder
     ) {
         DesktopLeaseService leaseService = new DesktopLeaseService(new InMemoryLeaseStore(), digester, clock);
-        TargetSource targetSource = id -> new TargetLookup.Found(target);
+        TargetSource targetSource = _ -> new TargetLookup.Found(target);
         RfbClientPort fakeClient = new RfbClientPort() {
             @Override
             public DesktopFrame observe(Duration timeout) {
@@ -373,9 +383,9 @@ class DesktopAdminHandlerTest {
             Duration.ofSeconds(5), Duration.ofSeconds(2), 2, 1, 4_194_304, true, tmpDir
         );
         return new DesktopSessionCoordinator(
-            leaseService, targetSource, forwarder, (h, p, o, c) -> fakeClient,
+            leaseService, targetSource, forwarder, (_, _, _, _) -> fakeClient,
             new OwnedForwardRegistry(classifier, clock),
-            new X11PreflightCheck(tmpDir, classifier, path -> new X11PreflightCheck.ModeResult.PosixMode(01777)),
+            new X11PreflightCheck(tmpDir, classifier, _ -> new X11PreflightCheck.ModeResult.PosixMode(MODE_1777)),
             classifier, digester, clock, settings
         );
     }
@@ -430,21 +440,36 @@ class DesktopAdminHandlerTest {
 
         @Override
         public boolean closeIfOpen(String sessionId, long expectedVersion, Instant closedAt) {
-            DesktopLeaseRecord current = bySession.get(sessionId);
-            if (current == null || current.state() != DesktopLeaseState.OPEN || current.version() != expectedVersion) {
-                return false;
-            }
-            bySession.put(sessionId, new DesktopLeaseRecord(
-                current.sessionId(), current.operationKey(), current.inputDigest(), current.targetId(),
-                current.targetRevision(), current.backend(), current.epoch(), DesktopLeaseState.CLOSED,
-                current.openedAt(), current.expiresAt(), closedAt, current.version() + 1L
-            ));
-            return true;
+            java.util.concurrent.atomic.AtomicBoolean updated = new java.util.concurrent.atomic.AtomicBoolean();
+            bySession.computeIfPresent(sessionId, (_, current) -> {
+                if (current.state() != DesktopLeaseState.OPEN || current.version() != expectedVersion) {
+                    return current;
+                }
+                updated.set(true);
+                return new DesktopLeaseRecord(
+                    current.sessionId(), current.operationKey(), current.inputDigest(), current.targetId(),
+                    current.targetRevision(), current.backend(), current.epoch(), DesktopLeaseState.CLOSED,
+                    current.openedAt(), current.expiresAt(), closedAt, current.version() + 1L
+                );
+            });
+            return updated.get();
         }
 
         @Override
         public boolean expireIfOpen(String sessionId, long expectedVersion, Instant expiredAt) {
-            return false;
+            java.util.concurrent.atomic.AtomicBoolean updated = new java.util.concurrent.atomic.AtomicBoolean();
+            bySession.computeIfPresent(sessionId, (_, current) -> {
+                if (current.state() != DesktopLeaseState.OPEN || current.version() != expectedVersion) {
+                    return current;
+                }
+                updated.set(true);
+                return new DesktopLeaseRecord(
+                    current.sessionId(), current.operationKey(), current.inputDigest(), current.targetId(),
+                    current.targetRevision(), current.backend(), current.epoch(), DesktopLeaseState.EXPIRED,
+                    current.openedAt(), current.expiresAt(), expiredAt, current.version() + 1L
+                );
+            });
+            return updated.get();
         }
 
         @Override

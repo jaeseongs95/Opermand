@@ -22,7 +22,7 @@ public record ArtifactRefusal(ErrorCode code, ArtifactReservation.Failure detail
     /** Converts a non-reserved {@link ArtifactReservation} into a refusal carrying its code and numeric failure details. */
     public static ArtifactRefusal of(ArtifactReservation reservation) {
         return switch (Objects.requireNonNull(reservation, "reservation")) {
-            case ArtifactReservation.Reserved reserved -> throw new IllegalArgumentException("A reserved artifact is not a refusal");
+            case ArtifactReservation.Reserved _ -> throw new IllegalArgumentException("A reserved artifact is not a refusal");
             case ArtifactReservation.BudgetExceeded budget -> new ArtifactRefusal(ExecutionErrorCode.ARTIFACT_QUOTA, budget);
             case ArtifactReservation.DiskSpaceInsufficient disk -> new ArtifactRefusal(ExecutionErrorCode.ARTIFACT_STORAGE_FULL, disk);
             case ArtifactReservation.FileTooLarge large -> new ArtifactRefusal(ArtifactErrorCode.FILE_TOO_LARGE, large);

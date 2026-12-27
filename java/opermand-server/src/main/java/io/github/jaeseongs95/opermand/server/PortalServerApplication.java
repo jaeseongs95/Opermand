@@ -1,10 +1,12 @@
 package io.github.jaeseongs95.opermand.server;
 
 import java.io.UncheckedIOException;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -20,6 +22,7 @@ import org.springframework.core.env.MutablePropertySources;
 import org.springframework.core.env.PropertySource;
 import org.springframework.core.env.SimpleCommandLinePropertySource;
 import org.springframework.core.env.StandardEnvironment;
+import org.springframework.core.task.SimpleAsyncTaskExecutor;
 
 import io.github.jaeseongs95.opermand.app.storage.UnsafeStorageException;
 import io.github.jaeseongs95.opermand.server.config.SecretEnvFileLoader;
@@ -38,6 +41,8 @@ public final class PortalServerApplication {
 
     private static final Logger LOG = LoggerFactory.getLogger(PortalServerApplication.class);
     static final String WINDOWS_SERVICE_FLAG = "--opermand.windows-service=true";
+    public static final long SHUTDOWN_PHASE_SECONDS = 30L;
+    public static final long PARENT_SHUTDOWN_SECONDS = 10L;
 
     private static final String MCP_EXCLUDES = String.join(",",
         "org.springframework.boot.security.oauth2.client.autoconfigure.OAuth2ClientAutoConfiguration",
@@ -63,7 +68,7 @@ public final class PortalServerApplication {
     public PortalServerApplication() {
     }
 
-    public static void main(String[] args) {
+    static void main(String[] args) {
         PortalServerApplication app = new PortalServerApplication();
         if (hasWindowsServiceFlag(args)) {
             try {
@@ -117,7 +122,7 @@ public final class PortalServerApplication {
             env.getPropertySources().addFirst(new SimpleCommandLinePropertySource(safeArgs));
         }
         try {
-            new SecretEnvFileLoader().postProcessEnvironment(env, null);
+            new SecretEnvFileLoader().loadFromEnvironment(env);
         } catch (IllegalArgumentException | IllegalStateException | UncheckedIOException | UnsafeStorageException ex) {
             LOG.debug("Ignoring invalid secret env file while resolving startup failure dataDir", ex);
         }
@@ -129,11 +134,36 @@ public final class PortalServerApplication {
             return null;
         }
         String trimmed = rawDataDir.trim();
-        if (PrivateFileVault.isUncOrDevicePath(trimmed)) {
-            LOG.warn("Ignoring unsafe UNC or device BRIDGE_DATA_DIR while resolving startup failure dataDir");
+        if (trimmed.isEmpty() || hasInvalidDataDirChars(trimmed) || PrivateFileVault.isUncOrDevicePath(trimmed)) {
+            LOG.warn("Ignoring blank or unsafe BRIDGE_DATA_DIR while resolving startup failure dataDir");
             return null;
         }
-        return Path.of(trimmed);
+        try {
+            return Path.of(trimmed);
+        } catch (InvalidPathException ex) {
+            LOG.warn("Ignoring invalid BRIDGE_DATA_DIR while resolving startup failure dataDir ({})", ex.getClass().getSimpleName());
+            return null;
+        }
+    }
+
+    private static boolean hasInvalidDataDirChars(String path) {
+        for (int i = 0; i < path.length(); i++) {
+            char c = path.charAt(i);
+            if (c < 0x20 || c == 0x7F || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*'
+                || (c == ':' && !isWindowsDriveColon(path, i))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isWindowsDriveColon(String path, int index) {
+        if (index != 1 || path.length() < 3) {
+            return false;
+        }
+        char drive = path.charAt(0);
+        char sep = path.charAt(2);
+        return ((drive >= 'A' && drive <= 'Z') || (drive >= 'a' && drive <= 'z')) && (sep == '\\' || sep == '/');
     }
 
     static boolean hasWindowsServiceFlag(String[] args) {
@@ -197,17 +227,19 @@ public final class PortalServerApplication {
         ConfigurableApplicationContext parent = new SpringApplicationBuilder(PortalParentConfiguration.class)
             .web(WebApplicationType.NONE)
             .bannerMode(Banner.Mode.OFF)
+            .registerShutdownHook(false)
             .properties(parentProps)
             .run(safeArgs);
 
         boolean started = false;
         ConfigurableApplicationContext mcp = null;
         ConfigurableApplicationContext admin = null;
+        Throwable startupFailure = null;
         try {
             Map<String, Object> mcpProps = new LinkedHashMap<>();
             mcpProps.put("spring.main.banner-mode", "off");
             mcpProps.put("server.shutdown", "graceful");
-            mcpProps.put("spring.lifecycle.timeout-per-shutdown-phase", "30s");
+            mcpProps.put("spring.lifecycle.timeout-per-shutdown-phase", SHUTDOWN_PHASE_SECONDS + "s");
             mcpProps.put("spring.ai.mcp.server.enabled", "true");
             mcpProps.put("spring.ai.mcp.server.protocol", "STREAMABLE");
             mcpProps.put("spring.ai.mcp.server.version", resolveVersion());
@@ -226,6 +258,7 @@ public final class PortalServerApplication {
                 .parent(parent)
                 .web(WebApplicationType.SERVLET)
                 .bannerMode(Banner.Mode.OFF)
+                .registerShutdownHook(false)
                 .properties(mcpProps);
             if (extraMcpSources != null && extraMcpSources.length > 0) {
                 mcpBuilder.sources(extraMcpSources);
@@ -235,7 +268,7 @@ public final class PortalServerApplication {
             Map<String, Object> adminProps = new LinkedHashMap<>();
             adminProps.put("spring.main.banner-mode", "off");
             adminProps.put("server.shutdown", "graceful");
-            adminProps.put("spring.lifecycle.timeout-per-shutdown-phase", "30s");
+            adminProps.put("spring.lifecycle.timeout-per-shutdown-phase", SHUTDOWN_PHASE_SECONDS + "s");
             adminProps.put("spring.ai.mcp.server.enabled", "false");
             adminProps.put("spring.autoconfigure.exclude", ADMIN_EXCLUDES);
             if (adminOverrides != null) {
@@ -246,6 +279,7 @@ public final class PortalServerApplication {
                 .parent(parent)
                 .web(WebApplicationType.SERVLET)
                 .bannerMode(Banner.Mode.OFF)
+                .registerShutdownHook(false)
                 .properties(adminProps);
             if (extraAdminSources != null && extraAdminSources.length > 0) {
                 adminBuilder.sources(extraAdminSources);
@@ -253,13 +287,22 @@ public final class PortalServerApplication {
             admin = adminBuilder.run(safeArgs);
 
             parent.publishEvent(new PortalLifecycle.ReadyEvent());
+            Thread shutdownHook = null;
+            if (Boolean.parseBoolean(String.valueOf(parentProps.getOrDefault("opermand.lifecycle.exit-jvm-on-shutdown", "false")))) {
+                ConfigurableApplicationContext finalAdmin = admin;
+                ConfigurableApplicationContext finalMcp = mcp;
+                shutdownHook = new org.springframework.scheduling.concurrent.CustomizableThreadFactory("opermand-shutdown-hook-")
+                    .newThread(() -> closeContextsInOrder(finalAdmin, finalMcp, parent, null));
+                Runtime.getRuntime().addShutdownHook(shutdownHook);
+            }
             started = true;
-            return new RunningPortal(parent, mcp, admin);
+            return new RunningPortal(parent, mcp, admin, shutdownHook);
+        } catch (RuntimeException | Error ex) {
+            startupFailure = ex;
+            throw ex;
         } finally {
             if (!started) {
-                closeQuietly(admin);
-                closeQuietly(mcp);
-                closeQuietly(parent);
+                closeContextsInOrder(admin, mcp, parent, startupFailure);
             }
         }
     }
@@ -278,21 +321,72 @@ public final class PortalServerApplication {
     }
 
     static String resolveVersion(String implementationVersion) {
-        return (implementationVersion == null || implementationVersion.isBlank()) ? "4.5.3" : implementationVersion.trim();
+        return (implementationVersion == null || implementationVersion.isBlank()) ? "4.5.4" : implementationVersion.trim();
     }
 
-    private void closeQuietly(ConfigurableApplicationContext ctx) {
-        if (ctx != null && ctx.isActive()) {
-            ctx.close();
+    static void closeQuietly(ConfigurableApplicationContext ctx, Throwable primaryFailure) {
+        Throwable failure = closeQuietlyReturningFailure(ctx);
+        if (failure != null && primaryFailure != null) {
+            primaryFailure.addSuppressed(failure);
         }
     }
 
-    /** Handle to a running two-port Opermand instance; closing closes the parent and both children. */
+    private static Throwable closeQuietlyReturningFailure(ConfigurableApplicationContext ctx) {
+        if (ctx == null || !ctx.isActive()) {
+            return null;
+        }
+        try {
+            ctx.close();
+            return null;
+        } catch (RuntimeException | Error ex) {
+            LOG.warn("Failed closing application context during startup failure cleanup", ex);
+            return ex;
+        }
+    }
+
+    static void closeContextsInOrder(
+        ConfigurableApplicationContext admin,
+        ConfigurableApplicationContext mcp,
+        ConfigurableApplicationContext parent,
+        Throwable primaryFailure
+    ) {
+        if (admin != null && admin.isActive() && mcp != null && mcp.isActive()) {
+            try (SimpleAsyncTaskExecutor shutdownExecutor = new SimpleAsyncTaskExecutor("portal-shutdown-")) {
+                shutdownExecutor.setVirtualThreads(true);
+                CompletableFuture<Throwable> closeAdmin = CompletableFuture.supplyAsync(() -> closeQuietlyReturningFailure(admin), shutdownExecutor);
+                CompletableFuture<Throwable> closeMcp = CompletableFuture.supplyAsync(() -> closeQuietlyReturningFailure(mcp), shutdownExecutor);
+                CompletableFuture.allOf(closeAdmin, closeMcp).join();
+                Throwable adminFailure = closeAdmin.join();
+                if (adminFailure != null && primaryFailure != null) {
+                    primaryFailure.addSuppressed(adminFailure);
+                }
+                Throwable mcpFailure = closeMcp.join();
+                if (mcpFailure != null && primaryFailure != null) {
+                    primaryFailure.addSuppressed(mcpFailure);
+                }
+            }
+        } else {
+            closeQuietly(admin, primaryFailure);
+            closeQuietly(mcp, primaryFailure);
+        }
+        closeQuietly(parent, primaryFailure);
+    }
+
+    /** Handle to a running two-port Opermand instance; closing shuts down the parent and both children. */
     public record RunningPortal(
         ConfigurableApplicationContext parent,
         ConfigurableApplicationContext mcp,
-        ConfigurableApplicationContext admin
+        ConfigurableApplicationContext admin,
+        Thread shutdownHook
     ) implements AutoCloseable {
+
+        public RunningPortal(
+            ConfigurableApplicationContext parent,
+            ConfigurableApplicationContext mcp,
+            ConfigurableApplicationContext admin
+        ) {
+            this(parent, mcp, admin, null);
+        }
 
         public RunningPortal {
             Objects.requireNonNull(parent, "parent");
@@ -301,18 +395,31 @@ public final class PortalServerApplication {
         }
 
         public int mcpPort() {
-            return ((WebServerApplicationContext) mcp).getWebServer().getPort();
+            return webServerPort(mcp, "MCP");
         }
 
         public int adminPort() {
-            return ((WebServerApplicationContext) admin).getWebServer().getPort();
+            return webServerPort(admin, "Admin");
+        }
+
+        private static int webServerPort(ConfigurableApplicationContext ctx, String label) {
+            var server = ((WebServerApplicationContext) ctx).getWebServer();
+            if (server == null) {
+                throw new IllegalStateException(label + " web server is not initialized");
+            }
+            return server.getPort();
         }
 
         @Override
         public void close() {
-            if (parent.isActive()) {
-                parent.close();
+            if (shutdownHook != null) {
+                try {
+                    Runtime.getRuntime().removeShutdownHook(shutdownHook);
+                } catch (IllegalStateException ex) {
+                    LOG.debug("JVM shutdown is already in progress while removing shutdown hook", ex);
+                }
             }
+            closeContextsInOrder(admin, mcp, parent, null);
         }
     }
 }

@@ -1,72 +1,19 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { FakeElement as BaseFakeElement } from './helpers/fake-dom.mjs';
 
-class FakeElement {
-  constructor(tag) {
-    this.tagName = tag.toUpperCase();
-    this.children = [];
-    this.attributes = new Map();
-    this.dataset = {};
-    this.disabled = false;
-    this.isConnected = true;
-    this.listeners = new Map();
-    this.value = '';
-    this.textContent = '';
-    this.className = '';
-    this.hidden = false;
-  }
+import { veridgerKind, veridgerCase } from '@jaeseongs95/veridger-test-adapter/veridger-sdk.js';
 
-  setAttribute(k, v) {
-    this.attributes.set(k, String(v));
-    if (k === 'value') this.value = String(v);
-    if (k === 'type') this.type = String(v);
-    if (k === 'href') this.href = String(v);
-  }
-  getAttribute(k) { return this.attributes.get(k) ?? null; }
-  removeAttribute(k) { this.attributes.delete(k); }
-  addEventListener(type, fn) {
-    if (!this.listeners.has(type)) this.listeners.set(type, []);
-    this.listeners.get(type).push(fn);
-  }
-  async click() {
-    for (const fn of this.listeners.get('click') || []) {
-      await fn({ preventDefault: () => {} });
-    }
-  }
-  async dispatch(type, ev = {}) {
-    for (const fn of this.listeners.get(type) || []) {
-      await fn({ preventDefault: () => {}, ...ev });
-    }
-  }
+veridgerKind('UI');
+
+
+class FakeElement extends BaseFakeElement {
   append(...nodes) {
-    this.children.push(...nodes);
+    super.append(...nodes);
     if (this.tagName === 'SELECT' && !this.value) {
       const opt = this.children.find(c => c?.tagName === 'OPTION');
       if (opt) this.value = opt.value;
     }
-  }
-  replaceChildren(...nodes) { this.children = [...nodes]; }
-  get lastElementChild() { return this.children.at(-1) ?? null; }
-  focus() { this.focusCalls = (this.focusCalls || 0) + 1; }
-  blur() { this.blurCalls = (this.blurCalls || 0) + 1; }
-  scrollIntoView() {}
-  fullText() {
-    let out = this.textContent || '';
-    for (const ch of this.children) {
-      if (ch instanceof FakeElement) out += ' ' + ch.fullText();
-      else if (ch && typeof ch.textContent === 'string') out += ' ' + ch.textContent;
-    }
-    return out.trim();
-  }
-  queryAll(pred) {
-    const out = [];
-    const walk = node => {
-      if (!(node instanceof FakeElement)) return;
-      if (pred(node)) out.push(node);
-      for (const ch of node.children) walk(ch);
-    };
-    walk(this);
-    return out;
   }
 }
 
@@ -92,7 +39,32 @@ function jsonResponse(obj, status = 200) {
   };
 }
 
-test('desktop authentication sends credential and sas actions cleanly and rejects unlock or empty credentials', async () => {
+function desktopBaseResponse(url, targetId = 'desk-1') {
+  if (url === '/api/targets') {
+    return jsonResponse({ targets: [{ id: targetId, os: 'linux', revision: 'r'.repeat(64), capabilities: { desktop: true } }] });
+  }
+  if (url === '/api/command-policy') return jsonResponse({ revision: 1, policy: { targets: [] } });
+  if (url === '/api/capacity') return jsonResponse({ targets: [] });
+  if (url.startsWith('/api/automation-metrics')) return jsonResponse({ queued: 0, running: 0 });
+  return null;
+}
+
+async function mountDesktopPanel(isStale = () => false) {
+  const root = new FakeElement('div');
+  let cleanupFn = null;
+  await renderServersView(root, {
+    registerCleanup: fn => { cleanupFn = fn; },
+    isStale,
+    initialTab: 'desktop',
+  });
+  const deskPanel = root.queryAll(n => n.getAttribute('id') === 'servers-panel-desktop')[0];
+  const targetSelect = deskPanel.queryAll(n => n.tagName === 'SELECT')[0];
+  const openBtn = deskPanel.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Open session')[0];
+  const statusBtn = deskPanel.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Check status')[0];
+  return { root, deskPanel, targetSelect, openBtn, statusBtn, cleanupFn };
+}
+
+test('desktop authentication sends credential and sas actions cleanly and rejects unlock or empty credentials', veridgerCase('SSH_PORTAL-TC-UI-0197', async () => {
   const authCalls = [];
   const requestedUrls = [];
   const frameDetail = JSON.stringify({ frameId: 'f1', width: 800, height: 600, geometryRevision: 1, nextInputSequence: 1, data: '' });
@@ -147,9 +119,9 @@ test('desktop authentication sends credential and sas actions cleanly and reject
   assert.equal(authCalls.length, 2);
   assert.equal(authCalls[1].action, 'sas');
   assert.equal(authCalls[1].value, null);
-});
+}));
 
-test('renderServersView supports initialTab=capacity deep link and SPA link to /bridge?tab=capacity', async () => {
+test('renderServersView supports initialTab=capacity deep link and SPA link to /bridge?tab=capacity', veridgerCase('SSH_PORTAL-TC-UI-0198', async () => {
   globalThis.fetch = async url => {
     if (url === '/api/targets') {
       return jsonResponse({ targets: [{ id: 'alpha', os: 'linux', revision: 'r'.repeat(64) }] });
@@ -170,9 +142,9 @@ test('renderServersView supports initialTab=capacity deep link and SPA link to /
   const globalLink = root.queryAll(n => n.tagName === 'A' && n.getAttribute('href') === '/bridge?tab=capacity')[0];
   assert.ok(globalLink);
   assert.equal(globalLink.getAttribute('data-nav-path'), '/bridge?tab=capacity');
-});
+}));
 
-test('capacity panel displays live per-target queued/running metrics and updates on Refresh', async () => {
+test('capacity panel displays live per-target queued/running metrics and updates on Refresh', veridgerCase('SSH_PORTAL-TC-UI-0199', async () => {
   let metricsRound = 0;
   const metricUrls = [];
   globalThis.fetch = async url => {
@@ -209,9 +181,9 @@ test('capacity panel displays live per-target queued/running metrics and updates
   await refreshBtn.click();
   await new Promise(r => setTimeout(r, 20));
   assert.match(capPanel.fullText(), /Queued 5\/10 · Running 2\/1/);
-});
+}));
 
-test('desktop panel handles OWNER_REAUTH_REQUIRED on open and authenticate without session shadowing', async () => {
+test('desktop panel handles OWNER_REAUTH_REQUIRED on open and authenticate without session shadowing', veridgerCase('SSH_PORTAL-TC-UI-0200', async () => {
   const frameDetail = JSON.stringify({ frameId: 'f1', width: 800, height: 600, geometryRevision: 1, nextInputSequence: 1, data: '' });
   let openNeedsStepUp = true;
   let authNeedsStepUp = true;
@@ -249,33 +221,35 @@ test('desktop panel handles OWNER_REAUTH_REQUIRED on open and authenticate witho
   const root = new FakeElement('div');
   await renderServersView(root, { isStale: () => false, session: { mode: 'token', authenticated: true } });
 
+  const { submitStepUp } = (() => ({
+    submitStepUp: async (panel, expectedMsg) => {
+      const box = panel.queryAll(n => n.className.includes('step-up-prompt'))[0];
+      assert.ok(box, expectedMsg);
+      box.queryAll(n => n.tagName === 'INPUT' && n.type === 'password')[0].value = 'admin-secret';
+      await box.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Verify & Retry')[0].click();
+      await new Promise(r => setTimeout(r, 20));
+    },
+  }))();
+
   // Open desktop -> 403 OWNER_REAUTH_REQUIRED -> Step-Up -> retries /api/desktop/open
   const openBtn = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Open session')[0];
   await openBtn.click();
   await new Promise(r => setTimeout(r, 20));
   const deskPanel = root.queryAll(n => n.getAttribute('id') === 'servers-panel-desktop')[0];
-  let stepUpBox = deskPanel.queryAll(n => n.className.includes('step-up-prompt'))[0];
-  assert.ok(stepUpBox, 'Expected Step-Up prompt on desktop open');
-  stepUpBox.queryAll(n => n.tagName === 'INPUT' && n.type === 'password')[0].value = 'admin-secret';
-  await stepUpBox.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Verify & Retry')[0].click();
-  await new Promise(r => setTimeout(r, 20));
+  await submitStepUp(deskPanel, 'Expected Step-Up prompt on desktop open');
 
   // Send SAS -> 403 OWNER_REAUTH_REQUIRED -> Step-Up -> retries /api/desktop/authenticate
   const sasBtn = deskPanel.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Send Ctrl+Alt+Del')[0];
   await sasBtn.click();
   await new Promise(r => setTimeout(r, 20));
-  stepUpBox = deskPanel.queryAll(n => n.className.includes('step-up-prompt'))[0];
-  assert.ok(stepUpBox, 'Expected Step-Up prompt on desktop authenticate');
-  stepUpBox.queryAll(n => n.tagName === 'INPUT' && n.type === 'password')[0].value = 'admin-secret';
-  await stepUpBox.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Verify & Retry')[0].click();
-  await new Promise(r => setTimeout(r, 20));
+  await submitStepUp(deskPanel, 'Expected Step-Up prompt on desktop authenticate');
 
   assert.equal(postedUrls.filter(u => u === '/api/desktop/open').length, 2);
   assert.equal(postedUrls.filter(u => u === '/api/desktop/authenticate').length, 2);
   assert.equal(postedUrls.filter(u => u === '/api/session/reauth').length, 2);
-});
+}));
 
-test('desktop viewer supports /api/desktop/status, canvas keydown/shortcuts, and active-session target/open/language locks', async () => {
+test('desktop viewer supports /api/desktop/status, canvas keydown/shortcuts, and active-session target/open/language locks', veridgerCase('SSH_PORTAL-TC-UI-0201', async () => {
   const topbarLang = new FakeElement('select');
   topbarLang.setAttribute('id', 'topbar-lang');
   const prevGetById = globalThis.document.getElementById;
@@ -297,12 +271,8 @@ test('desktop viewer supports /api/desktop/status, canvas keydown/shortcuts, and
 
   try {
     globalThis.fetch = async (url, opts = {}) => {
-      if (url === '/api/targets') {
-        return jsonResponse({ targets: [{ id: 'desk-1', os: 'linux', revision: 'r'.repeat(64), capabilities: { desktop: true } }] });
-      }
-      if (url === '/api/command-policy') return jsonResponse({ revision: 1, policy: { targets: [] } });
-      if (url === '/api/capacity') return jsonResponse({ targets: [] });
-      if (url.startsWith('/api/automation-metrics')) return jsonResponse({ queued: 0, running: 0 });
+      const base = desktopBaseResponse(url);
+      if (base) return base;
       if (url === '/api/desktop/open') {
         return jsonResponse({ sessionId: 's-live', epoch: 3, state: 'active', detail: 'ready' });
       }
@@ -327,17 +297,8 @@ test('desktop viewer supports /api/desktop/status, canvas keydown/shortcuts, and
       return jsonResponse({}, 404);
     };
 
-    const root = new FakeElement('div');
-    await renderServersView(root, {
-      registerCleanup: fn => { cleanupFn = fn; },
-      isStale: () => false,
-      initialTab: 'desktop',
-    });
-
-    const deskPanel = root.queryAll(n => n.getAttribute('id') === 'servers-panel-desktop')[0];
-    const targetSelect = deskPanel.queryAll(n => n.tagName === 'SELECT')[0];
-    const openBtn = deskPanel.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Open session')[0];
-    const statusBtn = deskPanel.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Check status')[0];
+    const { deskPanel, targetSelect, openBtn, statusBtn, cleanupFn: mountedCleanup } = await mountDesktopPanel(() => false);
+    cleanupFn = mountedCleanup;
     const observeBtn = deskPanel.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Refresh frame')[0];
     const closeBtn = deskPanel.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Close session')[0];
     const escBtn = deskPanel.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Esc')[0];
@@ -428,7 +389,7 @@ test('desktop viewer supports /api/desktop/status, canvas keydown/shortcuts, and
     assert.equal(closeBtn.focusCalls, prevCloseFocus + 1);
     assert.equal(inputPayloads.length, 3);
 
-    // X11 KeySym mapping: ASCII, Latin-1 Supplement (U+00A0..U+00FF), and Unicode > U+00FF all transmit cleanly
+    // X11 KeySym mapping: ASCII, Latin-1 Supplement (U+00A0 to U+00FF), and Unicode > U+00FF all transmit cleanly
     const sentBefore = inputPayloads.length;
     for (const key of ['a', 'é', 'ü', '가']) {
       await canvasWrap.dispatch('keydown', { key, preventDefault: () => {} });
@@ -468,9 +429,9 @@ test('desktop viewer supports /api/desktop/status, canvas keydown/shortcuts, and
   } finally {
     globalThis.document.getElementById = prevGetById;
   }
-});
+}));
 
-test('desktop input/authenticate advances nextInputSequence even if subsequent observe fails', async () => {
+test('desktop input/authenticate advances nextInputSequence even if subsequent observe fails', veridgerCase('SSH_PORTAL-TC-UI-0202', async () => {
   const frameDetail = JSON.stringify({
     frameId: 'f1', width: 800, height: 600, geometryRevision: 1, nextInputSequence: 1, mimeType: 'image/png', data: 'AAAA',
   });
@@ -508,9 +469,9 @@ test('desktop input/authenticate advances nextInputSequence even if subsequent o
   await new Promise(r => setTimeout(r, 15));
 
   assert.deepEqual(sequences, [1, 2], 'Sequence must advance to 2 even when intermediate observe failed');
-});
+}));
 
-test('desktop viewer unlocks controls and preserves panel on real HTTP 410/409/404/500 terminal errors, showing unavailable only on unregistered 404', async () => {
+test('desktop viewer unlocks controls and preserves panel on real HTTP 410/409/404/500 terminal errors, showing unavailable only on unregistered 404', veridgerCase('SSH_PORTAL-TC-UI-0203', async () => {
   const topbarLang = new FakeElement('select');
   topbarLang.setAttribute('id', 'topbar-lang');
   const prevGetById = globalThis.document.getElementById;
@@ -528,12 +489,8 @@ test('desktop viewer unlocks controls and preserves panel on real HTTP 410/409/4
 
   try {
     globalThis.fetch = async url => {
-      if (url === '/api/targets') {
-        return jsonResponse({ targets: [{ id: 'desk-1', os: 'linux', revision: 'r'.repeat(64), capabilities: { desktop: true } }] });
-      }
-      if (url === '/api/command-policy') return jsonResponse({ revision: 1, policy: { targets: [] } });
-      if (url === '/api/capacity') return jsonResponse({ targets: [] });
-      if (url.startsWith('/api/automation-metrics')) return jsonResponse({ queued: 0, running: 0 });
+      const base = desktopBaseResponse(url);
+      if (base) return base;
       if (url === '/api/desktop/open') {
         if (openMode === 'unregistered') {
           return jsonResponse({ status: 404, title: 'Not Found' }, 404);
@@ -547,12 +504,7 @@ test('desktop viewer unlocks controls and preserves panel on real HTTP 410/409/4
       return jsonResponse({}, 404);
     };
 
-    const root = new FakeElement('div');
-    await renderServersView(root, { isStale: () => false, initialTab: 'desktop' });
-    const deskPanel = root.queryAll(n => n.getAttribute('id') === 'servers-panel-desktop')[0];
-    const targetSelect = deskPanel.queryAll(n => n.tagName === 'SELECT')[0];
-    const openBtn = deskPanel.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Open session')[0];
-    const statusBtn = deskPanel.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Check status')[0];
+    const { deskPanel, targetSelect, openBtn, statusBtn } = await mountDesktopPanel(() => false);
 
     for (const expected of terminalResponses) {
       await openBtn.click();
@@ -584,9 +536,9 @@ test('desktop viewer unlocks controls and preserves panel on real HTTP 410/409/4
   } finally {
     globalThis.document.getElementById = prevGetById;
   }
-});
+}));
 
-test('in-flight desktop request settling after route navigation never re-locks global #topbar-lang', async () => {
+test('in-flight desktop request settling after route navigation never re-locks global #topbar-lang', veridgerCase('SSH_PORTAL-TC-UI-0204', async () => {
   const topbarLang = new FakeElement('select');
   topbarLang.setAttribute('id', 'topbar-lang');
   const prevGetById = globalThis.document.getElementById;
@@ -598,12 +550,8 @@ test('in-flight desktop request settling after route navigation never re-locks g
 
   try {
     globalThis.fetch = async url => {
-      if (url === '/api/targets') {
-        return jsonResponse({ targets: [{ id: 'desk-1', os: 'linux', revision: 'r'.repeat(64), capabilities: { desktop: true } }] });
-      }
-      if (url === '/api/command-policy') return jsonResponse({ revision: 1, policy: { targets: [] } });
-      if (url === '/api/capacity') return jsonResponse({ targets: [] });
-      if (url.startsWith('/api/automation-metrics')) return jsonResponse({ queued: 0, running: 0 });
+      const base = desktopBaseResponse(url);
+      if (base) return base;
       if (url === '/api/desktop/open') {
         return jsonResponse({ sessionId: 's-race', epoch: 1, state: 'active', targetId: 'desk-1', detail: 'ready' });
       }
@@ -615,16 +563,8 @@ test('in-flight desktop request settling after route navigation never re-locks g
       return jsonResponse({}, 404);
     };
 
-    const root = new FakeElement('div');
-    await renderServersView(root, {
-      registerCleanup: fn => { cleanupFn = fn; },
-      isStale: () => stale,
-      initialTab: 'desktop',
-    });
-
-    const deskPanel = root.queryAll(n => n.getAttribute('id') === 'servers-panel-desktop')[0];
-    const openBtn = deskPanel.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Open session')[0];
-    const statusBtn = deskPanel.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Check status')[0];
+    const { openBtn, statusBtn, cleanupFn: mountedCleanup } = await mountDesktopPanel(() => stale);
+    cleanupFn = mountedCleanup;
 
     await openBtn.click();
     await new Promise(r => setTimeout(r, 15));
@@ -649,12 +589,8 @@ test('in-flight desktop request settling after route navigation never re-locks g
     stale = false;
     let rejectPendingStatus = null;
     globalThis.fetch = async url => {
-      if (url === '/api/targets') {
-        return jsonResponse({ targets: [{ id: 'desk-1', os: 'linux', revision: 'r'.repeat(64), capabilities: { desktop: true } }] });
-      }
-      if (url === '/api/command-policy') return jsonResponse({ revision: 1, policy: { targets: [] } });
-      if (url === '/api/capacity') return jsonResponse({ targets: [] });
-      if (url.startsWith('/api/automation-metrics')) return jsonResponse({ queued: 0, running: 0 });
+      const base = desktopBaseResponse(url);
+      if (base) return base;
       if (url === '/api/desktop/open') {
         return jsonResponse({ sessionId: 's-race-err', epoch: 1, state: 'active', targetId: 'desk-1', detail: 'ready' });
       }
@@ -688,9 +624,9 @@ test('in-flight desktop request settling after route navigation never re-locks g
   } finally {
     globalThis.document.getElementById = prevGetById;
   }
-});
+}));
 
-test('refreshing sibling panels after a target change preserves active desktop session handle and allows clean close', async () => {
+test('refreshing sibling panels after a target change preserves active desktop session handle and allows clean close', veridgerCase('SSH_PORTAL-TC-UI-0205', async () => {
   const topbarLang = new FakeElement('select');
   topbarLang.setAttribute('id', 'topbar-lang');
   const prevGetById = globalThis.document.getElementById;
@@ -796,9 +732,9 @@ test('refreshing sibling panels after a target change preserves active desktop s
   } finally {
     globalThis.document.getElementById = prevGetById;
   }
-});
+}));
 
-test('in-flight /api/desktop/open resolving after route leave closes the newly created session with keepalive', async () => {
+test('in-flight /api/desktop/open resolving after route leave closes the newly created session with keepalive', veridgerCase('SSH_PORTAL-TC-UI-0206', async () => {
   const topbarLang = new FakeElement('select');
   topbarLang.setAttribute('id', 'topbar-lang');
   const prevGetById = globalThis.document.getElementById;
@@ -829,16 +765,8 @@ test('in-flight /api/desktop/open resolving after route leave closes the newly c
       return jsonResponse({}, 404);
     };
 
-    const root = new FakeElement('div');
-    await renderServersView(root, {
-      registerCleanup: fn => { cleanupFn = fn; },
-      isStale: () => stale,
-      initialTab: 'desktop',
-    });
-
-    const deskPanel = root.queryAll(n => n.getAttribute('id') === 'servers-panel-desktop')[0];
-    const openBtn = deskPanel.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Open session')[0];
-
+    const { openBtn, cleanupFn: mountedCleanup } = await mountDesktopPanel(() => stale);
+    cleanupFn = mountedCleanup;
     const openPromise = openBtn.click();
     await new Promise(r => setTimeout(r, 10));
     assert.ok(typeof resolveOpen === 'function', 'Expected /api/desktop/open to be in flight');
@@ -859,9 +787,9 @@ test('in-flight /api/desktop/open resolving after route leave closes the newly c
   } finally {
     globalThis.document.getElementById = prevGetById;
   }
-});
+}));
 
-test('renderServersView propagates route AbortSignal to initial panel loads and aborts superseded metrics refreshes', async () => {
+test('renderServersView propagates route AbortSignal to initial panel loads and aborts superseded metrics refreshes', veridgerCase('SSH_PORTAL-TC-UI-0207', async () => {
   const seenSignals = new Map();
   const routeController = new AbortController();
   globalThis.fetch = async (url, opts = {}) => {
@@ -888,9 +816,10 @@ test('renderServersView propagates route AbortSignal to initial panel loads and 
   assert.equal(seenSignals.get('/api/targets').aborted, true);
   assert.equal(seenSignals.get('/api/capacity').aborted, true);
   assert.equal(seenSignals.get('/api/command-policy').aborted, true);
-});
+}));
 
-test('renderServersView covers tab keyboard nav, capacity save & error, desktop pointer click/sendText/Shift+key, and panel load errors', async () => {
+test('renderServersView covers tab keyboard nav, capacity save & error, desktop pointer click/sendText/Shift+key, and panel load errors', veridgerCase('SSH_PORTAL-TC-UI-0208', async () => {
+  /** @type {Array<{ expectedVersion?: number, targets?: any[] }>} */
   const postedCapacity = [];
   const desktopInputs = [];
   let failCapacitySave = false;
@@ -1018,4 +947,60 @@ test('renderServersView covers tab keyboard nav, capacity save & error, desktop 
   await renderServersView(errRoot, {});
   assert.ok(errRoot.fullText().includes('cap err'));
   assert.ok(errRoot.fullText().includes('pol err'));
-});
+}));
+
+test('desktop viewer rejects non-allowlisted image MIME types and clears frameImg src', veridgerCase('SSH_PORTAL-TC-UI-0209', async () => {
+  let observeMime = 'image/png';
+  globalThis.fetch = async url => {
+    const base = desktopBaseResponse(url);
+    if (base) return base;
+    if (url === '/api/desktop/open') {
+      return jsonResponse({ sessionId: 's-mime', epoch: 1, state: 'active', targetId: 'desk-1', detail: 'ready' });
+    }
+    if (url === '/api/desktop/observe') {
+      return jsonResponse({
+        sessionId: 's-mime',
+        epoch: 1,
+        state: 'active',
+        targetId: 'desk-1',
+        detail: JSON.stringify({
+          frameId: 'f-mime',
+          width: 800,
+          height: 600,
+          geometryRevision: 1,
+          nextInputSequence: 1,
+          mimeType: observeMime,
+          data: 'PHN2Zz48L3N2Zz4=',
+        }),
+      });
+    }
+    return jsonResponse({}, 404);
+  };
+  const { deskPanel, openBtn, cleanupFn } = await mountDesktopPanel(() => false);
+  const observeBtn = deskPanel.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Refresh frame')[0];
+  const frameImg = deskPanel.queryAll(n => n.tagName === 'IMG')[0];
+  const canvasWrap = deskPanel.queryAll(n => n.className.includes('desktop-canvas-wrap'))[0];
+
+  await openBtn.click();
+  await new Promise(r => setTimeout(r, 15));
+  await observeBtn.click();
+  await new Promise(r => setTimeout(r, 15));
+  assert.equal(frameImg.hidden, false);
+  assert.equal(canvasWrap.hidden, false);
+  assert.match(String(frameImg.src || ''), /^data:image\/png;base64,/);
+
+  observeMime = 'image/svg+xml';
+  await observeBtn.click();
+  await new Promise(r => setTimeout(r, 15));
+  assert.equal(frameImg.hidden, true);
+  assert.equal(canvasWrap.hidden, true);
+  assert.equal(frameImg.getAttribute('src'), null);
+  assert.ok(deskPanel.queryAll(n => n.getAttribute('role') === 'alert').length >= 1);
+
+  observeMime = 'image/webp';
+  await observeBtn.click();
+  await new Promise(r => setTimeout(r, 15));
+  assert.equal(frameImg.hidden, false);
+  assert.match(String(frameImg.src || ''), /^data:image\/webp;base64,/);
+  cleanupFn?.();
+}));

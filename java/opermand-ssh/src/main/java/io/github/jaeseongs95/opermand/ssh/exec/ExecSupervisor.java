@@ -17,6 +17,7 @@ import io.github.jaeseongs95.opermand.domain.operation.SignalDelivery;
 import io.github.jaeseongs95.opermand.domain.operation.StreamCapture;
 import io.github.jaeseongs95.opermand.domain.operation.Truncation;
 import io.github.jaeseongs95.opermand.ssh.session.ChannelLease;
+import io.github.jaeseongs95.opermand.ssh.session.MinaClientFactory;
 import java.io.Closeable;
 import java.io.IOException;
 import java.io.OutputStream;
@@ -52,6 +53,9 @@ import org.springframework.scheduling.TaskScheduler;
  * <p>It is driven by events (the channel's confirmation, the server's answer to the exec request, the exit status, the close of the channel, the end of the output streams)
  * and by three timers on the injected scheduler (the deadline, the steps of a stop, the guards that keep every wait finite); the calling thread only waits for the outcome.
  * All state is guarded by this object's monitor; calls into MINA (a signal, a close) are made after the monitor is released.
+ *
+ * <p>Callers must pass a single-request {@code CancelToken} on {@code control}: {@code whenRequested()} returns a {@code CompletionStage} with no unregister hook,
+ * so sharing one token across unrelated executions would retain completed-stage callbacks.
  *
  * <p><b>The request is sent at most once.</b> There is no retry anywhere here. Before the exec request is written the run can be stopped with certainty that nothing was sent
  * ({@link SupervisedExecChannel#abandonIfNotSent()}); after it, the end of the command is known only from evidence (an exit status or signal), and the close of a channel is
@@ -113,15 +117,16 @@ final class ExecSupervisor implements SupervisedExecChannel.Events {
         this.outcomes = outcomes;
         this.cleanupDone = new CompletableFuture<>();
         this.channel = new SupervisedExecChannel(request.command().commandLine(), this, lease.tty());
-        this.channel.addCloseFutureListener(future -> mainChannelClosed.complete(null));
+        this.channel.addCloseFutureListener(_ -> mainChannelClosed.complete(null));
     }
 
     /** Runs the command and returns when the execution is settled; the channel is closed (or its close started) before it returns. */
     ExecutionOutcome run() {
-        CoreModuleProperties.REQUEST_EXEC_REPLY.set(channel, Boolean.valueOf(request.reply() == ExecReply.AWAITED));
+        CoreModuleProperties.REQUEST_EXEC_REPLY.set(channel, request.reply() == ExecReply.AWAITED);
         try {
             lease.session().getService(ConnectionService.class).registerChannel(channel);
         } catch (IOException | RuntimeException e) {
+            MinaClientFactory.restoreIfInterrupted(e);
             LOG.warn("Failed to register exec channel on SSH session for target {}", request.target().id().value(), e);
             lease.sessionLost();
             return outcomes.channelOpenFailed("The session could not open a channel; the command was not sent.");
@@ -145,6 +150,7 @@ final class ExecSupervisor implements SupervisedExecChannel.Events {
             try {
                 channel.open().addListener(this::openCompleted);
             } catch (IOException | RuntimeException e) {
+                MinaClientFactory.restoreIfInterrupted(e);
                 openFailed(e);
             }
         }
@@ -153,7 +159,7 @@ final class ExecSupervisor implements SupervisedExecChannel.Events {
         return outcome;
     }
 
-    /** Closes the channel if it is still open and gives the lease back; a lost transport takes the session out of the pool. */
+    /** Closes the channel if it is still open and gives the lease back; lost transport takes the session out of the pool. */
     private void finish(ExecutionOutcome outcome) {
         boolean stillOpen;
         synchronized (this) {
@@ -164,6 +170,7 @@ final class ExecSupervisor implements SupervisedExecChannel.Events {
                 // The permit goes back only when the channel is closed (or MINA's own close timeout has passed), so the session never has more channels than it permits.
                 channel.close(false).await(closeTimeout);
             } catch (IOException e) {
+                MinaClientFactory.restoreIfInterrupted(e);
                 LOG.debug("Waiting for exec channel close ended early", e);
             }
         }
@@ -183,6 +190,10 @@ final class ExecSupervisor implements SupervisedExecChannel.Events {
 
     boolean isProcessTreeCleanupConfirmed() {
         return processTreeCleanupConfirmed;
+    }
+
+    boolean isSettled() {
+        return settled.isDone();
     }
 
     void closeQuietly(Closeable stream) {
@@ -218,7 +229,7 @@ final class ExecSupervisor implements SupervisedExecChannel.Events {
             try {
                 executor.execute(this::writeStdin);
             } catch (RuntimeException e) {
-                // The input was never written: a command that waits for it would wait for ever, and the run must not look as if the input had been delivered. It is the same
+                // The input was never written: a command that waits for it would wait forever, and the run must not look as if the input had been delivered. It is the same
                 // stop as a failed write (INPUT_FAILED), which the stop procedure below carries out.
                 LOG.warn("The executor refused to write the standard input of a command; the command is stopped", e);
                 if (stop == StopReason.NONE) {
@@ -265,6 +276,7 @@ final class ExecSupervisor implements SupervisedExecChannel.Events {
         try {
             future.verify();
         } catch (IOException e) {
+            MinaClientFactory.restoreIfInterrupted(e);
             openFailed(e);
         }
     }
@@ -432,12 +444,12 @@ final class ExecSupervisor implements SupervisedExecChannel.Events {
     }
 
     private void startProcessTreeKill() {
-        if (!(request.stopPolicy() instanceof RemoteStopPolicy.ProcessTreeKill kill)) {
+        if (!(request.stopPolicy() instanceof RemoteStopPolicy.ProcessTreeKill(PreparedCommand cleanupCommand))) {
             cleanupDone.complete(null);
             return;
         }
         try {
-            executor.execute(() -> runProcessTreeKill(kill.cleanupCommand()));
+            executor.execute(() -> runProcessTreeKill(cleanupCommand));
         } catch (RuntimeException e) {
             LOG.warn("Executor rejected remote process-tree termination task", e);
             cleanupDone.complete(null);
@@ -449,8 +461,7 @@ final class ExecSupervisor implements SupervisedExecChannel.Events {
 
     void runProcessTreeKill(PreparedCommand cleanupCommand) {
         Duration grace = request.limits().stopGrace();
-        ChannelLease cleanupLease = lease.tryAcquireAuxiliary().orElse(null);
-        try {
+        try (ChannelLease cleanupLease = lease.tryAcquireAuxiliary().orElse(null)) {
             if (cleanupLease == null && !awaitMainChannelClosed(grace.plus(effectiveCloseTimeout()))) {
                 LOG.warn("Remote process-tree cleanup skipped because no secondary channel permit was available while main channel remained open");
                 return;
@@ -469,11 +480,9 @@ final class ExecSupervisor implements SupervisedExecChannel.Events {
                 }
             }
         } catch (IOException | RuntimeException e) {
+            MinaClientFactory.restoreIfInterrupted(e);
             LOG.warn("Remote process-tree cleanup failed", e);
         } finally {
-            if (cleanupLease != null) {
-                cleanupLease.close();
-            }
             cleanupDone.complete(null);
             synchronized (this) {
                 evaluate();
@@ -623,6 +632,7 @@ final class ExecSupervisor implements SupervisedExecChannel.Events {
                 input.flush();
             }
         } catch (IOException e) {
+            MinaClientFactory.restoreIfInterrupted(e);
             LOG.debug("The standard input of a command could not be written; the command is stopped", e);
             requestStop(StopReason.INPUT_FAILED);
         } finally {

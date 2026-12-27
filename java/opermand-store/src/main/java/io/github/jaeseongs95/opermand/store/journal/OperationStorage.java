@@ -15,7 +15,6 @@ import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.jdbc.core.JdbcAggregateOperations;
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.app.attachment.AttachmentMetadata;
 import io.github.jaeseongs95.opermand.app.attachment.AttachmentStore;
@@ -39,6 +38,7 @@ import io.github.jaeseongs95.opermand.domain.operation.RecordedResult;
 import io.github.jaeseongs95.opermand.domain.operation.Settlement;
 import io.github.jaeseongs95.opermand.domain.operation.SourceInput;
 import io.github.jaeseongs95.opermand.domain.operation.UploadInput;
+import tools.jackson.core.JacksonException;
 
 /**
  * The reading and writing of one operation across the tables of the journal and its encrypted body attachments (stage 4 design B-15).
@@ -53,7 +53,6 @@ import io.github.jaeseongs95.opermand.domain.operation.UploadInput;
  * <p>Writing accepts {@link PreparedOperationAttachments} already encrypted and {@code fsync}ed outside the write transaction; inside the transaction only
  * {@code attachment} metadata and journal rows are inserted.
  */
-@Component
 class OperationStorage {
 
     private static final Logger LOG = LoggerFactory.getLogger(OperationStorage.class);
@@ -69,7 +68,6 @@ class OperationStorage {
         .collect(Collectors.toCollection(() -> EnumSet.noneOf(OperationState.class)));
 
     private final OperationRowRepository operations;
-    private final OperationEventRowRepository events;
     private final OperationCommandRowRepository commands;
     private final OperationSourceRowRepository sources;
     private final OperationUploadRowRepository uploads;
@@ -84,13 +82,12 @@ class OperationStorage {
     private final AttachmentStore attachments;
     private final OperationAttachmentPreparer preparer;
 
-    OperationStorage(OperationRowRepository operations, OperationEventRowRepository events, OperationCommandRowRepository commands, OperationSourceRowRepository sources,
+    OperationStorage(OperationRowRepository operations, OperationCommandRowRepository commands, OperationSourceRowRepository sources,
                      OperationUploadRowRepository uploads, OperationDownloadRowRepository downloads, OperationDecisionRowRepository decisions,
                      OperationResultRowRepository results, OperationReconciliationRowRepository reconciliations, OperationSlotRowRepository slots,
                      OperationFenceRowRepository fences, JdbcAggregateOperations aggregates, OperationMapper mapper, AttachmentStore attachments,
                      OperationAttachmentPreparer preparer) {
         this.operations = operations;
-        this.events = events;
         this.commands = commands;
         this.sources = sources;
         this.uploads = uploads;
@@ -333,9 +330,10 @@ class OperationStorage {
         if (rawJson == null) {
             return mapper.result(row, MASKED_RESULT_TEXTS);
         }
+        List<String> parsedTexts;
         try {
-            return mapper.result(row, mapper.parseResultTexts(rawJson));
-        } catch (RuntimeException e) {
+            parsedTexts = mapper.parseResultTexts(rawJson);
+        } catch (JacksonException e) {
             if (maskUnreadable) {
                 LOG.warn("History read masked malformed RESULT_TEXTS JSON for attachment {}", row.resultTextsAttachmentId(), e);
                 return mapper.result(row, MASKED_RESULT_TEXTS);
@@ -343,6 +341,15 @@ class OperationStorage {
             throw new AttachmentUnreadableException(new AttachmentId(row.resultTextsAttachmentId()), AttachmentRole.RESULT_TEXTS,
                 AttachmentUnreadableException.Reason.CORRUPTED_ENVELOPE, "Result texts JSON could not be parsed", e);
         }
+        if (parsedTexts == null) {
+            if (maskUnreadable) {
+                LOG.warn("History read masked null RESULT_TEXTS JSON for attachment {}", row.resultTextsAttachmentId());
+                return mapper.result(row, MASKED_RESULT_TEXTS);
+            }
+            throw new AttachmentUnreadableException(new AttachmentId(row.resultTextsAttachmentId()), AttachmentRole.RESULT_TEXTS,
+                AttachmentUnreadableException.Reason.CORRUPTED_ENVELOPE, "Result texts JSON decoded to null");
+        }
+        return mapper.result(row, parsedTexts);
     }
 
     private String readBody(String rawId, AttachmentRole role, Map<AttachmentId, AttachmentMetadata> metadata, boolean maskUnreadable, String maskedFallback) {
@@ -373,6 +380,18 @@ class OperationStorage {
         }
     }
 
+    PreparedOperationAttachments prepareInput(OperationInput input) {
+        return preparer.prepareInput(input);
+    }
+
+    PreparedOperationAttachments prepareResult(RecordedResult result) {
+        return preparer.prepareResult(result);
+    }
+
+    void discardPrepared(PreparedOperationAttachments prepared) {
+        preparer.discard(prepared);
+    }
+
     /**
      * Inserts a new operation in the state its admission decided. When {@code supplied} is non-null (service-layer path), zero file or crypto I/O runs here; when
      * {@code supplied} is null (direct store-slice tests), attachments are prepared on the spot and discarded if the insert throws.
@@ -380,7 +399,8 @@ class OperationStorage {
     void insertNew(Operation operation, Long readySequence, PreparedOperationAttachments supplied) {
         OperationSnapshot s = operation.snapshot();
         boolean queued = s.state() == OperationState.QUEUED;
-        if (queued != (readySequence != null)) {
+        boolean hasReadySequence = readySequence != null;
+        if (queued != hasReadySequence) {
             throw new IllegalArgumentException("A queued operation takes a place in the ready order and no other does");
         }
         boolean preparedLocally = supplied == null;
@@ -392,7 +412,7 @@ class OperationStorage {
             prepared.markConsumed();
             aggregates.insert(mapper.operationRow(s, readySequence, queued ? s.updatedAt() : null, null));
             switch (s.input()) {
-                case CommandInput command -> aggregates.insert(mapper.commandRow(s.id(), prepared));
+                case CommandInput _ -> aggregates.insert(mapper.commandRow(s.id(), prepared));
                 case SourceInput source -> aggregates.insert(mapper.sourceRow(s.id(), source, prepared));
                 case UploadInput upload -> aggregates.insert(mapper.uploadRow(s.id(), upload));
                 case DownloadInput download -> aggregates.insert(mapper.downloadRow(s.id(), download, prepared));
@@ -465,7 +485,12 @@ class OperationStorage {
         if (!(s.settlement() instanceof Settlement.Settled settled)) {
             return;
         }
-        if (settled.result() instanceof RecordedResult.NoResult) {
+        Function<AttachmentId, OperationResultRow> rowFactory = switch (settled.result()) {
+            case RecordedResult.NoResult ignored -> null;
+            case RecordedResult.Executed executed -> id -> mapper.resultRow(s.id(), executed, id);
+            case RecordedResult.Refused refused -> id -> mapper.resultRow(s.id(), refused, id);
+        };
+        if (rowFactory == null) {
             return;
         }
         Optional<OperationResultRow> stored = results.findById(s.id().value());
@@ -494,22 +519,12 @@ class OperationStorage {
                 throw e;
             }
         }
-        OperationResultRow row = switch (settled.result()) {
-            case RecordedResult.NoResult noResult -> null;
-            case RecordedResult.Executed executed -> mapper.resultRow(s.id(), executed, attachmentId);
-            case RecordedResult.Refused refused -> mapper.resultRow(s.id(), refused, attachmentId);
-        };
-        if (row == null) {
-            return;
-        }
+        OperationResultRow row = rowFactory.apply(attachmentId);
         // The timeline of the execution is written after the outcome (ExecutionTimelineStore) and is not part of it: a result stored again keeps the instants it has.
         OperationResultRow candidate = stored.map(old -> row.withTimeline(old.execConnectedAt(), old.execDispatchedAt(), old.execClosedAt())).orElse(row);
         if (stored.isPresent()) {
             if (stored.orElseThrow().equals(candidate)) {
                 return;
-            }
-            if (locallyPrepared != null) {
-                preparer.discard(locallyPrepared);
             }
             throw brokenRecord();
         }

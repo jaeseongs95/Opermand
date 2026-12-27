@@ -1,5 +1,6 @@
 package io.github.jaeseongs95.opermand.domain.auth;
 
+import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 import java.util.Locale;
 import java.util.Optional;
 
@@ -29,10 +30,14 @@ public enum AdminAuthMode {
      * Parses a configuration value, defaulting {@code null} or blank to {@link #TOKEN} and matching case-insensitively.
      */
     public static AdminAuthMode parse(String value) {
-        if (value == null || value.isBlank()) {
+        if (value == null) {
             return TOKEN;
         }
-        String normalized = value.trim().toLowerCase(Locale.ROOT);
+        Utf8Text text = new Utf8Text(value);
+        if (text.isBlank()) {
+            return TOKEN;
+        }
+        String normalized = text.trimmed().value().toLowerCase(Locale.ROOT);
         return fromWireValue(normalized)
             .orElseThrow(() -> new IllegalArgumentException("Unsupported admin auth mode: " + value));
     }

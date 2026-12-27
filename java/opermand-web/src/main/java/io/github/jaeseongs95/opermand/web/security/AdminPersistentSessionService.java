@@ -26,11 +26,11 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseCookie;
-import org.springframework.stereotype.Service;
 
 import io.github.jaeseongs95.opermand.app.session.AdminSessionFamily;
 import io.github.jaeseongs95.opermand.app.session.AdminSessionPolicy;
 import io.github.jaeseongs95.opermand.app.session.AdminSessionRevocationReason;
+import io.github.jaeseongs95.opermand.app.session.AdminSessionPruneService;
 import io.github.jaeseongs95.opermand.app.session.AdminSessionStore;
 import io.github.jaeseongs95.opermand.app.session.AdminSessionToken;
 import io.github.jaeseongs95.opermand.domain.id.StreamDigest;
@@ -42,10 +42,9 @@ import io.github.jaeseongs95.opermand.domain.id.StreamDigest;
  *   <li>Stores only SHA-256 token digests and coarse client fingerprints in {@link AdminSessionStore}.</li>
  *   <li>Performs atomic single-use CAS rotation on every persistent cookie restore with a 5-second concurrent-tab grace window;
  *       replaying a rotated token or presenting a mismatched client fingerprint immediately revokes the entire session family.</li>
- *   <li>Enforces strict absolute expiration (default 24h, configurable 15m..30d) with immediate downward policy capping and zero retroactive extension.</li>
+ *   <li>Enforces strict absolute expiration (default 24h, configurable 15m–30d) with immediate downward policy capping and zero retroactive extension.</li>
  * </ul>
  */
-@Service
 public class AdminPersistentSessionService {
 
     public static final String FAMILY_ID_ATTR = "opermand.session.familyId";
@@ -62,17 +61,20 @@ public class AdminPersistentSessionService {
     private final WebSecuritySettings settings;
     private final AdminSessionStore store;
     private final Clock clock;
+    private final AdminSessionPruneService pruneService;
     private final SecureRandom random = new SecureRandom();
     private final AtomicLong opsCounter = new AtomicLong();
 
     public AdminPersistentSessionService(
         WebSecuritySettings settings,
         AdminSessionStore store,
-        Clock clock
+        Clock clock,
+        AdminSessionPruneService pruneService
     ) {
         this.settings = Objects.requireNonNull(settings, "settings");
         this.store = Objects.requireNonNull(store, "store");
         this.clock = Objects.requireNonNull(clock, "clock");
+        this.pruneService = Objects.requireNonNull(pruneService, "pruneService");
     }
 
     /** Returns the active configurable policy (DB override when saved, otherwise configured default TTL in minutes). */
@@ -108,8 +110,8 @@ public class AdminPersistentSessionService {
         Objects.requireNonNull(mode, "mode");
 
         // Defense against session fixation: revoke any stale persistent cookie attached to the login request.
-        if (extractCookie(request) instanceof CookieExtraction.Present stale) {
-            revokeByRawToken(stale.value(), AdminSessionRevocationReason.LOGOUT);
+        if (extractCookie(request) instanceof CookieExtraction.Present(String staleValue)) {
+            revokeLogoutToken(staleValue);
         }
 
         Instant now = truncatedNow();
@@ -119,7 +121,7 @@ public class AdminPersistentSessionService {
         String familyId = UUID.randomUUID().toString();
         String rawToken = generateOpaqueToken();
         String tokenHash = sha256Hex(rawToken);
-        String csrfToken = randomHex(32);
+        String csrfToken = randomCsrfTokenHex();
         String clientFamily = ClientFingerprint.classify(request);
         String clientHash = sha256Hex(clientFamily);
         Instant expiresAt = now.plusSeconds(policy.ttlSeconds());
@@ -191,11 +193,11 @@ public class AdminPersistentSessionService {
             return AuthOutcome.INVALID;
         }
         AdminSessionFamily family = store.findFamily(token.familyId()).orElse(null);
-        if (!checkEligibleOrRevoke(family, policy, now)) {
+        if (revokeIfIneligible(family, policy, now)) {
             clearSessionCookie(response);
             return AuthOutcome.INVALID;
         }
-        if (!constantTimeHexEquals(family.clientHash(), presentedClientHash)) {
+        if (constantTimeHexDiffers(family.clientHash(), presentedClientHash)) {
             revokeCompromisedFamily(family, AdminSessionRevocationReason.CLIENT_MISMATCH, now);
             clearSessionCookie(response);
             return AuthOutcome.COMPROMISED;
@@ -233,7 +235,7 @@ public class AdminPersistentSessionService {
         boolean wonCas = store.markTokenRotated(tokenHash, now);
         if (!wonCas) {
             AdminSessionFamily latestFamily = store.findFamily(family.familyId()).orElse(null);
-            if (!checkEligibleOrRevoke(latestFamily, policy, now)) {
+            if (revokeIfIneligible(latestFamily, policy, now)) {
                 clearSessionCookie(response);
                 return AuthOutcome.INVALID;
             }
@@ -286,23 +288,23 @@ public class AdminPersistentSessionService {
         return live != null && isFamilyEligible(live, currentPolicy(), truncatedNow());
     }
 
-    private boolean checkEligibleOrRevoke(AdminSessionFamily family, AdminSessionPolicy policy, Instant now) {
+    private boolean revokeIfIneligible(AdminSessionFamily family, AdminSessionPolicy policy, Instant now) {
         if (family == null || family.isRevoked()) {
-            return false;
+            return true;
         }
         if (hasConfigOrModeMismatch(family)) {
             store.revokeFamily(family.familyId(), now, AdminSessionRevocationReason.CONFIG_CHANGED);
-            return false;
+            return true;
         }
         if (!now.isBefore(family.effectiveExpiresAt(policy.ttlMinutes()))) {
             store.revokeFamily(family.familyId(), now, AdminSessionRevocationReason.EXPIRED);
-            return false;
+            return true;
         }
-        return true;
+        return false;
     }
 
     private boolean hasConfigOrModeMismatch(AdminSessionFamily family) {
-        return !constantTimeHexEquals(family.configFingerprint(), settings.ownerConfigFingerprint())
+        return constantTimeHexDiffers(family.configFingerprint(), settings.ownerConfigFingerprint())
             || !settings.authMode().wire().equals(family.authMode());
     }
 
@@ -334,8 +336,8 @@ public class AdminPersistentSessionService {
             Object rawFamId = session != null ? session.getAttribute(FAMILY_ID_ATTR) : null;
             if (rawFamId instanceof String famId && !famId.isBlank()) {
                 store.revokeFamily(famId, now, AdminSessionRevocationReason.LOGOUT);
-            } else if (extractCookie(request) instanceof CookieExtraction.Present present) {
-                revokeByRawToken(present.value(), AdminSessionRevocationReason.LOGOUT);
+            } else if (extractCookie(request) instanceof CookieExtraction.Present(String presentValue)) {
+                revokeLogoutToken(presentValue);
             }
         }
         clearAllSessionCookies(response);
@@ -403,9 +405,9 @@ public class AdminPersistentSessionService {
         }
         Instant now = truncatedNow();
         AdminSessionFamily latest = rec != null ? store.findFamily(rec.familyId()).orElse(null) : null;
-        if (!checkEligibleOrRevoke(latest, currentPolicy(), now) || !store.updateAuthTime(latest.familyId(), now, now)) {
+        if (revokeIfIneligible(latest, currentPolicy(), now) || !store.updateAuthTime(latest.familyId(), now, now)) {
             if (response != null) {
-                clearSessionCookie(response);
+                clearAllSessionCookies(response);
             }
             return Optional.empty();
         }
@@ -463,15 +465,12 @@ public class AdminPersistentSessionService {
         return request != null && extractCookie(request) instanceof CookieExtraction.Present;
     }
 
-    private void revokeByRawToken(String rawToken, AdminSessionRevocationReason reason) {
+    private void revokeLogoutToken(String rawToken) {
         if (rawToken == null || !OPAQUE_TOKEN_SHAPE.matcher(rawToken).matches()) {
             return;
         }
         String hash = sha256Hex(rawToken);
-        AdminSessionToken tok = store.findToken(hash).orElse(null);
-        if (tok != null) {
-            store.revokeFamily(tok.familyId(), truncatedNow(), reason);
-        }
+        store.findToken(hash).ifPresent(tok -> store.revokeFamily(tok.familyId(), truncatedNow(), AdminSessionRevocationReason.LOGOUT));
     }
 
     private void writeAuthCookie(HttpServletResponse response, String rawToken, long maxAgeSeconds) {
@@ -492,13 +491,13 @@ public class AdminPersistentSessionService {
 
     private void maybePruneExpired(Instant now) {
         if ((opsCounter.incrementAndGet() % PRUNE_CADENCE) == 0L) {
-            store.pruneExpired(now);
+            pruneService.pruneExpired(now);
         }
     }
 
     private int configuredDefaultTtlMinutes() {
         long seconds = settings.adminSessionMaxLifetime().toSeconds();
-        long minutes = Math.max(AdminSessionPolicy.MIN_TTL_MINUTES, Math.min(AdminSessionPolicy.MAX_TTL_MINUTES, seconds / 60L));
+        long minutes = Math.clamp(seconds / 60L, AdminSessionPolicy.MIN_TTL_MINUTES, AdminSessionPolicy.MAX_TTL_MINUTES);
         return (int) minutes;
     }
 
@@ -512,8 +511,8 @@ public class AdminPersistentSessionService {
         return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
     }
 
-    private String randomHex(int byteLen) {
-        byte[] bytes = new byte[byteLen];
+    private String randomCsrfTokenHex() {
+        byte[] bytes = new byte[32];
         random.nextBytes(bytes);
         return HexFormat.of().formatHex(bytes);
     }
@@ -522,11 +521,11 @@ public class AdminPersistentSessionService {
         return StreamDigest.sha256().update(input.getBytes(StandardCharsets.UTF_8)).finishSha256().hex();
     }
 
-    private static boolean constantTimeHexEquals(String a, String b) {
+    private static boolean constantTimeHexDiffers(String a, String b) {
         if (a == null || b == null) {
-            return false;
+            return true;
         }
-        return MessageDigest.isEqual(a.getBytes(StandardCharsets.US_ASCII), b.getBytes(StandardCharsets.US_ASCII));
+        return !MessageDigest.isEqual(a.getBytes(StandardCharsets.US_ASCII), b.getBytes(StandardCharsets.US_ASCII));
     }
 
     private static CookieExtraction extractCookie(HttpServletRequest request) {

@@ -13,7 +13,6 @@ import java.util.Optional;
 import java.util.Set;
 
 import org.springframework.data.jdbc.core.JdbcAggregateOperations;
-import org.springframework.stereotype.Repository;
 
 import io.github.jaeseongs95.opermand.app.output.OutputBinding;
 import io.github.jaeseongs95.opermand.app.output.OutputBudget;
@@ -40,7 +39,6 @@ import io.github.jaeseongs95.opermand.store.storage.StorageBudgetRowRepository;
  * Transaction boundaries belong to the calling service (Principles 4.4); this repository opens no transactions and performs no file I/O.
  * Every quota-changing mutation locks {@code storage_budget} first (Lock Order #1) before mutating {@code command_output}.
  */
-@Repository
 public class JdbcOutputManifestStore implements OutputManifestStore {
 
     private static final String SCOPE = StorageBudgetRowRepository.OUTPUT_SCOPE;
@@ -57,8 +55,8 @@ public class JdbcOutputManifestStore implements OutputManifestStore {
     private final Clock clock;
 
     public JdbcOutputManifestStore(CommandOutputRowRepository outputs, CommandOutputFormatRowRepository formats, CommandOutputPageRowRepository pages,
-                                   StorageBudgetRowRepository budgets, JdbcAggregateOperations aggregates, OutputMapper mapper, OperationIdGenerator ids,
-                                   OutputLimits limits, Clock clock) {
+                            StorageBudgetRowRepository budgets, JdbcAggregateOperations aggregates, OutputMapper mapper, OperationIdGenerator ids,
+                            OutputLimits limits, Clock clock) {
         this.outputs = outputs;
         this.formats = formats;
         this.pages = pages;
@@ -160,7 +158,7 @@ public class JdbcOutputManifestStore implements OutputManifestStore {
         }
         long charge = switch (retained) {
             case RetainedBytes.Measured measured -> measured.bytes();
-            case RetainedBytes.Unmeasured unmeasured -> Math.max(row.chargeBytes(), limits.maxOutputBytes());
+            case RetainedBytes.Unmeasured _ -> Math.max(row.chargeBytes(), limits.maxOutputBytes());
         };
         if (row.state() == OutputState.UNAVAILABLE && row.expiresAt().equals(expiresAt) && row.chargeBytes() == charge) {
             return;
@@ -181,7 +179,7 @@ public class JdbcOutputManifestStore implements OutputManifestStore {
 
     @Override
     public List<OutputManifest> expired(Instant now) {
-        return manifests(outputs.findByStateNotAndExpiresAtLessThanEqual(OutputState.PENDING, now));
+        return manifests(outputs.findByStateInAndExpiresAtLessThanEqual(List.of(OutputState.READY, OutputState.UNAVAILABLE), now));
     }
 
     @Override
@@ -229,10 +227,10 @@ public class JdbcOutputManifestStore implements OutputManifestStore {
         for (int start = 0; start < idsPart.size(); start += BATCH_CHUNK_SIZE) {
             List<String> slice = idsPart.subList(start, Math.min(start + BATCH_CHUNK_SIZE, idsPart.size()));
             for (CommandOutputFormatRow fmt : formats.findByOutputIdIn(slice)) {
-                formatsByOutput.computeIfAbsent(fmt.outputId(), k -> new ArrayList<>()).add(fmt);
+                formatsByOutput.computeIfAbsent(fmt.outputId(), _ -> new ArrayList<>()).add(fmt);
             }
             for (CommandOutputPageRow page : pages.findByOutputIdInOrderByOutputIdAscFormatAscPageNoAsc(slice)) {
-                pagesByOutput.computeIfAbsent(page.outputId(), k -> new ArrayList<>()).add(page);
+                pagesByOutput.computeIfAbsent(page.outputId(), _ -> new ArrayList<>()).add(page);
             }
         }
         List<OutputManifest> result = new ArrayList<>(rows.size());

@@ -1,10 +1,64 @@
-import { UI_LOCALE, getLang } from './i18n.js';
+import {
+  OPERATION_KIND,
+  OPERATION_STATE,
+  RECONCILIATION_OUTCOME,
+  UI_LOCALE,
+  UI_STATUS_STATE,
+  getLang,
+} from './i18n.js';
+
+export {
+  OPERATION_KIND,
+  OPERATION_STATE,
+  RECONCILIATION_OUTCOME,
+  UI_STATUS_STATE,
+};
 
 export const API_ERROR_CODE = Object.freeze({
   OWNER_REAUTH_REQUIRED: 'OWNER_REAUTH_REQUIRED',
   SESSION_RELOAD_REQUIRED: 'SESSION_RELOAD_REQUIRED',
   CSRF_REJECTED: 'CSRF_REJECTED',
   UNAUTHENTICATED: 'UNAUTHENTICATED',
+  OAUTH_CONSENT_CHANGED: 'OAUTH_CONSENT_CHANGED',
+  OAUTH_FORCED_OFF: 'OAUTH_FORCED_OFF',
+  OAUTH_URLS_LOCKED: 'OAUTH_URLS_LOCKED',
+  OAUTH_INVALID_URL: 'OAUTH_INVALID_URL',
+  OAUTH_KEY_RING_UNAVAILABLE: 'OAUTH_KEY_RING_UNAVAILABLE',
+  OAUTH_SETTINGS_NOT_SAVED: 'OAUTH_SETTINGS_NOT_SAVED',
+  RESTART_BUSY: 'RESTART_BUSY',
+});
+
+export const DESKTOP_ADMIN_ACTION = Object.freeze({
+  OPEN: 'open',
+  STATUS: 'status',
+  OBSERVE: 'observe',
+  INPUT: 'input',
+  AUTHENTICATE: 'authenticate',
+  CLOSE: 'close',
+});
+
+export const DESKTOP_INPUT_ACTION = Object.freeze({
+  KEY: 'key',
+  POINTER: 'pointer',
+  TEXT: 'text',
+});
+
+export const DESKTOP_ERROR_CODE = Object.freeze({
+  DESKTOP_EXPIRED: 'DESKTOP_EXPIRED',
+  DESKTOP_CLOSED: 'DESKTOP_CLOSED',
+  DESKTOP_STALE_LEASE: 'DESKTOP_STALE_LEASE',
+  DESKTOP_NOT_FOUND: 'DESKTOP_NOT_FOUND',
+  DESKTOP_TRANSPORT_CLOSED: 'DESKTOP_TRANSPORT_CLOSED',
+});
+
+export const SOURCE_CONTRACT = Object.freeze({
+  NONE: 'none',
+  PYTHON_SOURCE_V1: 'python-source-v1',
+});
+
+export const OUTPUT_FORMAT = Object.freeze({
+  TEXT: 'text',
+  JSON: 'json',
 });
 
 export const TARGET_OS = Object.freeze({
@@ -52,33 +106,6 @@ export const OAUTH_KEY_STATE = Object.freeze({
 export const DECISION_ACTION = Object.freeze({
   APPROVE: 'approve',
   DENY: 'deny',
-});
-
-export const OPERATION_STATE = Object.freeze({
-  PENDING: 'pending',
-  QUEUED: 'queued',
-  STARTING: 'starting',
-  RUNNING: 'running',
-  TERMINATING: 'terminating',
-  COMPLETED: 'completed',
-  FAILED: 'failed',
-  CANCELLED: 'cancelled',
-  DENIED: 'denied',
-  EXPIRED: 'expired',
-  UNKNOWN: 'unknown',
-});
-
-export const RECONCILIATION_OUTCOME = Object.freeze({
-  COMPLETED: 'completed',
-  FAILED: 'failed',
-  NEVER_RAN: 'never_ran',
-});
-
-export const UI_STATUS_STATE = Object.freeze({
-  ACTIVE: 'active',
-  INACTIVE: 'inactive',
-  REVOKED: 'revoked',
-  CANCELLING: 'cancelling',
 });
 
 const state = {
@@ -259,17 +286,47 @@ export async function submitTokenLogin(token) {
 }
 
 export async function signOut() {
-  const headers = {};
-  if (state.csrfToken) {
-    headers['X-CSRF-TOKEN'] = state.csrfToken;
+  if (!state.csrfToken) {
+    const probed = await probeSession({ force: true }).catch(() => null);
+    if (probed && !probed.authenticated) {
+      invalidateSessionState();
+      return { ok: true, status: 200 };
+    }
+  }
+  const doLogout = async () => {
+    const headers = {};
+    if (state.csrfToken) {
+      headers['X-CSRF-TOKEN'] = state.csrfToken;
+    }
+    return fetch('/logout', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers,
+      redirect: 'manual',
+    });
+  };
+  const isLogoutSuccess = resp =>
+    Boolean(resp) && (resp.type === 'opaqueredirect' || (resp.status >= 300 && resp.status < 400) || resp.ok);
+
+  let response = await doLogout();
+  if (response.status === 403) {
+    const refreshed = await probeSession({ force: true }).catch(() => null);
+    if (refreshed && !refreshed.authenticated) {
+      invalidateSessionState();
+      return { ok: true, status: 200 };
+    }
+    if (refreshed?.authenticated && state.csrfToken) {
+      response = await doLogout();
+    }
+  }
+  if (!isLogoutSuccess(response)) {
+    const problem = await response.json?.().catch(() => null);
+    const code = problem?.code || `HTTP_${response.status}`;
+    const err = new Error(code);
+    err.status = response.status;
+    err.code = code;
+    throw err;
   }
   invalidateSessionState();
-  const response = await fetch('/logout', {
-    method: 'POST',
-    credentials: 'same-origin',
-    headers,
-    redirect: 'manual',
-  });
-  state.csrfToken = null;
   return response;
 }

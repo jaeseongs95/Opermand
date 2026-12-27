@@ -6,8 +6,8 @@ import io.github.jaeseongs95.opermand.app.remote.RemoteTarget;
 /**
  * Where the file adapter gets an authenticated SSH session from: the narrow collaborator it needs from the session pool (stage 3 design 3.5). The adapter never
  * connects, authenticates or checks a host key itself; it asks for a lease, works on the session and gives the lease back. The pool that implements this keeps the
- * sessions alive, checks them before it hands them out and decides about a dead one, so the file adapter has no reconnect path (a request that may have reached the
- * target is never sent again).
+ * sessions alive, checks them before handing them out, and handles dead ones. Therefore, the file adapter has no reconnect path, and a request that may have reached the
+ * target is never sent again.
  *
  * <p>The answer is a value and not an exception: a session that cannot be had is {@link SessionAcquisition.Unavailable} with the reason the request ends with.
  */

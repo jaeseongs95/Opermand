@@ -21,7 +21,6 @@ import javax.crypto.Cipher;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
 
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.app.storage.UnsafeStorageException;
 import io.github.jaeseongs95.opermand.store.storage.PrivateFileVault;
@@ -46,7 +45,6 @@ import io.github.jaeseongs95.opermand.store.storage.PrivateFileVault;
  *
  * <p>AAD binds {@code ver | keyId | scope | fileId | chunkIndex | plainLen}, preventing chunk reordering, truncation forgery, and cross-file or cross-scope swapping.
  */
-@Component
 public class ChunkedAeadCodec {
 
     static final byte[] MAGIC = {'P', 'A', 'E', '1'};
@@ -94,20 +92,21 @@ public class ChunkedAeadCodec {
      * {@code PAE1} envelope.
      */
     public long plaintextLengthOrRawSize(Path file, Scope scope, String fileId) throws IOException {
+        Path safeFile;
         try {
-            PrivateFileVault.requireNoLinkOrReparseInChain(file);
+            safeFile = PrivateFileVault.validateNoLinkOrReparseInChain(file);
         } catch (UnsafeStorageException e) {
             throw new IOException(e.getMessage(), e);
         }
-        BasicFileAttributes attrs = Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        BasicFileAttributes attrs = Files.readAttributes(safeFile, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
         if (attrs.isSymbolicLink() || attrs.isOther() || !attrs.isRegularFile()) {
-            throw new IOException("Path is not a regular non-link file: " + file.getFileName());
+            throw new IOException("Path is not a regular non-link file: " + safeFile.getFileName());
         }
         long rawSize = attrs.size();
         if (rawSize == 0L) {
             return 0L;
         }
-        try (FileChannel channel = FileChannel.open(file, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
+        try (FileChannel channel = FileChannel.open(safeFile, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
             return plaintextLength(channel, scope, fileId);
         } catch (CorruptedEncryptedPayloadException e) {
             return rawSize;
@@ -336,6 +335,9 @@ public class ChunkedAeadCodec {
         if (keyIdBytes.length == 0 || keyIdBytes.length > 255) {
             throw new IllegalStateException("Key id length out of range: " + keyIdBytes.length);
         }
+        if (active.keyId().indexOf('|') >= 0) {
+            throw new IllegalStateException("Key id must not contain AAD delimiter '|'");
+        }
         int headerLength = FIXED_HEADER_PREFIX + keyIdBytes.length;
         ByteBuffer buf = ByteBuffer.allocate(headerLength);
         buf.put(MAGIC).put(version).putInt(CHUNK_PLAIN_BYTES).put((byte) keyIdBytes.length).put(keyIdBytes).flip();
@@ -352,8 +354,8 @@ public class ChunkedAeadCodec {
         ByteBuffer prefix = ByteBuffer.allocate(FIXED_HEADER_PREFIX);
         readFullyAt(channel, 0L, prefix);
         prefix.flip();
-        for (int i = 0; i < MAGIC.length; i++) {
-            if (prefix.get() != MAGIC[i]) {
+        for (byte expected : MAGIC) {
+            if (prefix.get() != expected) {
                 throw new CorruptedEncryptedPayloadException(CorruptedEncryptedPayloadException.Reason.INVALID_HEADER, "Invalid PAE1 magic header");
             }
         }
@@ -372,7 +374,16 @@ public class ChunkedAeadCodec {
         }
         ByteBuffer keyIdBuf = ByteBuffer.allocate(keyIdLen);
         readFullyAt(channel, FIXED_HEADER_PREFIX, keyIdBuf);
-        String keyId = new String(keyIdBuf.array(), StandardCharsets.UTF_8);
+        String keyId;
+        try {
+            keyId = StandardCharsets.UTF_8.newDecoder()
+                .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(keyIdBuf.array()))
+                .toString();
+        } catch (java.nio.charset.CharacterCodingException e) {
+            throw new CorruptedEncryptedPayloadException(CorruptedEncryptedPayloadException.Reason.INVALID_HEADER, "Invalid UTF-8 in PAE1 key id", e);
+        }
         Optional<SecretKey> key = keyring.findKey(keyId);
         if (key.isEmpty()) {
             throw new CorruptedEncryptedPayloadException(CorruptedEncryptedPayloadException.Reason.UNKNOWN_KEY, "Key " + keyId + " not found in keyring");
@@ -549,6 +560,9 @@ public class ChunkedAeadCodec {
                 throw new CorruptedEncryptedPayloadException(CorruptedEncryptedPayloadException.Reason.TRUNCATED_FRAME,
                     "Unexpected EOF reading PAE1 file at offset " + pos);
             }
+            if (n == 0) {
+                throw new IOException("File channel read made no progress at offset " + pos);
+            }
             pos += n;
         }
     }
@@ -556,7 +570,11 @@ public class ChunkedAeadCodec {
     private static void writeFullyAt(FileChannel channel, long position, ByteBuffer src) throws IOException {
         long pos = position;
         while (src.hasRemaining()) {
-            pos += channel.write(src, pos);
+            int written = channel.write(src, pos);
+            if (written <= 0) {
+                throw new IOException("File channel write made no progress at offset " + pos);
+            }
+            pos += written;
         }
     }
 

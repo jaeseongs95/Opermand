@@ -1,69 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { FakeElement, installUnrefSetTimeout } from './helpers/fake-dom.mjs';
 
-const rawSetTimeout = globalThis.setTimeout;
-globalThis.setTimeout = (fn, ms, ...args) => {
-  const handle = rawSetTimeout(fn, ms, ...args);
-  if (typeof ms === 'number' && ms >= 1000) handle.unref?.();
-  return handle;
-};
+import { veridgerKind, veridgerCase } from '@jaeseongs95/veridger-test-adapter/veridger-sdk.js';
 
-class FakeElement {
-  constructor(tag) {
-    this.tagName = tag.toUpperCase();
-    this.children = [];
-    this.attributes = new Map();
-    this.dataset = {};
-    this.disabled = false;
-    this.isConnected = true;
-    this.listeners = new Map();
-    this.value = '';
-    this.checked = false;
-    this.open = false;
-    this.textContent = '';
-    this.className = '';
-    this.type = '';
-    this.scrollCalls = [];
-  }
+veridgerKind('UI');
 
-  setAttribute(k, v) {
-    this.attributes.set(k, String(v));
-    if (k === 'type') this.type = String(v);
-    if (k === 'value') this.value = String(v);
-  }
-  getAttribute(k) { return this.attributes.get(k) ?? null; }
-  removeAttribute(k) { this.attributes.delete(k); }
-  addEventListener(type, fn) {
-    if (!this.listeners.has(type)) this.listeners.set(type, []);
-    this.listeners.get(type).push(fn);
-  }
-  async click() {
-    if (this.disabled) return;
-    for (const fn of this.listeners.get('click') || []) {
-      await fn({ preventDefault: () => {} });
-    }
-  }
-  async dispatch(type, ev = {}) {
-    for (const fn of this.listeners.get(type) || []) {
-      await fn({ preventDefault: () => {}, ...ev });
-    }
-  }
-  remove() { this.isConnected = false; }
-  append(...nodes) { this.children.push(...nodes); }
-  replaceChildren(...nodes) { this.children = [...nodes]; }
-  focus() {}
-  scrollIntoView(opts) { this.scrollCalls.push(opts ?? {}); }
-  queryAll(pred) {
-    const out = [];
-    const walk = node => {
-      if (!(node instanceof FakeElement)) return;
-      if (pred(node)) out.push(node);
-      for (const ch of node.children) walk(ch);
-    };
-    walk(this);
-    return out;
-  }
-}
+installUnrefSetTimeout(test);
+
 
 const storage = new Map();
 globalThis.sessionStorage = {
@@ -84,7 +28,7 @@ globalThis.document = {
 const { COMMAND_IMPORT_DRAFT_KEY } = await import('../../main/resources/static/assets/command-line-import.js');
 const { renderCommandPolicyPanel } = await import('../../main/resources/static/assets/command-policy.js');
 
-test('renderVisualForm processes pending import draft before building target select and add buttons', () => {
+test('renderVisualForm processes pending import draft before building target select and add buttons', veridgerCase('SSH_PORTAL-TC-UI-0169', () => {
   globalThis.sessionStorage.setItem(COMMAND_IMPORT_DRAFT_KEY, JSON.stringify({
     targetId: 'alpha',
     command: 'uptime',
@@ -108,9 +52,9 @@ test('renderVisualForm processes pending import draft before building target sel
 
   const details = root.queryAll(n => n.tagName === 'DETAILS' && n.open === true);
   assert.ok(details.length >= 1, 'Command importer details should open automatically');
-});
+}));
 
-test('renderCommandPolicyPanel handles OWNER_REAUTH_REQUIRED with step-up auto-retry and shows error toast on failure', async () => {
+test('renderCommandPolicyPanel handles OWNER_REAUTH_REQUIRED with step-up auto-retry and shows error toast on failure', veridgerCase('SSH_PORTAL-TC-UI-0170', async () => {
   toastRegion.replaceChildren();
   let stepUpDone = false;
   let forceError = false;
@@ -154,6 +98,7 @@ test('renderCommandPolicyPanel handles OWNER_REAUTH_REQUIRED with step-up auto-r
   assert.ok(reviewBtn);
   await reviewBtn.click();
   await new Promise(r => setTimeout(r, 15));
+  /** @type {any} */
   const ackCheck = root.queryAll(n => n.tagName === 'INPUT' && n.type === 'checkbox').at(-1);
   ackCheck.checked = true;
   await ackCheck.dispatch('change');
@@ -242,9 +187,9 @@ test('renderCommandPolicyPanel handles OWNER_REAUTH_REQUIRED with step-up auto-r
   const ruleSelectAfterRemove = root2.queryAll(n => n.tagName === 'SELECT')[0];
   assert.equal(ruleSelectAfterRemove.children.length, 1);
   assert.ok(ruleSelectAfterRemove.children[0].textContent.includes('alpha'));
-});
+}));
 
-test('renderCommandPolicyPanel covers visual edits, rule switching, cancel remove, valid JSON apply, invalid draft/review/submit guards', async () => {
+test('renderCommandPolicyPanel covers visual edits, rule switching, cancel remove, valid JSON apply, invalid draft/review/submit guards', veridgerCase('SSH_PORTAL-TC-UI-0171', async () => {
   toastRegion.replaceChildren();
   // Malformed sessionStorage import draft is ignored gracefully
   globalThis.sessionStorage.setItem(COMMAND_IMPORT_DRAFT_KEY, '{not-json');
@@ -306,6 +251,7 @@ test('renderCommandPolicyPanel covers visual edits, rule switching, cancel remov
   const textareas = root.queryAll(n => n.tagName === 'TEXTAREA');
   textareas[0].value = 'uptime\nid';
   await textareas[0].dispatch('input');
+  /** @type {any} */
   const jsonArea = textareas.at(-1);
   assert.ok(jsonArea.value.includes('"uptime"'));
   assert.ok(jsonArea.value.includes('"automaticUploads": true'));
@@ -340,4 +286,72 @@ test('renderCommandPolicyPanel covers visual edits, rule switching, cancel remov
   await reviewBtn.click();
   await new Promise(r => setTimeout(r, 15));
   assert.ok(root.queryAll(n => n.textContent.includes('Revision mismatch')).length > 0);
-});
+}));
+
+test('validatePolicyDoc rejects non-boolean values for actual boolean schema fields', veridgerCase('SSH_PORTAL-TC-UI-0267', async () => {
+  const prevFetch = globalThis.fetch;
+  let reviewCalls = 0;
+  try {
+    globalThis.fetch = async (url, opts = {}) => {
+      if (url === '/api/command-policy' && (!opts.method || opts.method === 'GET')) {
+        return jsonResponse({
+          revision: 1,
+          policy: {
+            targets: [
+              { targetId: 'alpha', os: 'linux', commands: ['ls'], deniedCommands: [] },
+            ],
+          },
+        });
+      }
+      if (url === '/api/command-policy/review') {
+        reviewCalls += 1;
+        return jsonResponse({ revision: 1, reviewToken: 'tok', addedTargets: [], removedTargets: [], changedTargets: [] });
+      }
+      return jsonResponse({}, 404);
+    };
+    const root = new FakeElement('div');
+    await renderCommandPolicyPanel(root, {
+      session: { mode: 'token', authenticated: true },
+      loadFallbackTargets: null,
+    });
+    const textareas = root.queryAll(n => n.tagName === 'TEXTAREA');
+    /** @type {any} */
+    const jsonArea = textareas.at(-1);
+    const applyBtn = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Apply JSON to editor')[0];
+    const reviewBtn = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === '1. Preview impact')[0];
+
+    for (const field of ['automaticUploads', 'automaticDownloads', 'automaticSudo', 'testServer']) {
+      for (const badVal of ['yes', 1, {}, []]) {
+        jsonArea.value = JSON.stringify({
+          targets: [{ targetId: 'alpha', os: 'linux', commands: ['ls'], deniedCommands: [], [field]: badVal }],
+        });
+        await applyBtn.click();
+        assert.equal(
+          root.queryAll(n => n.getAttribute('role') === 'alert').length,
+          1,
+          `Apply JSON must reject ${field}=${JSON.stringify(badVal)}`
+        );
+        await reviewBtn.click();
+        assert.equal(reviewCalls, 0, `Review request must be blocked for ${field}=${JSON.stringify(badVal)}`);
+      }
+    }
+
+    // Valid booleans and nulls pass schema validation
+    jsonArea.value = JSON.stringify({
+      targets: [{
+        targetId: 'alpha',
+        os: 'linux',
+        commands: ['ls'],
+        deniedCommands: [],
+        automaticUploads: true,
+        automaticDownloads: false,
+        automaticSudo: null,
+        testServer: false,
+      }],
+    });
+    await applyBtn.click();
+    assert.equal(root.queryAll(n => n.getAttribute('role') === 'alert').length, 0);
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+}));

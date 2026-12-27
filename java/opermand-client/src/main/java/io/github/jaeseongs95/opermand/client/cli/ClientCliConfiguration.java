@@ -2,6 +2,7 @@ package io.github.jaeseongs95.opermand.client.cli;
 
 import java.time.Clock;
 
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.context.annotation.Bean;
@@ -22,12 +23,14 @@ class ClientCliConfiguration {
         Environment environment,
         JsonMapper jsonMapper,
         Clock clientClock,
-        ClientCliRunner.Invocation invocation
+        ObjectProvider<ClientCliRunner.Invocation> invocationProvider
     ) {
-        return args -> {
-            ClientCommand command = new ClientCommand(environment, jsonMapper, clientClock, invocation.out(), invocation.err(), invocation.in());
-            int code = command.run(invocation.rawArgs());
-            invocation.setExitCode(code);
+        return _ -> {
+            ClientCliRunner.Invocation invocation = invocationProvider.getObject();
+            try (ClientCommand command = new ClientCommand(environment, jsonMapper, clientClock, invocation.out(), invocation.err(), invocation.in())) {
+                int code = command.run(invocation.rawArgs());
+                invocation.setExitCode(code);
+            }
         };
     }
 }

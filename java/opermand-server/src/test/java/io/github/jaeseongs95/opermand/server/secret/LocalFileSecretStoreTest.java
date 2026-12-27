@@ -31,7 +31,10 @@ import io.github.jaeseongs95.opermand.app.storage.PrivateStorage;
 import io.github.jaeseongs95.opermand.app.storage.PrivateStorages;
 import io.github.jaeseongs95.opermand.app.storage.UnsafeStorageException;
 import io.github.jaeseongs95.opermand.domain.target.SecretReference;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
+@VeridgerKind("SEC")
 class LocalFileSecretStoreTest {
 
     private static PrivateStorages privateStorages() {
@@ -48,7 +51,9 @@ class LocalFileSecretStoreTest {
         try (FileChannel channel = privateStorages().open(file, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
             ByteBuffer buf = ByteBuffer.wrap(bytes);
             while (buf.hasRemaining()) {
-                channel.write(buf);
+                if (channel.write(buf) <= 0) {
+                    throw new IOException("Zero bytes written to " + file);
+                }
             }
         }
     }
@@ -57,6 +62,7 @@ class LocalFileSecretStoreTest {
         writePrivateSecret(file, text.getBytes(StandardCharsets.UTF_8));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0959")
     @Test
     @DisplayName("resolves secret://file/<name> from BRIDGE_SECRET_STORE_DIR and strips trailing line endings")
     void resolvesSecretAndStripsTrailingNewlines(@TempDir Path dir) throws Exception {
@@ -69,6 +75,7 @@ class LocalFileSecretStoreTest {
             .isEqualTo(SecretValue.of("s3cr3t-pass"));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0960")
     @Test
     @DisplayName("rejects unconfigured dir, wrong provider, missing file, directory entry, and empty file")
     void rejectsInvalidEntriesWithoutLeakingValues(@TempDir Path dir) throws Exception {
@@ -119,6 +126,7 @@ class LocalFileSecretStoreTest {
             .hasMessageContaining("does not exist");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0961")
     @Test
     @Tag("fs-links")
     @DisplayName("rejects symbolic links without leaking secret target contents")
@@ -142,6 +150,7 @@ class LocalFileSecretStoreTest {
             .hasMessageNotContaining("outside-secret");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0962")
     @Test
     @DisplayName("rejects secret files exceeding MAX_SECRET_BYTES without leaking contents")
     void rejectsOversizedSecretFileWithoutLeakingValues(@TempDir Path dir) throws Exception {
@@ -156,6 +165,7 @@ class LocalFileSecretStoreTest {
             .hasMessageNotContaining("OVERSIZE_MARKER_");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0963")
     @Test
     @DisplayName("rejects invalid UTF-8 bytes in secret files without leaking raw content")
     void rejectsInvalidUtf8Bytes(@TempDir Path dir) throws Exception {
@@ -168,6 +178,7 @@ class LocalFileSecretStoreTest {
             .hasMessageContaining("UTF-8");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0964")
     @Test
     @DisplayName("rejects wide directory and file permissions on POSIX/NTFS and via PrivateStorages policy")
     void rejectsWideDirectoryOrFilePermissions(@TempDir Path dir) throws Exception {
@@ -195,27 +206,7 @@ class LocalFileSecretStoreTest {
             .hasMessageContaining("owner-only")
             .hasMessageNotContaining("wide-secret-value");
 
-        PrivateStorage rejectingRule = new PrivateStorage() {
-            @Override
-            public boolean supports(FileStore store) {
-                return true;
-            }
-
-            @Override
-            public void createFolder(Path folder) {
-            }
-
-            @Override
-            public FileChannel open(Path file, Set<? extends OpenOption> options) {
-                throw new UnsupportedOperationException();
-            }
-
-            @Override
-            public void verifyOwnerOnly(Path file) {
-                throw new UnsafeStorageException(file.toString(), "rejected by policy");
-            }
-        };
-        LocalFileSecretStore policyStore = new LocalFileSecretStore(strictDir, new PrivateStorages(List.of(rejectingRule)));
+        LocalFileSecretStore policyStore = policyRejectingStore(strictDir);
         writePrivateSecret(strictDir.resolve("policy-checked"), "policy-secret-value");
         assertThatThrownBy(() -> policyStore.resolve(SecretReference.parse("secret://file/policy-checked")))
             .isInstanceOf(SecretResolutionException.class)
@@ -236,6 +227,7 @@ class LocalFileSecretStoreTest {
             .hasMessageContaining("regular file");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0965")
     @Test
     @Tag("windows-only")
     @DisplayName("rejects unprivileged Windows NTFS junctions without leaking secret target contents")
@@ -256,13 +248,14 @@ class LocalFileSecretStoreTest {
             .hasMessageNotContaining("valid-win-secret");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0966")
     @Test
     @DisplayName("rejects double-dot secret names, allows exact MAX_SECRET_BYTES, strips mixed line endings, and handles TOCTOU read I/O failure")
     void coversTraversalExactMaxSizeLineEndingsAndToctouReadFailure(@TempDir Path dir) throws Exception {
         Path secretDir = createPrivateDir(dir);
         LocalFileSecretStore store = new LocalFileSecretStore(secretDir);
 
-        // 1. SecretReference allows dots in names, so LocalFileSecretStore must explicitly reject '..' segments
+        // 1. SecretReference allows dots in names, so LocalFileSecretStore must explicitly reject double-dot segments
         assertThatThrownBy(() -> store.resolve(SecretReference.parse("secret://file/a..b")))
             .isInstanceOf(SecretResolutionException.class)
             .hasMessageContaining("traversal");
@@ -284,29 +277,7 @@ class LocalFileSecretStoreTest {
         // 4. TOCTOU race where file is replaced by a directory between verifyOwnerOnly and readBoundedUtf8
         Path swapped = secretDir.resolve("toctou-swap");
         writePrivateSecret(swapped, "ephemeral-secret");
-        PrivateStorage swappingRule = new PrivateStorage() {
-            @Override
-            public boolean supports(FileStore fileStore) {
-                return true;
-            }
-
-            @Override
-            public void createFolder(Path folder) {
-                // No-op in stub.
-            }
-
-            @Override
-            public FileChannel open(Path file, Set<? extends OpenOption> options) {
-                throw new UnsupportedOperationException();
-            }
-
-            @Override
-            public void verifyOwnerOnly(Path file) throws IOException {
-                Files.delete(file);
-                Files.createDirectory(file);
-            }
-        };
-        LocalFileSecretStore toctouStore = new LocalFileSecretStore(secretDir, new PrivateStorages(List.of(swappingRule)));
+        LocalFileSecretStore toctouStore = toctouSwappingStore(secretDir);
         assertThatThrownBy(() -> toctouStore.resolve(SecretReference.parse("secret://file/toctou-swap")))
             .isInstanceOf(SecretResolutionException.class)
             .hasMessageContaining("Failed to read secret file")
@@ -334,6 +305,7 @@ class LocalFileSecretStoreTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0967")
     @Test
     @DisplayName("rejects UNC, mixed-slash UNC, Win32 device, and reserved device store directories before any OS I/O")
     void rejectsUncAndDeviceStoreDirsBeforeIo(@TempDir Path dir) {
@@ -352,5 +324,56 @@ class LocalFileSecretStoreTest {
                 .isInstanceOf(SecretResolutionException.class)
                 .hasCauseInstanceOf(UnsafeStorageException.class);
         }
+    }
+
+    private static LocalFileSecretStore policyRejectingStore(Path secretDir) {
+        PrivateStorage rejectingRule = new PrivateStorage() {
+            @Override
+            public boolean supports(FileStore store) {
+                return true;
+            }
+
+            @Override
+            public void createFolder(Path folder) {
+                // No-op in stub.
+            }
+
+            @Override
+            public FileChannel open(Path file, Set<? extends OpenOption> options) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public void verifyOwnerOnly(Path file) {
+                throw new UnsafeStorageException(file.toString(), "rejected by policy");
+            }
+        };
+        return new LocalFileSecretStore(secretDir, new PrivateStorages(List.of(rejectingRule)));
+    }
+
+    private static LocalFileSecretStore toctouSwappingStore(Path secretDir) {
+        PrivateStorage swappingRule = new PrivateStorage() {
+            @Override
+            public boolean supports(FileStore fileStore) {
+                return true;
+            }
+
+            @Override
+            public void createFolder(Path folder) {
+                // No-op in stub.
+            }
+
+            @Override
+            public FileChannel open(Path file, Set<? extends OpenOption> options) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public void verifyOwnerOnly(Path file) throws IOException {
+                Files.delete(file);
+                Files.createDirectory(file);
+            }
+        };
+        return new LocalFileSecretStore(secretDir, new PrivateStorages(List.of(swappingRule)));
     }
 }

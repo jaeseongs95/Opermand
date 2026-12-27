@@ -80,7 +80,7 @@ enum Interpreter {
         return programBearingWords;
     }
 
-    /** True for PowerShell, the one family whose flags are not case sensitive; it is the one that has {@code -EncodedCommand} (CL-I05). */
+    /** True for PowerShell, the one family whose flags are not case-sensitive; it is the one that has {@code -EncodedCommand} (CL-I05). */
     boolean isCaseInsensitive() {
         return programBearingWords.contains("-EncodedCommand");
     }

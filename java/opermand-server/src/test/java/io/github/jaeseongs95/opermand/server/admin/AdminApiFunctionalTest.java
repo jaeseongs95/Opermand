@@ -72,11 +72,13 @@ import io.github.jaeseongs95.opermand.server.McpWebConfiguration;
 import io.github.jaeseongs95.opermand.server.PortalServerApplication;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
- *, {@code }, {@code }, {@code }:
- * end-to-end functional integration tests for the U6 Admin HTTP API over real embedded Tomcat.
+ * End-to-end functional integration tests for the U6 Admin HTTP API over real embedded Tomcat.
  */
+@VeridgerKind("INT")
 class AdminApiFunctionalTest {
 
     private static final String MCP_TOKEN = "mcp-admin-func-token";
@@ -116,9 +118,10 @@ class AdminApiFunctionalTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1008")
     @Test
     @DisplayName("exercises devices, reconciliation, approve/deny, transfers, staged uploads, capability downloads, capacity, policy, and maintenance")
-    void exercisesAdminApiEndToEnd(@TempDir Path root) throws Exception {
+    void exercisesAdminApiEndToEnd(@TempDir Path root) throws java.io.IOException {
         Path dataDir = root.resolve("data");
         Path profiles = Files.writeString(root.resolve("profiles.toml"), PROFILES_TOML, StandardCharsets.UTF_8);
 
@@ -173,7 +176,7 @@ class AdminApiFunctionalTest {
                 .header(HttpHeaders.AUTHORIZATION, deviceAuth)
                 .contentType(MediaType.TEXT_PLAIN)
                 .body("{}")
-                .exchange((req, res) -> new Reply(res.getStatusCode().value(), res.getHeaders(), res.getBody().readAllBytes()), true);
+                .exchange((_, res) -> new Reply(res.getStatusCode().value(), res.getHeaders(), res.getBody().readAllBytes()), true);
             assertThat(badContentType.status()).isEqualTo(415);
             assertThat(MAPPER.readTree(badContentType.text()).get("code").asString()).isEqualTo("UNSUPPORTED_ARTIFACT_CONTENT_TYPE");
 
@@ -188,7 +191,7 @@ class AdminApiFunctionalTest {
                 .header("X-Chunk-Sha256", stagedSha)
                 .contentType(MediaType.APPLICATION_OCTET_STREAM)
                 .body(stagedBytes)
-                .exchange((req, res) -> new Reply(res.getStatusCode().value(), res.getHeaders(), res.getBody().readAllBytes()), true);
+                .exchange((_, res) -> new Reply(res.getStatusCode().value(), res.getHeaders(), res.getBody().readAllBytes()), true);
             assertThat(putChunk.status()).isEqualTo(200);
             assertThat(MAPPER.readTree(putChunk.text()).get("received").asLong()).isEqualTo(stagedBytes.length);
 
@@ -239,7 +242,7 @@ class AdminApiFunctionalTest {
 
             // HEAD must verify WITHOUT consuming the one-time ticket (no auth header needed: download-capability)
             Reply headReply = http.head().uri(downloadUrl)
-                .exchange((req, res) -> new Reply(res.getStatusCode().value(), res.getHeaders(), res.getBody().readAllBytes()), true);
+                .exchange((_, res) -> new Reply(res.getStatusCode().value(), res.getHeaders(), res.getBody().readAllBytes()), true);
             assertThat(headReply.status()).isEqualTo(200);
             assertThat(headReply.headers().getFirst(HttpHeaders.CONTENT_DISPOSITION)).contains("attachment; filename=\"download.bin\"; filename*=UTF-8''report.txt");
             assertThat(headReply.headers().getFirst(HttpHeaders.CACHE_CONTROL)).isEqualTo("no-store");
@@ -350,7 +353,7 @@ class AdminApiFunctionalTest {
 
             Reply version = get(http, "/api/version", ownerAuth);
             assertThat(version.status()).isEqualTo(200);
-            assertThat(MAPPER.readTree(version.text()).get("currentVersion").asString()).isEqualTo("4.5.3");
+            assertThat(MAPPER.readTree(version.text()).get("currentVersion").asString()).isEqualTo("4.5.4");
             assertThat(MAPPER.readTree(version.text()).get("status").asString())
                 .isIn("unavailable", "up_to_date", "update_available");
 
@@ -383,6 +386,7 @@ class AdminApiFunctionalTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1009")
     @Test
     @DisplayName("isolates direct upload staging, operation observation, and download links by device token owner without blocking owner access")
     void enforcesDeviceOwnershipIsolationAcrossTransfersOperationsAndDownloads(@TempDir Path root) throws Exception {
@@ -512,7 +516,7 @@ class AdminApiFunctionalTest {
         Operation op = submitCommand(intake, digester, resolved, key, "sleep 1");
         Instant now = clock.instant();
         ExecutionOutcome unknownOutcome = ExecutionOutcome.transportLost(new ExecutionFailure.Unclassified(), java.util.List.of("lost"));
-        Operation settled = writeTx.execute(tx -> {
+        Operation settled = writeTx.execute(_ -> {
             Operation s1 = journal.save(op.enqueue(new StartAuthority.Owner(), now), op.version());
             Operation s2 = ((ClaimResult.Claimed) claimStore.claim(s1.id(), s1.version(), limits, now)).operation();
             Operation s3 = journal.save(s2.markRunning(now), s2.version());
@@ -574,7 +578,7 @@ class AdminApiFunctionalTest {
         );
         record Seeded(Operation operation, ArtifactReservation.Reserved reserved) {
         }
-        Seeded seeded = writeTx.execute(tx -> {
+        Seeded seeded = writeTx.execute(_ -> {
             Operation s1 = journal.save(op.enqueue(new StartAuthority.Owner(), now), op.version());
             Operation s2 = ((ClaimResult.Claimed) claimStore.claim(s1.id(), s1.version(), limits, now)).operation();
             Operation s3 = journal.save(s2.markRunning(now), s2.version());
@@ -583,7 +587,7 @@ class AdminApiFunctionalTest {
             return new Seeded(settled, res);
         });
         payloadStore.append(seeded.reserved().id(), 0L, bytes);
-        writeTx.executeWithoutResult(tx -> {
+        writeTx.executeWithoutResult(_ -> {
             registry.append(seeded.reserved().id(), 0, new ChunkDigest(bytes.length, sha256));
             registry.completeDownload(seeded.reserved().id(), sha256);
             registry.attachDownload(seeded.reserved().id(), seeded.operation().id());
@@ -596,7 +600,7 @@ class AdminApiFunctionalTest {
         if (authorization != null) {
             req = req.header(HttpHeaders.AUTHORIZATION, authorization);
         }
-        return req.exchange((r, res) -> new Reply(res.getStatusCode().value(), res.getHeaders(), res.getBody().readAllBytes()), true);
+        return req.exchange((_, res) -> new Reply(res.getStatusCode().value(), res.getHeaders(), res.getBody().readAllBytes()), true);
     }
 
     private static Reply postJson(RestClient client, String path, String authorization, String body, Map<String, String> extraHeaders) {
@@ -608,7 +612,7 @@ class AdminApiFunctionalTest {
             req = req.header(entry.getKey(), entry.getValue());
         }
         return req.body(body)
-            .exchange((r, res) -> new Reply(res.getStatusCode().value(), res.getHeaders(), res.getBody().readAllBytes()), true);
+            .exchange((_, res) -> new Reply(res.getStatusCode().value(), res.getHeaders(), res.getBody().readAllBytes()), true);
     }
 
     private static Map<String, Object> baseProps(Path dataDir, Path profiles) {

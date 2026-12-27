@@ -6,7 +6,6 @@ import java.util.Objects;
 import java.util.Optional;
 
 import org.springframework.data.jdbc.core.JdbcAggregateOperations;
-import org.springframework.stereotype.Repository;
 
 import io.github.jaeseongs95.opermand.app.desktop.DesktopLeaseRecord;
 import io.github.jaeseongs95.opermand.app.desktop.DesktopLeaseState;
@@ -20,7 +19,6 @@ import io.github.jaeseongs95.opermand.domain.target.TargetRevision;
 /**
  * JDBC adapter for {@link DesktopLeaseStore} (V12, stage 4 design B-13). Declares no transactions (Principles 4.4).
  */
-@Repository
 public class JdbcDesktopLeaseStore implements DesktopLeaseStore {
 
     private final DesktopLeaseRowRepository rows;

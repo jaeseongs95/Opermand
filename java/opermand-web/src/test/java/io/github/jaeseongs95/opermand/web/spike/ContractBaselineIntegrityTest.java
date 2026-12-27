@@ -14,15 +14,18 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * The smallest test that reads the files of the 3.0 contract baseline ({@code contract/**}). It pins the facts that
  * the web and MCP adapters build on, so that a later edit of the baseline that breaks one of them fails here. It
  * does not replace the adapter contract tests: {@code AdminRoutesContractTest} compares the routes the server really registers,
- * {@code McpToolListContractTest} compares the tools the server really lists, and {@code SettingsContractTest} compares the keys
- * the product really reads. When a dedicated contract test exists it takes
- * over the matching case below and the case is deleted in the same change.
+ * {@code McpToolListContractTest} compares the tools the server really lists, and
+ * {@code SettingsContractTest} (in {@code opermand-server}) compares the keys the product really reads.
+ * This test remains as a fast module-local sanity check on the baseline JSON resources themselves.
  */
+@VeridgerKind("UNIT")
 class ContractBaselineIntegrityTest {
 
     private static final Set<String> AUTH30 = Set.of("public", "mcp-bearer", "owner", "owner-or-device", "owner-token", "login", "static", "session-probe",
@@ -30,11 +33,12 @@ class ContractBaselineIntegrityTest {
 
     private final JsonMapper mapper = JsonMapper.builder().build();
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3866")
     @Test
     @DisplayName("every route of admin-routes.json has a 3.0 category, no route is listed twice and the owner catch-all is the last one")
     void everyRouteHasACategory() {
         JsonNode routes = read("contract/http/admin-routes.json");
-        assertThat(routes.size()).as("routes: baseline routes plus session policy, revoke, revoke-all, version update, dynamic target management, batch operation watch, and built-in OAuth 2.1 endpoints").isEqualTo(92);
+        assertThat(routes.size()).as("routes: baseline routes plus session reauth/policy/revoke, source offer, version update, dynamic target management, batch operation watch, and built-in OAuth 2.1 endpoints").isEqualTo(94);
         Set<String> seen = new HashSet<>();
         for (JsonNode route : routes) {
             String key = route.path("method").asString() + " " + route.path("pathPattern").asString();
@@ -43,7 +47,7 @@ class ContractBaselineIntegrityTest {
             assertThat(route.path("port").asString()).as(key).isIn("mcp", "admin");
             String pattern = route.path("pathPattern").asString();
             if (pattern.startsWith("^") && !pattern.contains(" with query ")) {
-                Pattern.compile(pattern);
+                assertThat(Pattern.compile(pattern)).isNotNull();
             }
         }
         JsonNode last = routes.get(routes.size() - 1);
@@ -51,6 +55,7 @@ class ContractBaselineIntegrityTest {
         assertThat(last.path("auth30").asString()).isEqualTo("owner");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3867")
     @Test
     @DisplayName("the settings contract: 54 allowed keys, every default is allowed, the twelve removed 2.x keys are not allowed and are listed with a reason")
     void settingsContractIsConsistent() {
@@ -76,6 +81,7 @@ class ContractBaselineIntegrityTest {
         assertThat(settings.path("adminAuthModes").toString()).isEqualTo("[\"token\",\"oidc\"]");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3868")
     @Test
     @DisplayName("the web layer codes are not in the eight enums' count and each has an HTTP status")
     void webLayerCodesAreListed() {

@@ -70,6 +70,10 @@ final class SystemdEnvCodec {
         if (!needsQuotes) {
             return value;
         }
+        return quoteValue(value);
+    }
+
+    private static String quoteValue(String value) {
         StringBuilder out = new StringBuilder(value.length() + 8);
         out.append('"');
         for (int i = 0; i < value.length(); i++) {
@@ -93,15 +97,19 @@ final class SystemdEnvCodec {
 
     String unquote(String value, int lineNumber, boolean strictSyntax) {
         if (value.length() >= 2 && value.startsWith("'") && value.endsWith("'")) {
+            if (strictSyntax && value.indexOf('\'', 1) != value.length() - 1) {
+                throw new IllegalArgumentException("Unexpected quote in environment file at line " + lineNumber);
+            }
             return value.substring(1, value.length() - 1);
         }
-        if (value.length() >= 2 && value.startsWith("\"") && value.endsWith("\"")) {
-            String inner = value.substring(1, value.length() - 1);
-            StringBuilder out = new StringBuilder(inner.length());
-            for (int i = 0; i < inner.length(); i++) {
-                char c = inner.charAt(i);
-                if (c == '\\' && i + 1 < inner.length()) {
-                    char next = inner.charAt(++i);
+        if (value.startsWith("\"")) {
+            StringBuilder out = new StringBuilder(value.length());
+            boolean closed = false;
+            int i = 1;
+            while (i < value.length()) {
+                char c = value.charAt(i);
+                if (c == '\\' && i + 1 < value.length()) {
+                    char next = value.charAt(++i);
                     switch (next) {
                         case 'n' -> out.append('\n');
                         case 'r' -> out.append('\r');
@@ -112,13 +120,31 @@ final class SystemdEnvCodec {
                             out.append(next);
                         }
                     }
+                    i++;
+                } else if (c == '"') {
+                    if (i == value.length() - 1) {
+                        closed = true;
+                        break;
+                    }
+                    if (strictSyntax) {
+                        throw new IllegalArgumentException("Unexpected quote in environment file at line " + lineNumber);
+                    }
+                    out.append(c);
+                    i++;
                 } else {
                     out.append(c);
+                    i++;
                 }
             }
-            return out.toString();
+            if (closed) {
+                return out.toString();
+            }
+            if (strictSyntax) {
+                throw new IllegalArgumentException("Unterminated quote in environment file at line " + lineNumber);
+            }
+            return value;
         }
-        if (strictSyntax && (value.startsWith("'") || value.startsWith("\""))) {
+        if (strictSyntax && value.startsWith("'")) {
             throw new IllegalArgumentException("Unterminated quote in environment file at line " + lineNumber);
         }
         return value;

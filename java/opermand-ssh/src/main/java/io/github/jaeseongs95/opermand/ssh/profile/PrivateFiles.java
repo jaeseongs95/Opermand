@@ -5,8 +5,6 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Objects;
 
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.app.storage.PrivateStorage;
 import io.github.jaeseongs95.opermand.app.storage.PrivateStorages;
@@ -16,12 +14,10 @@ import io.github.jaeseongs95.opermand.app.storage.UnsafeStorageException;
  * SSH adapter facade over the shared {@link PrivateStorages} in {@code opermand-app}. Creates missing parent folders and an empty owner-only file,
  * turning {@link UnsafeStorageException} into {@link IOException} for SSH host-key/profile callers. Existing paths are left as they are (decision).
  */
-@Component
 public class PrivateFiles {
 
     private final PrivateStorages storages;
 
-    @Autowired
     public PrivateFiles(PrivateStorages storages) {
         this.storages = Objects.requireNonNull(storages, "storages");
     }

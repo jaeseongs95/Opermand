@@ -54,11 +54,7 @@ final class ScriptedExecutor implements RemoteExecutor {
 
     /** An executor on which every command ends with 0 and prints nothing. */
     static ScriptedExecutor everythingSucceeds() {
-        return new ScriptedExecutor(commandLine -> new Answer.Exits(0, ""));
-    }
-
-    List<Run> runs() {
-        return new ArrayList<>(runs);
+        return new ScriptedExecutor(_ -> new Answer.Exits(0, ""));
     }
 
     List<String> commandLines() {
@@ -79,8 +75,8 @@ final class ScriptedExecutor implements RemoteExecutor {
                 }
                 yield new ExecutionReport(ExecutionOutcome.exited(exits.code(), List.of()), ExecutionTimeline.empty());
             }
-            case Answer.NotSent notSent -> new ExecutionReport(ExecutionOutcome.notDispatched(ExecutionReason.CHANNEL_OPEN_FAILED, List.of()), ExecutionTimeline.empty());
-            case Answer.Lost lost -> new ExecutionReport(ExecutionOutcome.transportLost(
+            case Answer.NotSent _ -> new ExecutionReport(ExecutionOutcome.notDispatched(ExecutionReason.CHANNEL_OPEN_FAILED, List.of()), ExecutionTimeline.empty());
+            case Answer.Lost _ -> new ExecutionReport(ExecutionOutcome.transportLost(
                 new ExecutionFailure.Classified(ExecutionStage.SSH_EXECUTION, ExecutionErrorCode.SSH_EXECUTION_FAILED, RemoteOutcome.UNKNOWN), List.of()), ExecutionTimeline.empty());
         };
     }

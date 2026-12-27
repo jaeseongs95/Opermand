@@ -44,7 +44,10 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
+@VeridgerKind("SEC")
 class PlatformBoundaryTest {
 
     private final PosixCommandLineGrammar posixGrammar = new PosixCommandLineGrammar();
@@ -64,6 +67,7 @@ class PlatformBoundaryTest {
 
     // ---- PosixCommandLineGrammar ----
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0658")
     @ParameterizedTest
     @ValueSource(strings = {
         "doas -$X id",
@@ -85,6 +89,7 @@ class PlatformBoundaryTest {
         assertThat(analysis.names()).isNotEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0659")
     @Test
     @DisplayName("POSIX wrapper privilege scanning recognizes every delimiter around embedded privilege wrappers")
     void posixWrapperDelimiterScanningDetectsEmbeddedPrivilegeWrappers() {
@@ -98,15 +103,26 @@ class PlatformBoundaryTest {
             "xargs '`sudo`'",
             "xargs '\"sudo\"'",
             "doas -$X sudo",
-            "pkexec -$X doas"
+            "pkexec -$X doas",
+            "(sudo id)",
+            "cat <<EOF; sudo id",
+            "echo $'x'; sudo id",
+            "cat <(sudo id)",
+            "echo `sudo id",
+            "echo 'sudo id",
+            "echo ok\nsudo id"
         );
         for (String line : lines) {
             CommandLineAnalysis analysis = posix(line);
             assertThat(analysis.isComplete()).as(line).isFalse();
             assertThat(analysis.usesSudo()).as(line).isTrue();
         }
+        CommandLineAnalysis parsedArgThenIncomplete = posix("echo 'sudo'; (id)");
+        assertThat(parsedArgThenIncomplete.isComplete()).isFalse();
+        assertThat(parsedArgThenIncomplete.usesSudo()).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0660")
     @Test
     @DisplayName("POSIX prefix wrapper option tables cover valid plain, value, combined, and missing operand forms")
     void posixPrefixWrapperOptionsAndMissingOperands() {
@@ -181,6 +197,7 @@ class PlatformBoundaryTest {
         assertThat(posix("env").isComplete()).isTrue();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0661")
     @Test
     @DisplayName("POSIX find, tar, sed, awk, and utility flag rules cover safe and unsafe edge cases")
     void posixUtilityDangerousFlagRules() {
@@ -214,7 +231,7 @@ class PlatformBoundaryTest {
         assertThat(posix("sed -e").isComplete()).isTrue();
         assertThat(posix("sed -l 80 'p' file").isComplete()).isTrue();
         assertThat(posix("sed -l80 'p' file").isComplete()).isTrue();
-        assertThat(posix("sed -l").isComplete()).isTrue();
+        assertThat(posix("sed -l").isComplete()).isFalse();
         assertThat(posix("sed -n '1,5p' file").isComplete()).isTrue();
 
         // sed script parser edge cases: addresses, modifiers, comments, s/y, brackets, escapes
@@ -268,6 +285,7 @@ class PlatformBoundaryTest {
         assertThat(posix("git log --format=oneline").isComplete()).isTrue();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0662")
     @Test
     @DisplayName("POSIX shell flags, quoting, escapes, backticks, and redirection spacing edge cases")
     void posixShellQuotingAndRedirectionEdgeCases() {
@@ -296,6 +314,7 @@ class PlatformBoundaryTest {
 
     // ---- WindowsCommandLineGrammar ----
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0663")
     @Test
     @DisplayName("Windows grammar covers shell info flags, abbreviated unsafe flags, short flag clusters, and separators")
     void windowsGrammarBoundaryCases() {
@@ -329,11 +348,12 @@ class PlatformBoundaryTest {
         assertThat(windows(gd + "; ; " + gd).isComplete()).isFalse();
         assertThat(windows(gd + " |").isComplete()).isFalse();
         assertThat(windows(gd + "\t-Format o").completeness()).isEqualTo(Completeness.INCOMPLETE);
-        assertThat(windows(gd + " \u2014x").isComplete()).isFalse();
+        assertThat(windows(gd + " " + (char) 0x2014 + "x").isComplete()).isFalse();
     }
 
     // ---- PythonSourceReceiver ----
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0664")
     @Test
     @DisplayName("PythonSourceReceiver validates Linux defaults, size limits, arguments, and cwd boundaries")
     void pythonSourceReceiverLinuxBoundaries() {
@@ -352,32 +372,49 @@ class PlatformBoundaryTest {
         // Too many arguments (> 16)
         List<String> seventeen = java.util.Collections.nCopies(17, "x");
         assertThatThrownBy(() -> receiver.prepareLinux(source, new SourceArguments(seventeen), "/tmp", false))
-            .isInstanceOf(RequestRefusedException.class);
+            .isInstanceOf(RequestRefusedException.class)
+            .extracting(e -> ((RequestRefusedException) e).code())
+            .isEqualTo(RequestErrorCode.INVALID_OPERATION_INPUT);
 
         // Argument > 512 bytes
         assertThatThrownBy(() -> receiver.prepareLinux(source, new SourceArguments(List.of("x".repeat(513))), "/tmp", false))
-            .isInstanceOf(RequestRefusedException.class);
+            .isInstanceOf(RequestRefusedException.class)
+            .extracting(e -> ((RequestRefusedException) e).code())
+            .isEqualTo(RequestErrorCode.INVALID_OPERATION_INPUT);
 
         // Argument with CR or LF
         assertThatThrownBy(() -> receiver.prepareLinux(source, new SourceArguments(List.of("a\rb")), "/tmp", false))
-            .isInstanceOf(RequestRefusedException.class);
+            .isInstanceOf(RequestRefusedException.class)
+            .extracting(e -> ((RequestRefusedException) e).code())
+            .isEqualTo(RequestErrorCode.INVALID_OPERATION_INPUT);
         assertThatThrownBy(() -> receiver.prepareLinux(source, new SourceArguments(List.of("a\nb")), "/tmp", false))
-            .isInstanceOf(RequestRefusedException.class);
+            .isInstanceOf(RequestRefusedException.class)
+            .extracting(e -> ((RequestRefusedException) e).code())
+            .isEqualTo(RequestErrorCode.INVALID_OPERATION_INPUT);
 
         // Arguments JSON > 4096 bytes (10 args * 450 bytes = 4500+ bytes)
         List<String> bigJson = java.util.Collections.nCopies(10, "x".repeat(450));
         assertThatThrownBy(() -> receiver.prepareLinux(source, new SourceArguments(bigJson), "/tmp", false))
-            .isInstanceOf(RequestRefusedException.class);
+            .isInstanceOf(RequestRefusedException.class)
+            .extracting(e -> ((RequestRefusedException) e).code())
+            .isEqualTo(RequestErrorCode.INVALID_OPERATION_INPUT);
 
         // Invalid POSIX cwd: relative, > 512 bytes, control char
         assertThatThrownBy(() -> receiver.prepareLinux(source, SourceArguments.none(), "relative/dir", false))
-            .isInstanceOf(RequestRefusedException.class);
+            .isInstanceOf(RequestRefusedException.class)
+            .extracting(e -> ((RequestRefusedException) e).code())
+            .isEqualTo(RequestErrorCode.INVALID_OPERATION_INPUT);
         assertThatThrownBy(() -> receiver.prepareLinux(source, SourceArguments.none(), "/" + "a".repeat(512), false))
-            .isInstanceOf(RequestRefusedException.class);
+            .isInstanceOf(RequestRefusedException.class)
+            .extracting(e -> ((RequestRefusedException) e).code())
+            .isEqualTo(RequestErrorCode.INVALID_OPERATION_INPUT);
         assertThatThrownBy(() -> receiver.prepareLinux(source, SourceArguments.none(), "/tmp/\u0007bad", false))
-            .isInstanceOf(RequestRefusedException.class);
+            .isInstanceOf(RequestRefusedException.class)
+            .extracting(e -> ((RequestRefusedException) e).code())
+            .isEqualTo(RequestErrorCode.INVALID_OPERATION_INPUT);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0665")
     @Test
     @DisplayName("PythonSourceReceiver Windows tagged preparation escapes JSON control characters and validates tag")
     void pythonSourceReceiverWindowsTagAndJsonEscaping() {
@@ -385,15 +422,15 @@ class PlatformBoundaryTest {
         WindowsDirectory cwd = new WindowsDirectory("C:\\work");
         WindowsPythonExecutable py = new WindowsPythonExecutable("C:\\Python313\\python.exe");
 
-        // Control chars in arguments exercise all jsonString branches (\b, \f, \t, \u0001, ", \)
+        // Control chars in arguments exercise all jsonString branches (\b, \f, \t, \u0001, double-quote, backslash)
         SourceArguments specialArgs = new SourceArguments(List.of("a\"b\\c\bd\fe\tf\u0001g"));
         PreparedCommand tagged = receiver.prepareWindows(source, specialArgs, cwd, py, false, "exec_tag-1.2");
-        assertThat(tagged.commandLine()).contains("$__opermandTag='exec_tag-1.2';");
+        assertThat(tagged.commandLine()).contains("Set-Variable __opermandTag 'exec_tag-1.2';");
         String frame = new String(tagged.stdin().bytes(), StandardCharsets.UTF_8);
         assertThat(frame).contains("\\\"b\\\\c\\bd\\fe\\tf\\u0001g");
 
         PreparedCommand blankTag = receiver.prepareWindows(source, SourceArguments.none(), cwd, py, true, "   ");
-        assertThat(blankTag.commandLine()).doesNotContain("$__opermandTag");
+        assertThat(blankTag.commandLine()).doesNotContain("__opermandTag");
 
         assertThatThrownBy(() -> receiver.prepareWindows(source, SourceArguments.none(), cwd, py, false, "bad tag!"))
             .isInstanceOf(IllegalArgumentException.class);
@@ -406,6 +443,7 @@ class PlatformBoundaryTest {
 
     // ---- WindowsCommandWrapper ----
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0666")
     @Test
     @DisplayName("WindowsCommandWrapper handles null/blank tags, matchTokenIfTagged variants, and DriveRoot workdir")
     void windowsCommandWrapperBoundaries() {
@@ -442,6 +480,7 @@ class PlatformBoundaryTest {
 
     // ---- WindowsReparseProbe ----
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0667")
     @Test
     @DisplayName("WindowsReparseProbe maps connect failure, deadline, cancel, input failure, and signalled exit")
     void windowsReparseProbeFailureCauses() {
@@ -486,7 +525,7 @@ class PlatformBoundaryTest {
     }
 
     private HiddenLinkProbe.Verdict probeWith(ExecutionOutcome outcome, RemoteTarget target, WindowsRemotePath path) {
-        RemoteExecutor stub = (req, sink, ctrl) -> new ExecutionReport(outcome, ExecutionTimeline.empty());
+        RemoteExecutor stub = (_, _, _) -> new ExecutionReport(outcome, ExecutionTimeline.empty());
         WindowsReparseProbe probe = new WindowsReparseProbe(wrapper, stub);
         return probe.check(target, path, TransferLimits.defaults(), new ExecutionControl(new CancelSource(), () -> { }));
     }

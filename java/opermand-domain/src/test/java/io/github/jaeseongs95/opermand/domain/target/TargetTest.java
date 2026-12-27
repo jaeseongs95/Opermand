@@ -10,9 +10,13 @@ import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.json.JsonMapper;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class TargetTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3824")
     @Test
     @DisplayName("S2-VA-06 a Target takes all twelve settings of 2.x: id, name, two profiles, credential revision, switch, platform, Windows runtime, two capacities, desktop")
     void allSettings() {
@@ -29,6 +33,7 @@ class TargetTest {
         assertThat(TargetFixtures.linux("beta").queueCapacity().orElse(new Capacity(9))).as("an unset capacity inherits the default").isEqualTo(new Capacity(9));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3825")
     @Test
     @DisplayName("S2-VA-06 the read and the write profile must differ, and the aliases are short lowercase names")
     void profileRules() {
@@ -46,6 +51,7 @@ class TargetTest {
         assertThatThrownBy(() -> new ProfileAlias("a".repeat(81))).isInstanceOf(IllegalArgumentException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3826")
     @Test
     @DisplayName("S2-VA-06 Windows runtime settings are only for a Windows target; a Python executable has a python name")
     void windowsSettingsOnLinux() {
@@ -85,6 +91,7 @@ class TargetTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3827")
     @Test
     @DisplayName("S2-VA-06 the desktop backend must fit the platform: Xvnc on Linux, RDP on Windows, a port from 1 to 65535, a geometry within limits")
     void desktopRules() {
@@ -108,6 +115,7 @@ class TargetTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3828")
     @Test
     @DisplayName("S2-VA-06 a secret reference is secret://provider/name and never a secret")
     void secretReferences() {
@@ -120,22 +128,27 @@ class TargetTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3829")
     @Test
     @DisplayName("S2-VA-06 a display name is at most 80 characters as written, trimmed, without control, format or separator characters")
     void displayNames() {
         assertThat(TargetDisplayName.of("  Production  ").value()).isEqualTo("Production");
         assertThat(TargetDisplayName.of("x".repeat(80)).value()).hasSize(80);
-        for (String bad : new String[] {"", "   ", "x".repeat(81), "a\nb", "a\u200bb", "a\u2028b", "a" + (char) 0x7f}) {
+        for (String bad : new String[] {
+            "", "   ", "x".repeat(81), "a\nb", "a\u200bb", "a\u2028b", "a" + (char) 0x7f,
+            "\nProduction", "Production\r", "\tProduction", "\uFEFFProduction", "\u2028Production", "Production\u2029", "\n\r\t"
+        }) {
             assertThatThrownBy(() -> TargetDisplayName.of(bad)).as("name '%s'", bad).isInstanceOf(IllegalArgumentException.class);
         }
         assertThatThrownBy(() -> new TargetDisplayName(" padded")).isInstanceOf(IllegalArgumentException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3830")
     @Test
     @DisplayName("S2-VA-06 the targets are at least one and each id is there once; a default target is an enabled one")
     void targetsList() {
         Target alpha = TargetFixtures.linux("alpha");
-        Target beta = TargetFixtures.withEnabled(TargetFixtures.linux("beta"), Toggle.OFF);
+        Target beta = TargetFixtures.disabled(TargetFixtures.linux("beta"));
         Targets targets = new Targets(List.of(alpha, beta));
         assertThatThrownBy(() -> new Targets(List.of())).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new Targets(List.of(alpha, alpha))).isInstanceOf(IllegalArgumentException.class);
@@ -144,6 +157,7 @@ class TargetTest {
         assertThatThrownBy(() -> targets.requireEnabledDefault(new TargetId("gamma"))).isInstanceOf(IllegalArgumentException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3831")
     @Test
     @DisplayName("S2-VA-06 a resolved target needs a read only reader, a writer, the same connection, a pinned host key, and on Windows no workdir and no terminal")
     void resolvedTargets() {
@@ -163,13 +177,14 @@ class TargetTest {
         Target windows = TargetFixtures.windows("win", WindowsRuntime.none(), new DesktopSettings.NoDesktop());
         assertThatThrownBy(() -> ResolvedTarget.of(windows, TargetFixtures.profile(AccessMode.READ_ONLY, TtyMode.TTY), TargetFixtures.writer(), digester))
             .isInstanceOf(IllegalArgumentException.class);
-        ResolvedTargets registry = new ResolvedTargets(List.of(resolved, ResolvedTarget.of(TargetFixtures.withEnabled(TargetFixtures.linux("off"), Toggle.OFF), TargetFixtures.reader(),
+        ResolvedTargets registry = new ResolvedTargets(List.of(resolved, ResolvedTarget.of(TargetFixtures.disabled(TargetFixtures.linux("off")), TargetFixtures.reader(),
             TargetFixtures.writer(), digester)));
         assertThat(registry.lookup(new TargetId("alpha"))).isEqualTo(new TargetLookup.Found(resolved));
         assertThat(registry.lookup(new TargetId("off"))).isEqualTo(new TargetLookup.Disabled(new TargetId("off")));
         assertThat(registry.lookup(new TargetId("none"))).isEqualTo(new TargetLookup.NotRegistered(new TargetId("none")));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3832")
     @Test
     @DisplayName("TargetConnection stays equal across non-connection target edits and changes when any of the seven connection fields changes")
     void targetConnectionTracksOnlyTheSevenConnectionFields() {
@@ -209,15 +224,93 @@ class TargetTest {
         assertThat(TargetConnection.of(bastion, List.of(bastionHost), digester)).as("a jump host is a change of the connection").isNotEqualTo(original.connection());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3833")
     @Test
     @DisplayName("S2-CO-04 the wire values of the target enums and of the switch are those of 2.x")
-    void wireValues() throws Exception {
+    void wireValues() {
         JsonMapper mapper = new JsonMapper();
         assertThat(mapper.writeValueAsString(TargetOs.LINUX)).isEqualTo("\"linux\"");
         assertThat(mapper.writeValueAsString(TargetOs.WINDOWS)).isEqualTo("\"windows\"");
+        assertThat(TargetOs.fromWire("linux")).contains(TargetOs.LINUX);
+        assertThat(TargetOs.fromWire("LINUX")).contains(TargetOs.LINUX);
+        assertThat(TargetOs.fromWire("windows")).contains(TargetOs.WINDOWS);
+        assertThat(TargetOs.fromWire("Windows")).contains(TargetOs.WINDOWS);
+        assertThat(TargetOs.fromWire(null)).isEmpty();
+        assertThat(TargetOs.fromWire("")).isEmpty();
+        assertThat(TargetOs.fromWire("macos")).isEmpty();
         assertThat(mapper.writeValueAsString(Toggle.ON)).isEqualTo("true");
         assertThat(mapper.writeValueAsString(Toggle.OFF)).isEqualTo("false");
         assertThat(mapper.writeValueAsString(CommandShell.POSIX)).isEqualTo("\"posix\"");
         assertThat(mapper.writeValueAsString(CommandShell.WINDOWS_POWERSHELL_5_1)).isEqualTo("\"windows-powershell-5.1\"");
+        assertThat(AuthMethod.AGENT.wire()).isEqualTo("agent");
+        assertThat(AuthMethod.KEY.wire()).isEqualTo("key");
+        assertThat(AuthMethod.PASSWORD.wire()).isEqualTo("password");
+        assertThat(AuthMethod.KEYCHAIN.wire()).isEqualTo("keychain");
+        assertThat(AuthMethod.fromWire("agent")).contains(AuthMethod.AGENT);
+        assertThat(AuthMethod.fromWire("key")).contains(AuthMethod.KEY);
+        assertThat(AuthMethod.fromWire("password")).contains(AuthMethod.PASSWORD);
+        assertThat(AuthMethod.fromWire("keychain")).contains(AuthMethod.KEYCHAIN);
+        assertThat(AuthMethod.fromWire(null)).isEmpty();
+        assertThat(AuthMethod.fromWire("")).isEmpty();
+        assertThat(AuthMethod.fromWire("KEY")).isEmpty();
+        assertThat(AuthMethod.fromWire(" key ")).isEmpty();
+        assertThat(AuthMethod.fromWire("token")).isEmpty();
+        assertThat(AuthMethod.fromWireIgnoreCase("agent")).contains(AuthMethod.AGENT);
+        assertThat(AuthMethod.fromWireIgnoreCase("AGENT")).contains(AuthMethod.AGENT);
+        assertThat(AuthMethod.fromWireIgnoreCase("  Agent  ")).contains(AuthMethod.AGENT);
+        assertThat(AuthMethod.fromWireIgnoreCase("KEY")).contains(AuthMethod.KEY);
+        assertThat(AuthMethod.fromWireIgnoreCase("\tKey\n")).contains(AuthMethod.KEY);
+        assertThat(AuthMethod.fromWireIgnoreCase("Password")).contains(AuthMethod.PASSWORD);
+        assertThat(AuthMethod.fromWireIgnoreCase(" KEYCHAIN ")).contains(AuthMethod.KEYCHAIN);
+        assertThat(AuthMethod.fromWireIgnoreCase(null)).isEmpty();
+        assertThat(AuthMethod.fromWireIgnoreCase("")).isEmpty();
+        assertThat(AuthMethod.fromWireIgnoreCase("   ")).isEmpty();
+        assertThat(AuthMethod.fromWireIgnoreCase("token")).isEmpty();
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3834")
+    @Test
+    @DisplayName("PosixPythonExecutable and TargetDisplayName reject hidden Unicode format, BiDi, and invisible filler characters")
+    void posixPythonExecutableAndDisplayNameRejectHiddenUnicode() {
+        String filler3164 = Character.toString(0x3164);
+        String filler115F = Character.toString(0x115F);
+        String filler1160 = Character.toString(0x1160);
+        String fillerFFA0 = Character.toString(0xFFA0);
+        for (String badPath : List.of(
+            "/usr/bin/\u202E/python3",
+            "/usr/bin/\u200B/python3",
+            "/usr/bin/" + filler3164 + "/python3",
+            "/usr/bin/\u034F/python3",
+            "/usr/bin/" + filler115F + "/python3",
+            "/usr/bin/" + fillerFFA0 + "/python3"
+        )) {
+            assertThatThrownBy(() -> new PosixPythonExecutable(badPath))
+                .as(badPath)
+                .isInstanceOf(IllegalArgumentException.class);
+        }
+        for (String badDisplayName : List.of(
+            "Prod\u034FServer",
+            "Prod" + filler115F + "Server",
+            "Prod" + filler1160 + "Server",
+            "Prod" + filler3164 + "Server",
+            "Prod" + fillerFFA0 + "Server",
+            "Prod\u202EServer",
+            "Prod\u200BServer"
+        )) {
+            assertThatThrownBy(() -> TargetDisplayName.of(badDisplayName))
+                .as(badDisplayName)
+                .isInstanceOf(IllegalArgumentException.class);
+        }
+        for (String badValue : List.of("val" + filler3164 + "x", "val\u202Ex", "val\0x", "val\uD800x")) {
+            assertThatThrownBy(() -> new ConnectionProfile("host.internal", 22, "ops", Setting.given(badValue), Setting.unset(),
+                AuthMethod.KEY, Setting.unset(), Setting.unset(), AccessMode.READ_ONLY, TtyMode.NO_TTY))
+                .as("pinnedHostKey %s", badValue).isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> new ConnectionProfile("host.internal", 22, "ops", Setting.unset(), Setting.unset(),
+                AuthMethod.KEY, Setting.given(badValue), Setting.unset(), AccessMode.READ_ONLY, TtyMode.NO_TTY))
+                .as("keyRef %s", badValue).isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> new ConnectionProfile("host.internal", 22, "ops", Setting.unset(), Setting.unset(),
+                AuthMethod.KEY, Setting.unset(), Setting.given(badValue), AccessMode.READ_ONLY, TtyMode.NO_TTY))
+                .as("workdir %s", badValue).isInstanceOf(IllegalArgumentException.class);
+        }
     }
 }

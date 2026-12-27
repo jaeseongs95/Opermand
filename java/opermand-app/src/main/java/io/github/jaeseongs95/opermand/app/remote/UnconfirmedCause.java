@@ -3,7 +3,7 @@ package io.github.jaeseongs95.opermand.app.remote;
 import java.util.Objects;
 
 /**
- * Why the result of a write is not known. Every variant is an {@code UNKNOWN} outcome that the owner has to reconcile; none of them is ever turned into a
+ * Why the result of a write operation is not known. Every variant is an {@code UNKNOWN} outcome that the owner has to reconcile; none of them is ever turned into a
  * completed or a failed result by the adapter.
  */
 public sealed interface UnconfirmedCause permits UnconfirmedCause.TransportLost, UnconfirmedCause.RestoreUnconfirmed, UnconfirmedCause.DurabilityUnconfirmed,

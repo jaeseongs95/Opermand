@@ -15,7 +15,6 @@ import org.apache.sshd.common.channel.exception.SshChannelOpenException;
 import org.apache.sshd.common.session.Session;
 import org.apache.sshd.common.session.SessionListener;
 import org.springframework.scheduling.TaskScheduler;
-import org.springframework.stereotype.Component;
 
 /**
  * Waits for the answer of the server to one channel open and decides what becomes of a channel whose open the owner gave up (stage 3 design 3.2 P2, the late channel of
@@ -26,14 +25,13 @@ import org.springframework.stereotype.Component;
  * {@link TransferWatch} fires (the owner's cancel or the time limit), or the session closes. Then:
  * <ul>
  * <li><b>The owner gave up.</b> The channel is not closed at once: a channel that is closed before the server confirmed it is forgotten by the client, and the confirmation
- * that comes later would leave the channel open on the server (MINA ignores a confirmation for an unknown channel). The open is cancelled instead
+ * that comes later would leave the channel open on the server (MINA ignores a confirmation for an unknown channel). The open is canceled instead
  * ({@code OpenFuture.cancel}), which makes MINA close the channel, with a close that the server gets, as soon as it is confirmed. If no close is seen within {@code grace},
  * the channel is closed locally (the server may keep it until the session ends) and the permit of the lease is freed by that close.</li>
- * <li><b>The session closed.</b> The pending open is cancelled and the channel closed, so the permit of the lease is freed.</li>
+ * <li><b>The session closed.</b> The pending open is canceled and the channel closed, so the permit of the lease is freed.</li>
  * </ul>
  * The session stays in the pool in every case but a closed one: giving up an open is not a reason to drop a live session.
  */
-@Component
 public final class ChannelOpening {
 
     /** What the wait found. */
@@ -48,7 +46,7 @@ public final class ChannelOpening {
         }
 
         /**
-         * The owner cancelled or the time limit passed before the server answered; the channel is being given up.
+         * The owner canceled or the time limit passed before the server answered; the channel is being given up.
          *
          * @param cause {@link TransferFailureCause#CANCELLED} or {@link TransferFailureCause#DEADLINE}
          */
@@ -160,6 +158,6 @@ public final class ChannelOpening {
             channel.close(false);
         }
         ScheduledFuture<?> force = scheduler.schedule(() -> channel.close(true), clock.instant().plus(grace));
-        channel.addCloseFutureListener(closed -> force.cancel(false));
+        channel.addCloseFutureListener(_ -> force.cancel(false));
     }
 }

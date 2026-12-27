@@ -7,6 +7,7 @@ import java.sql.SQLException;
 
 import javax.sql.DataSource;
 
+import org.jspecify.annotations.NonNull;
 import org.springframework.jdbc.datasource.DelegatingDataSource;
 
 /**
@@ -30,17 +31,17 @@ final class InterceptingDataSource extends DelegatingDataSource {
     }
 
     @Override
-    public Connection getConnection() throws SQLException {
+    public @NonNull Connection getConnection() throws SQLException {
         return intercepted(super.getConnection());
     }
 
     @Override
-    public Connection getConnection(String username, String password) throws SQLException {
+    public @NonNull Connection getConnection(@NonNull String username, @NonNull String password) throws SQLException {
         return intercepted(super.getConnection(username, password));
     }
 
     private Connection intercepted(Connection real) {
-        return (Connection) Proxy.newProxyInstance(Connection.class.getClassLoader(), new Class<?>[] {Connection.class}, (proxy, method, arguments) -> {
+        return (Connection) Proxy.newProxyInstance(Connection.class.getClassLoader(), new Class<?>[] {Connection.class}, (_, method, arguments) -> {
             interceptor.before(method.getName(), arguments == null ? new Object[0] : arguments);
             try {
                 return method.invoke(real, arguments);

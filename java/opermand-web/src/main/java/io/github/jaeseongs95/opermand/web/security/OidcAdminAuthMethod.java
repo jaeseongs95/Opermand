@@ -16,8 +16,8 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
+import org.jspecify.annotations.NonNull;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -35,7 +35,6 @@ import org.springframework.security.oauth2.client.web.OAuth2AuthorizationRequest
 import org.springframework.security.oauth2.core.endpoint.OAuth2AuthorizationRequest;
 import org.springframework.security.oauth2.core.oidc.user.DefaultOidcUser;
 import org.springframework.security.oauth2.core.oidc.user.OidcUser;
-import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import io.github.jaeseongs95.opermand.app.oauth.OAuthConsentService;
@@ -51,7 +50,6 @@ import io.github.jaeseongs95.opermand.app.oauth.OAuthConsentService;
  * <li>403 forbidden HTML page without session for non-owner accounts and {@code 302 /login?error} without session for other OIDC flow errors.</li>
  * </ul>
  */
-@Component
 public class OidcAdminAuthMethod implements AdminAuthMethod {
 
     public static final String REGISTRATION_ID = "oidc";
@@ -125,7 +123,6 @@ public class OidcAdminAuthMethod implements AdminAuthMethod {
         );
     }
 
-    @Autowired
     public OidcAdminAuthMethod(
         WebSecuritySettings settings,
         OwnerSubjectPolicy ownerSubjectPolicy,
@@ -160,7 +157,7 @@ public class OidcAdminAuthMethod implements AdminAuthMethod {
     }
 
     @Override
-    public void configure(HttpSecurity http) throws Exception {
+    public void configure(HttpSecurity http) {
         ClientRegistrationRepository repo = clientRegistrations.getIfAvailable();
         if (repo == null) {
             throw new IllegalStateException("ClientRegistrationRepository bean is required when BRIDGE_ADMIN_AUTH_MODE=oidc");
@@ -171,8 +168,12 @@ public class OidcAdminAuthMethod implements AdminAuthMethod {
         OAuth2UserService<OidcUserRequest, OidcUser> delegate = customOidcUserService.getIfAvailable(OidcUserService::new);
         OAuth2UserService<OidcUserRequest, OidcUser> ownerEnforcingUserService = request -> {
             OidcUser loaded = delegate.loadUser(request);
-            String issuer = loaded.getIdToken() != null && loaded.getIdToken().getIssuer() != null
-                ? loaded.getIdToken().getIssuer().toString()
+            if (loaded == null) {
+                throw new OwnerSubjectRejectedException("", "");
+            }
+            var idToken = loaded.getIdToken();
+            String issuer = idToken.getIssuer() != null
+                ? idToken.getIssuer().toString()
                 : "";
             String subject = loaded.getSubject();
             if (!ownerSubjectPolicy.isAllowedOwner(issuer, subject)) {
@@ -180,7 +181,7 @@ public class OidcAdminAuthMethod implements AdminAuthMethod {
             }
             return new DefaultOidcUser(
                 List.of(new SimpleGrantedAuthority(BearerTokenAuthenticationProvider.ROLE_OWNER)),
-                loaded.getIdToken(),
+                idToken,
                 loaded.getUserInfo(),
                 "sub"
             );
@@ -214,10 +215,9 @@ public class OidcAdminAuthMethod implements AdminAuthMethod {
             if (oidcUser.getSubject() != null && !oidcUser.getSubject().isBlank()) {
                 subject = oidcUser.getSubject().trim();
             }
-            if (oidcUser.getIdToken() != null) {
-                claimedAuthTime = oidcUser.getIdToken().getAuthenticatedAt();
-                issuedAt = oidcUser.getIdToken().getIssuedAt();
-            }
+            var idToken = oidcUser.getIdToken();
+            claimedAuthTime = idToken.getAuthenticatedAt();
+            issuedAt = idToken.getIssuedAt();
         }
 
         Instant now = sessionAdapter.now();
@@ -225,12 +225,10 @@ public class OidcAdminAuthMethod implements AdminAuthMethod {
         if (stepUpChallengeAt != null) {
             boolean freshProof = proofTime != null && !proofTime.isBefore(stepUpChallengeAt.minusSeconds(STEP_UP_CLOCK_SKEW_SECONDS));
             if (!freshProof) {
-                boolean wasAuthenticated = existing != null && sessionAdapter.isAuthenticatedSession(existing);
+                boolean wasAuthenticated = sessionAdapter.isAuthenticatedSession(existing);
                 if (!wasAuthenticated) {
-                    if (existing != null) {
-                        preAuthSessionGuard.release(existing.getId());
-                        existing.invalidate();
-                    }
+                    preAuthSessionGuard.release(existing.getId());
+                    existing.invalidate();
                     SecurityContextHolder.clearContext();
                 }
                 writeStepUpRefusal(response);
@@ -253,7 +251,7 @@ public class OidcAdminAuthMethod implements AdminAuthMethod {
         refusalRecorder.recordLoginSuccess(source);
 
         String destination = (oauthConsentService != null
-            && oauthConsentService.hasPendingHandoff(OAuthHandoffCookie.read(request)))
+            && oauthConsentService.hasPendingHandoff(OAuthHandoffCookie.read(request, settings)))
             ? "/oauth"
             : "/";
         response.setStatus(HttpServletResponse.SC_FOUND);
@@ -265,18 +263,17 @@ public class OidcAdminAuthMethod implements AdminAuthMethod {
      * challenge ({@code stepUp=true}, for providers that omit {@code auth_time} even on fresh re-authentication).
      * Plain login callbacks without {@code auth_time} must not treat {@code iat} as step-up proof.
      */
-    static Instant resolveProofTime(Instant claimedAuthTime, Instant issuedAt, boolean serverBoundStepUpChallenge) {
+    public static Instant resolveProofTime(Instant claimedAuthTime, Instant issuedAt, boolean serverBoundStepUpChallenge) {
         if (claimedAuthTime != null) {
             return claimedAuthTime;
         }
         return serverBoundStepUpChallenge ? issuedAt : null;
     }
 
-    static Instant resolveMatchingChallengeIssuedAt(Object rawChallenge, String callbackState) {
-        if (!(rawChallenge instanceof StepUpChallenge challenge)) {
+    public static Instant resolveMatchingChallengeIssuedAt(Object rawChallenge, String callbackState) {
+        if (!(rawChallenge instanceof StepUpChallenge(String expectedState, Instant issuedAt))) {
             return null;
         }
-        String expectedState = challenge.state();
         if (expectedState == null || callbackState == null) {
             return null;
         }
@@ -284,11 +281,11 @@ public class OidcAdminAuthMethod implements AdminAuthMethod {
             expectedState.getBytes(StandardCharsets.UTF_8),
             callbackState.getBytes(StandardCharsets.UTF_8)
         );
-        return matched ? challenge.issuedAt() : null;
+        return matched ? issuedAt : null;
     }
 
     /** Clamps future ID token timestamps to {@code now} so upstream clock skew cannot extend step-up windows. */
-    static Instant clampEffectiveAuthTime(Instant proofTime, Instant now) {
+    public static Instant clampEffectiveAuthTime(Instant proofTime, Instant now) {
         if (proofTime == null) {
             return Instant.EPOCH;
         }
@@ -299,12 +296,7 @@ public class OidcAdminAuthMethod implements AdminAuthMethod {
         String body = "{\"type\":\"" + URI.create("urn:opermand:error:OWNER_REAUTH_REQUIRED")
             + "\",\"title\":\"OWNER_REAUTH_REQUIRED\",\"status\":403,\"code\":\"OWNER_REAUTH_REQUIRED\","
             + "\"retryable\":false,\"executionAttempted\":false}";
-        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
-        response.setStatus(HttpServletResponse.SC_FORBIDDEN);
-        response.setContentType(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
-        response.setCharacterEncoding(StandardCharsets.UTF_8.name());
-        response.setContentLength(bytes.length);
-        response.getOutputStream().write(bytes);
+        writeForbiddenResponse(response, MediaType.APPLICATION_PROBLEM_JSON_VALUE, null, body);
     }
 
     private final class StepUpAuthorizationRequestResolver implements OAuth2AuthorizationRequestResolver {
@@ -315,12 +307,12 @@ public class OidcAdminAuthMethod implements AdminAuthMethod {
         }
 
         @Override
-        public OAuth2AuthorizationRequest resolve(HttpServletRequest request) {
+        public OAuth2AuthorizationRequest resolve(@NonNull HttpServletRequest request) {
             return applyStepUpParameters(request, delegate.resolve(request));
         }
 
         @Override
-        public OAuth2AuthorizationRequest resolve(HttpServletRequest request, String clientRegistrationId) {
+        public OAuth2AuthorizationRequest resolve(@NonNull HttpServletRequest request, @NonNull String clientRegistrationId) {
             return applyStepUpParameters(request, delegate.resolve(request, clientRegistrationId));
         }
 
@@ -348,7 +340,7 @@ public class OidcAdminAuthMethod implements AdminAuthMethod {
         }
     }
 
-    record StepUpChallenge(String state, Instant issuedAt) implements Serializable {
+    public record StepUpChallenge(String state, Instant issuedAt) implements Serializable {
     }
 
     private void onOidcFailure(HttpServletRequest request, HttpServletResponse response, AuthenticationException exception) throws IOException {
@@ -365,17 +357,29 @@ public class OidcAdminAuthMethod implements AdminAuthMethod {
         if (ownerRejected != null) {
             refusalRecorder.recordOwnerMismatch(source, ownerRejected.issuer(), ownerRejected.subject());
             loginThrottle.recordFailure(source.scoped(THROTTLE_SCOPE));
-            byte[] body = FORBIDDEN_HTML.getBytes(StandardCharsets.UTF_8);
-            response.setStatus(HttpServletResponse.SC_FORBIDDEN);
-            response.setContentType(MediaType.TEXT_HTML_VALUE);
-            response.setCharacterEncoding(StandardCharsets.UTF_8.name());
-            response.setHeader("Content-Security-Policy", "default-src 'none'");
-            response.setContentLength(body.length);
-            response.getOutputStream().write(body);
+            writeForbiddenResponse(response, MediaType.TEXT_HTML_VALUE,
+                "default-src 'none'; frame-ancestors 'none'", FORBIDDEN_HTML);
             return;
         }
         response.setStatus(HttpServletResponse.SC_FOUND);
         response.setHeader(HttpHeaders.LOCATION, "/login?error");
+    }
+
+    private static void writeForbiddenResponse(
+        HttpServletResponse response,
+        String contentType,
+        String cspHeader,
+        String body
+    ) throws IOException {
+        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+        response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+        response.setContentType(contentType);
+        response.setCharacterEncoding(StandardCharsets.UTF_8.name());
+        if (cspHeader != null) {
+            response.setHeader("Content-Security-Policy", cspHeader);
+        }
+        response.setContentLength(bytes.length);
+        response.getOutputStream().write(bytes);
     }
 
     private static OwnerSubjectRejectedException findOwnerRejected(Throwable ex) {
@@ -392,7 +396,7 @@ public class OidcAdminAuthMethod implements AdminAuthMethod {
     private final class PreAuthOidcStartFilter extends OncePerRequestFilter {
 
         @Override
-        protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
+        protected void doFilterInternal(@NonNull HttpServletRequest request, @NonNull HttpServletResponse response, @NonNull FilterChain filterChain)
             throws ServletException, IOException {
             if (!"GET".equalsIgnoreCase(request.getMethod()) || !AUTHORIZATION_START_PATH.equals(request.getServletPath())) {
                 filterChain.doFilter(request, response);

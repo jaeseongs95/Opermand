@@ -1,42 +1,42 @@
 package io.github.jaeseongs95.opermand.client;
 
-import static org.assertj.core.api.Assertions.assertThat;
-
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.FileSystems;
-import java.nio.file.Files;
+import java.io.InputStream;
 import java.nio.file.Path;
-import java.util.concurrent.TimeUnit;
+
+import io.github.jaeseongs95.opermand.testing.TestFsLinks;
 
 /**
- * OS-neutral EAFP directory-link test fixture for {@code opermand-client}.
+ * Compatibility facade delegating directory-link and NTFS junction helpers to {@link TestFsLinks}.
  */
 public final class TestClientFsLinks {
+
+    static final int MAX_MKLINK_OUTPUT_BYTES = TestFsLinks.MAX_MKLINK_OUTPUT_BYTES;
 
     private TestClientFsLinks() {
     }
 
     public static Path createDirectoryLink(Path link, Path target) throws IOException, InterruptedException {
-        try {
-            Files.createSymbolicLink(link, target);
-            return link;
-        } catch (UnsupportedOperationException | IOException e) {
-            if (!Files.getFileStore(target).supportsFileAttributeView("acl")
-                || FileSystems.getDefault().supportedFileAttributeViews().contains("posix")) {
-                throw e;
-            }
-            return createNtfsJunction(link, target);
-        }
+        return TestFsLinks.createDirectoryLink(link, target);
     }
 
     public static Path createNtfsJunction(Path link, Path target) throws IOException, InterruptedException {
-        Process p = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", link.toAbsolutePath().toString(), target.toAbsolutePath().toString())
-            .redirectErrorStream(true)
-            .start();
-        String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-        assertThat(p.waitFor(10, TimeUnit.SECONDS)).isTrue();
-        assertThat(p.exitValue()).as("mklink /J output: %s", out).isZero();
-        return link;
+        return TestFsLinks.createNtfsJunction(link, target);
+    }
+
+    public static Path syntheticPath(String rawPath) {
+        return TestFsLinks.syntheticPath(rawPath);
+    }
+
+    public static String validateJunctionPath(Path path, String label) {
+        return TestFsLinks.validateJunctionPath(path, label);
+    }
+
+    static Path resolveWindowsCmdExe(String systemRoot) throws IOException {
+        return TestFsLinks.resolveWindowsCmdExe(systemRoot);
+    }
+
+    static String readBoundedUtf8(InputStream in) throws IOException {
+        return TestFsLinks.readBoundedUtf8(in);
     }
 }

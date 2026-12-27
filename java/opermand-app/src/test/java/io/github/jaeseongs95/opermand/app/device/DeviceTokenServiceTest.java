@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -25,11 +26,14 @@ import io.github.jaeseongs95.opermand.domain.device.DeviceTokenSummary;
 import io.github.jaeseongs95.opermand.domain.device.IssuedDeviceToken;
 import io.github.jaeseongs95.opermand.domain.id.Digest;
 import io.github.jaeseongs95.opermand.domain.id.Digester;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * verifies {@link DeviceTokenService} token issuance, constant-time secret verification,
  * idempotent revocation, audit emission, and secret redaction.
  */
+@VeridgerKind("SEC")
 class DeviceTokenServiceTest {
 
     private static final Instant START = Instant.parse("2026-11-30T00:00:00Z");
@@ -46,9 +50,10 @@ class DeviceTokenServiceTest {
 
     private DeviceTokenService service() {
         AuditLog audit = auditEvents::add;
-        return new DeviceTokenService(store, audit, digester, Clock.fixed(START, ZoneOffset.UTC));
+        return new DeviceTokenService(store, audit, digester, Clock.fixed(START, ZoneOffset.UTC), new SecureRandom());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0405")
     @Test
     @DisplayName("issues pdt1.<id>.<secret>, verifies valid token, rejects 1-char tampered secret")
     void issuesAndVerifiesWithConstantTimeDigestMatch() {
@@ -61,8 +66,8 @@ class DeviceTokenServiceTest {
         assertThat(svc.looksLikeDeviceToken("admin-secret")).isFalse();
 
         assertThat(auditEvents).hasSize(1);
-        assertThat(auditEvents.get(0).action()).isEqualTo(AuditAction.DEVICE_TOKEN_ISSUED);
-        assertThat(auditEvents.get(0).subject().subjectId()).isEqualTo(issued.id().value());
+        assertThat(auditEvents.getFirst().action()).isEqualTo(AuditAction.DEVICE_TOKEN_ISSUED);
+        assertThat(auditEvents.getFirst().subject().subjectId()).isEqualTo(issued.id().value());
 
         assertThat(svc.verify(issued.token())).isEqualTo(new DeviceTokenVerification.Valid(issued.id(), "my-desktop"));
 
@@ -76,10 +81,11 @@ class DeviceTokenServiceTest {
         // Listing returns no secret or digest
         List<DeviceTokenSummary> listed = svc.list();
         assertThat(listed).hasSize(1);
-        assertThat(listed.get(0).id()).isEqualTo(issued.id());
-        assertThat(listed.get(0).isRevoked()).isFalse();
+        assertThat(listed.getFirst().id()).isEqualTo(issued.id());
+        assertThat(listed.getFirst().isRevoked()).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0406")
     @Test
     @DisplayName("double revoke is idempotent with one audit entry; revoked token is refused; malformed/unknown return typed failures")
     void revokesIdempotentlyAndRejectsMalformedOrUnknown() {
@@ -104,6 +110,7 @@ class DeviceTokenServiceTest {
         assertThat(svc.revoke(new DeviceTokenId("A".repeat(22)), "owner")).isInstanceOf(DeviceTokenRevocationResult.NotFound.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0407")
     @Test
     @DisplayName("handles null/malformed token formats and concurrent revocation races cleanly")
     void handlesMalformedTokensAndConcurrentRevocationRace() {
@@ -145,7 +152,7 @@ class DeviceTokenServiceTest {
                 return false;
             }
         };
-        DeviceTokenService racedSvc = new DeviceTokenService(racedWithTimestamp, auditEvents::add, digester, Clock.fixed(START, ZoneOffset.UTC));
+        DeviceTokenService racedSvc = new DeviceTokenService(racedWithTimestamp, auditEvents::add, digester, Clock.fixed(START, ZoneOffset.UTC), new SecureRandom());
         assertThat(racedSvc.revoke(id, "owner")).isEqualTo(new DeviceTokenRevocationResult.Revoked(id, earlier, true));
 
         DeviceTokenStore racedFallbackNow = new DeviceTokenStore() {
@@ -168,7 +175,7 @@ class DeviceTokenServiceTest {
                 return false;
             }
         };
-        DeviceTokenService fallbackSvc = new DeviceTokenService(racedFallbackNow, auditEvents::add, digester, Clock.fixed(START, ZoneOffset.UTC));
+        DeviceTokenService fallbackSvc = new DeviceTokenService(racedFallbackNow, auditEvents::add, digester, Clock.fixed(START, ZoneOffset.UTC), new SecureRandom());
         assertThat(fallbackSvc.revoke(id, "owner")).isEqualTo(new DeviceTokenRevocationResult.Revoked(id, START, true));
     }
 

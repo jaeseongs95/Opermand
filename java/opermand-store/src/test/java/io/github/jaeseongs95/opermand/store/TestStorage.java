@@ -2,7 +2,11 @@ package io.github.jaeseongs95.opermand.store;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.io.ByteArrayOutputStream;
+import java.io.Closeable;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AccessDeniedException;
 import java.nio.file.FileStore;
@@ -31,11 +35,12 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
+
+import org.jspecify.annotations.NonNull;
 
 import io.github.jaeseongs95.opermand.app.storage.AclPrivateStorage;
 import io.github.jaeseongs95.opermand.app.storage.PosixPrivateStorage;
@@ -60,13 +65,26 @@ public final class TestStorage {
      * Asserts that a file-system ability ({@code posix}, {@code links}, or {@code acl}) is available when a test tagged {@code fs-<ability>} runs.
      * Tests for unsupported abilities are excluded by Gradle via JUnit Platform tags instead of skipped via {@code Assumptions.assumeTrue}.
      */
-    public static void requireOrSkip(String ability, boolean available, String message) {
+    public static void requireAbility(String ability, boolean available, String message) {
         assertThat(available).as("this test requires file-system ability '%s' (%s)", ability, message).isTrue();
     }
 
     private static final Pattern SID_PATTERN = Pattern.compile("S-1-[0-9]+(-[0-9]+)+");
     private static final long SID_TIMEOUT_SECONDS = 5L;
-    private static final Map<String, String> SID_ACCOUNT_CACHE = new ConcurrentHashMap<>();
+    private static final int MAX_STREAM_BYTES = 64 * 1024;
+    private static final int MAX_SID_CACHE_ENTRIES = 64;
+    private static final Map<String, String> SID_ACCOUNT_CACHE = java.util.Collections.synchronizedMap(
+        new java.util.LinkedHashMap<>(16, 0.75f, true) {
+            @Override
+            protected boolean removeEldestEntry(Map.Entry<String, String> eldest) {
+                return size() > MAX_SID_CACHE_ENTRIES;
+            }
+        }
+    );
+
+    /** Captured stdout and stderr (each bounded to 64 KiB) from a SID lookup subprocess probe. */
+    public record SidLookupProbeResult(String stdout, String stderr) {
+    }
 
     /** Both rules, in the order of the product ({@code @Order}): permission bits first. */
     public static PrivateStorages rules() {
@@ -85,9 +103,20 @@ public final class TestStorage {
         if (cached != null) {
             return cached;
         }
-        String resolved = translateWellKnownSid(sid);
+        String resolved = translateWellKnownSid(sid, false).stdout();
         SID_ACCOUNT_CACHE.put(sid, resolved);
         return resolved;
+    }
+
+    /**
+     * Resolves a well-known SID bypassing the cache while forcing a fixed stderr diagnostic line, returning both
+     * separated streams so tests can prove stderr was genuinely emitted and remained isolated from stdout.
+     */
+    public static SidLookupProbeResult resolveWellKnownSidUncachedWithStderrProbeResult(String sid) {
+        if (sid == null || !SID_PATTERN.matcher(sid).matches()) {
+            throw new IllegalArgumentException("Invalid Windows SID: " + sid);
+        }
+        return translateWellKnownSid(sid, true);
     }
 
     /** Resolves a Windows well-known SID to a {@link UserPrincipal} on the path's file system. */
@@ -96,44 +125,73 @@ public final class TestStorage {
         return anyPath.getFileSystem().getUserPrincipalLookupService().lookupPrincipalByName(account);
     }
 
-    private static String translateWellKnownSid(String sid) {
-        Process process = null;
+    private static SidLookupProbeResult translateWellKnownSid(String sid, boolean emitStderrProbe) {
+        Process process;
         try {
-            process = new ProcessBuilder("powershell", "-NoProfile", "-NonInteractive", "-Command",
-                "[Console]::OutputEncoding=[Text.Encoding]::UTF8; (New-Object System.Security.Principal.SecurityIdentifier('" + sid
+            Path powershell = io.github.jaeseongs95.opermand.testing.TestFsLinks
+                .resolveWindowsSystemExecutable("System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+            String preamble = emitStderrProbe ? "[Console]::Error.WriteLine('noise-on-stderr'); " : "";
+            process = new ProcessBuilder(powershell.toString(), "-NoProfile", "-NonInteractive", "-Command",
+                "[Console]::OutputEncoding=[Text.Encoding]::UTF8; " + preamble
+                    + "(New-Object System.Security.Principal.SecurityIdentifier('" + sid
                     + "')).Translate([System.Security.Principal.NTAccount]).Value")
                 .redirectErrorStream(false)
                 .start();
-            Process started = process;
-            CompletableFuture<String> stdoutFuture = CompletableFuture.supplyAsync(() -> readStreamUtf8(started.getInputStream()));
-            CompletableFuture<String> stderrFuture = CompletableFuture.supplyAsync(() -> readStreamUtf8(started.getErrorStream()));
-            if (!started.waitFor(SID_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
-                started.destroyForcibly();
+        } catch (IOException e) {
+            throw new IllegalStateException("Failed to invoke Windows SID translation for " + sid, e);
+        }
+        StreamCollector stdoutCollector = startStreamCollector(process.getInputStream(), "sid-stdout");
+        StreamCollector stderrCollector = startStreamCollector(process.getErrorStream(), "sid-stderr");
+        try {
+            closeQuietly(process.getOutputStream());
+            if (!process.waitFor(SID_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+                process.destroyForcibly();
+                process.waitFor(2, TimeUnit.SECONDS);
                 throw new IllegalStateException("Timed out translating Windows SID " + sid + " after " + SID_TIMEOUT_SECONDS + "s");
             }
-            String stdout = stdoutFuture.join().trim();
-            String stderr = stderrFuture.join().trim();
-            int exit = started.exitValue();
+            String stdout = stdoutCollector.await("stdout for SID " + sid).trim();
+            String stderr = stderrCollector.await("stderr for SID " + sid).trim();
+            int exit = process.exitValue();
             if (exit != 0 || stdout.isEmpty() || stdout.contains("\n") || stdout.contains("\r")) {
                 throw new IllegalStateException("Failed to translate Windows SID " + sid + " (exit=" + exit + ", stderr=" + stderr + ")");
             }
-            return stdout;
-        } catch (IOException e) {
-            throw new IllegalStateException("Failed to invoke Windows SID translation for " + sid, e);
+            return new SidLookupProbeResult(stdout, stderr);
         } catch (InterruptedException e) {
-            if (process != null) {
-                process.destroyForcibly();
-            }
+            process.destroyForcibly();
             Thread.currentThread().interrupt();
             throw new IllegalStateException("Interrupted while translating Windows SID " + sid, e);
+        } finally {
+            cleanupProcessAndCollectors(process, stdoutCollector, stderrCollector);
         }
     }
 
-    private static String readStreamUtf8(java.io.InputStream in) {
+    /** Reads {@code in} as UTF-8 while capping retained bytes to 64 KiB and draining excess bytes to avoid pipe deadlocks. */
+    public static String readStreamUtf8(InputStream in) {
         try (in) {
-            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
+            ByteArrayOutputStream retained = new ByteArrayOutputStream(1024);
+            byte[] buffer = new byte[4096];
+            boolean truncated = false;
+            int read;
+            while ((read = in.read(buffer)) != -1) {
+                if (Thread.currentThread().isInterrupted()) {
+                    truncated = true;
+                    break;
+                }
+                int remaining = MAX_STREAM_BYTES - retained.size();
+                if (remaining > 0) {
+                    int toCopy = Math.min(read, remaining);
+                    retained.write(buffer, 0, toCopy);
+                    if (toCopy < read) {
+                        truncated = true;
+                    }
+                } else {
+                    truncated = true;
+                }
+            }
+            String text = retained.toString(StandardCharsets.UTF_8);
+            return truncated ? text + "\n...[truncated after " + MAX_STREAM_BYTES + " bytes]" : text;
         } catch (IOException e) {
-            return "";
+            throw new UncheckedIOException("Failed to read helper process stream", e);
         }
     }
 
@@ -241,10 +299,9 @@ public final class TestStorage {
     }
 
     /**
-     * The precondition of a test that needs a removal to fail in a folder made by {@link #forbidDeletingWhatIsMadeIn}: a probe file is made in the folder and deleted. An account
-     * that bypasses the delete rights of the list (an elevated administrator token, which a CI runner has) deletes it, and then the test is skipped, because no removal can be made
-     * to fail for that account; for an account that does not bypass them the deletion fails, the probe stays in the folder and the test goes on (the cleanup of the test removes it
-     * after giving the rights back). This is a skip on a fact about the account, not about the file system, so the property {@code portal.test.require} does not turn it into a failure.
+     * Asserts that deletion is blocked in a folder prepared by {@link #forbidDeletingWhatIsMadeIn}: a probe file is created
+     * and deleted, and the test fails if the current account bypassed the ACL restriction (tests requiring a non-bypassing
+     * account are tagged {@code fs-acl-delete-blocked} and selected by Gradle rather than skipped via {@code Assumptions}).
      */
     public static void assumeDeletingIsBlockedIn(Path folder) throws IOException {
         Path probe = Files.createFile(folder.resolve("probe-" + System.nanoTime()));
@@ -269,13 +326,13 @@ public final class TestStorage {
     public static void deleteTree(Path root) throws IOException {
         Files.walkFileTree(root, new SimpleFileVisitor<>() {
             @Override
-            public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) throws IOException {
+            public @NonNull FileVisitResult visitFile(@NonNull Path file, @NonNull BasicFileAttributes attributes) throws IOException {
                 Files.delete(file);
                 return FileVisitResult.CONTINUE;
             }
 
             @Override
-            public FileVisitResult postVisitDirectory(Path folder, IOException failure) throws IOException {
+            public @NonNull FileVisitResult postVisitDirectory(@NonNull Path folder, IOException failure) throws IOException {
                 if (failure != null) {
                     throw failure;
                 }
@@ -325,8 +382,8 @@ public final class TestStorage {
         for (Path root : FileSystems.getDefault().getRootDirectories()) {
             Optional<Path> found = foreignFileNear(root, me);
             if (found.isPresent()) {
-                // Written to the standard output of the test (it is in the JUnit XML of the run), so that a CI log shows which system file stood in for a key of another owner.
-                System.out.println("the file of another owner is " + found.get() + " (owner " + Files.getOwner(found.get()).getName() + ")");
+                org.slf4j.LoggerFactory.getLogger(TestStorage.class)
+                    .info("the file of another owner is {} (owner {})", found.get(), Files.getOwner(found.get()).getName());
                 return found.get();
             }
         }
@@ -420,22 +477,99 @@ public final class TestStorage {
 
     /** Creates a directory symlink via NIO, falling back to an NTFS junction only when an ACL-only non-POSIX filesystem forbids unprivileged symlinks. */
     public static Path createDirectoryLink(Path link, Path target) throws IOException, InterruptedException {
+        return io.github.jaeseongs95.opermand.testing.TestFsLinks.createDirectoryLink(link, target);
+    }
+
+    public static FileStore fileStoreOfExistingAncestor(Path path) throws IOException {
+        return io.github.jaeseongs95.opermand.testing.TestFsLinks.fileStoreOfExistingAncestor(path);
+    }
+
+    /** Creates an unprivileged Windows NTFS junction through the shared {@code TestFsLinks} fixture boundary. */
+    public static Path createNtfsJunction(Path link, Path target) throws IOException, InterruptedException {
+        return io.github.jaeseongs95.opermand.testing.TestFsLinks.createNtfsJunction(link, target);
+    }
+
+    public static Path resolveCmdExecutable(String systemRoot) throws IOException {
+        return io.github.jaeseongs95.opermand.testing.TestFsLinks.resolveWindowsCmdExe(systemRoot);
+    }
+
+    private record StreamCollector(Thread thread, AtomicReference<String> value, AtomicReference<RuntimeException> error) {
+        String await(String streamLabel) {
+            try {
+                thread.join(2_000L);
+            } catch (InterruptedException e) {
+                thread.interrupt();
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("Interrupted waiting for " + streamLabel, e);
+            }
+            if (thread.isAlive()) {
+                thread.interrupt();
+                throw new IllegalStateException("Timed out waiting for " + streamLabel);
+            }
+            RuntimeException failure = error.get();
+            if (failure != null) {
+                throw new IllegalStateException("Failed reading " + streamLabel, failure);
+            }
+            return value.get();
+        }
+
+        void cancelAndJoin() {
+            thread.interrupt();
+            if (!thread.isAlive()) {
+                return;
+            }
+            boolean wasInterrupted = Thread.interrupted();
+            try {
+                thread.join(2_000L);
+            } catch (InterruptedException e) {
+                wasInterrupted = true;
+            } finally {
+                if (wasInterrupted) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        }
+    }
+
+    private static StreamCollector startStreamCollector(InputStream stream, String name) {
+        AtomicReference<String> value = new AtomicReference<>("");
+        AtomicReference<RuntimeException> error = new AtomicReference<>();
+        Thread thread = Thread.ofVirtual().name(name).start(() -> {
+            try {
+                value.set(readStreamUtf8(stream));
+            } catch (RuntimeException ex) {
+                error.set(ex);
+            }
+        });
+        return new StreamCollector(thread, value, error);
+    }
+
+    private static void cleanupProcessAndCollectors(Process process, StreamCollector stdoutCollector, StreamCollector stderrCollector) {
+        if (process.isAlive()) {
+            process.destroyForcibly();
+            boolean wasInterrupted = Thread.interrupted();
+            try {
+                process.waitFor(2, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                wasInterrupted = true;
+            } finally {
+                if (wasInterrupted) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        }
+        closeQuietly(process.getOutputStream());
+        closeQuietly(process.getInputStream());
+        closeQuietly(process.getErrorStream());
+        stdoutCollector.cancelAndJoin();
+        stderrCollector.cancelAndJoin();
+    }
+
+    private static void closeQuietly(Closeable closeable) {
         try {
-            Files.createSymbolicLink(link, target);
-            return link;
-        } catch (UnsupportedOperationException | IOException e) {
-            if (!Files.getFileStore(target).supportsFileAttributeView("acl")
-                || java.nio.file.FileSystems.getDefault().supportedFileAttributeViews().contains("posix")) {
-                throw e;
-            }
-            Process p = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", link.toAbsolutePath().toString(), target.toAbsolutePath().toString())
-                .redirectErrorStream(true)
-                .start();
-            String out = new String(p.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
-            if (!p.waitFor(10, java.util.concurrent.TimeUnit.SECONDS) || p.exitValue() != 0) {
-                throw new IOException("mklink /J failed: " + out);
-            }
-            return link;
+            closeable.close();
+        } catch (IOException ignored) {
+            // Best-effort test helper stream cleanup.
         }
     }
 }

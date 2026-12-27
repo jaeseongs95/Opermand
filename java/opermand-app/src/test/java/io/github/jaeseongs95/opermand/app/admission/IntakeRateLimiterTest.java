@@ -8,6 +8,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.DisplayName;
@@ -16,9 +17,13 @@ import org.junit.jupiter.api.Test;
 import io.github.jaeseongs95.opermand.domain.error.CapacityErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.ExecutionAttempt;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class IntakeRateLimiterTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3931")
     @Test
     @DisplayName("rejects submissions exceeding the sliding window bound and recovers once the window elapses")
     void enforcesSlidingWindowAndRecovers() {
@@ -40,7 +45,8 @@ class IntakeRateLimiterTest {
             }
         };
 
-        IntakeRateLimiter limiter = new IntakeRateLimiter(clock, 2, Duration.ofSeconds(1));
+        AtomicLong nanos = new AtomicLong(1_000_000_000L);
+        IntakeRateLimiter limiter = new IntakeRateLimiter(clock, nanos::get, 2, Duration.ofSeconds(1));
         assertThatCode(limiter::acquire).doesNotThrowAnyException();
         assertThatCode(limiter::acquire).doesNotThrowAnyException();
 
@@ -50,10 +56,16 @@ class IntakeRateLimiterTest {
             assertThat(e.attempt()).isEqualTo(ExecutionAttempt.NOT_ATTEMPTED);
         });
 
-        now.set(now.get().plusSeconds(1));
+        // Jumping wall clock backward must not affect the monotonic window.
+        now.set(now.get().minusSeconds(60));
+        assertThatThrownBy(limiter::acquire).isInstanceOfSatisfying(RequestRefusedException.class, e ->
+            assertThat(e.code()).isEqualTo(CapacityErrorCode.REQUEST_CAPACITY_EXCEEDED));
+
+        nanos.addAndGet(Duration.ofSeconds(1).toNanos());
         assertThatCode(limiter::acquire).doesNotThrowAnyException();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3932")
     @Test
     @DisplayName("unlimited limiter and default Spring bean constructor behave cleanly and reject invalid parameters")
     void defaultsAndValidation() {

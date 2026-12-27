@@ -3,6 +3,7 @@ package io.github.jaeseongs95.opermand.web.security;
 import java.net.Inet6Address;
 import java.net.InetAddress;
 import java.util.Objects;
+import java.util.Optional;
 
 import jakarta.servlet.http.HttpServletRequest;
 
@@ -59,7 +60,7 @@ public record SourceAddressKey(String value) {
             return new SourceAddressKey("unknown");
         }
         String trimmed = remoteAddr.trim();
-        InetAddress addr = parseIpLiteral(trimmed);
+        InetAddress addr = parseIpLiteral(trimmed).orElse(null);
         if (addr instanceof Inet6Address) {
             return new SourceAddressKey(truncate(formatIpv6Prefix64(addr.getAddress())));
         }
@@ -70,16 +71,16 @@ public record SourceAddressKey(String value) {
     }
 
     private static String extractRightmostForwardedIp(HttpServletRequest request) {
-        String xff = lastHeaderValue(request, "X-Forwarded-For");
-        if (xff != null) {
-            String candidate = rightmostValidIpFromCsv(xff, false);
+        String forwarded = lastHeaderValue(request, "Forwarded");
+        if (forwarded != null) {
+            String candidate = rightmostValidIpFromCsv(forwarded, true);
             if (candidate != null) {
                 return candidate;
             }
         }
-        String forwarded = lastHeaderValue(request, "Forwarded");
-        if (forwarded != null) {
-            return rightmostValidIpFromCsv(forwarded, true);
+        String xff = lastHeaderValue(request, "X-Forwarded-For");
+        if (xff != null) {
+            return rightmostValidIpFromCsv(xff, false);
         }
         return null;
     }
@@ -134,44 +135,43 @@ public record SourceAddressKey(String value) {
     }
 
     private static boolean isLoopbackLiteral(String remoteAddr) {
-        InetAddress addr = parseIpLiteral(remoteAddr);
-        return addr != null && addr.isLoopbackAddress();
+        return parseIpLiteral(remoteAddr).map(InetAddress::isLoopbackAddress).orElse(false);
     }
 
     private static boolean isValidIpLiteral(String candidate) {
-        return parseIpLiteral(candidate) != null;
+        return parseIpLiteral(candidate).isPresent();
     }
 
-    private static InetAddress parseIpLiteral(String candidate) {
+    private static Optional<InetAddress> parseIpLiteral(String candidate) {
         if (candidate == null || candidate.isBlank() || candidate.length() > MAX_LENGTH) {
-            return null;
+            return Optional.empty();
         }
         String clean = stripZone(candidate.trim());
         if (clean.isEmpty() || clean.indexOf('[') >= 0 || clean.indexOf(']') >= 0) {
-            return null;
+            return Optional.empty();
         }
         int lastColon = clean.lastIndexOf(':');
         if (lastColon < 0) {
-            if (!isStrictDottedQuadIpv4(clean)) {
-                return null;
+            if (isInvalidDottedQuadIpv4(clean)) {
+                return Optional.empty();
             }
         } else {
             String suffix = clean.substring(lastColon + 1);
-            if (suffix.indexOf('.') >= 0 && !isStrictDottedQuadIpv4(suffix)) {
-                return null;
+            if (suffix.indexOf('.') >= 0 && isInvalidDottedQuadIpv4(suffix)) {
+                return Optional.empty();
             }
         }
         try {
-            return InetAddress.ofLiteral(clean);
+            return Optional.of(InetAddress.ofLiteral(clean));
         } catch (IllegalArgumentException ex) {
-            return null;
+            return Optional.empty();
         }
     }
 
-    private static boolean isStrictDottedQuadIpv4(String text) {
+    private static boolean isInvalidDottedQuadIpv4(String text) {
         int len = text.length();
         if (len < 7 || len > 15) {
-            return false;
+            return true;
         }
         int octets = 0;
         int start = 0;
@@ -179,21 +179,21 @@ public record SourceAddressKey(String value) {
             if (i == len || text.charAt(i) == '.') {
                 int partLen = i - start;
                 if (partLen < 1 || partLen > 3) {
-                    return false;
+                    return true;
                 }
                 if (partLen > 1 && text.charAt(start) == '0') {
-                    return false;
+                    return true;
                 }
                 octets++;
                 start = i + 1;
             } else {
                 char c = text.charAt(i);
                 if (c < '0' || c > '9') {
-                    return false;
+                    return true;
                 }
             }
         }
-        return octets == 4;
+        return octets != 4;
     }
 
     private static String formatIpv6Prefix64(byte[] raw) {

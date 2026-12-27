@@ -1,6 +1,5 @@
 package io.github.jaeseongs95.opermand.app.execution;
 
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.app.file.FilePermission;
 import io.github.jaeseongs95.opermand.app.file.UploadJob;
@@ -22,7 +21,6 @@ import io.github.jaeseongs95.opermand.domain.operation.UploadInput;
  * capability the request needs) is a refusal before dispatch, never an unknown result. The phases of the connection are inside the adapter and do not reach the use
  * case, so the report carries no timeline.
  */
-@Component
 public class UploadOperationRunner implements OperationRunner {
 
     private final UploadService uploads;

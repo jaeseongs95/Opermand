@@ -9,6 +9,7 @@ import io.modelcontextprotocol.spec.McpSchema.CallToolRequest;
 import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
 
 import io.github.jaeseongs95.opermand.app.artifact.ArtifactRecord;
+import io.github.jaeseongs95.opermand.app.artifact.ArtifactRefusal;
 import io.github.jaeseongs95.opermand.app.capacity.ConfiguredTargets;
 import io.github.jaeseongs95.opermand.app.file.DirectTransferService;
 import io.github.jaeseongs95.opermand.app.operation.CurrentTargets;
@@ -24,11 +25,11 @@ import io.github.jaeseongs95.opermand.domain.operation.UploadInput;
 import io.github.jaeseongs95.opermand.domain.operation.UploadProtocol;
 import io.github.jaeseongs95.opermand.domain.path.RemotePath;
 import io.github.jaeseongs95.opermand.domain.target.ResolvedTarget;
-import io.github.jaeseongs95.opermand.domain.target.Target;
 import io.github.jaeseongs95.opermand.web.mcp.McpEnvelopeFormatter;
 import io.github.jaeseongs95.opermand.web.mcp.McpEnvelopeFormatter.UiResult;
 import io.github.jaeseongs95.opermand.web.mcp.McpTool;
 import io.github.jaeseongs95.opermand.web.presentation.ArtifactRefusedException;
+import io.github.jaeseongs95.opermand.web.presentation.OperationViewPresenter;
 import io.github.jaeseongs95.opermand.web.security.CardTicketScope;
 import io.github.jaeseongs95.opermand.web.security.UiTicketSigner;
 
@@ -93,10 +94,11 @@ public final class UiUploadBeginMcpTool implements McpTool {
                 }
             }
             String ticket = support.requireString(args, "ticket", RequestErrorCode.INVALID_OPERATION_INPUT);
-            String remotePathRaw = support.requireString(transfer, "remotePath", RequestErrorCode.INVALID_OPERATION_INPUT);
-            boolean elevate = Boolean.TRUE.equals(transfer.get("elevate"));
-            boolean overwrite = Boolean.TRUE.equals(transfer.get("overwrite"));
-            String targetName = transfer.get("target") instanceof String s && !s.isBlank() ? s : null;
+            UiApprovalJobPresenter.TransferParams params = UiApprovalJobPresenter.readTransferParams(support, transfer);
+            String remotePathRaw = params.remotePath();
+            boolean elevate = params.elevate();
+            boolean overwrite = params.overwrite();
+            String targetName = params.targetName();
             String subject = jobPresenter.transferSubject(TransferDirection.UPLOAD, remotePathRaw, elevate, overwrite, targetName);
             if (!ticketSigner.verifyCardTicket(ticket, CardTicketScope.TRANSFER, subject)) {
                 throw new RequestRefusedException(RequestErrorCode.REQUEST_REFUSED);
@@ -121,10 +123,10 @@ public final class UiUploadBeginMcpTool implements McpTool {
                 elevate ? Elevation.SUDO : Elevation.NONE,
                 UploadProtocol.MCP_JSON_V1
             );
-            if (begun instanceof DirectTransferService.DirectBegin.Refused refused) {
-                throw new ArtifactRefusedException(refused.refusal());
-            }
-            ArtifactRecord created = ((DirectTransferService.DirectBegin.Begun) begun).artifact();
+            ArtifactRecord created = switch (begun) {
+                case DirectTransferService.DirectBegin.Refused(ArtifactRefusal refusal) -> throw new ArtifactRefusedException(refusal);
+                case DirectTransferService.DirectBegin.Begun(ArtifactRecord artifact) -> artifact;
+            };
             String uploadTicket = ticketSigner.signCardTicket(CardTicketScope.UPLOAD, created.id().value(), UiApprovalJobPresenter.CARD_TICKET_TTL);
             Map<String, Object> payload = new LinkedHashMap<>();
             payload.put("transferId", created.id().value());
@@ -137,14 +139,10 @@ public final class UiUploadBeginMcpTool implements McpTool {
         if (targetName != null) {
             return new TargetId(targetName);
         }
-        List<Target> entries = configuredTargets.entries();
-        if (entries.size() == 1) {
-            return entries.getFirst().id();
+        String defaultId = OperationViewPresenter.resolveDefaultTargetId(configuredTargets.entries());
+        if (defaultId == null) {
+            throw new RequestRefusedException(RequestErrorCode.TARGET_UNAVAILABLE);
         }
-        return entries.stream()
-            .filter(t -> "default".equals(t.id().value()))
-            .findFirst()
-            .map(Target::id)
-            .orElseThrow(() -> new RequestRefusedException(RequestErrorCode.TARGET_UNAVAILABLE));
+        return new TargetId(defaultId);
     }
 }

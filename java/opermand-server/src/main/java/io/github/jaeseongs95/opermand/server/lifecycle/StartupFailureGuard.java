@@ -4,6 +4,8 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
@@ -17,6 +19,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 
 import org.slf4j.Logger;
@@ -73,6 +76,19 @@ public class StartupFailureGuard {
         }
     }
 
+    /** Returns the normalized backup path referenced by the active pending marker, or empty if none is active/readable. */
+    public Optional<Path> pendingBackupPath() {
+        if (!hasPending()) {
+            return Optional.empty();
+        }
+        try {
+            return Optional.of(readMarker().backup().toAbsolutePath().normalize());
+        } catch (IOException | IllegalArgumentException | UnsafeStorageException ex) {
+            LOG.debug("Could not read pending backup path from marker '{}'", markerPath, ex);
+            return Optional.empty();
+        }
+    }
+
     /** Writes a fresh pending marker ({@code attempts=0}) atomically before restarting after an environment change. */
     public void writePending(Path targetFile, Path backupFile) {
         Objects.requireNonNull(targetFile, "targetFile");
@@ -115,8 +131,9 @@ public class StartupFailureGuard {
                 LOG.error("Startup failed after environment change; restored backup '{}' to '{}' and exiting with code {} for single retry",
                     state.backup(), state.target(), ExitCodeRestartRequester.RESTART_EXIT_STATUS, failure);
                 return ExitCodeRestartRequester.RESTART_EXIT_STATUS;
-            } catch (IOException | UnsafeStorageException ex) {
-                LOG.error("Failed to restore environment backup '{}'; exiting with code {}", state.backup(), ExitCodeRestartRequester.CONFIG_ERROR_EXIT_STATUS, ex);
+            } catch (IOException | UncheckedIOException | UnsafeStorageException ex) {
+                LOG.error("Failed to restore environment backup '{}' or update pending marker '{}'; exiting with code {}",
+                    state.backup(), markerPath, ExitCodeRestartRequester.CONFIG_ERROR_EXIT_STATUS, ex);
                 return ExitCodeRestartRequester.CONFIG_ERROR_EXIT_STATUS;
             }
         }
@@ -129,12 +146,13 @@ public class StartupFailureGuard {
     /** Removes the pending marker once the server has started and passed readiness checks. */
     public void clearPendingOnHealthyStartup() {
         try {
+            PrivateFileVault.requireNoLinkOrReparseInChain(markerPath);
             if (Files.isRegularFile(markerPath, LinkOption.NOFOLLOW_LINKS)) {
                 try {
                     PendingState state = readMarker();
                     String fileName = state.target().getFileName() != null ? state.target().getFileName().toString() : "";
                     if (fileName.endsWith(".jar")) {
-                        PortalReleaseUpdater.pruneOldBackups(state.target().getParent(), fileName, 2, state.backup());
+                        PortalReleaseUpdater.pruneOldBackups(state.target().getParent(), fileName, PortalReleaseUpdater.MAX_RETAINED_BACKUPS, state.backup());
                     }
                 } catch (IOException | IllegalArgumentException | UnsafeStorageException | UncheckedIOException ex) {
                     LOG.debug("Skipping JAR backup pruning while clearing pending marker '{}'", markerPath, ex);
@@ -152,7 +170,7 @@ public class StartupFailureGuard {
         PrivateFileVault vault = new PrivateFileVault(privateStorages);
         vault.requireRegularNonLink(markerPath);
         byte[] raw = vault.readBoundedRegularFile(markerPath, MAX_MARKER_BYTES);
-        List<String> lines = List.of(new String(raw, StandardCharsets.UTF_8).split("\\R"));
+        List<String> lines = List.of(decodeUtf8Strict(raw).split("\\R"));
         Map<String, String> values = new LinkedHashMap<>();
         for (String line : lines) {
             String trimmed = line.trim();
@@ -177,7 +195,7 @@ public class StartupFailureGuard {
     }
 
     private void writeMarker(Path target, Path backup, int attempts) {
-        String content = "target=" + target + "\nbackup=" + backup + "\nattempts=" + attempts + "\n";
+        String content = formatMarkerContent(target, backup, attempts);
         try {
             PrivateFileVault vault = new PrivateFileVault(privateStorages);
             Path parent = markerPath.getParent();
@@ -189,19 +207,44 @@ public class StartupFailureGuard {
                 vault.requireRegularNonLink(markerPath);
             }
             Path tmp = markerPath.resolveSibling(PENDING_FILE_NAME + ".tmp-" + randomHex16());
-            try (FileChannel ch = privateStorages.open(tmp, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
-                writeAll(ch, content.getBytes(StandardCharsets.UTF_8));
-                ch.force(true);
-            }
+            boolean moved = false;
+            Throwable primaryFailure = null;
             try {
+                try (FileChannel ch = privateStorages.open(tmp, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
+                    writeAll(ch, content.getBytes(StandardCharsets.UTF_8));
+                    ch.force(true);
+                }
                 atomicMove(tmp, markerPath);
+                moved = true;
+            } catch (IOException | RuntimeException | Error ex) {
+                primaryFailure = ex;
+                throw ex;
             } finally {
-                Files.deleteIfExists(tmp);
+                if (!moved) {
+                    try {
+                        Files.deleteIfExists(tmp);
+                    } catch (IOException cleanupEx) {
+                        primaryFailure.addSuppressed(cleanupEx);
+                    }
+                }
             }
         } catch (IOException | UnsafeStorageException ex) {
             IOException io = ex instanceof IOException ioEx ? ioEx : new IOException(ex.getMessage(), ex);
             throw new UncheckedIOException("Failed to write pending environment-change marker: " + markerPath, io);
         }
+    }
+
+    private static String formatMarkerContent(Path target, Path backup, int attempts) {
+        String targetText = target.toString();
+        String backupText = backup.toString();
+        if (targetText.indexOf('\r') >= 0 || targetText.indexOf('\n') >= 0
+            || backupText.indexOf('\r') >= 0 || backupText.indexOf('\n') >= 0) {
+            throw new UncheckedIOException(
+                "Pending marker paths must not contain line breaks",
+                new IOException("Pending marker path contains CR or LF")
+            );
+        }
+        return "target=" + targetText + "\nbackup=" + backupText + "\nattempts=" + attempts + "\n";
     }
 
     private void atomicCopy(Path source, Path destination) throws IOException {
@@ -249,14 +292,16 @@ public class StartupFailureGuard {
                     }
                     buffer.flip();
                     while (buffer.hasRemaining()) {
-                        out.write(buffer);
+                        if (out.write(buffer) <= 0) {
+                            throw new IOException("Restore file channel write made no progress");
+                        }
                     }
                 }
                 out.force(true);
             }
+            privateStorages.requireOwnerOnlyFile(tmp);
             atomicMove(tmp, normalizedDest);
             moved = true;
-            privateStorages.requireOwnerOnlyFile(normalizedDest);
         } catch (IOException | RuntimeException | Error ex) {
             primaryFailure = ex;
             throw ex;
@@ -265,9 +310,7 @@ public class StartupFailureGuard {
                 try {
                     Files.deleteIfExists(tmp);
                 } catch (IOException cleanupEx) {
-                    if (primaryFailure != null) {
-                        primaryFailure.addSuppressed(cleanupEx);
-                    }
+                    primaryFailure.addSuppressed(cleanupEx);
                     LOG.debug("Best-effort rollback temp cleanup failed for '{}'", tmp.getFileName(), cleanupEx);
                 }
             }
@@ -282,7 +325,9 @@ public class StartupFailureGuard {
     private static void writeAll(FileChannel channel, byte[] bytes) throws IOException {
         ByteBuffer buf = ByteBuffer.wrap(bytes);
         while (buf.hasRemaining()) {
-            channel.write(buf);
+            if (channel.write(buf) <= 0) {
+                throw new IOException("File channel write made no progress");
+            }
         }
     }
 
@@ -297,6 +342,18 @@ public class StartupFailureGuard {
             Files.move(source, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
         } catch (AtomicMoveNotSupportedException ex) {
             Files.move(source, target, StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+
+    private static String decodeUtf8Strict(byte[] bytes) throws IOException {
+        try {
+            return StandardCharsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(bytes))
+                .toString();
+        } catch (CharacterCodingException ex) {
+            throw new IOException("Pending environment-change marker is not valid UTF-8", ex);
         }
     }
 

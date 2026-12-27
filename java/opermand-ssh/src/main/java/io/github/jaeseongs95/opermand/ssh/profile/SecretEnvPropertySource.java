@@ -3,6 +3,8 @@ package io.github.jaeseongs95.opermand.ssh.profile;
 import java.util.Map;
 import java.util.stream.Collectors;
 
+import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 import org.springframework.core.env.PropertySource;
 
 import io.github.jaeseongs95.opermand.app.remote.SecretValue;
@@ -22,7 +24,7 @@ public final class SecretEnvPropertySource extends PropertySource<Map<String, Se
     }
 
     @Override
-    public Object getProperty(String name) {
+    public @Nullable Object getProperty(@NonNull String name) {
         SecretValue value = source.get(name);
         return value == null ? null : new String(value.reveal());
     }

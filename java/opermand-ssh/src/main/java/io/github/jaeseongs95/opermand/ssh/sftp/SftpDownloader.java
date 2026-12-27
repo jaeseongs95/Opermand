@@ -16,7 +16,6 @@ import java.util.Objects;
 import org.apache.sshd.sftp.client.SftpClient;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Component;
 
 /**
  * The download over an open SFTP channel (stage 3 design 4.1 and 4.3). It only reads: it creates, renames and removes nothing on the target (the 2.x helper copied the
@@ -25,7 +24,7 @@ import org.springframework.stereotype.Component;
  *
  * <p>The order: the path is looked at ({@link RemotePathChecker}: no link, a regular file); the size comes from that look and above the limit the answer is
  * {@code TooLarge} before a byte is read; the size is told to the sink ({@link PayloadSink#expect}) before the first block; the bytes flow to the {@link PayloadSink} in blocks while the SHA-256 and the size are counted; the file is looked at again
- * afterwards. A size read that is not the size announced, or a file whose size, modification time or mode changed meanwhile, is {@code FILE_CHANGED} (the 2.x helper also
+ * afterward. A size read that is not the size announced, or a file whose size, modification time or mode changed meanwhile, is {@code FILE_CHANGED} (the 2.x helper also
  * compared the inode and the change time, which SFTP attributes do not carry). A sink that fails ends the read at once.
  *
  * <p>What the failures come to: a status the server answered with (permission denied, no such file) is {@code Refused} with its own code; a lost connection is
@@ -33,7 +32,6 @@ import org.springframework.stereotype.Component;
  * last byte and does not change what was read (size and SHA-256) or what the second look at the file found. A verdict of {@code TRANSPORT_LOST} is logged at WARN with the
  * exception that caused it, because the result does not carry it; a stop by the time limit or the cancel is not a lost connection and is not logged as one.
  */
-@Component
 public class SftpDownloader {
 
     private static final Logger LOG = LoggerFactory.getLogger(SftpDownloader.class);
@@ -69,13 +67,12 @@ public class SftpDownloader {
         SftpLocation location = new SftpLocation(request.path());
         PathInspection before = checker.inspect(client, location);
         return switch (before) {
-            case PathInspection.Lost lost -> {
-                // A time limit or a cancel that fires during the first look closes the channel, and the look then fails: the cause stays what stopped the transfer and the
-                // live session is kept, as in the look after the read and in failedReading. Only a loss that nobody caused is a lost connection.
-                yield watch.fired().<DownloadResult>map(DownloadResult.Failed::new).orElseGet(() -> connectionLost(lease, lost.cause()));
-            }
+            // A time limit or a cancel that fires during the first look closes the channel, and the look then fails: the cause stays what stopped the transfer and the
+            // live session is kept, as in the look after the read and in failedReading. Only a loss that nobody caused is a lost connection.
+            case PathInspection.Lost lost -> watch.fired().<DownloadResult>map(DownloadResult.Failed::new)
+                .orElseGet(() -> lostOrInterrupted(lease, lost.cause()));
             case PathInspection.Refused refused -> new DownloadResult.Refused(refused.code(), refused.diagnostic());
-            case PathInspection.Absent absent -> new DownloadResult.Refused(TransferErrorCode.FILE_NOT_FOUND, new FileDiagnostic.None());
+            case PathInspection.Absent _ -> new DownloadResult.Refused(TransferErrorCode.FILE_NOT_FOUND, new FileDiagnostic.None());
             case PathInspection.Present present -> read(client, lease, watch, request, sink, location, present.state());
         };
     }
@@ -142,13 +139,12 @@ public class SftpDownloader {
             case PathInspection.Present present -> present.state().equals(announced)
                 ? new DownloadResult.Fetched(digest.count(), digest.finishSha256())
                 : changed();
-            case PathInspection.Absent absent -> changed();
+            case PathInspection.Absent _ -> changed();
             case PathInspection.Refused refused -> new DownloadResult.Refused(refused.code(), refused.diagnostic());
-            case PathInspection.Lost lost -> {
-                // A time limit or a cancel that came after the last byte closes the channel, and the look at the file then fails: the cause stays what stopped the transfer
-                // (the same order as in failedReading), and only a loss that nobody caused is a lost connection.
-                yield watch.fired().<DownloadResult>map(DownloadResult.Failed::new).orElseGet(() -> connectionLost(lease, lost.cause()));
-            }
+            // A time limit or a cancel that came after the last byte closes the channel, and the look at the file then fails: the cause stays what stopped the transfer
+            // (the same order as in failedReading), and only a loss that nobody caused is a lost connection.
+            case PathInspection.Lost lost -> watch.fired().<DownloadResult>map(DownloadResult.Failed::new)
+                .orElseGet(() -> lostOrInterrupted(lease, lost.cause()));
         };
     }
 
@@ -183,10 +179,25 @@ public class SftpDownloader {
     }
 
     private DownloadResult failedReading(SessionLease lease, TransferWatch watch, IOException cause) {
-        return watch.fired().<DownloadResult>map(DownloadResult.Failed::new).orElseGet(() -> switch (classifier.verdict(cause, SftpFailureClassifier.Site.TARGET_FILE)) {
-            case SftpFailureClassifier.Verdict.Lost lost -> connectionLost(lease, cause);
-            case SftpFailureClassifier.Verdict.Refusal refusal -> new DownloadResult.Refused(refusal.code(), refusal.diagnostic());
+        boolean interrupted = TransferWatch.restoreIfInterrupted(cause);
+        return watch.fired().<DownloadResult>map(DownloadResult.Failed::new).orElseGet(() -> {
+            if (interrupted && lease.session().isOpen()) {
+                LOG.debug("A download was interrupted while the session remained open; keeping the live session", cause);
+                return new DownloadResult.Failed(TransferFailureCause.CANCELLED);
+            }
+            return switch (classifier.verdict(cause, SftpFailureClassifier.Site.TARGET_FILE)) {
+                case SftpFailureClassifier.Verdict.Lost _ -> connectionLost(lease, cause);
+                case SftpFailureClassifier.Verdict.Refusal refusal -> new DownloadResult.Refused(refusal.code(), refusal.diagnostic());
+            };
         });
+    }
+
+    private DownloadResult lostOrInterrupted(SessionLease lease, IOException cause) {
+        if (TransferWatch.restoreIfInterrupted(cause) && lease.session().isOpen()) {
+            LOG.debug("A download path inspection was interrupted while the session remained open; keeping the live session", cause);
+            return new DownloadResult.Failed(TransferFailureCause.CANCELLED);
+        }
+        return connectionLost(lease, cause);
     }
 
     /**

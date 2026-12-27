@@ -7,13 +7,11 @@ import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.CopyOption;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.security.GeneralSecurityException;
@@ -24,14 +22,13 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.regex.Pattern;
 
+import javax.crypto.AEADBadTagException;
 import javax.crypto.Cipher;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Repository;
 
 import io.github.jaeseongs95.opermand.app.remote.SecretValue;
 import io.github.jaeseongs95.opermand.app.storage.PrivateStorages;
@@ -41,6 +38,7 @@ import io.github.jaeseongs95.opermand.app.target.TargetSecretStore;
 import io.github.jaeseongs95.opermand.domain.target.ProfileAlias;
 import io.github.jaeseongs95.opermand.store.StorageRoots;
 import io.github.jaeseongs95.opermand.store.attachment.AttachmentKeyring;
+import io.github.jaeseongs95.opermand.store.attachment.Pat1Envelope;
 import io.github.jaeseongs95.opermand.store.storage.PrivateFileVault;
 
 /**
@@ -48,7 +46,6 @@ import io.github.jaeseongs95.opermand.store.storage.PrivateFileVault;
  * Uses {@link AttachmentKeyring} for key management and {@link PrivateStorages} for strict owner-only permissions
  * and symlink refusal without storing secrets in database columns.
  */
-@Repository
 public class FileTargetSecretStore implements TargetSecretStore {
 
     private static final Logger LOG = LoggerFactory.getLogger(FileTargetSecretStore.class);
@@ -68,20 +65,26 @@ public class FileTargetSecretStore implements TargetSecretStore {
         void move(Path source, Path target, CopyOption... options) throws IOException;
     }
 
+    /** Seam for deterministic testing of secret deletion I/O failures. */
+    @FunctionalInterface
+    interface FileDeleter {
+        void deleteIfExists(Path target) throws IOException;
+    }
+
     private final Path rootFolder;
     private final AttachmentKeyring keyring;
     private final PrivateStorages storages;
+    private final PrivateFileVault vault;
     private final SecureRandom random;
-    private final FileMover fileMover;
+    private final FileDeleter fileDeleter;
 
-    @Autowired
     public FileTargetSecretStore(
         StorageRoots roots,
         AttachmentKeyring keyring,
         PrivateStorages storages,
         SecureRandom random
     ) {
-        this(roots, keyring, storages, random, Files::move);
+        this(roots, keyring, storages, random, Files::move, Files::deleteIfExists);
     }
 
     FileTargetSecretStore(
@@ -91,14 +94,28 @@ public class FileTargetSecretStore implements TargetSecretStore {
         SecureRandom random,
         FileMover fileMover
     ) {
+        this(roots, keyring, storages, random, fileMover, Files::deleteIfExists);
+    }
+
+    FileTargetSecretStore(
+        StorageRoots roots,
+        AttachmentKeyring keyring,
+        PrivateStorages storages,
+        SecureRandom random,
+        FileMover fileMover,
+        FileDeleter fileDeleter
+    ) {
         Path rawRoot = Objects.requireNonNull(roots, "roots").targetSecrets();
         PrivateFileVault.requireLocalPath(rawRoot);
-        this.rootFolder = rawRoot.toAbsolutePath().normalize();
+        this.rootFolder = rawRoot.toAbsolutePath();
         PrivateFileVault.requireLocalPath(this.rootFolder);
+        PrivateFileVault.requireLocalPath(this.rootFolder.normalize());
         this.keyring = Objects.requireNonNull(keyring, "keyring");
         this.storages = Objects.requireNonNull(storages, "storages");
         this.random = Objects.requireNonNull(random, "random");
-        this.fileMover = Objects.requireNonNull(fileMover, "fileMover");
+        FileMover mover = Objects.requireNonNull(fileMover, "fileMover");
+        this.fileDeleter = Objects.requireNonNull(fileDeleter, "fileDeleter");
+        this.vault = new PrivateFileVault(this.storages, mover::move);
     }
 
     @Override
@@ -138,12 +155,12 @@ public class FileTargetSecretStore implements TargetSecretStore {
         if (secretId == null || !HEX_48.matcher(secretId).matches()) {
             return new SecretResolution.Missing();
         }
-        Path file = rootFolder.resolve(secretId + ".enc");
         try {
-            Path realRoot = verifySafeExistingRoot(rootFolder);
+            Path realRoot = PrivateFileVault.verifySafeExistingDirectory(rootFolder);
             if (realRoot == null) {
                 return new SecretResolution.Missing();
             }
+            Path file = realRoot.resolve(secretId + ".enc");
             if (!isSafeRegularSecretFile(realRoot, file)) {
                 return new SecretResolution.Missing();
             }
@@ -154,7 +171,15 @@ public class FileTargetSecretStore implements TargetSecretStore {
                 return new SecretResolution.Missing();
             }
             try {
-                return new SecretResolution.Found(SecretValue.of(new String(plaintext, StandardCharsets.UTF_8)));
+                String decoded = StandardCharsets.UTF_8.newDecoder()
+                    .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+                    .decode(java.nio.ByteBuffer.wrap(plaintext))
+                    .toString();
+                return new SecretResolution.Found(SecretValue.of(decoded));
+            } catch (java.nio.charset.CharacterCodingException ex) {
+                LOG.warn("Stored {} secret for profile {} is not valid UTF-8", kind, alias.value(), ex);
+                return new SecretResolution.Missing();
             } finally {
                 Arrays.fill(plaintext, (byte) 0);
             }
@@ -169,48 +194,28 @@ public class FileTargetSecretStore implements TargetSecretStore {
         if (secretId == null || !HEX_48.matcher(secretId).matches()) {
             return;
         }
-        Path file = rootFolder.resolve(secretId + ".enc");
         try {
-            Path realRoot = verifySafeExistingRoot(rootFolder);
-            if (realRoot != null && isSafeRegularSecretFile(realRoot, file)) {
-                Files.deleteIfExists(file);
+            Path realRoot = PrivateFileVault.verifySafeExistingDirectory(rootFolder);
+            if (realRoot == null) {
+                return;
+            }
+            Path file = realRoot.resolve(secretId + ".enc");
+            if (isSafeRegularSecretFile(realRoot, file)) {
+                fileDeleter.deleteIfExists(file);
+            } else if (Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
+                LOG.warn("Refusing to delete non-regular or symlinked target secret entry for secretId {}", secretId);
             }
         } catch (IOException ex) {
-            LOG.debug("Best-effort secret blob delete failed for secretId {}", secretId, ex);
+            throw new UncheckedIOException("Failed to delete target secret blob for secretId " + secretId, ex);
         }
     }
 
     private byte[] encrypt(String secretId, ProfileAlias alias, TargetSecretKind kind, byte[] plaintext) {
-        AttachmentKeyring.KeyEntry active = keyring.activeKey();
-        byte[] keyIdBytes = active.keyId().getBytes(StandardCharsets.UTF_8);
-        if (keyIdBytes.length == 0 || keyIdBytes.length > 255) {
-            throw new IllegalStateException("Key id length out of range: " + keyIdBytes.length);
-        }
-        byte[] iv = new byte[IV_BYTES];
-        random.nextBytes(iv);
-        byte[] aad = aad(secretId, alias, kind);
-        byte[] sealed;
         try {
-            Cipher cipher = Cipher.getInstance(TRANSFORMATION);
-            cipher.init(Cipher.ENCRYPT_MODE, active.secretKey(), new GCMParameterSpec(GCM_TAG_BITS, iv));
-            cipher.updateAAD(aad);
-            sealed = cipher.doFinal(plaintext);
+            return Pat1Envelope.sealEnvelope(keyring, random, MAGIC, VERSION, _ -> aad(secretId, alias, kind), plaintext);
         } catch (GeneralSecurityException e) {
             throw new IllegalStateException("Failed to encrypt target secret", e);
         }
-        int headerLen = MAGIC.length + 1 + 1 + keyIdBytes.length + IV_BYTES;
-        byte[] out = new byte[headerLen + sealed.length];
-        int pos = 0;
-        System.arraycopy(MAGIC, 0, out, pos, MAGIC.length);
-        pos += MAGIC.length;
-        out[pos++] = VERSION;
-        out[pos++] = (byte) keyIdBytes.length;
-        System.arraycopy(keyIdBytes, 0, out, pos, keyIdBytes.length);
-        pos += keyIdBytes.length;
-        System.arraycopy(iv, 0, out, pos, IV_BYTES);
-        pos += IV_BYTES;
-        System.arraycopy(sealed, 0, out, pos, sealed.length);
-        return out;
     }
 
     private byte[] decrypt(String secretId, ProfileAlias alias, TargetSecretKind kind, byte[] envelope) {
@@ -231,7 +236,17 @@ public class FileTargetSecretStore implements TargetSecretStore {
         if (keyIdLen == 0 || envelope.length < ivOffset + IV_BYTES + GCM_TAG_BYTES) {
             return null;
         }
-        String keyId = new String(envelope, 6, keyIdLen, StandardCharsets.UTF_8);
+        String keyId;
+        try {
+            keyId = StandardCharsets.UTF_8.newDecoder()
+                .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+                .decode(java.nio.ByteBuffer.wrap(envelope, 6, keyIdLen))
+                .toString();
+        } catch (java.nio.charset.CharacterCodingException ex) {
+            LOG.warn("Target secret header key id is not valid UTF-8 for profile {} ({})", alias.value(), kind, ex);
+            return null;
+        }
         SecretKey key = keyring.findKey(keyId).orElse(null);
         if (key == null) {
             return null;
@@ -244,7 +259,13 @@ public class FileTargetSecretStore implements TargetSecretStore {
             cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(GCM_TAG_BITS, iv));
             cipher.updateAAD(aad(secretId, alias, kind));
             return cipher.doFinal(ciphertext);
+        } catch (AEADBadTagException e) {
+            LOG.warn("Target secret authentication failed (tampered payload or mismatched binding) for profile {} ({})",
+                alias.value(), kind, e);
+            return null;
         } catch (GeneralSecurityException e) {
+            LOG.error("Cryptographic failure while decrypting target secret for profile {} ({})",
+                alias.value(), kind, e);
             return null;
         }
     }
@@ -253,25 +274,30 @@ public class FileTargetSecretStore implements TargetSecretStore {
         Path tmp = null;
         Throwable primary = null;
         try {
-            rejectReparsePointChain(rootFolder);
-            storages.createFolder(rootFolder);
-            Path realRoot = verifySafeExistingRoot(rootFolder);
+            vault.createPrivateFolderIo(rootFolder);
+            Path realRoot;
+            try {
+                realRoot = PrivateFileVault.verifySafeExistingDirectory(rootFolder);
+            } catch (UnsafeStorageException ex) {
+                throw new IOException(ex.getMessage(), ex);
+            }
             if (realRoot == null) {
                 throw new IOException("Target secrets folder is not a regular directory");
             }
             byte[] suffix = new byte[8];
             random.nextBytes(suffix);
-            tmp = rootFolder.resolve(".tmp-" + HexFormat.of().formatHex(suffix));
+            tmp = realRoot.resolve(".tmp-" + HexFormat.of().formatHex(suffix));
             try (FileChannel ch = storages.open(tmp, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
-                ByteBuffer buf = ByteBuffer.wrap(envelope);
-                while (buf.hasRemaining()) {
-                    ch.write(buf);
-                }
+                PrivateFileVault.writeFully(ch, envelope);
                 ch.force(true);
             }
-            Path dest = rootFolder.resolve(secretId + ".enc");
+            Path dest = realRoot.resolve(secretId + ".enc");
             rejectReparsePointIfPresent(dest);
-            moveReplacingAtomically(tmp, dest);
+            try {
+                vault.moveReplacingWithSync(tmp, dest);
+            } catch (UnsafeStorageException ex) {
+                throw new IOException(ex.getMessage(), ex);
+            }
             tmp = null;
         } catch (IOException ex) {
             UncheckedIOException wrapped = new UncheckedIOException("Failed to write encrypted target secret", ex);
@@ -292,50 +318,6 @@ public class FileTargetSecretStore implements TargetSecretStore {
                 }
             }
         }
-    }
-
-    /**
-     * Walks every existing path segment from the filesystem root to {@code target}, rejecting any symbolic link or
-     * Windows NTFS reparse point/junction ({@link BasicFileAttributes#isOther()}).
-     */
-    private static void rejectReparsePointChain(Path target) throws IOException {
-        Path normalized = target.toAbsolutePath().normalize();
-        Path cursor = normalized.getRoot();
-        for (Path segment : normalized) {
-            cursor = cursor == null ? segment : cursor.resolve(segment);
-            BasicFileAttributes attrs;
-            try {
-                attrs = Files.readAttributes(cursor, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-            } catch (NoSuchFileException missing) {
-                break;
-            }
-            if (attrs.isSymbolicLink() || attrs.isOther()) {
-                throw new IOException("Symlink or reparse point rejected in path chain: " + cursor);
-            }
-        }
-    }
-
-    /**
-     * Verifies {@code root} exists as a real non-reparse directory with no symlink or NTFS junction anywhere in its
-     * ancestor hierarchy, returning its canonical real path or {@code null} when missing.
-     */
-    private static Path verifySafeExistingRoot(Path root) throws IOException {
-        BasicFileAttributes attrs;
-        try {
-            attrs = Files.readAttributes(root, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-        } catch (NoSuchFileException missing) {
-            return null;
-        }
-        if (attrs.isSymbolicLink() || attrs.isOther() || !attrs.isDirectory()) {
-            throw new IOException("Target secrets root is not a regular non-reparse directory: " + root);
-        }
-        rejectReparsePointChain(root);
-        Path noFollowReal = root.toRealPath(LinkOption.NOFOLLOW_LINKS);
-        Path followedReal = root.toRealPath();
-        if (!noFollowReal.equals(followedReal)) {
-            throw new IOException("Target secrets root contains redirected ancestor link or junction: " + root);
-        }
-        return followedReal;
     }
 
     private static boolean isSafeRegularSecretFile(Path realRoot, Path file) throws IOException {
@@ -371,15 +353,6 @@ public class FileTargetSecretStore implements TargetSecretStore {
                 throw new IOException("Encrypted target secret exceeds maximum size of " + MAX_ENVELOPE_BYTES + " bytes");
             }
             return bytes;
-        }
-    }
-
-    private void moveReplacingAtomically(Path source, Path target) throws IOException {
-        try {
-            fileMover.move(source, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-        } catch (AtomicMoveNotSupportedException ex) {
-            LOG.debug("Atomic move unsupported for target secret vault; falling back to replace move", ex);
-            fileMover.move(source, target, StandardCopyOption.REPLACE_EXISTING);
         }
     }
 

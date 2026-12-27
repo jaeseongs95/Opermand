@@ -6,9 +6,13 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpHeaders;
 import org.springframework.mock.web.MockHttpServletRequest;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class ClientFingerprintTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3865")
     @Test
     @DisplayName("Classifies major browsers and operating systems while remaining immune to minor version bumps")
     void classifiesBrowsersAndOperatingSystems() {

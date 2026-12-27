@@ -12,11 +12,15 @@ import java.nio.file.Path;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
+@VeridgerKind("CLI")
 class OptionsParserAndCommandTest {
 
     private final OptionsParser parser = new OptionsParser();
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0045")
     @Test
     @DisplayName("OptionsParser validates positional arguments, unknown options, required options, flags, budgets, and env-file pairs")
     void optionsParserValidation(@TempDir Path tempDir) throws Exception {
@@ -96,7 +100,33 @@ class OptionsParserAndCommandTest {
 
         Path semiTarget = tempDir.resolve("bad;INIT=RUNSCRIPT");
         assertThatThrownBy(() -> parser.parse(new String[] {"--source=" + src, "--target=" + semiTarget}))
+            .isInstanceOf(UsageException.class)
+            .hasMessageContaining("delimiter");
+        assertThatThrownBy(() -> new MigrateOptions(src, semiTarget, false, 10, false, null, null))
             .isInstanceOf(IllegalArgumentException.class);
+
+        // --spring.* option names and values reject hidden/control characters via UsageException.
+        for (String hidden : java.util.List.of(
+            "val" + Character.toString(0x202E),
+            "val" + Character.toString(0x200B),
+            "val\u0007",
+            "val\uD800"
+        )) {
+            assertThatThrownBy(() -> parser.parse(new String[] {
+                "--source=" + src,
+                "--target=" + dst,
+                "--spring.custom.value=" + hidden
+            }))
+                .isInstanceOf(UsageException.class)
+                .hasMessageContaining("control or hidden character");
+        }
+        assertThatThrownBy(() -> parser.parse(new String[] {
+            "--source=" + src,
+            "--target=" + dst,
+            "--spring.bad" + Character.toString(0x200B) + "=ok"
+        }))
+            .isInstanceOf(UsageException.class)
+            .hasMessageContaining("control or hidden character");
 
         // UNC, mixed-slash UNC, Win32 device, drive-relative, and reserved device names must be rejected before OS I/O
         for (String unsafePath : java.util.List.of(
@@ -126,8 +156,45 @@ class OptionsParserAndCommandTest {
                 .isInstanceOf(UsageException.class)
                 .hasMessageContaining("local path");
         }
+
+        // Hidden/control characters and lone surrogates are rejected across all path flags (including --target without --env-file).
+        for (String hiddenPath : java.util.List.of(
+            src + Character.toString(0x202E),
+            src + Character.toString(0x200B),
+            src + Character.toString(0x2028),
+            src + "\uD800"
+        )) {
+            assertThatThrownBy(() -> parser.parse(new String[] {"--source=" + hiddenPath, "--target=" + dst}))
+                .as("--source hidden")
+                .isInstanceOf(UsageException.class)
+                .hasMessageContaining("control or hidden character");
+            assertThatThrownBy(() -> parser.parse(new String[] {"--source=" + src, "--target=" + hiddenPath}))
+                .as("--target hidden")
+                .isInstanceOf(UsageException.class)
+                .hasMessageContaining("control or hidden character");
+            assertThatThrownBy(() -> parser.parse(new String[] {"--source=" + src, "--target=" + dst, "--env-file=" + hiddenPath, "--env-out=" + envOut}))
+                .as("--env-file hidden")
+                .isInstanceOf(UsageException.class)
+                .hasMessageContaining("control or hidden character");
+            assertThatThrownBy(() -> parser.parse(new String[] {"--source=" + src, "--target=" + dst, "--env-file=" + envIn, "--env-out=" + hiddenPath}))
+                .as("--env-out hidden")
+                .isInstanceOf(UsageException.class)
+                .hasMessageContaining("control or hidden character");
+        }
+
+        // mklink argument validator rejects cmd/batch metacharacters and control characters.
+        for (String badMklink : java.util.List.of(
+            "amp&link", "pipe|link", "caret^link", "lt<link", "gt>link",
+            "pct%link", "bang!link", "quote\"link", "lp(link", "rp)link",
+            "semi;link", "comma,link", "eq=link", "del\u007Flink"
+        )) {
+            assertThatThrownBy(() -> io.github.jaeseongs95.opermand.migrate.TestMigrateFsLinks.createNtfsJunction(tempDir.resolve(badMklink), src))
+                .as("mklink rejects %s", badMklink)
+                .isInstanceOf(IllegalArgumentException.class);
+        }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0046")
     @Test
     @DisplayName("MigrateCommand reports error exit code when source path is not a directory")
     void migrateCommandNonDirectorySource(@TempDir Path tempDir) throws Exception {
@@ -171,6 +238,7 @@ class OptionsParserAndCommandTest {
         assertThat(distinctExisting.envOut()).isEqualTo(existingOut.toAbsolutePath());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0047")
     @Test
     @DisplayName("MigrateCommand refuses a linked target ancestor (NTFS junction on Windows, symlink on POSIX) without creating directories inside external target")
     void migrateCommandRefusesLinkedTargetAncestorWithoutSideEffects(@TempDir Path tempDir) throws Exception {

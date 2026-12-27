@@ -29,6 +29,7 @@ import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -41,6 +42,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import jakarta.servlet.AsyncEvent;
 import jakarta.servlet.AsyncListener;
+import org.jspecify.annotations.NonNull;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
@@ -53,7 +55,6 @@ import org.springframework.security.authentication.TestingAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
-import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
@@ -206,6 +207,7 @@ import io.github.jaeseongs95.opermand.domain.operation.ConflictKey;
 import io.github.jaeseongs95.opermand.domain.operation.Deadline;
 import io.github.jaeseongs95.opermand.domain.operation.DecisionRecord;
 import io.github.jaeseongs95.opermand.domain.operation.DownloadInput;
+import io.github.jaeseongs95.opermand.domain.operation.ExecutionOutcome;
 import io.github.jaeseongs95.opermand.domain.operation.Elevation;
 import io.github.jaeseongs95.opermand.domain.operation.NewOperation;
 import io.github.jaeseongs95.opermand.domain.operation.Operation;
@@ -261,8 +263,11 @@ import io.github.jaeseongs95.opermand.web.security.AdminPrincipal;
 import io.github.jaeseongs95.opermand.web.security.BrowserSessionAdapter;
 import io.github.jaeseongs95.opermand.web.security.UiTicketSigner;
 import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /** Standalone MockMvc behavioral and boundary tests for admin controllers. */
+@VeridgerKind("INT")
 class AdminControllersCoverageTest {
 
     private static final Instant NOW = Instant.parse("2026-12-01T00:00:00Z");
@@ -272,56 +277,35 @@ class AdminControllersCoverageTest {
     private static final String ADMIN_TOKEN = "admin-test-secret-token-1234";
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
+    private final List<SimpleAsyncTaskScheduler> createdSchedulers = new ArrayList<>();
+
+    @org.junit.jupiter.api.AfterEach
+    void closeSchedulers() {
+        for (SimpleAsyncTaskScheduler s : createdSchedulers) {
+            s.close();
+        }
+        createdSchedulers.clear();
+    }
+
+    private SimpleAsyncTaskScheduler trackedScheduler() {
+        SimpleAsyncTaskScheduler scheduler = new SimpleAsyncTaskScheduler();
+        createdSchedulers.add(scheduler);
+        return scheduler;
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-INT-0395")
     @Test
     @DisplayName("AdminSystemController validates capacity, command-policy, maintenance, and per-target automation metrics")
     void exercisesAdminSystemControllerBranches() throws Exception {
-        ResolvedTarget defTarget = resolvedLinuxTarget("default");
+        ResolvedTarget defTarget = resolvedLinuxTarget();
         ConfiguredTargets ct = () -> List.of(defTarget.target());
         TargetSource source = id -> "default".equals(id.value()) ? new TargetLookup.Found(defTarget) : new TargetLookup.NotRegistered(id);
 
         InMemoryMaintenanceStore maintStore = new InMemoryMaintenanceStore();
-        AtomicReference<CapacityState> capRow = new AtomicReference<>();
-        RuntimeCapacityStore capStore = new RuntimeCapacityStore() {
-            @Override
-            public Optional<CapacityState> read() {
-                return Optional.ofNullable(capRow.get());
-            }
-
-            @Override
-            public CapacityState initialize(CapacityState initial) {
-                capRow.compareAndSet(null, initial);
-                return capRow.get();
-            }
-
-            @Override
-            public CapacityState compareAndSet(long expectedVersion, CapacityState next) {
-                CapacityState saved = new CapacityState(expectedVersion + 1L, next.queueCapacity(), next.maxConcurrency(), next.targets());
-                capRow.set(saved);
-                return saved;
-            }
-        };
-        CapacityService capacityService = new CapacityService(capStore, maintStore, ct, () -> 4);
+        CapacityService capacityService = newCapacityService(maintStore, ct);
 
         AtomicReference<PolicySnapshot> policyRef = new AtomicReference<>(new PolicySnapshot(0L, CommandPolicyDocument.empty()));
-        CommandPolicyStore policyStore = new CommandPolicyStore() {
-            @Override
-            public PolicySnapshot current() {
-                return policyRef.get();
-            }
-
-            @Override
-            public TargetPolicy targetPolicy(TargetId targetId) {
-                return TargetPolicy.none();
-            }
-
-            @Override
-            public PolicySnapshot replace(CommandPolicyDocument next, long expectedRevision) {
-                PolicySnapshot updated = new PolicySnapshot(expectedRevision + 1L, next);
-                policyRef.set(updated);
-                return updated;
-            }
-        };
-        CommandPolicyService policyService = new CommandPolicyService(policyStore, maintStore, DIGESTER);
+        CommandPolicyService policyService = newInMemoryPolicyService(policyRef, maintStore);
 
         List<Operation> metricsOps = new ArrayList<>();
         int seq = 0;
@@ -365,7 +349,7 @@ class AdminControllersCoverageTest {
         };
         MaintenanceService maintenanceService = new MaintenanceService(maintStore, queueView, CLOCK);
         AdminRequestHelper helper = newHelper(ct, source, new InMemoryDeviceStore());
-        ReleaseCheckPort releasePort = refresh -> new ReleaseCheckPort.ReleaseStatusView("3.0.1", "3.0.1", false, ReleaseCheckStatus.UP_TO_DATE, ReleaseCheckPort.DEFAULT_RELEASE_URL, null, NOW.toEpochMilli());
+        ReleaseCheckPort releasePort = _ -> new ReleaseCheckPort.ReleaseStatusView("3.0.1", "3.0.1", false, ReleaseCheckStatus.UP_TO_DATE, ReleaseCheckPort.DEFAULT_RELEASE_URL, null, NOW.toEpochMilli());
 
         MockMvc mvc = MockMvcBuilders.standaloneSetup(new AdminSystemController(releasePort, capacityService, policyService, maintenanceService, queueView, helper))
             .setControllerAdvice(new AdminExceptionHandler(new ResultPresenter(new HttpStatusTable())))
@@ -381,52 +365,71 @@ class AdminControllersCoverageTest {
         mvc.perform(get("/api/version?refresh=1"))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.status").value("up_to_date"));
-        mvc.perform(post("/api/version/update").principal(ownerPrincipal).contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(post("/api/version/update").principal(ownerPrincipal).header(org.springframework.http.HttpHeaders.AUTHORIZATION, "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON)
             .content("{\"acknowledged\":false}"))
-            .andExpect(status().isBadRequest());
-        mvc.perform(post("/api/version/update").principal(ownerPrincipal).contentType(MediaType.APPLICATION_JSON)
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
+        mvc.perform(post("/api/version/update").principal(ownerPrincipal).header(org.springframework.http.HttpHeaders.AUTHORIZATION, "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON)
             .content("{\"acknowledged\":true,\"expectedTag\":123}"))
-            .andExpect(status().isBadRequest());
-        mvc.perform(post("/api/version/update").principal(ownerPrincipal).contentType(MediaType.APPLICATION_JSON)
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
+        mvc.perform(post("/api/version/update").principal(ownerPrincipal).header(org.springframework.http.HttpHeaders.AUTHORIZATION, "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON)
             .content("{\"acknowledged\":true,\"expectedTag\":\"  \"}"))
-            .andExpect(status().isBadRequest());
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
+        mvc.perform(post("/api/version/update").principal(ownerPrincipal).header(org.springframework.http.HttpHeaders.AUTHORIZATION, "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON)
+            .content("{\"acknowledged\":true,\"expectedTag\":\"v3.4.0\"}"))
+            .andExpect(status().isServiceUnavailable())
+            .andExpect(jsonPath("$.code").value("SELF_UPDATE_UNAVAILABLE"));
         mvc.perform(post("/api/version/update").principal(ownerPrincipal).contentType(MediaType.APPLICATION_JSON)
             .content("{\"acknowledged\":true,\"expectedTag\":\"v3.4.0\"}"))
-            .andExpect(status().isServiceUnavailable());
+            .andExpect(status().isUnauthorized())
+            .andExpect(jsonPath("$.code").value("OWNER_REAUTH_REQUIRED"));
 
         // Capacity valid & invalid branches
         mvc.perform(get("/api/capacity")).andExpect(status().isOk()).andExpect(jsonPath("$.version").value(1));
-        mvc.perform(post("/api/capacity").contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(post("/api/capacity").principal(ownerPrincipal).header(org.springframework.http.HttpHeaders.AUTHORIZATION, "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON)
             .content("{\"version\":1,\"queueCapacity\":50,\"maxConcurrency\":4,\"targets\":null}"))
             .andExpect(status().isOk()).andExpect(jsonPath("$.version").value(2));
-        mvc.perform(post("/api/capacity").contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(post("/api/capacity").principal(ownerPrincipal).header(org.springframework.http.HttpHeaders.AUTHORIZATION, "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON)
             .content("{\"expectedVersion\":2,\"queueCapacity\":50,\"maxConcurrency\":4,\"targets\":[{\"targetId\":\"default\",\"queueCapacity\":10,\"maxConcurrency\":null}]}"))
             .andExpect(status().isOk()).andExpect(jsonPath("$.version").value(3));
 
-        for (String badCap : List.of(
-            "{\"queueCapacity\":50,\"maxConcurrency\":4}",
-            "{\"version\":\"bad\",\"queueCapacity\":50,\"maxConcurrency\":4}",
-            "{\"version\":0,\"queueCapacity\":50,\"maxConcurrency\":4}",
-            "{\"version\":3,\"queueCapacity\":\"bad\",\"maxConcurrency\":4}",
-            "{\"version\":3,\"queueCapacity\":0,\"maxConcurrency\":4}",
-            "{\"version\":3,\"queueCapacity\":50,\"maxConcurrency\":4,\"targets\":{}}",
-            "{\"version\":3,\"queueCapacity\":50,\"maxConcurrency\":4,\"targets\":[\"not-obj\"]}",
-            "{\"version\":3,\"queueCapacity\":50,\"maxConcurrency\":4,\"targets\":[{\"targetId\":123}]}",
-            "{\"version\":3,\"queueCapacity\":50,\"maxConcurrency\":4,\"targets\":[{\"targetId\":\"BAD TARGET!\"}]}"
+        for (Map.Entry<String, String> badCap : List.of(
+            Map.entry("{\"queueCapacity\":50,\"maxConcurrency\":4}", "INVALID_CAPACITY_STATE"),
+            Map.entry("{\"version\":\"bad\",\"queueCapacity\":50,\"maxConcurrency\":4}", "INVALID_CAPACITY_STATE"),
+            Map.entry("{\"version\":0,\"queueCapacity\":50,\"maxConcurrency\":4}", "INVALID_CAPACITY_STATE"),
+            Map.entry("{\"version\":3,\"queueCapacity\":\"bad\",\"maxConcurrency\":4}", "INVALID_CAPACITY_STATE"),
+            Map.entry("{\"version\":3,\"queueCapacity\":0,\"maxConcurrency\":4}", "INVALID_CAPACITY_STATE"),
+            Map.entry("{\"version\":3,\"queueCapacity\":50,\"maxConcurrency\":4,\"targets\":{}}", "INVALID_CAPACITY_TARGETS"),
+            Map.entry("{\"version\":3,\"queueCapacity\":50,\"maxConcurrency\":4,\"targets\":[\"not-obj\"]}", "INVALID_CAPACITY_TARGET"),
+            Map.entry("{\"version\":3,\"queueCapacity\":50,\"maxConcurrency\":4,\"targets\":[{\"targetId\":123}]}", "INVALID_CAPACITY_TARGET"),
+            Map.entry("{\"version\":3,\"queueCapacity\":50,\"maxConcurrency\":4,\"targets\":[{\"targetId\":\"BAD TARGET!\"}]}", "INVALID_CAPACITY_TARGET"),
+            Map.entry("{\"version\":3,\"queueCapacity\":4294967297,\"maxConcurrency\":4}", "INVALID_CAPACITY_STATE"),
+            Map.entry("{\"version\":3,\"queueCapacity\":-2147483649,\"maxConcurrency\":4}", "INVALID_CAPACITY_STATE"),
+            Map.entry("{\"version\":18446744073709551617,\"queueCapacity\":50,\"maxConcurrency\":4}", "INVALID_CAPACITY_STATE"),
+            Map.entry("{\"version\":-18446744073709551617,\"queueCapacity\":50,\"maxConcurrency\":4}", "INVALID_CAPACITY_STATE"),
+            Map.entry("{\"version\":3,\"queueCapacity\":1.5,\"maxConcurrency\":4}", "INVALID_CAPACITY_STATE"),
+            Map.entry("{\"version\":1e30,\"queueCapacity\":50,\"maxConcurrency\":4}", "INVALID_CAPACITY_STATE")
         )) {
-            mvc.perform(post("/api/capacity").contentType(MediaType.APPLICATION_JSON).content(badCap))
-                .andExpect(status().isBadRequest());
+            mvc.perform(post("/api/capacity").principal(ownerPrincipal).header(org.springframework.http.HttpHeaders.AUTHORIZATION, "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON).content(badCap.getKey()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(badCap.getValue()));
         }
 
         // Command policy review & set reject wrong Content-Type / Content-Encoding with 415
         mvc.perform(post("/api/command-policy/review").contentType(MediaType.TEXT_PLAIN).content("{}"))
-            .andExpect(status().isUnsupportedMediaType());
+            .andExpect(status().isUnsupportedMediaType())
+            .andExpect(jsonPath("$.code").value("JSON_REQUIRED"));
         mvc.perform(post("/api/command-policy/review").contentType(MediaType.APPLICATION_JSON).header("Content-Encoding", "gzip").content("{}"))
-            .andExpect(status().isUnsupportedMediaType());
+            .andExpect(status().isUnsupportedMediaType())
+            .andExpect(jsonPath("$.code").value("JSON_REQUIRED"));
         mvc.perform(post("/api/command-policy").principal(ownerPrincipal).contentType(MediaType.TEXT_PLAIN).content("{}"))
-            .andExpect(status().isUnsupportedMediaType());
+            .andExpect(status().isUnsupportedMediaType())
+            .andExpect(jsonPath("$.code").value("JSON_REQUIRED"));
         mvc.perform(post("/api/command-policy").principal(ownerPrincipal).contentType(MediaType.APPLICATION_JSON).header("Content-Encoding", "gzip").content("{}"))
-            .andExpect(status().isUnsupportedMediaType());
+            .andExpect(status().isUnsupportedMediaType())
+            .andExpect(jsonPath("$.code").value("JSON_REQUIRED"));
 
         // Command policy review & set: valid (explicit Linux & Windows rules, omitted connection fallback, null/explicit toggles & source contracts)
         mvc.perform(get("/api/command-policy")).andExpect(status().isOk());
@@ -436,7 +439,7 @@ class AdminControllersCoverageTest {
             + "\"commands\":[\"ls\"],\"deniedCommands\":[\"rm\"],\"automaticUploads\":true,\"automaticDownloads\":false,"
             + "\"automaticSudo\":null,\"testServer\":false,\"sourceExecutionContract\":\"python-source-v1\"}"
             + "]},\"expectedRevision\":0}";
-        String reviewResp = mvc.perform(post("/api/command-policy/review").contentType(MediaType.APPLICATION_JSON).content(validPolicyJson))
+        String reviewResp = mvc.perform(post("/api/command-policy/review").principal(ownerPrincipal).header(org.springframework.http.HttpHeaders.AUTHORIZATION, "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON).content(validPolicyJson))
             .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         String reviewToken = JSON.readTree(reviewResp).path("reviewToken").asString();
 
@@ -447,22 +450,26 @@ class AdminControllersCoverageTest {
             .andExpect(status().isForbidden())
             .andExpect(jsonPath("$.code").value("OWNER_REAUTH_REQUIRED"));
 
-        mvc.perform(post("/api/command-policy").principal(ownerPrincipal).contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(post("/api/command-policy").principal(ownerPrincipal).header(org.springframework.http.HttpHeaders.AUTHORIZATION, "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON)
             .content("{\"policy\":{\"targets\":["
                 + "{\"targetId\":\"default\",\"targetConnection\":\"" + connHex + "\",\"profile\":\"rw\",\"os\":\"linux\","
                 + "\"commands\":[\"ls\"],\"deniedCommands\":[\"rm\"],\"automaticUploads\":true,\"automaticDownloads\":false,"
                 + "\"automaticSudo\":null,\"testServer\":false,\"sourceExecutionContract\":\"python-source-v1\"}"
                 + "]},\"expectedRevision\":0,\"reviewToken\":\"" + reviewToken + "\",\"acknowledged\":true}"))
             .andExpect(status().isOk()).andExpect(jsonPath("$.revision").value(1));
+        mvc.perform(post("/api/command-policy").principal(ownerPrincipal).contentType(MediaType.APPLICATION_JSON)
+            .content("{\"policy\":{\"targets\":[]},\"expectedRevision\":1,\"reviewToken\":\"" + reviewToken + "\",\"acknowledged\":true}"))
+            .andExpect(status().isUnauthorized())
+            .andExpect(jsonPath("$.code").value("OWNER_REAUTH_REQUIRED"));
 
         // Policy with Windows rule, fallback target resolution, and null targets -> empty doc
-        mvc.perform(post("/api/command-policy/review").contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(post("/api/command-policy/review").principal(ownerPrincipal).header(org.springframework.http.HttpHeaders.AUTHORIZATION, "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON)
             .content("{\"policy\":{\"targets\":null},\"expectedRevision\":1}"))
             .andExpect(status().isOk());
-        mvc.perform(post("/api/command-policy/review").contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(post("/api/command-policy/review").principal(ownerPrincipal).header(org.springframework.http.HttpHeaders.AUTHORIZATION, "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON)
             .content("{\"policy\":{\"targets\":[{\"targetId\":\"default\",\"sourceExecutionContract\":\"none\"}]},\"expectedRevision\":1}"))
             .andExpect(status().isOk());
-        mvc.perform(post("/api/command-policy/review").contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(post("/api/command-policy/review").principal(ownerPrincipal).header(org.springframework.http.HttpHeaders.AUTHORIZATION, "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON)
             .content("{\"policy\":{\"targets\":[{\"targetId\":\"win1\",\"targetConnection\":\"" + connHex + "\",\"profile\":\"rw\",\"os\":\"windows\",\"commands\":[\"dir.exe\"]}]},\"expectedRevision\":1}"))
             .andExpect(status().isOk());
 
@@ -473,8 +480,9 @@ class AdminControllersCoverageTest {
             "{\"policy\":{},\"expectedRevision\":1,\"reviewToken\":123,\"acknowledged\":true}",
             "{\"policy\":{},\"expectedRevision\":1,\"reviewToken\":\"t\",\"acknowledged\":\"yes\"}"
         )) {
-            mvc.perform(post("/api/command-policy").principal(ownerPrincipal).contentType(MediaType.APPLICATION_JSON).content(badSet))
-                .andExpect(status().isBadRequest());
+            mvc.perform(post("/api/command-policy").principal(ownerPrincipal).header(org.springframework.http.HttpHeaders.AUTHORIZATION, "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON).content(badSet))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
         }
         // Invalid policy payloads covering all parse errors (including overlapping commands/deniedCommands -> TargetRule IAE)
         for (String badReview : List.of(
@@ -494,8 +502,9 @@ class AdminControllersCoverageTest {
             "{\"policy\":{\"targets\":[{\"targetId\":\"default\",\"sourceExecutionContract\":\"ruby-v1\"}]},\"expectedRevision\":1}",
             "{\"policy\":{\"targets\":[{\"targetId\":\"default\"},{\"targetId\":\"default\"}]},\"expectedRevision\":1}"
         )) {
-            mvc.perform(post("/api/command-policy/review").contentType(MediaType.APPLICATION_JSON).content(badReview))
-                .andExpect(status().isBadRequest());
+            mvc.perform(post("/api/command-policy/review").principal(ownerPrincipal).header(org.springframework.http.HttpHeaders.AUTHORIZATION, "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON).content(badReview))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
         }
 
         // Maintenance lifecycle + invalid X-Maintenance-Compare-Required header
@@ -505,7 +514,8 @@ class AdminControllersCoverageTest {
         mvc.perform(post("/api/maintenance/preservation/capture").header("X-Maintenance-Owner", "op-1")).andExpect(status().isOk());
         mvc.perform(get("/api/maintenance/preservation/compare").header("X-Maintenance-Owner", "op-1").header("X-Maintenance-Preservation-Contract", "durable-v1")).andExpect(status().isOk());
         mvc.perform(post("/api/maintenance/release").header("X-Maintenance-Owner", "op-1").header("X-Maintenance-Compare-Required", "0"))
-            .andExpect(status().isBadRequest());
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
         mvc.perform(post("/api/maintenance/release").header("X-Maintenance-Owner", "op-1").header("X-Maintenance-Compare-Required", "1").header("X-Maintenance-Preservation-Contract", "durable-v1"))
             .andExpect(status().isOk());
 
@@ -523,10 +533,11 @@ class AdminControllersCoverageTest {
             .andExpect(jsonPath("$.unknown").value(1));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0396")
     @Test
     @DisplayName("Covers FileTransferAdminController, StagedFileAdminController, and DownloadCapabilityController branches")
     void exercisesFileTransferStagedAndDownloadControllers() throws Exception {
-        ResolvedTarget defTarget = resolvedLinuxTarget("default");
+        ResolvedTarget defTarget = resolvedLinuxTarget();
         ConfiguredTargets ct = () -> List.of(defTarget.target());
         TargetSource source = id -> "default".equals(id.value()) ? new TargetLookup.Found(defTarget) : new TargetLookup.NotRegistered(id);
         CurrentTargets currentTargets = new CurrentTargets(source);
@@ -656,8 +667,8 @@ class AdminControllersCoverageTest {
             "", "", null, "", SecretValue.of("ticket-signing-secret-1234"), "", "", false
         );
         UiTicketSigner ticketSigner = new UiTicketSigner(sec, CLOCK);
-        OperationViewPresenter presenter = new OperationViewPresenter(ct, source, (tid, op) -> new PathPolicyDecision.NotApplicable(), registry, new EmptyOutputManifestStore(), new EmptyOutputPayloadStore(), journal, CLOCK, emptyProvider(), emptyProvider());
-        AdminRequestHelper helper = new AdminRequestHelper(JSON, new DeviceTokenService(new InMemoryDeviceStore(), e -> { }, DIGESTER, CLOCK), new BrowserSessionAdapter(CLOCK), sec, ct, source);
+        OperationViewPresenter presenter = new OperationViewPresenter(ct, source, (_, _) -> new PathPolicyDecision.NotApplicable(), registry, new EmptyOutputManifestStore(), new EmptyOutputPayloadStore(), journal, CLOCK, emptyProvider(), emptyProvider());
+        AdminRequestHelper helper = new AdminRequestHelper(JSON, new DeviceTokenService(new InMemoryDeviceStore(), _ -> { }, DIGESTER, CLOCK, new java.security.SecureRandom()), new BrowserSessionAdapter(CLOCK), sec, ct, source);
 
         DownloadCapabilityController downloadController = new DownloadCapabilityController(directTransfer, ticketSigner);
         MockMvc mvc = MockMvcBuilders.standaloneSetup(
@@ -680,21 +691,25 @@ class AdminControllersCoverageTest {
         mvc.perform(post("/api/files/uploads").principal(ownerAuth).header("Authorization", "Bearer " + ADMIN_TOKEN)
             .contentType(MediaType.APPLICATION_JSON)
             .content("{\"fileName\":\"a.txt\",\"size\":" + data.length + ",\"sha256\":\"" + shaHex + "\",\"remotePath\":\"/tmp/a.txt\",\"target\":null,\"overwrite\":null,\"elevate\":true}"))
-            .andExpect(status().isInsufficientStorage());
+            .andExpect(status().isInsufficientStorage())
+            .andExpect(jsonPath("$.code").value("ARTIFACT_STORAGE_FULL"));
         refuseDirectBegin.set(false);
 
-        for (String badUpload : List.of(
-            "{\"fileName\":123,\"size\":1,\"sha256\":\"" + shaHex + "\",\"remotePath\":\"/tmp/a.txt\"}",
-            "{\"fileName\":\"a.txt\",\"size\":-1,\"sha256\":\"" + shaHex + "\",\"remotePath\":\"/tmp/a.txt\"}",
-            "{\"fileName\":\"a.txt\",\"size\":\"bad\",\"sha256\":\"" + shaHex + "\",\"remotePath\":\"/tmp/a.txt\"}",
-            "{\"fileName\":\"a.txt\",\"size\":1,\"sha256\":\"" + shaHex + "\",\"remotePath\":\"/tmp/a.txt\",\"target\":123}",
-            "{\"fileName\":\"a.txt\",\"size\":1,\"sha256\":\"" + shaHex + "\",\"remotePath\":\"/tmp/a.txt\",\"overwrite\":\"yes\"}",
-            "{\"fileName\":\"../bad\",\"size\":1,\"sha256\":\"" + shaHex + "\",\"remotePath\":\"/tmp/a.txt\"}",
-            "{\"fileName\":\"a.txt\",\"size\":1,\"sha256\":\"bad-sha\",\"remotePath\":\"/tmp/a.txt\"}"
+        for (Map.Entry<String, String> badUpload : List.of(
+            Map.entry("{\"fileName\":123,\"size\":1,\"sha256\":\"" + shaHex + "\",\"remotePath\":\"/tmp/a.txt\"}", "INVALID_OPERATION_INPUT"),
+            Map.entry("{\"fileName\":\"a.txt\",\"size\":-1,\"sha256\":\"" + shaHex + "\",\"remotePath\":\"/tmp/a.txt\"}", "INVALID_FILE_SIZE"),
+            Map.entry("{\"fileName\":\"a.txt\",\"size\":\"bad\",\"sha256\":\"" + shaHex + "\",\"remotePath\":\"/tmp/a.txt\"}", "INVALID_FILE_SIZE"),
+            Map.entry("{\"fileName\":\"a.txt\",\"size\":1,\"sha256\":\"" + shaHex + "\",\"remotePath\":\"/tmp/a.txt\",\"target\":123}", "INVALID_OPERATION_INPUT"),
+            Map.entry("{\"fileName\":\"a.txt\",\"size\":1,\"sha256\":\"" + shaHex + "\",\"remotePath\":\"/tmp/a.txt\",\"overwrite\":\"yes\"}", "INVALID_FILE_FLAG"),
+            Map.entry("{\"fileName\":\"../bad\",\"size\":1,\"sha256\":\"" + shaHex + "\",\"remotePath\":\"/tmp/a.txt\"}", "INVALID_FILE_NAME"),
+            Map.entry("{\"fileName\":\"a.txt\",\"size\":1,\"sha256\":\"bad-sha\",\"remotePath\":\"/tmp/a.txt\"}", "INVALID_FILE_HASH"),
+            Map.entry("{\"fileName\":\"a.txt\",\"size\":18446744073709551617,\"sha256\":\"" + shaHex + "\",\"remotePath\":\"/tmp/a.txt\"}", "INVALID_FILE_SIZE"),
+            Map.entry("{\"fileName\":\"a.txt\",\"size\":-18446744073709551617,\"sha256\":\"" + shaHex + "\",\"remotePath\":\"/tmp/a.txt\"}", "INVALID_FILE_SIZE")
         )) {
             mvc.perform(post("/api/files/uploads").principal(ownerAuth).header("Authorization", "Bearer " + ADMIN_TOKEN)
-                .contentType(MediaType.APPLICATION_JSON).content(badUpload))
-                .andExpect(status().isBadRequest());
+                .contentType(MediaType.APPLICATION_JSON).content(badUpload.getKey()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(badUpload.getValue()));
         }
 
         String begunJson = mvc.perform(post("/api/files/uploads").principal(ownerAuth).header("Authorization", "Bearer " + ADMIN_TOKEN)
@@ -728,6 +743,9 @@ class AdminControllersCoverageTest {
             "{\"sequence\":\"bad\",\"data\":\"" + b64 + "\"}",
             "{\"sequence\":-1,\"data\":\"" + b64 + "\"}",
             "{\"sequence\":999999999999,\"data\":\"" + b64 + "\"}",
+            "{\"sequence\":4294967297,\"data\":\"" + b64 + "\"}",
+            "{\"sequence\":18446744073709551617,\"data\":\"" + b64 + "\"}",
+            "{\"sequence\":-18446744073709551617,\"data\":\"" + b64 + "\"}",
             "{\"sequence\":0,\"data\":\"\"}",
             "{\"sequence\":0,\"data\":\"abc\"}",
             "{\"sequence\":0,\"data\":\"!!!!\"}",
@@ -736,7 +754,8 @@ class AdminControllersCoverageTest {
         )) {
             mvc.perform(post("/api/files/uploads/" + transferId + "/chunks").principal(ownerAuth).header("Authorization", "Bearer " + ADMIN_TOKEN)
                 .contentType(MediaType.APPLICATION_JSON).content(badChunk))
-                .andExpect(status().isBadRequest());
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_ARTIFACT_CHUNK"));
         }
         mvc.perform(post("/api/files/uploads/" + transferId + "/chunks").principal(ownerAuth).header("Authorization", "Bearer " + ADMIN_TOKEN)
             .contentType(MediaType.APPLICATION_JSON).content("{\"sequence\":0,\"data\":\"" + b64 + "\"}"))
@@ -758,10 +777,10 @@ class AdminControllersCoverageTest {
         // DownloadCapabilityController: valid HEAD, valid GET, invalid ticket (403), unassigned (409), close IOException
         mvc.perform(head(dlUrl)).andExpect(status().isOk()).andExpect(header().string("Cache-Control", "no-store"));
         mvc.perform(get(dlUrl)).andExpect(status().isOk());
-        mvc.perform(get(dlUrl)).andExpect(status().isForbidden());
+        mvc.perform(get(dlUrl)).andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
 
         returnUnassignedDownload.set(true);
-        mvc.perform(post("/api/" + dlOpId + "/download").principal(ownerAuth)).andExpect(status().isConflict());
+        mvc.perform(post("/api/" + dlOpId + "/download").principal(ownerAuth)).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("ARTIFACT_NOT_READY"));
         mvc.perform(head(dlUrl)).andExpect(status().isForbidden());
         int lookupsBeforePrecheck = verifiedDownloadLookupCalls.get();
         String dlPath = "/downloads/" + dlOpId + "/" + "a".repeat(32);
@@ -788,7 +807,9 @@ class AdminControllersCoverageTest {
         returnUnassignedDownload.set(false);
 
         throwCloseVerified.set(true);
-        mvc.perform(post("/api/" + dlOpId + "/download").principal(ownerAuth)).andExpect(status().is5xxServerError());
+        mvc.perform(post("/api/" + dlOpId + "/download").principal(ownerAuth))
+            .andExpect(status().is5xxServerError())
+            .andExpect(jsonPath("$.code").value("ARTIFACT_READ_UNAVAILABLE"));
         mvc.perform(head(dlUrl)).andExpect(status().isForbidden());
         throwCloseVerified.set(false);
 
@@ -825,19 +846,23 @@ class AdminControllersCoverageTest {
         mvc.perform(post("/api/artifacts").principal(ownerAuth).header("Authorization", "Bearer " + ADMIN_TOKEN)
             .contentType(MediaType.APPLICATION_JSON)
             .content("{\"operationKey\":\"staged_op_key_000001\",\"fileName\":\"s.bin\",\"size\":" + data.length + ",\"sha256\":\"" + shaHex + "\"}"))
-            .andExpect(status().isInsufficientStorage());
+            .andExpect(status().isInsufficientStorage())
+            .andExpect(jsonPath("$.code").value("ARTIFACT_STORAGE_FULL"));
         refuseStagedBegin.set(false);
 
-        for (String badArt : List.of(
-            "{\"operationKey\":123,\"fileName\":\"s.bin\",\"size\":1,\"sha256\":\"" + shaHex + "\"}",
-            "{\"operationKey\":\"staged_op_key_000001\",\"fileName\":\"s.bin\",\"size\":-1,\"sha256\":\"" + shaHex + "\"}",
-            "{\"operationKey\":\"staged_op_key_000001\",\"fileName\":\"s.bin\",\"size\":\"x\",\"sha256\":\"" + shaHex + "\"}",
-            "{\"operationKey\":\"staged_op_key_000001\",\"fileName\":\"../bad\",\"size\":1,\"sha256\":\"" + shaHex + "\"}",
-            "{\"operationKey\":\"staged_op_key_000001\",\"fileName\":\"s.bin\",\"size\":1,\"sha256\":\"bad\"}"
+        for (Map.Entry<String, String> badArt : List.of(
+            Map.entry("{\"operationKey\":123,\"fileName\":\"s.bin\",\"size\":1,\"sha256\":\"" + shaHex + "\"}", "INVALID_ARTIFACT_FIELDS"),
+            Map.entry("{\"operationKey\":\"staged_op_key_000001\",\"fileName\":\"s.bin\",\"size\":-1,\"sha256\":\"" + shaHex + "\"}", "INVALID_FILE_SIZE"),
+            Map.entry("{\"operationKey\":\"staged_op_key_000001\",\"fileName\":\"s.bin\",\"size\":\"x\",\"sha256\":\"" + shaHex + "\"}", "INVALID_FILE_SIZE"),
+            Map.entry("{\"operationKey\":\"staged_op_key_000001\",\"fileName\":\"../bad\",\"size\":1,\"sha256\":\"" + shaHex + "\"}", "INVALID_FILE_NAME"),
+            Map.entry("{\"operationKey\":\"staged_op_key_000001\",\"fileName\":\"s.bin\",\"size\":1,\"sha256\":\"bad\"}", "INVALID_FILE_HASH"),
+            Map.entry("{\"operationKey\":\"staged_op_key_000001\",\"fileName\":\"s.bin\",\"size\":18446744073709551617,\"sha256\":\"" + shaHex + "\"}", "INVALID_FILE_SIZE"),
+            Map.entry("{\"operationKey\":\"staged_op_key_000001\",\"fileName\":\"s.bin\",\"size\":-18446744073709551617,\"sha256\":\"" + shaHex + "\"}", "INVALID_FILE_SIZE")
         )) {
             mvc.perform(post("/api/artifacts").principal(ownerAuth).header("Authorization", "Bearer " + ADMIN_TOKEN)
-                .contentType(MediaType.APPLICATION_JSON).content(badArt))
-                .andExpect(status().isBadRequest());
+                .contentType(MediaType.APPLICATION_JSON).content(badArt.getKey()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(badArt.getValue()));
         }
 
         String stagedResp = mvc.perform(post("/api/artifacts").principal(ownerAuth).header("Authorization", "Bearer " + ADMIN_TOKEN)
@@ -850,16 +875,20 @@ class AdminControllersCoverageTest {
         // putChunk: seq overflow, bad sha header, empty bytes, valid chunk, complete
         mvc.perform(put("/api/artifacts/" + uuid + "/chunks/999999999999999999999999").principal(ownerAuth).header("Authorization", "Bearer " + ADMIN_TOKEN)
             .contentType(MediaType.APPLICATION_OCTET_STREAM).header("X-Chunk-Sha256", shaHex).content(data))
-            .andExpect(status().isBadRequest());
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("INVALID_ARTIFACT_CHUNK"));
         mvc.perform(put("/api/artifacts/" + uuid + "/chunks/99999999999").principal(ownerAuth).header("Authorization", "Bearer " + ADMIN_TOKEN)
             .contentType(MediaType.APPLICATION_OCTET_STREAM).header("X-Chunk-Sha256", shaHex).content(data))
-            .andExpect(status().isBadRequest());
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("INVALID_ARTIFACT_CHUNK"));
         mvc.perform(put("/api/artifacts/" + uuid + "/chunks/0").principal(ownerAuth).header("Authorization", "Bearer " + ADMIN_TOKEN)
             .contentType(MediaType.APPLICATION_OCTET_STREAM).header("X-Chunk-Sha256", "not-hex").content(data))
-            .andExpect(status().isBadRequest());
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("INVALID_ARTIFACT_CHUNK"));
         mvc.perform(put("/api/artifacts/" + uuid + "/chunks/0").principal(ownerAuth).header("Authorization", "Bearer " + ADMIN_TOKEN)
             .contentType(MediaType.APPLICATION_OCTET_STREAM).header("X-Chunk-Sha256", shaHex).content(new byte[0]))
-            .andExpect(status().isBadRequest());
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("INVALID_ARTIFACT_CHUNK"));
         mvc.perform(put("/api/artifacts/" + uuid + "/chunks/0").principal(ownerAuth).header("Authorization", "Bearer " + ADMIN_TOKEN)
             .contentType(MediaType.APPLICATION_OCTET_STREAM).header("X-Chunk-Sha256", shaHex).content(data))
             .andExpect(status().isOk());
@@ -868,10 +897,11 @@ class AdminControllersCoverageTest {
             .andExpect(status().isOk());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0397")
     @Test
     @DisplayName("Covers Operation, Reconciliation, Output, DeviceToken, and History admin controllers")
     void exercisesOperationReconciliationOutputDeviceAndHistoryControllers() throws Exception {
-        ResolvedTarget defTarget = resolvedLinuxTarget("default");
+        ResolvedTarget defTarget = resolvedLinuxTarget();
         ConfiguredTargets ct = () -> List.of(defTarget.target());
         TargetSource source = id -> "default".equals(id.value()) ? new TargetLookup.Found(defTarget) : new TargetLookup.NotRegistered(id);
         CurrentTargets currentTargets = new CurrentTargets(source);
@@ -921,15 +951,15 @@ class AdminControllersCoverageTest {
 
         AtomicReference<Throwable> nextObserveFail = new AtomicReference<>();
         AtomicReference<java.util.function.Supplier<CompletionStage<io.github.jaeseongs95.opermand.app.event.WaitResult>>> nextAwaitAny = new AtomicReference<>();
-        SimpleAsyncTaskScheduler scheduler = new SimpleAsyncTaskScheduler();
-        OperationWrites writes = new OperationWrites(journal, new OperationEvents(e -> { }), new TerminalNotifier(null) {
+        SimpleAsyncTaskScheduler scheduler = trackedScheduler();
+        OperationWrites writes = new OperationWrites(journal, new OperationEvents(_ -> { }), new TerminalNotifier(null) {
             @Override
             public void ended(Operation op) {
             }
         }, new ExpiryTimers(scheduler, null));
         OperationsService opsService = new OperationsService(
             journal, currentTargets, new ChangeWaiters(scheduler, ConcurrencyLimits.defaults(), CLOCK),
-            new RunningExecutions(), writes, new OutcomeAudit(new AuditGate(e -> { }), journal, CLOCK), CLOCK
+            new RunningExecutions(), writes, new OutcomeAudit(new AuditGate(_ -> { }), journal, CLOCK), CLOCK
         ) {
             @Override
             public CompletionStage<Observation> observe(OperationId id, Duration wait, CancelToken cancel) {
@@ -969,15 +999,15 @@ class AdminControllersCoverageTest {
             @Override
             public ReconcileOutcome reconcile(OperationId id, ReconciliationEvidence evidence) {
                 ReconcileOutcome custom = nextReconcile.getAndSet(null);
-                if (custom != null) {
-                    return custom;
-                }
-                return new ReconcileOutcome.Reconciled(opSrc, new ReconciliationBacklog(0, 10));
+                return Objects.requireNonNullElseGet(
+                    custom,
+                    () -> new ReconcileOutcome.Reconciled(opSrc, new ReconciliationBacklog(0, 10))
+                );
             }
         };
 
         InMemoryDeviceStore deviceStore = new InMemoryDeviceStore();
-        DeviceTokenService deviceService = new DeviceTokenService(deviceStore, e -> { }, DIGESTER, CLOCK);
+        DeviceTokenService deviceService = new DeviceTokenService(deviceStore, _ -> { }, DIGESTER, CLOCK, new java.security.SecureRandom());
         OperationQueueView queueView = new OperationQueueView() {
             @Override
             public StateCounts counts() {
@@ -996,24 +1026,13 @@ class AdminControllersCoverageTest {
         };
 
         List<Operation> historyList = List.of(opCmd, opSrc, opUp, opDl);
-        HistoryQuery historyQuery = new HistoryQuery() {
-            @Override
-            public HistoryPage page(HistoryFilter filter, HistoryCursor after, int pageSize) {
-                return new HistoryPage(historyList, new HistoryCursor.End());
-            }
-
-            @Override
-            public Optional<Operation> publicMetadata(OperationId id) {
-                return journal.find(id);
-            }
-        };
-        HistoryService historyService = new HistoryService(historyQuery, source);
+        HistoryService historyService = newFixedHistoryService(historyList, journal, source);
 
         WebSecuritySettings sec = new WebSecuritySettings(
             AdminAuthMode.TOKEN, null, SecretValue.of(ADMIN_TOKEN), "https://admin.opermand.test",
             "", "", null, "", SecretValue.of("ticket-signing-secret-1234"), "", "", false
         );
-        OperationViewPresenter presenter = new OperationViewPresenter(ct, source, (tid, op) -> new PathPolicyDecision.NotApplicable(), new InMemoryArtifactRegistry(), outputManifests, outputPayloads, journal, CLOCK, emptyProvider(), emptyProvider());
+        OperationViewPresenter presenter = new OperationViewPresenter(ct, source, (_, _) -> new PathPolicyDecision.NotApplicable(), new InMemoryArtifactRegistry(), outputManifests, outputPayloads, journal, CLOCK, emptyProvider(), emptyProvider());
         AdminRequestHelper helper = new AdminRequestHelper(JSON, deviceService, new BrowserSessionAdapter(CLOCK), sec, ct, source);
 
         OperationAdminController opController = new OperationAdminController(queueView, journal, opsService, intake, sourcePlans, presenter, helper);
@@ -1027,7 +1046,7 @@ class AdminControllersCoverageTest {
             .setControllerAdvice(new AdminExceptionHandler(new ResultPresenter(new HttpStatusTable())))
             .build();
 
-        // Multi-threaded principal watch slot contention: never exceeds MAX_CONCURRENT_WATCH_BATCHES_PER_PRINCIPAL (8) and leaves map empty when idle.
+        // Multithreaded principal watch slot contention: never exceeds MAX_CONCURRENT_WATCH_BATCHES_PER_PRINCIPAL (8) and leaves map empty when idle.
         String contendedPrincipal = "owner:contended-watch";
         int threads = 24;
         int iterations = 400;
@@ -1035,6 +1054,8 @@ class AdminControllersCoverageTest {
         AtomicInteger liveSlots = new AtomicInteger();
         AtomicInteger peakSlots = new AtomicInteger();
         AtomicInteger successfulAcquires = new AtomicInteger();
+        java.util.concurrent.ConcurrentLinkedQueue<Throwable> workerErrors = new java.util.concurrent.ConcurrentLinkedQueue<>();
+        AtomicInteger completedLoops = new AtomicInteger();
         List<Thread> workers = new ArrayList<>(threads);
         for (int t = 0; t < threads; t++) {
             Thread worker = new Thread(() -> {
@@ -1049,9 +1070,13 @@ class AdminControllersCoverageTest {
                             liveSlots.decrementAndGet();
                             opController.releasePrincipalSlot(contendedPrincipal);
                         }
+                        completedLoops.incrementAndGet();
                     }
-                } catch (Exception ex) {
-                    throw new RuntimeException(ex);
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    workerErrors.add(ex);
+                } catch (Throwable ex) {
+                    workerErrors.add(ex);
                 }
             });
             workers.add(worker);
@@ -1061,6 +1086,8 @@ class AdminControllersCoverageTest {
             w.join(15_000L);
             assertThat(w.isAlive()).isFalse();
         }
+        assertThat(workerErrors).isEmpty();
+        assertThat(completedLoops.get()).isEqualTo(threads * iterations);
         assertThat(successfulAcquires.get()).isGreaterThan(0);
         assertThat(peakSlots.get()).isLessThanOrEqualTo(OperationAdminController.MAX_CONCURRENT_WATCH_BATCHES_PER_PRINCIPAL);
         assertThat(liveSlots.get()).isZero();
@@ -1077,20 +1104,30 @@ class AdminControllersCoverageTest {
         // OperationAdminController
         mvc.perform(get("/api/pending?target=")).andExpect(status().isOk());
         mvc.perform(get("/api/requests?target=default")).andExpect(status().isOk());
-        mvc.perform(get("/api/operations/by-key?operationKey=short").principal(ownerAuth)).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/operations/by-key?operationKey=short").principal(ownerAuth))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("INVALID_OPERATION_OBSERVER"));
         performAsync(mvc, get("/api/operations/by-key?operationKey=op_cmd_key_000000001&waitMs=1").principal(ownerAuth)
             .header("Authorization", "Bearer " + ADMIN_TOKEN)).andExpect(status().isOk());
-        mvc.perform(get("/api/" + opCmdId.value() + "?observe=0").principal(ownerAuth)).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/" + opCmdId.value() + "?observe=0").principal(ownerAuth))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("INVALID_OPERATION_OBSERVER"));
 
         nextObserveFail.set(new RequestRefusedException(RequestErrorCode.OPERATION_NOT_FOUND));
-        performAsync(mvc, get("/api/" + opCmdId.value() + "?observe=1").principal(ownerAuth)).andExpect(status().isNotFound());
+        performAsync(mvc, get("/api/" + opCmdId.value() + "?observe=1").principal(ownerAuth))
+            .andExpect(status().isNotFound())
+            .andExpect(jsonPath("$.code").value("OPERATION_NOT_FOUND"));
         nextObserveFail.set(new IllegalStateException("non-portal"));
-        performAsync(mvc, get("/api/" + opCmdId.value() + "?observe=1").principal(ownerAuth)).andExpect(status().isConflict());
+        performAsync(mvc, get("/api/" + opCmdId.value() + "?observe=1").principal(ownerAuth))
+            .andExpect(status().isConflict())
+            .andExpect(jsonPath("$.code").value("OPERATION_OBSERVATION_FAILED"));
         nextObserveFail.set(null);
 
         // OperationAdminController POST /api/operations/watch validation, capacity, and immediate response contracts
         mvc.perform(post("/api/operations/watch?extra=1").principal(ownerAuth).contentType(MediaType.APPLICATION_JSON)
-            .content("{\"items\":[{\"id\":\"" + opCmdId.value() + "\"}],\"waitMs\":0}")).andExpect(status().isBadRequest());
+            .content("{\"items\":[{\"id\":\"" + opCmdId.value() + "\"}],\"waitMs\":0}"))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("INVALID_OPERATION_OBSERVER"));
         for (String badWatchBody : List.of(
             "{}",
             "{\"items\":[],\"waitMs\":0}",
@@ -1104,7 +1141,8 @@ class AdminControllersCoverageTest {
             "{\"items\":[{\"id\":\"" + opCmdId.value() + "\"}],\"waitMs\":999999}"
         )) {
             mvc.perform(post("/api/operations/watch").principal(ownerAuth).contentType(MediaType.APPLICATION_JSON).content(badWatchBody))
-                .andExpect(status().isBadRequest());
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_OPERATION_OBSERVER"));
         }
         // Batch exceeding MAX_WATCH_BATCH_ITEMS (64) rejected with 400; omitted waitMs defaults to 0
         StringBuilder tooManyItems = new StringBuilder("{\"items\":[");
@@ -1116,7 +1154,8 @@ class AdminControllersCoverageTest {
         }
         tooManyItems.append("],\"waitMs\":0}");
         mvc.perform(post("/api/operations/watch").principal(ownerAuth).contentType(MediaType.APPLICATION_JSON).content(tooManyItems.toString()))
-            .andExpect(status().isBadRequest());
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("INVALID_OPERATION_OBSERVER"));
         performAsync(mvc, post("/api/operations/watch").principal(ownerAuth).contentType(MediaType.APPLICATION_JSON)
             .content("{\"items\":[{\"id\":\"" + opCmdId.value() + "\"}]}"))
             .andExpect(status().isOk())
@@ -1176,14 +1215,16 @@ class AdminControllersCoverageTest {
         performAsync(mvc, post("/api/operations/watch").principal(ownerAuth).contentType(MediaType.APPLICATION_JSON)
             .header("Authorization", "Bearer " + ADMIN_TOKEN)
             .content("{\"items\":[{\"id\":\"" + opCmdId.value() + "\",\"afterVersion\":" + cmdVer + "}],\"waitMs\":500}"))
-            .andExpect(status().isNotFound());
+            .andExpect(status().isNotFound())
+            .andExpect(jsonPath("$.code").value("OPERATION_NOT_FOUND"));
         assertThat(opController.trackedWatchPrincipalCount()).isZero();
 
         nextAwaitAny.set(() -> CompletableFuture.failedFuture(new IllegalStateException("unexpected-watch-failure")));
         performAsync(mvc, post("/api/operations/watch").principal(ownerAuth).contentType(MediaType.APPLICATION_JSON)
             .header("Authorization", "Bearer " + ADMIN_TOKEN)
             .content("{\"items\":[{\"id\":\"" + opCmdId.value() + "\",\"afterVersion\":" + cmdVer + "}],\"waitMs\":500}"))
-            .andExpect(status().isConflict());
+            .andExpect(status().isConflict())
+            .andExpect(jsonPath("$.code").value("OPERATION_OBSERVATION_FAILED"));
         assertThat(opController.trackedWatchPrincipalCount()).isZero();
 
         // Device token principal cannot observe another device's private operation (returns NOT_FOUND)
@@ -1225,12 +1266,16 @@ class AdminControllersCoverageTest {
         assertThat(opController.trackedWatchPrincipalCount()).isZero();
 
         // /api/{id}/source on missing ID returns 404
-        mvc.perform(get("/api/" + "9".repeat(48) + "/source").principal(ownerAuth)).andExpect(status().isNotFound());
+        mvc.perform(get("/api/" + "9".repeat(48) + "/source").principal(ownerAuth))
+            .andExpect(status().isNotFound())
+            .andExpect(jsonPath("$.code").value("OPERATION_NOT_FOUND"));
 
         mvc.perform(get("/api/" + opSrcId.value() + "/source")).andExpect(status().isOk()).andExpect(jsonPath("$.sourceAvailable").value(true));
         sourcePlans.remove(opSrcId);
         mvc.perform(get("/api/" + opSrcId.value() + "/source")).andExpect(status().isOk()).andExpect(jsonPath("$.sourceAvailable").value(false));
-        mvc.perform(get("/api/" + opCmdId.value() + "/source")).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/" + opCmdId.value() + "/source"))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
 
         // Approve with non-async Prefer, without Prefer (200), and with respond-async (202)
         mvc.perform(post("/api/" + opCmdId.value() + "/approve").header("Prefer", "wait=5")).andExpect(status().isOk());
@@ -1242,32 +1287,58 @@ class AdminControllersCoverageTest {
 
         // ReconciliationAdminController
         mvc.perform(get("/api/operations/reconciliation")).andExpect(status().isOk());
-        mvc.perform(post("/api/operations/" + opUnkId.value() + "/reconcile").contentType(MediaType.APPLICATION_JSON).content("{\"outcome\":123}"))
-            .andExpect(status().isBadRequest());
-        mvc.perform(post("/api/operations/" + opUnkId.value() + "/reconcile").contentType(MediaType.APPLICATION_JSON).content("{\"outcome\":\"bogus\"}"))
-            .andExpect(status().isBadRequest());
+        mvc.perform(post("/api/operations/" + opUnkId.value() + "/reconcile").principal(ownerAuth).header("Authorization", "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON).content("{\"outcome\":123}"))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
+        mvc.perform(post("/api/operations/" + opUnkId.value() + "/reconcile").principal(ownerAuth).header("Authorization", "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON).content("{\"outcome\":\"bogus\"}"))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
         for (String outcome : List.of("completed", "failed", "never_ran")) {
-            mvc.perform(post("/api/operations/" + opUnkId.value() + "/reconcile").contentType(MediaType.APPLICATION_JSON)
+            assertThat(io.github.jaeseongs95.opermand.web.presentation.ReconciliationOutcomeWire.fromWire(outcome))
+                .isPresent()
+                .get()
+                .extracting(io.github.jaeseongs95.opermand.web.presentation.ReconciliationOutcomeWire::wire)
+                .isEqualTo(outcome);
+            mvc.perform(post("/api/operations/" + opUnkId.value() + "/reconcile").principal(ownerAuth).header("Authorization", "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"outcome\":\"" + outcome + "\"}")).andExpect(status().isOk());
         }
+        assertThat(io.github.jaeseongs95.opermand.web.presentation.ReconciliationOutcomeWire.fromWire(null)).isEmpty();
+        assertThat(io.github.jaeseongs95.opermand.web.presentation.ReconciliationOutcomeWire.fromWire("")).isEmpty();
+        assertThat(io.github.jaeseongs95.opermand.web.presentation.ReconciliationOutcomeWire.fromWire("COMPLETED")).isEmpty();
+        assertThat(io.github.jaeseongs95.opermand.web.presentation.ReconciliationOutcomeWire.fromWire(" completed ")).isEmpty();
+        assertThat(io.github.jaeseongs95.opermand.web.presentation.ReconciliationOutcomeWire.fromEvidence(
+            new ReconciliationEvidence.Completed(new io.github.jaeseongs95.opermand.domain.operation.CompletionEvidence.OwnerConfirmed(NOW))
+        )).isEqualTo(io.github.jaeseongs95.opermand.web.presentation.ReconciliationOutcomeWire.COMPLETED);
+        assertThat(io.github.jaeseongs95.opermand.web.presentation.ReconciliationOutcomeWire.fromEvidence(
+            new ReconciliationEvidence.Failed()
+        )).isEqualTo(io.github.jaeseongs95.opermand.web.presentation.ReconciliationOutcomeWire.FAILED);
+        assertThat(io.github.jaeseongs95.opermand.web.presentation.ReconciliationOutcomeWire.fromEvidence(
+            new ReconciliationEvidence.NeverRan()
+        )).isEqualTo(io.github.jaeseongs95.opermand.web.presentation.ReconciliationOutcomeWire.NEVER_RAN);
         nextReconcile.set(new ReconcileOutcome.NotFound(opUnkId));
-        mvc.perform(post("/api/operations/" + opUnkId.value() + "/reconcile").contentType(MediaType.APPLICATION_JSON).content("{\"outcome\":\"failed\"}"))
-            .andExpect(status().isNotFound());
+        mvc.perform(post("/api/operations/" + opUnkId.value() + "/reconcile").principal(ownerAuth).header("Authorization", "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON).content("{\"outcome\":\"failed\"}"))
+            .andExpect(status().isNotFound())
+            .andExpect(jsonPath("$.code").value("OPERATION_NOT_FOUND"));
         nextReconcile.set(new ReconcileOutcome.NotWaiting(opSrc));
-        mvc.perform(post("/api/operations/" + opUnkId.value() + "/reconcile").contentType(MediaType.APPLICATION_JSON).content("{\"outcome\":\"failed\"}"))
-            .andExpect(status().isConflict());
+        mvc.perform(post("/api/operations/" + opUnkId.value() + "/reconcile").principal(ownerAuth).header("Authorization", "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON).content("{\"outcome\":\"failed\"}"))
+            .andExpect(status().isConflict())
+            .andExpect(jsonPath("$.code").value("INVALID_OPERATION_TRANSITION"));
         nextReconcile.set(new ReconcileOutcome.Conflicted(opSrc));
-        mvc.perform(post("/api/operations/" + opUnkId.value() + "/reconcile").contentType(MediaType.APPLICATION_JSON).content("{\"outcome\":\"failed\"}"))
-            .andExpect(status().isConflict());
+        mvc.perform(post("/api/operations/" + opUnkId.value() + "/reconcile").principal(ownerAuth).header("Authorization", "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON).content("{\"outcome\":\"failed\"}"))
+            .andExpect(status().isConflict())
+            .andExpect(jsonPath("$.code").value("OPERATION_VERSION_CONFLICT"));
 
         // OutputAdminController
+        mvc.perform(get("/api/outputs/" + opCmdId.value())).andExpect(status().isOk());
         mvc.perform(get("/api/outputs/" + opCmdId.value() + "?format=text&offset=0&limit=10")).andExpect(status().isOk());
         mvc.perform(get("/api/outputs/" + opCmdId.value() + "?format=json")).andExpect(status().isOk());
-        mvc.perform(get("/api/outputs/" + opCmdId.value() + "?format=xml")).andExpect(status().isBadRequest());
-        mvc.perform(get("/api/outputs/" + opCmdId.value() + "?offset=abc")).andExpect(status().isBadRequest());
-        mvc.perform(get("/api/outputs/" + opCmdId.value() + "?offset=-1")).andExpect(status().isBadRequest());
-        mvc.perform(get("/api/outputs/" + opCmdId.value() + "?limit=abc")).andExpect(status().isBadRequest());
-        mvc.perform(get("/api/outputs/" + opCmdId.value() + "?limit=0")).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/outputs/" + opCmdId.value() + "?format=xml")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("ARTIFACT_INVALID_RANGE"));
+        mvc.perform(get("/api/outputs/" + opCmdId.value() + "?format=JSON")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("ARTIFACT_INVALID_RANGE"));
+        mvc.perform(get("/api/outputs/" + opCmdId.value() + "?format=")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("ARTIFACT_INVALID_RANGE"));
+        mvc.perform(get("/api/outputs/" + opCmdId.value() + "?offset=abc")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("ARTIFACT_INVALID_RANGE"));
+        mvc.perform(get("/api/outputs/" + opCmdId.value() + "?offset=-1")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("ARTIFACT_INVALID_RANGE"));
+        mvc.perform(get("/api/outputs/" + opCmdId.value() + "?limit=abc")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("ARTIFACT_INVALID_RANGE"));
+        mvc.perform(get("/api/outputs/" + opCmdId.value() + "?limit=0")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("ARTIFACT_INVALID_RANGE"));
 
         // DeviceTokenAdminController
         TestingAuthenticationToken staleDeviceOwnerSession = new TestingAuthenticationToken(new AdminPrincipal.OwnerSession("stale-owner"), null, "ROLE_OWNER");
@@ -1279,18 +1350,23 @@ class AdminControllersCoverageTest {
             .andExpect(status().isForbidden())
             .andExpect(jsonPath("$.code").value("OWNER_REAUTH_REQUIRED"));
 
-        mvc.perform(post("/api/devices").principal(ownerAuth).contentType(MediaType.APPLICATION_JSON).content("{\"name\":123}"))
-            .andExpect(status().isBadRequest());
-        mvc.perform(post("/api/devices").principal(ownerAuth).contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"   \"}"))
-            .andExpect(status().isBadRequest());
-        mvc.perform(post("/api/devices").principal(ownerAuth).contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"" + "x".repeat(200) + "\"}"))
-            .andExpect(status().isBadRequest());
-        String issuedResp = mvc.perform(post("/api/devices").principal(ownerAuth).contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"laptop\"}"))
+        mvc.perform(post("/api/devices").principal(ownerAuth).header("Authorization", "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON).content("{\"name\":123}"))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
+        mvc.perform(post("/api/devices").principal(ownerAuth).header("Authorization", "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"   \"}"))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
+        mvc.perform(post("/api/devices").principal(ownerAuth).header("Authorization", "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"" + "x".repeat(200) + "\"}"))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
+        String issuedResp = mvc.perform(post("/api/devices").principal(ownerAuth).header("Authorization", "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"laptop\"}"))
             .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
         String devId = JSON.readTree(issuedResp).path("id").asString();
         mvc.perform(get("/api/devices")).andExpect(status().isOk()).andExpect(jsonPath("$.devices.length()").value(1));
         mvc.perform(post("/api/devices/" + devId + "/revoke").principal(ownerAuth)).andExpect(status().isOk());
-        mvc.perform(post("/api/devices/" + "A".repeat(22) + "/revoke").principal(ownerAuth)).andExpect(status().isNotFound());
+        mvc.perform(post("/api/devices/" + "A".repeat(22) + "/revoke").principal(ownerAuth))
+            .andExpect(status().isNotFound())
+            .andExpect(jsonPath("$.code").value("OPERATION_NOT_FOUND"));
 
         // HistoryAdminController search, range, filter, cursor, and empty param branches
         mvc.perform(get("/api/history?target=&from=&to=&state=&cursor=&q=")).andExpect(status().isOk());
@@ -1300,7 +1376,7 @@ class AdminControllersCoverageTest {
         mvc.perform(get("/api/history?q=default")).andExpect(status().isOk()).andExpect(jsonPath("$.entries.length()").value(4));
         mvc.perform(get("/api/history?q=unmatched-needle")).andExpect(status().isOk()).andExpect(jsonPath("$.entries.length()").value(0));
 
-        // HistoryAdminController multi-page filtered scan skips empty newer pages so older matching entries appear on page 1
+        // HistoryAdminController multipage filtered scan skips empty newer pages so older matching entries appear on page 1
         for (int i = 0; i < 25; i++) {
             String hex = String.format("%048x", 0x9000 + i);
             Instant ts = NOW.plusSeconds(100L + i);
@@ -1321,7 +1397,7 @@ class AdminControllersCoverageTest {
                 ts,
                 ApprovalMode.NOT_DECIDED,
                 new DecisionRecord.NoDecision(),
-                new Settlement.Settled(new RecordedResult.NoResult(), OutcomeCertainty.EXITED, Reconciliation.NOT_REQUIRED, ts),
+                new Settlement.Settled(new RecordedResult.Executed(ExecutionOutcome.exited(0, List.of())), OutcomeCertainty.EXITED, Reconciliation.NOT_REQUIRED, ts),
                 RecoveryReason.NONE,
                 new CancellationRequest.NotRequested(),
                 defTarget.target().writeProfile(),
@@ -1336,13 +1412,13 @@ class AdminControllersCoverageTest {
         mvc.perform(get("/api/history?target=default&from=" + (NOW.toEpochMilli() + 1000L))).andExpect(status().isOk()).andExpect(jsonPath("$.entries.length()").value(0));
         mvc.perform(get("/api/history?to=" + (NOW.toEpochMilli() - 1000L))).andExpect(status().isOk()).andExpect(jsonPath("$.entries.length()").value(0));
         mvc.perform(get("/api/history?cursor=" + NOW.toEpochMilli() + ":" + opCmdId.value())).andExpect(status().isOk());
-        mvc.perform(get("/api/history?from=200&to=100")).andExpect(status().isBadRequest());
-        mvc.perform(get("/api/history?from=-1")).andExpect(status().isBadRequest());
-        mvc.perform(get("/api/history?from=notnum")).andExpect(status().isBadRequest());
-        mvc.perform(get("/api/history?target=BAD!")).andExpect(status().isBadRequest());
-        mvc.perform(get("/api/history?state=UNKNOWN_STATE")).andExpect(status().isBadRequest());
-        mvc.perform(get("/api/history?cursor=bad-cursor")).andExpect(status().isBadRequest());
-        mvc.perform(get("/api/history?q=" + "a".repeat(257))).andExpect(status().is(413));
+        mvc.perform(get("/api/history?from=200&to=100")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("HISTORY_INVALID_RANGE"));
+        mvc.perform(get("/api/history?from=-1")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("HISTORY_INVALID_RANGE"));
+        mvc.perform(get("/api/history?from=notnum")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("HISTORY_INVALID_RANGE"));
+        mvc.perform(get("/api/history?target=BAD!")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("HISTORY_INVALID_FILTER"));
+        mvc.perform(get("/api/history?state=UNKNOWN_STATE")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("HISTORY_INVALID_FILTER"));
+        mvc.perform(get("/api/history?cursor=bad-cursor")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("HISTORY_INVALID_CURSOR"));
+        mvc.perform(get("/api/history?q=" + "a".repeat(257))).andExpect(status().is(413)).andExpect(jsonPath("$.code").value("HISTORY_SEARCH_TOO_LARGE"));
 
         // OperationAdminController: GET /api/{id}, POST /api/{id}/deny, approve without Prefer, and device-scoped observe/get
         mvc.perform(get("/api/" + opSrcId.value()).principal(ownerAuth)).andExpect(status().isOk());
@@ -1361,32 +1437,32 @@ class AdminControllersCoverageTest {
         // Device can observe owner/MCP operation metadata via observe=1 (no command/output payload),
         // but CANNOT read full AdminOperationView (without observe=1) containing raw command text.
         performAsync(mvc, get("/api/" + opSrcId.value() + "?observe=1").principal(devAuth)).andExpect(status().isOk());
-        mvc.perform(get("/api/" + opSrcId.value()).principal(devAuth)).andExpect(status().isNotFound());
+        mvc.perform(get("/api/" + opSrcId.value()).principal(devAuth)).andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("OPERATION_NOT_FOUND"));
         Operation mcpScopedOp = Operation.restore(new OperationSnapshot(
             new OperationId("b".repeat(48)), new RequestKey("op_mcp_agent_0000001"), new OwnerId("mcp:agent-1"),
             defTarget.target().id(), defTarget.revision(), OperationKind.COMMAND,
             new CommandInput(new CommandText("echo mcp"), new Utf8Text(""), new Utf8Text("")), SHA, NOW,
             new Deadline.None(), new ConflictKey.None(), OperationState.COMPLETED, 1L, NOW, ApprovalMode.OWNER,
-            new DecisionRecord.NoDecision(), new Settlement.Settled(new RecordedResult.NoResult(), OutcomeCertainty.EXITED, Reconciliation.NOT_REQUIRED, NOW),
+            new DecisionRecord.NoDecision(), new Settlement.Settled(new RecordedResult.Executed(ExecutionOutcome.exited(0, List.of())), OutcomeCertainty.EXITED, Reconciliation.NOT_REQUIRED, NOW),
             RecoveryReason.NONE, new CancellationRequest.NotRequested(), defTarget.target().writeProfile(), AuditState.NONE, null
         ));
         journal.put(mcpScopedOp);
         performAsync(mvc, get("/api/" + mcpScopedOp.id().value() + "?observe=1").principal(devAuth)).andExpect(status().isOk());
         performAsync(mvc, get("/api/operations/by-key?operationKey=op_mcp_agent_0000001").principal(devAuth)).andExpect(status().isOk());
-        mvc.perform(get("/api/" + mcpScopedOp.id().value()).principal(devAuth)).andExpect(status().isNotFound());
+        mvc.perform(get("/api/" + mcpScopedOp.id().value()).principal(devAuth)).andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("OPERATION_NOT_FOUND"));
         // Device can observe OAuth 2.1 MCP operation metadata via observe=1/by-key/watch, but CANNOT read full AdminOperationView
         Operation oauthScopedOp = Operation.restore(new OperationSnapshot(
             new OperationId("c".repeat(48)), new RequestKey("op_oauth_agent_00001"), new OwnerId("oauth:remote-agent"),
             defTarget.target().id(), defTarget.revision(), OperationKind.COMMAND,
             new CommandInput(new CommandText("echo oauth"), new Utf8Text(""), new Utf8Text("")), SHA, NOW,
             new Deadline.None(), new ConflictKey.None(), OperationState.COMPLETED, 1L, NOW, ApprovalMode.OWNER,
-            new DecisionRecord.NoDecision(), new Settlement.Settled(new RecordedResult.NoResult(), OutcomeCertainty.EXITED, Reconciliation.NOT_REQUIRED, NOW),
+            new DecisionRecord.NoDecision(), new Settlement.Settled(new RecordedResult.Executed(ExecutionOutcome.exited(0, List.of())), OutcomeCertainty.EXITED, Reconciliation.NOT_REQUIRED, NOW),
             RecoveryReason.NONE, new CancellationRequest.NotRequested(), defTarget.target().writeProfile(), AuditState.NONE, null
         ));
         journal.put(oauthScopedOp);
         performAsync(mvc, get("/api/" + oauthScopedOp.id().value() + "?observe=1").principal(devAuth)).andExpect(status().isOk());
         performAsync(mvc, get("/api/operations/by-key?operationKey=op_oauth_agent_00001").principal(devAuth)).andExpect(status().isOk());
-        mvc.perform(get("/api/" + oauthScopedOp.id().value()).principal(devAuth)).andExpect(status().isNotFound());
+        mvc.perform(get("/api/" + oauthScopedOp.id().value()).principal(devAuth)).andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("OPERATION_NOT_FOUND"));
         // Device CANNOT observe another device's operation
         var otherDev = deviceService.issue("other-cli", "owner");
         Operation otherDevOp = Operation.restore(new OperationSnapshot(
@@ -1394,20 +1470,20 @@ class AdminControllersCoverageTest {
             defTarget.target().id(), defTarget.revision(), OperationKind.COMMAND,
             new CommandInput(new CommandText("echo other"), new Utf8Text(""), new Utf8Text("")), SHA, NOW,
             new Deadline.None(), new ConflictKey.None(), OperationState.COMPLETED, 1L, NOW, ApprovalMode.OWNER,
-            new DecisionRecord.NoDecision(), new Settlement.Settled(new RecordedResult.NoResult(), OutcomeCertainty.EXITED, Reconciliation.NOT_REQUIRED, NOW),
+            new DecisionRecord.NoDecision(), new Settlement.Settled(new RecordedResult.Executed(ExecutionOutcome.exited(0, List.of())), OutcomeCertainty.EXITED, Reconciliation.NOT_REQUIRED, NOW),
             RecoveryReason.NONE, new CancellationRequest.NotRequested(), defTarget.target().writeProfile(), AuditState.NONE, null
         ));
         journal.put(otherDevOp);
-        mvc.perform(get("/api/" + otherDevOp.id().value() + "?observe=1").principal(devAuth)).andExpect(status().isNotFound());
-        mvc.perform(get("/api/operations/by-key?operationKey=op_other_dev_0000001").principal(devAuth)).andExpect(status().isNotFound());
-        mvc.perform(get("/api/" + otherDevOp.id().value()).principal(devAuth)).andExpect(status().isNotFound());
+        mvc.perform(get("/api/" + otherDevOp.id().value() + "?observe=1").principal(devAuth)).andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("OPERATION_NOT_FOUND"));
+        mvc.perform(get("/api/operations/by-key?operationKey=op_other_dev_0000001").principal(devAuth)).andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("OPERATION_NOT_FOUND"));
+        mvc.perform(get("/api/" + otherDevOp.id().value()).principal(devAuth)).andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("OPERATION_NOT_FOUND"));
         // Device CAN access its own operation
         Operation devOp = Operation.restore(new OperationSnapshot(
             new OperationId("9".repeat(48)), new RequestKey("op_dev_own_000000001"), new OwnerId("device:" + issuedDev.id().value()),
             defTarget.target().id(), defTarget.revision(), OperationKind.COMMAND,
             new CommandInput(new CommandText("echo dev"), new Utf8Text(""), new Utf8Text("")), SHA, NOW,
             new Deadline.None(), new ConflictKey.None(), OperationState.COMPLETED, 1L, NOW, ApprovalMode.OWNER,
-            new DecisionRecord.NoDecision(), new Settlement.Settled(new RecordedResult.NoResult(), OutcomeCertainty.EXITED, Reconciliation.NOT_REQUIRED, NOW),
+            new DecisionRecord.NoDecision(), new Settlement.Settled(new RecordedResult.Executed(ExecutionOutcome.exited(0, List.of())), OutcomeCertainty.EXITED, Reconciliation.NOT_REQUIRED, NOW),
             RecoveryReason.NONE, new CancellationRequest.NotRequested(), defTarget.target().writeProfile(), AuditState.NONE, null
         ));
         journal.put(devOp);
@@ -1434,73 +1510,40 @@ class AdminControllersCoverageTest {
             .andExpect(jsonPath("$.data.items[2].status").value("CHANGED"))
             .andExpect(jsonPath("$.data.items[3].status").value("NOT_FOUND"))
             .andExpect(jsonPath("$.data.items[4].status").value("NOT_FOUND"));
-        // Invalid watch batches rejected with 400
+        // Invalid watch batches rejected with exact error codes
         mvc.perform(post("/api/operations/watch").principal(devAuth).contentType(MediaType.APPLICATION_JSON)
-            .content("{\"items\":[],\"waitMs\":0}")).andExpect(status().isBadRequest());
+            .content("{\"items\":[],\"waitMs\":0}")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_OPERATION_OBSERVER"));
         mvc.perform(post("/api/operations/watch").principal(devAuth).contentType(MediaType.APPLICATION_JSON)
-            .content("{\"items\":[{\"id\":\"bad\"}],\"waitMs\":0}")).andExpect(status().isBadRequest());
+            .content("{\"items\":[{\"id\":\"bad\"}],\"waitMs\":0}")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_OPERATION_OBSERVER"));
         mvc.perform(post("/api/operations/watch").principal(devAuth).contentType(MediaType.APPLICATION_JSON)
-            .content("{\"items\":[{\"id\":\"" + opSrcId.value() + "\",\"afterVersion\":-1}],\"waitMs\":0}")).andExpect(status().isBadRequest());
+            .content("{\"items\":[{\"id\":\"" + opSrcId.value() + "\",\"afterVersion\":-1}],\"waitMs\":0}")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_OPERATION_OBSERVER"));
         mvc.perform(post("/api/operations/watch").principal(devAuth).contentType(MediaType.TEXT_PLAIN)
-            .content("{\"items\":[]}")).andExpect(status().isUnsupportedMediaType());
+            .content("{\"items\":[]}")).andExpect(status().isUnsupportedMediaType()).andExpect(jsonPath("$.code").value("JSON_REQUIRED"));
         mvc.perform(post("/api/operations/watch").principal(devAuth).contentType(MediaType.APPLICATION_JSON)
-            .header("Content-Encoding", "gzip").content("{\"items\":[]}")).andExpect(status().isUnsupportedMediaType());
+            .header("Content-Encoding", "gzip").content("{\"items\":[]}")).andExpect(status().isUnsupportedMediaType()).andExpect(jsonPath("$.code").value("JSON_REQUIRED"));
         String hugeWatchBody = "{\"items\":[{\"operationKey\":\"" + "k".repeat(17_000) + "\"}]}";
         mvc.perform(post("/api/operations/watch").principal(devAuth).contentType(MediaType.APPLICATION_JSON)
-            .content(hugeWatchBody)).andExpect(status().isContentTooLarge());
+            .content(hugeWatchBody)).andExpect(status().isContentTooLarge()).andExpect(jsonPath("$.code").value("OPERATION_TOO_LARGE"));
         mvc.perform(post("/api/operations/watch").principal(devAuth).contentType(MediaType.APPLICATION_JSON)
-            .content("{\"items\":[{\"id\":\"" + opSrcId.value() + "\"}],\"waitMs\":70000}")).andExpect(status().isBadRequest());
+            .content("{\"items\":[{\"id\":\"" + opSrcId.value() + "\"}],\"waitMs\":70000}")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_OPERATION_OBSERVER"));
+        mvc.perform(post("/api/operations/watch").principal(devAuth).contentType(MediaType.APPLICATION_JSON)
+            .content("{\"items\":[{\"id\":\"" + opSrcId.value() + "\"}],\"waitMs\":18446744073709551617}")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_OPERATION_OBSERVER"));
+        mvc.perform(post("/api/operations/watch").principal(devAuth).contentType(MediaType.APPLICATION_JSON)
+            .content("{\"items\":[{\"id\":\"" + opSrcId.value() + "\",\"afterVersion\":18446744073709551617}],\"waitMs\":0}")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_OPERATION_OBSERVER"));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0398")
     @Test
     @DisplayName("AdminSystemController handles self-update capability/tag boundaries, maintenance release without compare header, and policy target fallback combinations")
     void adminSystemControllerVersionUpdateAndPolicyFallbackBoundaries() throws Exception {
-        ResolvedTarget defTarget = resolvedLinuxTarget("default");
+        ResolvedTarget defTarget = resolvedLinuxTarget();
         ConfiguredTargets ct = () -> List.of(defTarget.target());
         TargetSource source = id -> "default".equals(id.value()) ? new TargetLookup.Found(defTarget) : new TargetLookup.NotRegistered(id);
 
         InMemoryMaintenanceStore maintStore = new InMemoryMaintenanceStore();
-        AtomicReference<CapacityState> capRow = new AtomicReference<>();
-        RuntimeCapacityStore capStore = new RuntimeCapacityStore() {
-            @Override
-            public Optional<CapacityState> read() {
-                return Optional.ofNullable(capRow.get());
-            }
-
-            @Override
-            public CapacityState initialize(CapacityState initial) {
-                capRow.compareAndSet(null, initial);
-                return capRow.get();
-            }
-
-            @Override
-            public CapacityState compareAndSet(long expectedVersion, CapacityState next) {
-                CapacityState saved = new CapacityState(expectedVersion + 1L, next.queueCapacity(), next.maxConcurrency(), next.targets());
-                capRow.set(saved);
-                return saved;
-            }
-        };
-        CapacityService capacityService = new CapacityService(capStore, maintStore, ct, () -> 4);
+        CapacityService capacityService = newCapacityService(maintStore, ct);
         AtomicReference<PolicySnapshot> policyRef = new AtomicReference<>(new PolicySnapshot(0L, CommandPolicyDocument.empty()));
-        CommandPolicyStore policyStore = new CommandPolicyStore() {
-            @Override
-            public PolicySnapshot current() {
-                return policyRef.get();
-            }
-
-            @Override
-            public TargetPolicy targetPolicy(TargetId targetId) {
-                return TargetPolicy.none();
-            }
-
-            @Override
-            public PolicySnapshot replace(CommandPolicyDocument next, long expectedRevision) {
-                PolicySnapshot updated = new PolicySnapshot(expectedRevision + 1L, next);
-                policyRef.set(updated);
-                return updated;
-            }
-        };
-        CommandPolicyService policyService = new CommandPolicyService(policyStore, maintStore, DIGESTER);
+        CommandPolicyService policyService = newInMemoryPolicyService(policyRef, maintStore);
         OperationQueueView queueView = new OperationQueueView() {
             @Override
             public StateCounts counts() {
@@ -1520,7 +1563,7 @@ class AdminControllersCoverageTest {
         MaintenanceService maintenanceService = new MaintenanceService(maintStore, queueView, CLOCK);
         AdminRequestHelper helper = newHelper(ct, source, new InMemoryDeviceStore());
 
-        ReleaseCheckPort releasePort = refresh -> new ReleaseCheckPort.ReleaseStatusView(
+        ReleaseCheckPort releasePort = _ -> new ReleaseCheckPort.ReleaseStatusView(
             "4.3.5", "4.4.0", true, ReleaseCheckStatus.UPDATE_AVAILABLE, ReleaseCheckPort.DEFAULT_RELEASE_URL, null, NOW.toEpochMilli()
         );
         AtomicReference<String> lastRequestedTag = new AtomicReference<>("UNSET");
@@ -1561,25 +1604,27 @@ class AdminControllersCoverageTest {
             .andExpect(jsonPath("$.selfUpdateReason").value("READY"));
 
         // Self-update rejects non-boolean acknowledged and >64 char expectedTag, accepts omitted/null/trimmed tag
-        mvc.perform(post("/api/version/update").principal(ownerPrincipal).contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(post("/api/version/update").principal(ownerPrincipal).header(org.springframework.http.HttpHeaders.AUTHORIZATION, "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"acknowledged\":\"yes\"}"))
-            .andExpect(status().isBadRequest());
-        mvc.perform(post("/api/version/update").principal(ownerPrincipal).contentType(MediaType.APPLICATION_JSON)
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
+        mvc.perform(post("/api/version/update").principal(ownerPrincipal).header(org.springframework.http.HttpHeaders.AUTHORIZATION, "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"acknowledged\":true,\"expectedTag\":\"v" + "1".repeat(64) + "\"}"))
-            .andExpect(status().isBadRequest());
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
 
-        mvc.perform(post("/api/version/update").principal(ownerPrincipal).contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(post("/api/version/update").principal(ownerPrincipal).header(org.springframework.http.HttpHeaders.AUTHORIZATION, "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"acknowledged\":true}"))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.restartScheduled").value(true));
         assertThat(lastRequestedTag.get()).isNull();
 
-        mvc.perform(post("/api/version/update").principal(ownerPrincipal).contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(post("/api/version/update").principal(ownerPrincipal).header(org.springframework.http.HttpHeaders.AUTHORIZATION, "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"acknowledged\":true,\"expectedTag\":null}"))
             .andExpect(status().isOk());
         assertThat(lastRequestedTag.get()).isNull();
 
-        mvc.perform(post("/api/version/update").principal(ownerPrincipal).contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(post("/api/version/update").principal(ownerPrincipal).header(org.springframework.http.HttpHeaders.AUTHORIZATION, "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"acknowledged\":true,\"expectedTag\":\" v4.4.0 \"}"))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.toVersion").value("v4.4.0"));
@@ -1587,51 +1632,68 @@ class AdminControllersCoverageTest {
 
         // Capacity accepts omitted targets & omitted per-target overrides, rejects target object missing targetId
         mvc.perform(get("/api/capacity")).andExpect(status().isOk());
-        mvc.perform(post("/api/capacity").contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(post("/api/capacity").principal(ownerPrincipal).header(org.springframework.http.HttpHeaders.AUTHORIZATION, "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"version\":1,\"queueCapacity\":50,\"maxConcurrency\":4}"))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.version").value(2));
-        mvc.perform(post("/api/capacity").contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(post("/api/capacity").principal(ownerPrincipal).header(org.springframework.http.HttpHeaders.AUTHORIZATION, "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"version\":2,\"queueCapacity\":50,\"maxConcurrency\":4,\"targets\":[{\"targetId\":\"default\"}]}"))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.version").value(3));
-        mvc.perform(post("/api/capacity").contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(post("/api/capacity").principal(ownerPrincipal).header(org.springframework.http.HttpHeaders.AUTHORIZATION, "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"version\":3,\"queueCapacity\":50,\"maxConcurrency\":4,\"targets\":[{}]}"))
-            .andExpect(status().isBadRequest());
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("INVALID_CAPACITY_TARGET"));
 
-        // Policy review accepts empty policy object, explicit null commands/sourceContract, and partial connection/profile/os fallback combinations
+        // Policy review accepts empty policy object and omitted/null explicit connection fields, while rejecting non-string or partial explicit overrides
         String connHex = defTarget.connection().hex();
-        mvc.perform(post("/api/command-policy/review").contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(post("/api/command-policy/review").principal(ownerPrincipal).header(org.springframework.http.HttpHeaders.AUTHORIZATION, "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"policy\":{},\"expectedRevision\":0}"))
             .andExpect(status().isOk());
-        for (String fallbackRule : List.of(
+        mvc.perform(post("/api/command-policy/review").principal(ownerPrincipal).header(org.springframework.http.HttpHeaders.AUTHORIZATION, "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"policy\":{\"targets\":[{\"targetId\":\"default\",\"targetConnection\":null,\"profile\":null,\"os\":null,\"commands\":null,\"sourceExecutionContract\":null}]},\"expectedRevision\":0}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.policy.targets[0].targetId").value("default"));
+        for (String invalidOrPartialRule : List.of(
             "{\"targetId\":\"default\",\"targetConnection\":123,\"commands\":null,\"sourceExecutionContract\":null}",
             "{\"targetId\":\"default\",\"targetConnection\":\"" + connHex + "\"}",
             "{\"targetId\":\"default\",\"targetConnection\":\"" + connHex + "\",\"profile\":123}",
             "{\"targetId\":\"default\",\"targetConnection\":\"" + connHex + "\",\"profile\":\"rw\"}",
-            "{\"targetId\":\"default\",\"targetConnection\":\"" + connHex + "\",\"profile\":\"rw\",\"os\":123}"
+            "{\"targetId\":\"default\",\"targetConnection\":\"" + connHex + "\",\"profile\":\"rw\",\"os\":123}",
+            "{\"targetId\":\"default\",\"os\":\"linux\"}"
         )) {
-            mvc.perform(post("/api/command-policy/review").contentType(MediaType.APPLICATION_JSON)
-                    .content("{\"policy\":{\"targets\":[" + fallbackRule + "]},\"expectedRevision\":0}"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.policy.targets[0].targetId").value("default"));
+            mvc.perform(post("/api/command-policy/review").principal(ownerPrincipal).header(org.springframework.http.HttpHeaders.AUTHORIZATION, "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"policy\":{\"targets\":[" + invalidOrPartialRule + "]},\"expectedRevision\":0}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
         }
-        mvc.perform(post("/api/command-policy/review").contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(post("/api/command-policy/review").principal(ownerPrincipal).header(org.springframework.http.HttpHeaders.AUTHORIZATION, "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"policy\":{\"targets\":[{}]},\"expectedRevision\":0}"))
-            .andExpect(status().isBadRequest());
-        mvc.perform(post("/api/command-policy/review").contentType(MediaType.APPLICATION_JSON)
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
+        mvc.perform(post("/api/command-policy/review").principal(ownerPrincipal).header(org.springframework.http.HttpHeaders.AUTHORIZATION, "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"policy\":{\"targets\":[{\"targetId\":\"default\",\"commands\":[null]}]},\"expectedRevision\":0}"))
-            .andExpect(status().isBadRequest());
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
+        mvc.perform(post("/api/command-policy/review").principal(ownerPrincipal).header(org.springframework.http.HttpHeaders.AUTHORIZATION, "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"policy\":{\"targets\":[]},\"expectedRevision\":18446744073709551617}"))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
+        mvc.perform(post("/api/command-policy/review").principal(ownerPrincipal).header(org.springframework.http.HttpHeaders.AUTHORIZATION, "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"policy\":{\"targets\":[{\"targetId\":\"default\",\"sourceExecutionContract\":\"unknown-contract\"}]},\"expectedRevision\":0}"))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
 
         // Maintenance release without X-Maintenance-Compare-Required header succeeds with compareRequired=false
         mvc.perform(post("/api/maintenance/reserve").header("X-Maintenance-Owner", "op-2")).andExpect(status().isOk());
         mvc.perform(post("/api/maintenance/release").header("X-Maintenance-Owner", "op-2")).andExpect(status().isOk());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0399")
     @Test
     @DisplayName("OperationAdminController enforces watch/observe async timeout/error cleanup, revision conflicts, post-wait reauth, and input schema edges")
     void operationAdminControllerWatchAndObserveBoundaries() throws Exception {
-        ResolvedTarget defTarget = resolvedLinuxTarget("default");
+        ResolvedTarget defTarget = resolvedLinuxTarget();
         ConfiguredTargets ct = () -> List.of(defTarget.target());
         TargetSource source = id -> "default".equals(id.value()) ? new TargetLookup.Found(defTarget) : new TargetLookup.NotRegistered(id);
         CurrentTargets currentTargets = new CurrentTargets(source);
@@ -1644,8 +1706,9 @@ class AdminControllersCoverageTest {
         OperationId opPendingId = new OperationId("1".repeat(48));
         OperationId opDoneId = new OperationId("2".repeat(48));
         OperationId opStaleRevId = new OperationId("3".repeat(48));
+        CommandInput echoHiInput = new CommandInput(new CommandText("echo hi"), new Utf8Text(""), new Utf8Text(""));
         Operation opPending = operationInState(opPendingId.value(), "watch_pend_key_00001", defTarget, OperationKind.COMMAND,
-            new CommandInput(new CommandText("echo hi"), new Utf8Text(""), new Utf8Text("")), OperationState.PENDING);
+            echoHiInput, OperationState.PENDING);
         Operation opDone = operationInState(opDoneId.value(), "watch_done_key_00001", defTarget, OperationKind.COMMAND,
             new CommandInput(new CommandText("echo done"), new Utf8Text(""), new Utf8Text("")), OperationState.COMPLETED);
         Operation opStaleRev = Operation.restore(new OperationSnapshot(
@@ -1663,15 +1726,15 @@ class AdminControllersCoverageTest {
 
         AtomicReference<java.util.function.Supplier<CompletionStage<Observation>>> nextObserve = new AtomicReference<>();
         AtomicReference<java.util.function.Function<CancelToken, CompletionStage<WaitResult>>> nextAwaitAny = new AtomicReference<>();
-        SimpleAsyncTaskScheduler scheduler = new SimpleAsyncTaskScheduler();
-        OperationWrites writes = new OperationWrites(journal, new OperationEvents(e -> { }), new TerminalNotifier(null) {
+        SimpleAsyncTaskScheduler scheduler = trackedScheduler();
+        OperationWrites writes = new OperationWrites(journal, new OperationEvents(_ -> { }), new TerminalNotifier(null) {
             @Override
             public void ended(Operation op) {
             }
         }, new ExpiryTimers(scheduler, null));
         OperationsService opsService = new OperationsService(
             journal, currentTargets, new ChangeWaiters(scheduler, ConcurrencyLimits.defaults(), CLOCK),
-            new RunningExecutions(), writes, new OutcomeAudit(new AuditGate(e -> { }), journal, CLOCK), CLOCK
+            new RunningExecutions(), writes, new OutcomeAudit(new AuditGate(_ -> { }), journal, CLOCK), CLOCK
         ) {
             @Override
             public CompletionStage<Observation> observe(OperationId id, Duration wait, CancelToken cancel) {
@@ -1707,13 +1770,13 @@ class AdminControllersCoverageTest {
                 return List.of(opPending);
             }
         };
-        DeviceTokenService deviceService = new DeviceTokenService(new InMemoryDeviceStore(), e -> { }, DIGESTER, CLOCK);
+        DeviceTokenService deviceService = new DeviceTokenService(new InMemoryDeviceStore(), _ -> { }, DIGESTER, CLOCK, new java.security.SecureRandom());
         WebSecuritySettings sec = new WebSecuritySettings(
             AdminAuthMode.TOKEN, null, SecretValue.of(ADMIN_TOKEN), "https://admin.opermand.test",
             "", "", null, "", null, "", "", false
         );
         OperationViewPresenter presenter = new OperationViewPresenter(
-            ct, source, (tid, op) -> new PathPolicyDecision.NotApplicable(), new InMemoryArtifactRegistry(),
+            ct, source, (_, _) -> new PathPolicyDecision.NotApplicable(), new InMemoryArtifactRegistry(),
             new EmptyOutputManifestStore(), new EmptyOutputPayloadStore(), journal, CLOCK, emptyProvider(), emptyProvider()
         );
         AdminRequestHelper helper = new AdminRequestHelper(JSON, deviceService, new BrowserSessionAdapter(CLOCK), sec, ct, source);
@@ -1792,6 +1855,7 @@ class AdminControllersCoverageTest {
         assertThat(timeoutAsync.getRequest().isAsyncStarted()).isTrue();
         assertThat(controller.activePrincipalWatchCount("owner:" + ownerAuth.getName())).isEqualTo(1);
         MockAsyncContext timeoutCtx = (MockAsyncContext) timeoutAsync.getRequest().getAsyncContext();
+        assertThat(timeoutCtx).isNotNull();
         for (AsyncListener listener : timeoutCtx.getListeners()) {
             listener.onTimeout(new AsyncEvent(timeoutCtx));
         }
@@ -1814,6 +1878,7 @@ class AdminControllersCoverageTest {
             .andReturn();
         assertThat(errorAsync.getRequest().isAsyncStarted()).isTrue();
         MockAsyncContext errorCtx = (MockAsyncContext) errorAsync.getRequest().getAsyncContext();
+        assertThat(errorCtx).isNotNull();
         for (AsyncListener listener : errorCtx.getListeners()) {
             listener.onError(new AsyncEvent(errorCtx, new IOException("client reset")));
         }
@@ -1821,7 +1886,7 @@ class AdminControllersCoverageTest {
         assertThat(controller.trackedWatchPrincipalCount()).isZero();
 
         // Non-expired OPERATION_OBSERVER_ABORTED wrapped in CompletionException propagates 409; null-cause CompletionException maps to 409
-        nextAwaitAny.set(cancel -> CompletableFuture.<Void>completedFuture(null).<WaitResult>thenApply(ignored -> {
+        nextAwaitAny.set(_ -> CompletableFuture.<Void>completedFuture(null).thenApply(_ -> {
             throw new RequestRefusedException(OperationErrorCode.OPERATION_OBSERVER_ABORTED);
         }));
         performAsync(mvc, post("/api/operations/watch").principal(ownerAuth)
@@ -1831,7 +1896,7 @@ class AdminControllersCoverageTest {
             .andExpect(status().isConflict())
             .andExpect(jsonPath("$.code").value("OPERATION_OBSERVER_ABORTED"));
 
-        nextAwaitAny.set(cancel -> CompletableFuture.failedFuture(new CompletionException("no-cause", null)));
+        nextAwaitAny.set(_ -> CompletableFuture.failedFuture(new CompletionException("no-cause", null)));
         performAsync(mvc, post("/api/operations/watch").principal(ownerAuth)
                 .header("Authorization", "Bearer " + ADMIN_TOKEN)
                 .contentType(MediaType.APPLICATION_JSON)
@@ -1842,7 +1907,7 @@ class AdminControllersCoverageTest {
         // WaitResult.TimedOut when operation updated right at timeout boundary reports timedOut=false and CHANGED
         long baseVer = opPending.version();
         CompletableFuture<WaitResult> timedOutWithUpdate = new CompletableFuture<>();
-        nextAwaitAny.set(cancel -> timedOutWithUpdate);
+        nextAwaitAny.set(_ -> timedOutWithUpdate);
         MvcResult timedOutAsync = mvc.perform(post("/api/operations/watch").principal(ownerAuth)
                 .header("Authorization", "Bearer " + ADMIN_TOKEN)
                 .contentType(MediaType.APPLICATION_JSON)
@@ -1851,7 +1916,7 @@ class AdminControllersCoverageTest {
         assertThat(timedOutAsync.getRequest().isAsyncStarted()).isTrue();
         journal.put(Operation.restore(new OperationSnapshot(
             opPendingId, new RequestKey("watch_pend_key_00001"), new OwnerId("owner"), defTarget.target().id(), defTarget.revision(),
-            OperationKind.COMMAND, new CommandInput(new CommandText("echo hi"), new Utf8Text(""), new Utf8Text("")),
+            OperationKind.COMMAND, echoHiInput,
             SHA, NOW, new Deadline.None(), new ConflictKey.None(), OperationState.RUNNING, baseVer + 1L, NOW,
             ApprovalMode.OWNER, new DecisionRecord.NoDecision(), new Settlement.Unsettled(),
             RecoveryReason.NONE, new CancellationRequest.NotRequested(), defTarget.target().writeProfile(),
@@ -1865,7 +1930,7 @@ class AdminControllersCoverageTest {
         journal.put(opPending);
 
         // Post-wait principal re-verification failure on watchBatch & observeById returns 401 OWNER_REAUTH_REQUIRED and releases slot
-        nextAwaitAny.set(cancel -> CompletableFuture.completedFuture(new WaitResult.TimedOut()));
+        nextAwaitAny.set(_ -> CompletableFuture.completedFuture(new WaitResult.TimedOut()));
         performAsync(mvc, post("/api/operations/watch").principal(ownerAuth)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"items\":[{\"id\":\"" + opPendingId.value() + "\",\"afterVersion\":" + baseVer + "}],\"waitMs\":500}"))
@@ -1878,79 +1943,74 @@ class AdminControllersCoverageTest {
             .andExpect(jsonPath("$.code").value("OWNER_REAUTH_REQUIRED"));
 
         // observeById unwraps CompletionException with PortalException cause and handles null-cause CompletionException
-        nextObserve.set(() -> CompletableFuture.<Void>completedFuture(null).<Observation>thenApply(ignored -> {
+        nextObserve.set(() -> CompletableFuture.<Void>completedFuture(null).thenApply(_ -> {
             throw new RequestRefusedException(RequestErrorCode.OPERATION_NOT_FOUND);
         }));
         performAsync(mvc, get("/api/" + opPendingId.value() + "?observe=1").principal(ownerAuth))
-            .andExpect(status().isNotFound());
+            .andExpect(status().isNotFound())
+            .andExpect(jsonPath("$.code").value("OPERATION_NOT_FOUND"));
         nextObserve.set(() -> CompletableFuture.failedFuture(new CompletionException("no-cause", null)));
         performAsync(mvc, get("/api/" + opPendingId.value() + "?observe=1").principal(ownerAuth))
-            .andExpect(status().isConflict());
+            .andExpect(status().isConflict())
+            .andExpect(jsonPath("$.code").value("OPERATION_OBSERVATION_FAILED"));
+
+        // Direct unit verification: watchBatch & observeById preserve original cause on OPERATION_OBSERVATION_FAILED AdminApiException
+        byte[] watchPayload = ("{\"items\":[{\"id\":\"" + opPendingId.value() + "\",\"afterVersion\":" + baseVer + "}],\"waitMs\":500}").getBytes(StandardCharsets.UTF_8);
+        IllegalStateException watchCause = new IllegalStateException("watch-boom-cause");
+        nextAwaitAny.set(_ -> CompletableFuture.failedFuture(new CompletionException(watchCause)));
+        MockHttpServletRequest directWatchReq = new MockHttpServletRequest("POST", "/api/operations/watch");
+        directWatchReq.setContentType("application/json");
+        directWatchReq.setContent(watchPayload);
+        var directWatchDeferred = controller.watchBatch(directWatchReq, ownerAuth);
+        assertThat(directWatchDeferred.getResult())
+            .isInstanceOfSatisfying(io.github.jaeseongs95.opermand.web.presentation.AdminApiException.class, ex -> {
+                assertThat(ex.code()).isEqualTo("OPERATION_OBSERVATION_FAILED");
+                assertThat(ex.getCause()).isSameAs(watchCause);
+            });
+
+        IllegalStateException observeCause = new IllegalStateException("observe-boom-cause");
+        nextObserve.set(() -> CompletableFuture.failedFuture(new CompletionException(observeCause)));
+        MockHttpServletRequest directObserveReq = new MockHttpServletRequest("GET", "/api/" + opPendingId.value());
+        directObserveReq.addParameter("observe", "1");
+        var directObserveDeferred = controller.observeById(opPendingId.value(), directObserveReq, ownerAuth);
+        assertThat(directObserveDeferred.getResult())
+            .isInstanceOfSatisfying(io.github.jaeseongs95.opermand.web.presentation.AdminApiException.class, ex -> {
+                assertThat(ex.code()).isEqualTo("OPERATION_OBSERVATION_FAILED");
+                assertThat(ex.getCause()).isSameAs(observeCause);
+            });
 
         // Synchronous RuntimeException during watchBatch releases principal watch slot
-        nextAwaitAny.set(cancel -> {
+        nextAwaitAny.set(_ -> {
             throw new IllegalStateException("sync-await-failure");
         });
         MockHttpServletRequest syncBoomReq = new MockHttpServletRequest("POST", "/api/operations/watch");
         syncBoomReq.setContentType("application/json");
-        syncBoomReq.setContent(("{\"items\":[{\"id\":\"" + opPendingId.value() + "\",\"afterVersion\":" + baseVer + "}],\"waitMs\":500}").getBytes(StandardCharsets.UTF_8));
+        syncBoomReq.setContent(watchPayload);
         assertThatThrownBy(() -> controller.watchBatch(syncBoomReq, ownerAuth))
             .isInstanceOf(IllegalStateException.class)
             .hasMessage("sync-await-failure");
         assertThat(controller.trackedWatchPrincipalCount()).isZero();
 
-        // 2-argument approve overload delegates via SecurityContextHolder and treats blank Prefer header as synchronous 200 OK
+        // Blank Prefer header is treated as synchronous 200 OK
         MockHttpServletRequest blankPreferReq = new MockHttpServletRequest("POST", "/api/" + opPendingId.value() + "/approve");
         blankPreferReq.addHeader("Prefer", "   ");
-        SecurityContextHolder.getContext().setAuthentication(ownerAuth);
-        try {
-            var response = controller.approve(opPendingId.value(), blankPreferReq);
-            assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
-        } finally {
-            SecurityContextHolder.clearContext();
-        }
+        var response = controller.approve(opPendingId.value(), blankPreferReq, ownerAuth);
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0400")
     @Test
     @DisplayName("HistoryAdminController advances across multiple filtered pages, computes exact resume cursors, and enforces MAX_FILTER_SCAN_PAGES")
     void exercisesHistoryAdminControllerPaginationResumeAndScanCap() throws Exception {
-        ResolvedTarget defTarget = resolvedLinuxTarget("default");
+        ResolvedTarget defTarget = resolvedLinuxTarget();
         ConfiguredTargets ct = () -> List.of(defTarget.target());
         TargetSource source = id -> "default".equals(id.value()) ? new TargetLookup.Found(defTarget) : new TargetLookup.NotRegistered(id);
         InMemoryJournal journal = new InMemoryJournal();
         AtomicReference<List<Operation>> dataset = new AtomicReference<>(List.of());
 
-        HistoryQuery pagingQuery = new HistoryQuery() {
-            @Override
-            public HistoryPage page(HistoryFilter filter, HistoryCursor after, int pageSize) {
-                List<Operation> all = dataset.get();
-                int start = 0;
-                if (after instanceof HistoryCursor.After cursor) {
-                    start = all.size();
-                    for (int i = 0; i < all.size(); i++) {
-                        if (all.get(i).id().equals(cursor.id())) {
-                            start = i + 1;
-                            break;
-                        }
-                    }
-                }
-                int end = Math.min(all.size(), start + pageSize);
-                List<Operation> slice = start < end ? all.subList(start, end) : List.of();
-                HistoryCursor next = end < all.size()
-                    ? new HistoryCursor.After(slice.getLast().createdAt(), slice.getLast().id())
-                    : new HistoryCursor.End();
-                return new HistoryPage(slice, next);
-            }
-
-            @Override
-            public Optional<Operation> publicMetadata(OperationId id) {
-                return dataset.get().stream().filter(o -> o.id().equals(id)).findFirst();
-            }
-        };
-
-        HistoryService historyService = new HistoryService(pagingQuery, source);
+        HistoryService historyService = newPagingHistoryService(dataset, source);
         OperationViewPresenter presenter = new OperationViewPresenter(
-            ct, source, (tid, op) -> new PathPolicyDecision.NotApplicable(),
+            ct, source, (_, _) -> new PathPolicyDecision.NotApplicable(),
             new InMemoryArtifactRegistry(), new EmptyOutputManifestStore(), new EmptyOutputPayloadStore(),
             journal, CLOCK, emptyProvider(), emptyProvider()
         );
@@ -2032,7 +2092,7 @@ class AdminControllersCoverageTest {
             createdAt,
             ApprovalMode.OWNER,
             new DecisionRecord.NoDecision(),
-            new Settlement.Settled(new RecordedResult.NoResult(), OutcomeCertainty.EXITED, Reconciliation.NOT_REQUIRED, createdAt),
+            new Settlement.Settled(new RecordedResult.Executed(ExecutionOutcome.exited(0, List.of())), OutcomeCertainty.EXITED, Reconciliation.NOT_REQUIRED, createdAt),
             RecoveryReason.NONE,
             new CancellationRequest.NotRequested(),
             target.target().writeProfile(),
@@ -2049,7 +2109,24 @@ class AdminControllersCoverageTest {
         if (initial.getRequest().isAsyncStarted()) {
             return mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch(initial));
         }
-        return mvc.perform(request);
+        return new org.springframework.test.web.servlet.ResultActions() {
+            @Override
+            public org.springframework.test.web.servlet.ResultActions andExpect(org.springframework.test.web.servlet.ResultMatcher matcher) throws Exception {
+                matcher.match(initial);
+                return this;
+            }
+
+            @Override
+            public org.springframework.test.web.servlet.ResultActions andDo(org.springframework.test.web.servlet.ResultHandler handler) throws Exception {
+                handler.handle(initial);
+                return this;
+            }
+
+            @Override
+            public org.springframework.test.web.servlet.MvcResult andReturn() {
+                return initial;
+            }
+        };
     }
 
     private static AdminRequestHelper newHelper(ConfiguredTargets ct, TargetSource source, DeviceTokenStore deviceStore) {
@@ -2057,10 +2134,10 @@ class AdminControllersCoverageTest {
             AdminAuthMode.TOKEN, null, SecretValue.of(ADMIN_TOKEN), "https://admin.opermand.test",
             "", "", null, "", null, "", "", false
         );
-        return new AdminRequestHelper(JSON, new DeviceTokenService(deviceStore, e -> { }, DIGESTER, CLOCK), new BrowserSessionAdapter(CLOCK), sec, ct, source);
+        return new AdminRequestHelper(JSON, new DeviceTokenService(deviceStore, _ -> { }, DIGESTER, CLOCK, new java.security.SecureRandom()), new BrowserSessionAdapter(CLOCK), sec, ct, source);
     }
 
-    private static OperationIntake newIntake(
+    private OperationIntake newIntake(
         OperationJournal journal,
         MaintenanceStore maintStore,
         CurrentTargets currentTargets,
@@ -2099,9 +2176,9 @@ class AdminControllersCoverageTest {
                 return new PolicySnapshot(expectedRevision + 1L, next);
             }
         };
-        AuditGate auditGate = new AuditGate(e -> { });
-        SimpleAsyncTaskScheduler scheduler = new SimpleAsyncTaskScheduler();
-        OperationWrites writes = new OperationWrites(journal, new OperationEvents(e -> { }), new TerminalNotifier(null) {
+        AuditGate auditGate = new AuditGate(_ -> { });
+        SimpleAsyncTaskScheduler scheduler = trackedScheduler();
+        OperationWrites writes = new OperationWrites(journal, new OperationEvents(_ -> { }), new TerminalNotifier(null) {
             @Override
             public void ended(Operation op) {
             }
@@ -2130,7 +2207,8 @@ class AdminControllersCoverageTest {
         Settlement settlement = switch (state) {
             case PENDING, QUEUED, STARTING, RUNNING, TERMINATING -> new Settlement.Unsettled();
             case UNKNOWN -> new Settlement.Settled(new RecordedResult.NoResult(), OutcomeCertainty.UNKNOWN, Reconciliation.REQUIRED, NOW);
-            case COMPLETED, FAILED, CANCELLED, EXPIRED, DENIED -> new Settlement.Settled(new RecordedResult.NoResult(), OutcomeCertainty.EXITED, Reconciliation.NOT_REQUIRED, NOW);
+            case COMPLETED -> new Settlement.Settled(new RecordedResult.Executed(ExecutionOutcome.exited(0, List.of())), OutcomeCertainty.EXITED, Reconciliation.NOT_REQUIRED, NOW);
+            case FAILED, CANCELLED, EXPIRED, DENIED -> new Settlement.Settled(new RecordedResult.NoResult(), OutcomeCertainty.EXITED, Reconciliation.NOT_REQUIRED, NOW);
         };
         ApprovalMode mode = (state == OperationState.PENDING || state == OperationState.DENIED || state == OperationState.EXPIRED)
             ? ApprovalMode.NOT_DECIDED : ApprovalMode.OWNER;
@@ -2144,7 +2222,102 @@ class AdminControllersCoverageTest {
         ));
     }
 
-    private static ResolvedTarget resolvedLinuxTarget(String id) {
+    private static CommandPolicyService newInMemoryPolicyService(
+        AtomicReference<PolicySnapshot> policyRef,
+        InMemoryMaintenanceStore maintStore
+    ) {
+        CommandPolicyStore policyStore = new CommandPolicyStore() {
+            @Override
+            public PolicySnapshot current() {
+                return policyRef.get();
+            }
+
+            @Override
+            public TargetPolicy targetPolicy(TargetId targetId) {
+                return TargetPolicy.none();
+            }
+
+            @Override
+            public PolicySnapshot replace(CommandPolicyDocument next, long expectedRevision) {
+                PolicySnapshot updated = new PolicySnapshot(expectedRevision + 1L, next);
+                policyRef.set(updated);
+                return updated;
+            }
+        };
+        return new CommandPolicyService(policyStore, maintStore, DIGESTER);
+    }
+
+    private static CapacityService newCapacityService(MaintenanceStore maintStore, ConfiguredTargets ct) {
+        AtomicReference<CapacityState> capRow = new AtomicReference<>();
+        RuntimeCapacityStore capStore = new RuntimeCapacityStore() {
+            @Override
+            public Optional<CapacityState> read() {
+                return Optional.ofNullable(capRow.get());
+            }
+
+            @Override
+            public CapacityState initialize(CapacityState initial) {
+                capRow.compareAndSet(null, initial);
+                return capRow.get();
+            }
+
+            @Override
+            public CapacityState compareAndSet(long expectedVersion, CapacityState next) {
+                CapacityState saved = new CapacityState(expectedVersion + 1L, next.queueCapacity(), next.maxConcurrency(), next.targets());
+                capRow.set(saved);
+                return saved;
+            }
+        };
+        return new CapacityService(capStore, maintStore, ct, () -> 4);
+    }
+
+    private static HistoryService newFixedHistoryService(List<Operation> historyList, OperationJournal journal, TargetSource source) {
+        HistoryQuery historyQuery = new HistoryQuery() {
+            @Override
+            public HistoryPage page(HistoryFilter filter, HistoryCursor after, int pageSize) {
+                return new HistoryPage(historyList, new HistoryCursor.End());
+            }
+
+            @Override
+            public Optional<Operation> publicMetadata(OperationId id) {
+                return journal.find(id);
+            }
+        };
+        return new HistoryService(historyQuery, source);
+    }
+
+    private static HistoryService newPagingHistoryService(AtomicReference<List<Operation>> dataset, TargetSource source) {
+        HistoryQuery pagingQuery = new HistoryQuery() {
+            @Override
+            public HistoryPage page(HistoryFilter filter, HistoryCursor after, int pageSize) {
+                List<Operation> all = dataset.get();
+                int start = 0;
+                if (after instanceof HistoryCursor.After cursor) {
+                    start = all.size();
+                    for (int i = 0; i < all.size(); i++) {
+                        if (all.get(i).id().equals(cursor.id())) {
+                            start = i + 1;
+                            break;
+                        }
+                    }
+                }
+                int end = Math.min(all.size(), start + pageSize);
+                List<Operation> slice = start < end ? all.subList(start, end) : List.of();
+                HistoryCursor next = end < all.size()
+                    ? new HistoryCursor.After(slice.getLast().createdAt(), slice.getLast().id())
+                    : new HistoryCursor.End();
+                return new HistoryPage(slice, next);
+            }
+
+            @Override
+            public Optional<Operation> publicMetadata(OperationId id) {
+                return dataset.get().stream().filter(o -> o.id().equals(id)).findFirst();
+            }
+        };
+        return new HistoryService(pagingQuery, source);
+    }
+
+    private static ResolvedTarget resolvedLinuxTarget() {
         ConnectionProfile ro = new ConnectionProfile("127.0.0.1", 22, "ops",
             Setting.given("SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU"),
             Setting.unset(), AuthMethod.KEY, Setting.given("key-ref"), Setting.given("/home/ops"), AccessMode.READ_ONLY, TtyMode.NO_TTY);
@@ -2152,7 +2325,7 @@ class AdminControllersCoverageTest {
             Setting.given("SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU"),
             Setting.unset(), AuthMethod.KEY, Setting.given("key-ref"), Setting.given("/home/ops"), AccessMode.READ_WRITE, TtyMode.NO_TTY);
         Target target = new Target(
-            new TargetId(id), new TargetDisplayName(id), new ProfileAlias("ro"), new ProfileAlias("rw"), new ProfileAlias("rev1"),
+            new TargetId("default"), new TargetDisplayName("default"), new ProfileAlias("ro"), new ProfileAlias("rw"), new ProfileAlias("rev1"),
             Toggle.ON, TargetOs.LINUX, WindowsRuntime.none(),
             new CapacityOverride.Inherited(), new CapacityOverride.Inherited(), new DesktopSettings.NoDesktop()
         );
@@ -2451,11 +2624,6 @@ class AdminControllersCoverageTest {
         }
 
         @Override
-        public Optional<ArtifactRecord> findByOperation(OperationId operationId) {
-            return Optional.empty();
-        }
-
-        @Override
         public List<ArtifactRecord> holding() {
             return List.copyOf(records.values());
         }
@@ -2708,11 +2876,6 @@ class AdminControllersCoverageTest {
         }
 
         @Override
-        public Optional<OutputManifest> findByOperation(OperationId operationId) {
-            return Optional.empty();
-        }
-
-        @Override
         public OutputReservation reserve(OutputBinding binding, long expectedBytes, Instant at, DiskSpace disk) {
             throw new UnsupportedOperationException();
         }
@@ -2807,7 +2970,7 @@ class AdminControllersCoverageTest {
         private static final long serialVersionUID = 1L;
 
         @Override
-        public Collection<? extends GrantedAuthority> getAuthorities() {
+        public @NonNull Collection<? extends GrantedAuthority> getAuthorities() {
             return List.of(new SimpleGrantedAuthority("ROLE_OWNER"));
         }
 
@@ -2840,5 +3003,215 @@ class AdminControllersCoverageTest {
         public String getName() {
             return null;
         }
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-INT-1181")
+    @Test
+    @DisplayName("capacity, command-policy/review, and reconcile reject mid-body session invalidation and query strings")
+    void capacityPolicyReviewAndReconcileRejectMidBodyRevocationAndQueries() throws Exception {
+        ResolvedTarget defTarget = resolvedLinuxTarget();
+        ConfiguredTargets ct = () -> List.of(defTarget.target());
+        TargetSource source = id -> id.equals(defTarget.target().id()) ? new TargetLookup.Found(defTarget) : new TargetLookup.NotRegistered(id);
+        InMemoryMaintenanceStore maintStore = new InMemoryMaintenanceStore();
+        AtomicInteger capUpdates = new AtomicInteger();
+        AtomicInteger reconcileCalls = new AtomicInteger();
+        AtomicReference<CapacityState> capRow = new AtomicReference<>(new CapacityState(1L, new Capacity(100), new Capacity(8), List.of()));
+        CapacityService capService = new CapacityService(new RuntimeCapacityStore() {
+            @Override public Optional<CapacityState> read() { return Optional.ofNullable(capRow.get()); }
+            @Override public CapacityState initialize(CapacityState initial) {
+                capRow.compareAndSet(null, initial);
+                return capRow.get();
+            }
+            @Override public CapacityState compareAndSet(long expectedVersion, CapacityState next) {
+                capUpdates.incrementAndGet();
+                CapacityState saved = new CapacityState(expectedVersion + 1L, next.queueCapacity(), next.maxConcurrency(), next.targets());
+                capRow.set(saved);
+                return saved;
+            }
+        }, maintStore, ct, () -> 4);
+        AtomicReference<PolicySnapshot> policyRef = new AtomicReference<>(new PolicySnapshot(0L, CommandPolicyDocument.empty()));
+        CommandPolicyService policyService = newInMemoryPolicyService(policyRef, maintStore);
+        OperationQueueView emptyQueue = new OperationQueueView() {
+            @Override public StateCounts counts() { return StateCounts.none(); }
+            @Override public SchedulingView schedulingView(ConcurrencyLimits limits, Instant now, int limit) {
+                return new SchedulingView(List.of(), 0, Map.of(), 0, Map.of(), Set.of(), limits, now);
+            }
+            @Override public List<Operation> inStates(Set<OperationState> states, TargetFilter filter, int limit) {
+                return List.of();
+            }
+        };
+        MaintenanceService maintService = new MaintenanceService(maintStore, emptyQueue, CLOCK);
+        OwnerReconciliation recon = new OwnerReconciliation() {
+            @Override public ReconciliationBacklog backlog() { return new ReconciliationBacklog(0, 10); }
+            @Override public List<Operation> awaiting(TargetFilter target, int limit) { return List.of(); }
+            @Override public ReconcileOutcome reconcile(OperationId id, ReconciliationEvidence evidence) {
+                reconcileCalls.incrementAndGet();
+                return new ReconcileOutcome.NotFound(id);
+            }
+        };
+        InMemoryJournal journal = new InMemoryJournal();
+        OperationViewPresenter presenter = new OperationViewPresenter(
+            ct, source, (_, _) -> new PathPolicyDecision.NotApplicable(),
+            new InMemoryArtifactRegistry(), new InMemoryOutputManifestStore(), new InMemoryOutputPayloadStore(),
+            journal, CLOCK, emptyProvider(), emptyProvider()
+        );
+        AdminRequestHelper helper = newHelper(ct, source, new InMemoryDeviceStore());
+        ReleaseCheckPort releasePort = _ -> new ReleaseCheckPort.ReleaseStatusView("3.0.1", "3.0.1", false, ReleaseCheckStatus.UP_TO_DATE, ReleaseCheckPort.DEFAULT_RELEASE_URL, null, NOW.toEpochMilli());
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(
+                new AdminSystemController(releasePort, capService, policyService, maintService, emptyQueue, helper),
+                new ReconciliationAdminController(recon, presenter, helper, CLOCK)
+            )
+            .setControllerAdvice(new AdminExceptionHandler(new ResultPresenter(new HttpStatusTable())))
+            .build();
+
+        BrowserSessionAdapter sessionAdapter = new BrowserSessionAdapter(CLOCK);
+        TestingAuthenticationToken ownerAuth = new TestingAuthenticationToken(new AdminPrincipal.OwnerSession("race-admin"), null, "ROLE_OWNER");
+        ownerAuth.setAuthenticated(true);
+        org.springframework.mock.web.MockHttpSession validSession = new org.springframework.mock.web.MockHttpSession();
+        sessionAdapter.markAuthenticated(validSession, NOW);
+        String unkId = "a".repeat(48);
+
+        // Query strings rejected across GET/POST endpoints
+        mvc.perform(get("/api/operations/reconciliation?q=1"))
+            .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
+        for (String[] qp : List.of(
+            new String[] {"/api/capacity?q=1", "{\"version\":1,\"queueCapacity\":50,\"maxConcurrency\":4}"},
+            new String[] {"/api/command-policy/review?q=1", "{\"policy\":{},\"expectedRevision\":0}"},
+            new String[] {"/api/command-policy?q=1", "{\"policy\":{},\"expectedRevision\":0,\"reviewToken\":\"t\",\"acknowledged\":true}"},
+            new String[] {"/api/operations/" + unkId + "/reconcile?q=1", "{\"outcome\":\"failed\"}"}
+        )) {
+            mvc.perform(post(qp[0]).principal(ownerAuth).session(validSession)
+                    .contentType(MediaType.APPLICATION_JSON).content(qp[1]))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
+        }
+
+        // Mid-body session invalidation rejected across capacity, command-policy/review, and reconcile
+        for (String[] ep : List.of(
+            new String[] {"/api/capacity", "{\"version\":1,\"queueCapacity\":50,\"maxConcurrency\":4}"},
+            new String[] {"/api/command-policy/review", "{\"policy\":{},\"expectedRevision\":0}"},
+            new String[] {"/api/operations/" + unkId + "/reconcile", "{\"outcome\":\"failed\"}"}
+        )) {
+            org.springframework.mock.web.MockHttpSession raceSession = new org.springframework.mock.web.MockHttpSession();
+            sessionAdapter.markAuthenticated(raceSession, NOW);
+            mvc.perform(post(ep[0]).principal(ownerAuth).session(raceSession)
+                    .contentType(MediaType.APPLICATION_JSON).content(ep[1])
+                    .with(req -> {
+                        MockHttpServletRequest wrapped = new MockHttpServletRequest(req.getServletContext(), req.getMethod(), req.getRequestURI()) {
+                            private boolean invalidated;
+                            @Override
+                            public jakarta.servlet.ServletInputStream getInputStream() {
+                                if (!invalidated) {
+                                    invalidated = true;
+                                    raceSession.invalidate();
+                                }
+                                return super.getInputStream();
+                            }
+                        };
+                        wrapped.setSession(raceSession);
+                        wrapped.setUserPrincipal(req.getUserPrincipal());
+                        wrapped.setContentType(req.getContentType());
+                        wrapped.setContent(ep[1].getBytes(StandardCharsets.UTF_8));
+                        wrapped.setServletPath(req.getServletPath());
+                        return wrapped;
+                    }))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("OWNER_REAUTH_REQUIRED"));
+        }
+        assertThat(capUpdates.get()).isZero();
+        assertThat(reconcileCalls.get()).isZero();
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-INT-1186")
+    @Test
+    @DisplayName("DeviceTokenAdminController rejects mid-body revocation on POST /api/devices and query strings on devices/approve/deny")
+    void deviceIssuanceRejectsMidBodyRevocationAndQueryStringsRejected() throws Exception {
+        ResolvedTarget defTarget = resolvedLinuxTarget();
+        ConfiguredTargets ct = () -> List.of(defTarget.target());
+        TargetSource source = id -> id.equals(defTarget.target().id()) ? new TargetLookup.Found(defTarget) : new TargetLookup.NotRegistered(id);
+        CurrentTargets currentTargets = new CurrentTargets(source);
+        TargetPlatformRegistry platforms = new TargetPlatformRegistry(List.of(platform(TargetOs.LINUX), platform(TargetOs.WINDOWS)));
+        InMemoryMaintenanceStore maintStore = new InMemoryMaintenanceStore();
+        InMemoryDeviceStore deviceStore = new InMemoryDeviceStore();
+        DeviceTokenService deviceService = new DeviceTokenService(deviceStore, _ -> { }, DIGESTER, CLOCK, new SecureRandom());
+        AdminRequestHelper helper = newHelper(ct, source, deviceStore);
+        InMemoryJournal journal = new InMemoryJournal();
+        OperationIntake intake = newIntake(journal, maintStore, currentTargets, platforms, new OperationIdGenerator(new SecureRandom()));
+        SimpleAsyncTaskScheduler scheduler = trackedScheduler();
+        OperationWrites writes = new OperationWrites(journal, new OperationEvents(_ -> { }), new TerminalNotifier(null) {
+            @Override
+            public void ended(Operation op) {
+            }
+        }, new ExpiryTimers(scheduler, null));
+        OperationsService opsService = new OperationsService(
+            journal, currentTargets, new ChangeWaiters(scheduler, ConcurrencyLimits.defaults(), CLOCK),
+            new RunningExecutions(), writes, new OutcomeAudit(new AuditGate(_ -> { }), journal, CLOCK), CLOCK
+        );
+        OperationQueueView emptyQueue = new OperationQueueView() {
+            @Override public StateCounts counts() { return StateCounts.none(); }
+            @Override public SchedulingView schedulingView(ConcurrencyLimits limits, Instant now, int limit) {
+                return new SchedulingView(List.of(), 0, Map.of(), 0, Map.of(), Set.of(), limits, now);
+            }
+            @Override public List<Operation> inStates(Set<OperationState> states, TargetFilter filter, int limit) {
+                return List.of();
+            }
+        };
+        OperationViewPresenter presenter = new OperationViewPresenter(
+            ct, source, (_, _) -> new PathPolicyDecision.NotApplicable(),
+            new InMemoryArtifactRegistry(), new InMemoryOutputManifestStore(), new InMemoryOutputPayloadStore(),
+            journal, CLOCK, emptyProvider(), emptyProvider()
+        );
+        OperationAdminController opCtrl = new OperationAdminController(emptyQueue, journal, opsService, intake, new SourcePlanRegistry(10), presenter, helper);
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(new DeviceTokenAdminController(deviceService, helper), opCtrl)
+            .setControllerAdvice(new AdminExceptionHandler(new ResultPresenter(new HttpStatusTable())))
+            .build();
+
+        BrowserSessionAdapter sessionAdapter = new BrowserSessionAdapter(CLOCK);
+        TestingAuthenticationToken ownerAuth = new TestingAuthenticationToken(new AdminPrincipal.OwnerSession("race-dev"), null, "ROLE_OWNER");
+        ownerAuth.setAuthenticated(true);
+        org.springframework.mock.web.MockHttpSession validSession = new org.springframework.mock.web.MockHttpSession();
+        sessionAdapter.markAuthenticated(validSession, NOW);
+        String opId = "b".repeat(48);
+        String devId = "A".repeat(22);
+
+        // Query strings rejected on issueDevice, revokeDevice, approve, deny
+        for (String[] qp : List.of(
+            new String[] {"/api/devices?q=1", "{\"name\":\"laptop\"}"},
+            new String[] {"/api/devices/" + devId + "/revoke?q=1", "{}"},
+            new String[] {"/api/" + opId + "/approve?q=1", "{}"},
+            new String[] {"/api/" + opId + "/deny?q=1", "{}"}
+        )) {
+            mvc.perform(post(qp[0]).principal(ownerAuth).session(validSession)
+                    .contentType(MediaType.APPLICATION_JSON).content(qp[1]))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
+        }
+
+        // Mid-body session invalidation on POST /api/devices fails closed without issuing a token
+        org.springframework.mock.web.MockHttpSession raceSession = new org.springframework.mock.web.MockHttpSession();
+        sessionAdapter.markAuthenticated(raceSession, NOW);
+        String body = "{\"name\":\"laptop\"}";
+        mvc.perform(post("/api/devices").principal(ownerAuth).session(raceSession)
+                .contentType(MediaType.APPLICATION_JSON).content(body)
+                .with(req -> {
+                    MockHttpServletRequest wrapped = new MockHttpServletRequest(req.getServletContext(), req.getMethod(), req.getRequestURI()) {
+                        private boolean invalidated;
+                        @Override
+                        public jakarta.servlet.ServletInputStream getInputStream() {
+                            if (!invalidated) {
+                                invalidated = true;
+                                raceSession.invalidate();
+                            }
+                            return super.getInputStream();
+                        }
+                    };
+                    wrapped.setSession(raceSession);
+                    wrapped.setUserPrincipal(req.getUserPrincipal());
+                    wrapped.setContentType(req.getContentType());
+                    wrapped.setContent(body.getBytes(StandardCharsets.UTF_8));
+                    wrapped.setServletPath(req.getServletPath());
+                    return wrapped;
+                }))
+            .andExpect(status().isUnauthorized())
+            .andExpect(jsonPath("$.code").value("OWNER_REAUTH_REQUIRED"));
+        assertThat(deviceStore.listAll()).isEmpty();
     }
 }

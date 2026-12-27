@@ -27,16 +27,20 @@ import io.github.jaeseongs95.opermand.domain.error.OperationErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RemoteOutcome;
 import io.github.jaeseongs95.opermand.domain.error.RequestErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
- *, B-9: verifies {@link ResultPresenter} translates {@link PortalException}, {@link ArtifactRefusal},
+ * B-9: verifies {@link ResultPresenter} translates {@link io.github.jaeseongs95.opermand.domain.error.PortalException}, {@link ArtifactRefusal},
  * and {@code DataAccessException} identically across MCP envelopes and admin {@link ProblemDetail} while exposing
  * artifact refusal numbers only in admin {@link ProblemDetail}.
  */
+@VeridgerKind("UNIT")
 class ResultPresenterTest {
 
     private final ResultPresenter presenter = new ResultPresenter(new HttpStatusTable());
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3861")
     @Test
     @DisplayName("ArtifactRefusal numbers appear in admin ProblemDetail but never in 3-field MCP ErrorData")
     void artifactRefusalNumbersAppearOnlyInProblemDetail() {
@@ -50,11 +54,13 @@ class ResultPresenterTest {
 
         ProblemDetail problem = presenter.toProblemDetail(refusal);
         assertThat(problem.getStatus()).isEqualTo(507);
-        assertThat(problem.getType().toString()).isEqualTo("urn:opermand:error:ARTIFACT_QUOTA");
-        assertThat(problem.getProperties()).containsEntry("code", "ARTIFACT_QUOTA")
+        assertThat(problem.getType()).isNotNull().hasToString("urn:opermand:error:ARTIFACT_QUOTA");
+        Map<String, Object> properties = problem.getProperties();
+        assertThat(properties).isNotNull()
+            .containsEntry("code", "ARTIFACT_QUOTA")
             .containsEntry("retryable", true)
             .containsEntry("executionAttempted", false);
-        Object rawDetail = problem.getProperties().get("detail");
+        Object rawDetail = properties.get("detail");
         assertThat(rawDetail).isInstanceOf(Map.class);
         Map<?, ?> detail = (Map<?, ?>) rawDetail;
         assertThat(detail.get("kind")).isEqualTo("budget");
@@ -71,6 +77,7 @@ class ResultPresenterTest {
         assertThat(size.getProperties()).containsEntry("code", ArtifactErrorCode.FILE_TOO_LARGE.name());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3862")
     @Test
     @DisplayName("same PortalException variants yield identical code, retryable, and executionAttempted in MCP and HTTP")
     void sameExceptionProducesConsistentMcpAndHttpMetadata() {
@@ -102,17 +109,19 @@ class ResultPresenterTest {
         assertThat(presenter.toProblemDetail(dbFail).getStatus()).isEqualTo(500);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3863")
     @Test
     @DisplayName("B-9: SourceOffer resolves configured https URL or falls back to the public release tag URL")
     void sourceOfferResolvesDefaultAndRejectsNonHttps() {
         assertThat(SourceOffer.resolve("", "3.0.0").url()).isEqualTo("https://github.com/jaeseongs95/Opermand/tree/v3.0.0");
-        assertThat(SourceOffer.resolve("", null).url()).isEqualTo("https://github.com/jaeseongs95/Opermand/tree/v4.5.3");
-        assertThat(SourceOffer.resolve("", "   ").url()).isEqualTo("https://github.com/jaeseongs95/Opermand/tree/v4.5.3");
+        assertThat(SourceOffer.resolve("", null).url()).isEqualTo("https://github.com/jaeseongs95/Opermand/tree/v4.5.4");
+        assertThat(SourceOffer.resolve("", "   ").url()).isEqualTo("https://github.com/jaeseongs95/Opermand/tree/v4.5.4");
         assertThat(SourceOffer.resolve("https://fork.example/opermand", "3.0.0").url()).isEqualTo("https://fork.example/opermand");
         assertThatThrownBy(() -> SourceOffer.resolve("http://insecure.example/opermand", "3.0.0"))
             .isInstanceOf(IllegalArgumentException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3864")
     @Test
     @DisplayName("RefusalResult maps every DispatchReason and RemoteOutcome variant deterministically")
     void refusalResultMapsAllDispatchReasonsAndRemoteOutcomes() {

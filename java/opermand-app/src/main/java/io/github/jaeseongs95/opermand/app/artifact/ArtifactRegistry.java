@@ -60,7 +60,7 @@ public interface ArtifactRegistry {
     OwnerId ANONYMOUS_TRANSFER_KEY_OWNER = new OwnerId(":transfer-anonymous:");
 
     /**
-     * The staged file of an owner and operation key: the retry of a begin that must answer with the same public UUID. {@code Optional} here has the one
+     * The staged file of an owner and operation key: the retry of a begin call that must answer with the same public UUID. {@code Optional} here has the one
      * meaning "no staged file for this owner and key".
      */
     Optional<ArtifactRecord> findStagedByKey(OwnerId owner, String operationKey);

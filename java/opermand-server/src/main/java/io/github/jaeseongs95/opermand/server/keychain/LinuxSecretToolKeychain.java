@@ -1,12 +1,19 @@
 package io.github.jaeseongs95.opermand.server.keychain;
 
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.ByteBuffer;
+import java.nio.CharBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileSystems;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutionException;
@@ -30,6 +37,20 @@ public final class LinuxSecretToolKeychain implements KeychainCredentialProvider
     private static final long TIMEOUT_SECONDS = 5L;
     private static final int MAX_STDOUT_BYTES = 128 * 1024;
     private static final String DBUS_ENV = "DBUS_SESSION_BUS_ADDRESS";
+    private static final Set<String> ALLOWED_CHILD_ENV_KEYS = Set.of(
+        "PATH",
+        "HOME",
+        "USER",
+        "LOGNAME",
+        "XDG_RUNTIME_DIR",
+        "XDG_DATA_DIRS",
+        "XDG_CONFIG_HOME",
+        "LANG",
+        "DISPLAY",
+        "WAYLAND_DISPLAY",
+        "TMPDIR",
+        DBUS_ENV
+    );
 
     @FunctionalInterface
     interface CommandRunner {
@@ -69,7 +90,7 @@ public final class LinuxSecretToolKeychain implements KeychainCredentialProvider
     public KeychainLookupResult lookup(String service, String account) {
         Objects.requireNonNull(service, "service");
         Objects.requireNonNull(account, "account");
-        if (!isSafeAttributeValue(service) || !isSafeAttributeValue(account)) {
+        if (isUnsafeAttributeValue(service) || isUnsafeAttributeValue(account)) {
             return new KeychainLookupResult.Unavailable("Invalid keychain attribute value");
         }
         if (!posixSupported) {
@@ -81,7 +102,7 @@ public final class LinuxSecretToolKeychain implements KeychainCredentialProvider
         }
         List<String> command = List.of("secret-tool", "lookup", "--", "service", service, "account", account);
         try {
-            CommandOutput output = runWithDbus(command, TIMEOUT_SECONDS, dbus);
+            CommandOutput output = runWithDbus(command, dbus);
             if (output.timedOut()) {
                 return new KeychainLookupResult.Unavailable("secret-tool timed out");
             }
@@ -107,25 +128,25 @@ public final class LinuxSecretToolKeychain implements KeychainCredentialProvider
         }
     }
 
-    private CommandOutput runWithDbus(List<String> command, long timeoutSeconds, String dbus)
+    private CommandOutput runWithDbus(List<String> command, String dbus)
             throws IOException, InterruptedException {
         if (runner == DEFAULT_RUNNER) {
-            return runProcess(command, timeoutSeconds, dbus);
+            return runProcess(command, TIMEOUT_SECONDS, dbus);
         }
-        return runner.run(command, timeoutSeconds);
+        return runner.run(command, TIMEOUT_SECONDS);
     }
 
-    static boolean isSafeAttributeValue(String value) {
+    static boolean isUnsafeAttributeValue(String value) {
         if (value.isBlank() || value.charAt(0) == '-') {
-            return false;
+            return true;
         }
         for (int i = 0; i < value.length(); i++) {
             char c = value.charAt(i);
             if (c < 0x20 || c == 0x7f) {
-                return false;
+                return true;
             }
         }
-        return true;
+        return false;
     }
 
     static CommandOutput runProcess(List<String> command, long timeoutSeconds) throws IOException, InterruptedException {
@@ -135,23 +156,30 @@ public final class LinuxSecretToolKeychain implements KeychainCredentialProvider
     static CommandOutput runProcess(List<String> command, long timeoutSeconds, String dbusSessionBusAddress)
             throws IOException, InterruptedException {
         ProcessBuilder pb = new ProcessBuilder(command);
-        if (dbusSessionBusAddress != null && !dbusSessionBusAddress.isBlank()) {
-            pb.environment().put(DBUS_ENV, dbusSessionBusAddress);
-        }
+        scrubChildEnvironment(pb.environment(), dbusSessionBusAddress);
         pb.redirectError(ProcessBuilder.Redirect.DISCARD);
         Process process = pb.start();
-        SimpleAsyncTaskExecutor drainExecutor = new SimpleAsyncTaskExecutor("secret-tool-");
-        drainExecutor.setVirtualThreads(true);
-        try {
+        return runProcess(process, timeoutSeconds, _ -> { });
+    }
+
+    static CommandOutput runProcess(
+            Process process,
+            long timeoutSeconds,
+            java.util.function.Consumer<CompletableFuture<BoundedOutput>> stdoutFutureObserver)
+            throws IOException, InterruptedException {
+        CompletableFuture<BoundedOutput> stdoutFuture = null;
+        try (SimpleAsyncTaskExecutor drainExecutor = new SimpleAsyncTaskExecutor("secret-tool-")) {
+            drainExecutor.setVirtualThreads(true);
             process.getOutputStream().close();
             // Drain stdout on a dedicated virtual thread before waitFor so secrets >64 KiB never deadlock the pipe or occupy commonPool.
-            CompletableFuture<BoundedOutput> stdoutFuture = CompletableFuture.supplyAsync(() -> {
+            stdoutFuture = CompletableFuture.supplyAsync(() -> {
                 try (InputStream in = process.getInputStream()) {
                     return readBoundedOutput(in);
                 } catch (IOException e) {
                     throw new CompletionException(e);
                 }
             }, drainExecutor);
+            stdoutFutureObserver.accept(stdoutFuture);
             boolean finished = process.waitFor(timeoutSeconds, TimeUnit.SECONDS);
             if (!finished) {
                 process.destroyForcibly();
@@ -161,19 +189,39 @@ public final class LinuxSecretToolKeychain implements KeychainCredentialProvider
             BoundedOutput stdout = awaitStdout(stdoutFuture, timeoutSeconds);
             return new CommandOutput(process.exitValue(), stdout.text(), false, stdout.truncated());
         } finally {
+            if (stdoutFuture != null && !stdoutFuture.isDone()) {
+                stdoutFuture.cancel(true);
+            }
             process.destroyForcibly();
+            if (process.isAlive()) {
+                try {
+                    process.waitFor(2L, TimeUnit.SECONDS);
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                }
+            }
         }
     }
 
-    private static BoundedOutput awaitStdout(CompletableFuture<BoundedOutput> future, long timeoutSeconds)
+    static BoundedOutput awaitStdout(CompletableFuture<BoundedOutput> future, long timeoutSeconds)
             throws IOException, InterruptedException {
         try {
             return future.get(Math.max(1L, timeoutSeconds), TimeUnit.SECONDS);
         } catch (ExecutionException e) {
-            if (e.getCause() instanceof IOException io) {
+            Throwable cause = e.getCause();
+            if (cause instanceof Error err) {
+                throw err;
+            }
+            if (cause instanceof RuntimeException runtime) {
+                throw runtime;
+            }
+            if (cause instanceof IOException io) {
                 throw io;
             }
-            throw new IOException("Failed reading secret-tool output", e.getCause());
+            throw new IOException("Failed reading secret-tool output", cause);
+        } catch (InterruptedException e) {
+            future.cancel(true);
+            throw e;
         } catch (TimeoutException e) {
             future.cancel(true);
             throw new IOException("Timed out draining secret-tool stdout", e);
@@ -184,28 +232,112 @@ public final class LinuxSecretToolKeychain implements KeychainCredentialProvider
         return readBoundedOutput(in).text();
     }
 
+    static void scrubChildEnvironment(Map<String, String> env, String dbusSessionBusAddress) {
+        env.keySet().removeIf(key -> {
+            String upper = key.toUpperCase(Locale.ROOT);
+            return !ALLOWED_CHILD_ENV_KEYS.contains(upper) && !upper.startsWith("LC_");
+        });
+        if (dbusSessionBusAddress != null && !dbusSessionBusAddress.isBlank()) {
+            env.put(DBUS_ENV, dbusSessionBusAddress);
+        }
+    }
+
     static BoundedOutput readBoundedOutput(InputStream in) throws IOException {
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        WipeableByteBuffer out = new WipeableByteBuffer();
         byte[] buf = new byte[4096];
         boolean truncated = false;
-        while (true) {
-            int n = in.read(buf);
-            if (n < 0) {
-                break;
-            }
-            int remaining = MAX_STDOUT_BYTES - out.size();
-            if (remaining > 0) {
-                int toWrite = Math.min(n, remaining);
-                out.write(buf, 0, toWrite);
-                if (n > remaining) {
+        try {
+            while (true) {
+                int n = in.read(buf);
+                if (n < 0) {
+                    break;
+                }
+                int remaining = MAX_STDOUT_BYTES - out.size();
+                if (remaining > 0) {
+                    int toWrite = Math.min(n, remaining);
+                    out.write(buf, toWrite);
+                    if (n > remaining) {
+                        truncated = true;
+                    }
+                } else if (n > 0) {
                     truncated = true;
                 }
-            } else if (n > 0) {
-                truncated = true;
+                // Keep draining beyond MAX_STDOUT_BYTES until EOF so the child process cannot block on a full pipe.
             }
-            // Keep draining beyond MAX_STDOUT_BYTES until EOF so the child process cannot block on a full pipe.
+            return new BoundedOutput(out.toUtf8String(), truncated);
+        } finally {
+            out.wipe();
+            Arrays.fill(buf, (byte) 0);
         }
-        return new BoundedOutput(out.toString(StandardCharsets.UTF_8), truncated);
+    }
+
+    static final class WipeableByteBuffer {
+        static final int DEFAULT_INITIAL_CAPACITY = 4096;
+
+        private byte[] buf;
+        private int count;
+
+        WipeableByteBuffer() {
+            this(DEFAULT_INITIAL_CAPACITY);
+        }
+
+        WipeableByteBuffer(int initialCapacity) {
+            if (initialCapacity <= 0) {
+                throw new IllegalArgumentException("initialCapacity must be positive");
+            }
+            this.buf = new byte[initialCapacity];
+        }
+
+        int size() {
+            return count;
+        }
+
+        byte[] backingArray() {
+            return buf;
+        }
+
+        void write(byte[] src, int len) {
+            if (len <= 0) {
+                return;
+            }
+            ensureCapacity(count + len);
+            System.arraycopy(src, 0, buf, count, len);
+            count += len;
+        }
+
+        String toUtf8String() throws IOException {
+            CharBuffer decoded = null;
+            try {
+                decoded = StandardCharsets.UTF_8.newDecoder()
+                    .onMalformedInput(CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(CodingErrorAction.REPORT)
+                    .decode(ByteBuffer.wrap(buf, 0, count));
+                return decoded.toString();
+            } catch (CharacterCodingException ex) {
+                throw new IOException("secret-tool output is not valid UTF-8", ex);
+            } finally {
+                if (decoded != null && decoded.hasArray()) {
+                    Arrays.fill(decoded.array(), '\0');
+                }
+            }
+        }
+
+        void wipe() {
+            Arrays.fill(buf, (byte) 0);
+            count = 0;
+        }
+
+        private void ensureCapacity(int minCapacity) {
+            if (minCapacity <= buf.length) {
+                return;
+            }
+            int newCapacity = Math.max(minCapacity, buf.length * 2);
+            byte[] oldBuf = buf;
+            byte[] nextBuf = new byte[newCapacity];
+            System.arraycopy(oldBuf, 0, nextBuf, 0, count);
+            buf = nextBuf;
+            Arrays.fill(oldBuf, (byte) 0);
+        }
     }
 
     private static String stripTrailingNewlines(String value) {

@@ -1,5 +1,7 @@
 package io.github.jaeseongs95.opermand.app.policy;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -7,8 +9,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionOperations;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -27,7 +27,6 @@ import io.github.jaeseongs95.opermand.domain.id.Digester;
  * Use cases over {@link CommandPolicyStore}: reading, reviewing, and replacing the installation command policy
  * with optimistic revision locking and maintenance enforcement (Principles 4.4).
  */
-@Service
 public class CommandPolicyService {
 
     private final CommandPolicyStore store;
@@ -36,7 +35,6 @@ public class CommandPolicyService {
     private final TransactionOperations readTx;
     private final TransactionOperations writeTx;
 
-    @Autowired
     public CommandPolicyService(CommandPolicyStore store, MaintenanceStore maintenance, Digester digester, PlatformTransactionManager transactionManager) {
         this(store, maintenance, digester, readOnly(transactionManager), new TransactionTemplate(transactionManager));
     }
@@ -62,7 +60,7 @@ public class CommandPolicyService {
 
     /** Returns the stored command policy and its revision. */
     public PolicySnapshot get() {
-        return Objects.requireNonNull(readTx.execute(status -> store.current()), "policySnapshot");
+        return Objects.requireNonNull(readTx.execute(_ -> store.current()), "policySnapshot");
     }
 
     /** Computes a deterministic review token and target diff against {@code expectedRevision}. */
@@ -101,10 +99,13 @@ public class CommandPolicyService {
             throw new RequestRefusedException(RequestErrorCode.INVALID_OPERATION_INPUT);
         }
         String expectedToken = computeReviewToken(expectedRevision, next);
-        if (reviewToken == null || !expectedToken.equals(reviewToken)) {
+        if (reviewToken == null || !MessageDigest.isEqual(
+            expectedToken.getBytes(StandardCharsets.UTF_8),
+            reviewToken.getBytes(StandardCharsets.UTF_8)
+        )) {
             throw new RequestRefusedException(RequestErrorCode.POLICY_REVISION_CONFLICT);
         }
-        return Objects.requireNonNull(writeTx.execute(status -> {
+        return Objects.requireNonNull(writeTx.execute(_ -> {
             if (maintenance.occupied()) {
                 throw new RequestRefusedException(RequestErrorCode.MAINTENANCE_ACTIVE);
             }
@@ -125,21 +126,29 @@ public class CommandPolicyService {
         List<TargetRule> sorted = doc.targets().stream()
             .sorted(Comparator.comparing(r -> r.targetId().value()))
             .toList();
+        form.field("targetCount", sorted.size());
         for (int i = 0; i < sorted.size(); i++) {
             TargetRule rule = sorted.get(i);
             String prefix = "r" + i + ".";
             form.field(prefix + "target", rule.targetId().value())
                 .field(prefix + "conn", rule.targetConnection().hex())
                 .field(prefix + "profile", rule.profile().value())
-                .field(prefix + "os", rule.os().wire())
-                .field(prefix + "commands", String.join(",", rule.commands().names().stream().map(PolicyName::text).toList()))
-                .field(prefix + "denied", String.join(",", rule.deniedCommands().names().stream().map(PolicyName::text).toList()))
-                .field(prefix + "uploads", Boolean.toString(rule.automaticUploads().isOn()))
+                .field(prefix + "os", rule.os().wire());
+            appendCommandNames(form, prefix + "commands", rule.commands().names());
+            appendCommandNames(form, prefix + "denied", rule.deniedCommands().names());
+            form.field(prefix + "uploads", Boolean.toString(rule.automaticUploads().isOn()))
                 .field(prefix + "downloads", Boolean.toString(rule.automaticDownloads().isOn()))
                 .field(prefix + "sudo", Boolean.toString(rule.automaticSudo().isOn()))
                 .field(prefix + "testServer", Boolean.toString(rule.testServer().isOn()))
                 .field(prefix + "source", rule.sourceExecutionContract().wire());
         }
         return digester.digestUtf8(form.digest(digester).hex()).hex();
+    }
+
+    private static void appendCommandNames(CanonicalForm form, String fieldPrefix, List<PolicyName> names) {
+        form.field(fieldPrefix + ".count", names.size());
+        for (int j = 0; j < names.size(); j++) {
+            form.field(fieldPrefix + "." + j, names.get(j).text());
+        }
     }
 }

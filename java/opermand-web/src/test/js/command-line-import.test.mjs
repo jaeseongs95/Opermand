@@ -8,22 +8,28 @@ import {
   windowsCommandLineNames,
   windowsPolicyName,
 } from '../../main/resources/static/assets/command-line-import.js';
+import { FakeElement as BaseFakeElement } from './helpers/fake-dom.mjs';
 
-test('POSIX command extraction handles pipelines, sudo, and nested sh -c', () => {
+import { veridgerKind, veridgerCase } from '@jaeseongs95/veridger-test-adapter/veridger-sdk.js';
+
+veridgerKind('UNIT');
+
+
+test('POSIX command extraction handles pipelines, sudo, and nested sh -c', veridgerCase('SSH_PORTAL-TC-UNIT-3869', () => {
   const res = parseCommandImport("sudo -u root systemctl status nginx | grep active && sh -c 'uptime'", 'linux');
   assert.equal(res.complete, true);
   assert.equal(res.usesSudo, true);
   assert.deepEqual(res.names.sort(), ['grep', 'sh', 'sudo', 'systemctl', 'uptime'].sort());
-});
+}));
 
-test('POSIX rejects multiline, dynamic parameter expansion, >80 char names, and >32KiB commands', () => {
+test('POSIX rejects multiline, dynamic parameter expansion, >80 char names, and >32KiB commands', veridgerCase('SSH_PORTAL-TC-UNIT-3870', () => {
   assert.equal(parseCommandImport('echo a\necho b', 'linux').complete, false);
   assert.equal(parseCommandImport('${CMD} --help', 'linux').complete, false);
   assert.equal(parseCommandImport(`${'a'.repeat(81)} arg`, 'linux').reason, 'name_length');
   assert.equal(parseCommandImport('echo ' + 'x'.repeat(COMMAND_MAX_BYTES), 'linux').reason, 'length');
-});
+}));
 
-test('PowerShell 5.1 parser extracts module cmdlets, exe, and absolute scripts while rejecting curved quotes and bare aliases', () => {
+test('PowerShell 5.1 parser extracts module cmdlets, exe, and absolute scripts while rejecting curved quotes and bare aliases', veridgerCase('SSH_PORTAL-TC-UNIT-3871', () => {
   const ok = parseCommandImport("Microsoft.PowerShell.Management\\Get-ChildItem | & 'C:/Tools/check.ps1'", 'windows');
   assert.equal(ok.complete, true);
   assert.deepEqual(ok.names, ['microsoft.powershell.management\\get-childitem', 'c:\\tools\\check.ps1']);
@@ -32,9 +38,9 @@ test('PowerShell 5.1 parser extracts module cmdlets, exe, and absolute scripts w
   assert.equal(windowsCommandLineNames('\u201cwhoami.exe\u201d').complete, false);
   assert.equal(windowsPolicyName('C:\\safe\\app.exe'), 'c:\\safe\\app.exe');
   assert.equal(windowsPolicyName('C:\\bad\\..\\app.exe'), null);
-});
+}));
 
-test('POSIX sh -c short-flag parser resists ReDoS on 32KiB adversarial input and handles flag variants', () => {
+test('POSIX sh -c short-flag parser resists ReDoS on 32KiB adversarial input and handles flag variants', veridgerCase('SSH_PORTAL-TC-UNIT-3872', () => {
   parseCommandImport("sh -ec 'true'", 'linux');
   const start = performance.now();
   const adversarial = 'sh -' + 'a'.repeat(32760) + '!';
@@ -53,9 +59,9 @@ test('POSIX sh -c short-flag parser resists ReDoS on 32KiB adversarial input and
 
   assert.equal(parseCommandImport("sh +c 'uptime'", 'linux').complete, false);
   assert.equal(parseCommandImport("sh -ecc 'uptime'", 'linux').complete, false);
-});
+}));
 
-test('POSIX parser handles sudo flags, shell wrappers, quotes, substitutions, redirections, comments, and error boundaries', () => {
+test('POSIX parser handles sudo flags, shell wrappers, quotes, substitutions, redirections, comments, and error boundaries', veridgerCase('SSH_PORTAL-TC-UNIT-3873', () => {
   assert.equal(parseCommandImport('   ', 'linux').reason, 'empty');
 
   const sudoFlags = parseCommandImport('sudo -n --user=www-data -- systemctl restart nginx # comment', 'linux');
@@ -108,9 +114,9 @@ test('POSIX parser handles sudo flags, shell wrappers, quotes, substitutions, re
   assert.equal(parseCommandImport('cat << EOF', 'linux').complete, false);
   assert.equal(parseCommandImport('echo a >&2', 'linux').complete, false);
   assert.equal(commandLineNames('echo hi', 17).complete, false);
-});
+}));
 
-test('PowerShell parser and windowsPolicyName cover doubled quotes, trailing separators, and invalid forms', () => {
+test('PowerShell parser and windowsPolicyName cover doubled quotes, trailing separators, and invalid forms', veridgerCase('SSH_PORTAL-TC-UNIT-3874', () => {
   const escaped = parseCommandImport("& 'C:\\O''Brien\\tool.ps1' \"plain arg\"; whoami.exe;", 'windows');
   assert.equal(escaped.complete, true);
   assert.deepEqual(escaped.names, ["c:\\o'brien\\tool.ps1", 'whoami.exe']);
@@ -131,38 +137,16 @@ test('PowerShell parser and windowsPolicyName cover doubled quotes, trailing sep
   assert.equal(windowsPolicyName('C:\\dir.\\app.exe'), null);
   assert.equal(windowsPolicyName('C:\\safe\\app.txt'), null);
   assert.equal(windowsPolicyName('C:\\safe\\a*b.exe'), null);
-});
+}));
 
-test('createCommandLineImport UI extracts, filters blocked/allowed entries, guards stale/max states, and appends commands', () => {
-  class MiniEl {
+test('createCommandLineImport UI extracts, filters blocked/allowed entries, guards stale/max states, and appends commands', veridgerCase('SSH_PORTAL-TC-UNIT-3875', () => {
+  class MiniEl extends BaseFakeElement {
     constructor(tag) {
-      this.tagName = tag.toUpperCase();
-      this.children = [];
-      this.attributes = new Map();
-      this.textContent = '';
-      this.className = '';
-      this.value = '';
-      this.checked = false;
-      this.disabled = false;
-      this.hidden = false;
-      this.open = false;
+      super(tag);
       this.focused = 0;
     }
-    setAttribute(k, v) { this.attributes.set(k, String(v)); }
-    getAttribute(k) { return this.attributes.get(k) ?? null; }
-    removeAttribute(k) { this.attributes.delete(k); }
-    append(...nodes) { this.children.push(...nodes); }
-    replaceChildren(...nodes) { this.children = [...nodes]; }
-    focus() { this.focused += 1; }
-    queryAll(pred) {
-      const out = [];
-      const walk = n => {
-        if (!(n instanceof MiniEl)) return;
-        if (pred(n)) out.push(n);
-        for (const ch of n.children) walk(ch);
-      };
-      walk(this);
-      return out;
+    focus() {
+      this.focused += 1;
     }
   }
 
@@ -287,4 +271,23 @@ test('createCommandLineImport UI extracts, filters blocked/allowed entries, guar
   clearBtn.onclick();
   assert.equal(importer.panel.open, true);
   assert.equal(importer.source.value, '');
-});
+}));
+
+test('windowsPolicyName and windowsCommandLineNames reject hidden, filler, variation selector, tag, and lone surrogate characters', veridgerCase('SSH_PORTAL-TC-UNIT-3876', () => {
+  const hiddenChars = [
+    '\u00ad', '\u034f', '\u115f', '\u1160', '\u180e',
+    '\u200c', '\u200d', '\u3164', '\uffa0',
+    '\u2800', '\ufe00', '\ufe0f', '\ufffc',
+    '\u{e0000}', '\u{e0100}', '\u{e01ef}',
+    '\u17b4', '\u17b5', '\u200b', '\u202e', '\ufeff',
+    '\ud800',
+  ];
+  for (const ch of hiddenChars) {
+    assert.equal(windowsPolicyName(`who${ch}ami.exe`), null, `expected windowsPolicyName to reject U+${ch.codePointAt(0).toString(16)}`);
+    assert.equal(windowsCommandLineNames(`who${ch}ami.exe`).complete, false, `expected windowsCommandLineNames to reject U+${ch.codePointAt(0).toString(16)}`);
+    assert.equal(commandLineNames(`echo ok${ch}arg`).complete, false, `expected POSIX commandLineNames to reject hidden U+${ch.codePointAt(0).toString(16)} in args`);
+  }
+  const tabCmd = commandLineNames('ls\t-la');
+  assert.equal(tabCmd.complete, true, 'POSIX commandLineNames must continue accepting horizontal tab separators');
+  assert.deepEqual(tabCmd.names, ['ls']);
+}));

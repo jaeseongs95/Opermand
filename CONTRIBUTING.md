@@ -23,12 +23,38 @@ cd java
 ./gradlew --no-daemon check checkDependencyLicenses :opermand-ssh:compileRealOpenSshJava
 ```
 
+Default `check` excludes tests tagged `@Tag("scale")` and `@Tag("stress")`, and runs JaCoCo bytecode instrumentation only when a coverage/Sonar task is requested or `-Pportal.test.coverage=true` is passed. Run the separate scale/stress suites explicitly when needed:
+
+```bash
+cd java
+./gradlew --no-daemon scaleTest stressTest
+```
+
+### Resource Budget & Host Responsiveness
+
+The repository never hardcodes JVM heap, CPU count, or Gradle fork count in `build.gradle.kts`. Supply them on the command line or in a dedicated `GRADLE_USER_HOME/gradle.properties`:
+
+- `-Pportal.test.cpus=<n>`: sets `-XX:ActiveProcessorCount=<n>` per test JVM (and JS `--test-concurrency=<n>`).
+- `-Pportal.test.heap=<size>`: sets `maxHeapSize` per test JVM (for example, `512m` or `1g`).
+- `-Pportal.test.forks=<n>`: sets `maxParallelForks` per Gradle test task.
+- `-Pportal.test.require=posix,links,acl`: fails instead of excluding tests when the required file-system ability is absent.
+- `-Pportal.test.coverage=true`: enables JaCoCo execution data recording without invoking `sonar`.
+
+Keep total concurrent worker threads within the host headroom budget $W \times F \times P \le \max(1, C - \text{headroom})$ (where $W$ is `--max-workers`, $F$ is `-Pportal.test.forks`, $P$ is `-Pportal.test.cpus` or the per-module JUnit thread cap of `2` in `opermand-domain`/`opermand-app`, and $C$ is host logical CPUs). For interactive local runs that keep the desktop responsive, lower Gradle daemon priority and reserve headroom (for example, `headroom = max(2, C/4)`):
+
+```bash
+cd java
+./gradlew --no-daemon -Dorg.gradle.priority=low --parallel --max-workers=2 check -Pportal.test.forks=2 -Pportal.test.cpus=1 -Pportal.test.heap=512m
+```
+
 Optional headless Chromium Admin UI integration suite (requires a local Playwright browser cache):
 
 ```bash
 cd java
 ./gradlew --no-daemon :opermand-server:uiPlaywrightTest
 ```
+
+Optional PostgreSQL 18 integration suite (product JARs and `./gradlew check` remain H2-only): see [Local PostgreSQL Test Database](docs/local-test-db.md).
 
 Non-Java packaging and native tooling outside the `java/` SonarQube project root (`packaging/release/*.mjs`, `packaging/windows/*.ps1`, `native/freerdp-input/*.py`) is verified by dedicated syntax, unit, and smoke checks in local development and CI (`Packaging & Install Smoke` and `Release` workflows):
 
@@ -95,5 +121,5 @@ GitHub Releases are published exclusively by the `Release` GitHub Actions workfl
 
 1. Commit the version update (`java/gradle.properties` and packaging manifests) together with bilingual release notes (`docs/releases/vX.Y.Z.md` and `docs/releases/vX.Y.Z.ko.md`) and merge into `main`.
 2. Trigger CI publication either by pushing the annotated tag `vX.Y.Z` on `main` or by running the `Release` workflow on `main` with `publish_release=true` (leaving `publish_release=false` runs a dry-run verify and build without publishing).
-3. CI verifies tests, dependency licenses, and bilingual release notes (`packaging/release/assemble-release-notes.mjs`), builds the three boot JARs, `.deb`, `.rpm`, `SHA256SUMS.txt`, and SLSA build provenance attestations, stages a draft GitHub Release with all assets and assembled EN/KO notes, validates every uploaded asset size and UTF-8 body on the draft, and only then flips the release from draft to published atomically followed by live read-back verification.
+3. CI verifies tests, dependency licenses, and bilingual release notes (`packaging/release/assemble-release-notes.mjs`), then builds the three boot JARs, `.deb`, `.rpm`, `SHA256SUMS.txt`, and SLSA provenance attestations. It stages a draft GitHub Release with all assets and assembled EN/KO notes, checks every uploaded asset size and UTF-8 body, and only then publishes atomically with live read-back verification.
 

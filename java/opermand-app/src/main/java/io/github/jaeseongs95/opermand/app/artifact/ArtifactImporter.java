@@ -7,8 +7,6 @@ import java.util.Objects;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionOperations;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -35,7 +33,6 @@ import io.github.jaeseongs95.opermand.domain.id.Digester;
  * A failure at any step deletes what was written and gives the reservation back before the answer is returned, so nothing stays behind: not a byte, not a row, not a
  * charge. The source is closed in every case.
  */
-@Component
 public class ArtifactImporter {
 
     private static final Logger LOG = LoggerFactory.getLogger(ArtifactImporter.class);
@@ -46,7 +43,6 @@ public class ArtifactImporter {
     private final Clock clock;
     private final TransactionOperations writeTx;
 
-    @Autowired
     public ArtifactImporter(ArtifactRegistry registry, ArtifactPayloadStore payloads, Digester digester, Clock clock,
                             PlatformTransactionManager transactionManager) {
         this(registry, payloads, digester, clock, new TransactionTemplate(transactionManager));
@@ -80,11 +76,10 @@ public class ArtifactImporter {
         Objects.requireNonNull(spec, "spec");
         Objects.requireNonNull(source, "source");
         DiskCheck disk = DiskCheck.measure(payloads::usable);
-        ArtifactReservation reservation = Objects.requireNonNull(writeTx.execute(status -> registry.reserve(spec, clock.instant(), disk)), "reservation");
-        if (!(reservation instanceof ArtifactReservation.Reserved reserved)) {
+        ArtifactReservation reservation = Objects.requireNonNull(writeTx.execute(_ -> registry.reserve(spec, clock.instant(), disk)), "reservation");
+        if (!(reservation instanceof ArtifactReservation.Reserved(ArtifactId id))) {
             return new ImportResult.Refused(ArtifactRefusal.of(reservation));
         }
-        ArtifactId id = reserved.id();
         try {
             ImportResult result = copy(id, spec, source, expected);
             if (!(result instanceof ImportResult.Imported)) {
@@ -108,13 +103,20 @@ public class ArtifactImporter {
         }
         try (read) {
             ByteBuffer buffer = ByteBuffer.allocate(ChunkDigest.MAX_CHUNK_BYTES);
-            while (read.channel().read(buffer) >= 0) {
+            while (true) {
+                int readBytes = read.channel().read(buffer);
+                if (readBytes < 0) {
+                    break;
+                }
+                if (readBytes == 0) {
+                    throw new IOException("Source channel returned 0 bytes without reaching end-of-stream");
+                }
                 buffer.flip();
                 byte[] piece = new byte[buffer.remaining()];
                 buffer.get(piece);
                 buffer.clear();
-                if (sink.append(piece) instanceof SinkResult.Failed failed) {
-                    return new ImportResult.Failed(reasonOf(failed.cause()));
+                if (sink.append(piece) instanceof SinkResult.Failed(Throwable cause)) {
+                    return new ImportResult.Failed(reasonOf(cause));
                 }
             }
         } catch (IOException e) {
@@ -128,7 +130,7 @@ public class ArtifactImporter {
         if (expected != null && !expected.equals(actual)) {
             return new ImportResult.Failed(ImportResult.Reason.DIGEST_MISMATCH);
         }
-        ArtifactRecord ready = Objects.requireNonNull(writeTx.execute(status -> registry.markReady(id, actual)), "ready");
+        ArtifactRecord ready = Objects.requireNonNull(writeTx.execute(_ -> registry.markReady(id, actual)), "ready");
         return new ImportResult.Imported(ready);
     }
 
@@ -143,9 +145,9 @@ public class ArtifactImporter {
     /** Removes the bytes and the row, and so the charge. A failure is logged: the row is {@code DELETING} and the start-up check finishes the removal. */
     private void discard(ArtifactId id) {
         try {
-            writeTx.executeWithoutResult(status -> registry.beginDelete(id));
+            writeTx.executeWithoutResult(_ -> registry.beginDelete(id));
             payloads.delete(id);
-            writeTx.executeWithoutResult(status -> registry.release(id, ReleaseReason.REFUSED));
+            writeTx.executeWithoutResult(_ -> registry.release(id, ReleaseReason.REFUSED));
         } catch (RuntimeException e) {
             LOG.warn("The imported artifact {} could not be discarded; the start-up check removes it", id.value(), e);
         }

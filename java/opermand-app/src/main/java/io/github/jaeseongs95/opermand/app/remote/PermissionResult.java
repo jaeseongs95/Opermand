@@ -51,7 +51,7 @@ public sealed interface PermissionResult permits PermissionResult.Applied, Permi
     }
 
     /**
-     * Nothing was sent: the connection failed, the time ran out or the owner cancelled first.
+     * Nothing was sent: the connection failed, the time ran out or the owner canceled first.
      *
      * @param cause why
      */

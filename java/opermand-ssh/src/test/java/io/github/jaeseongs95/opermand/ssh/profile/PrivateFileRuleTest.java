@@ -21,19 +21,23 @@ import org.junit.jupiter.api.io.TempDir;
 
 import io.github.jaeseongs95.opermand.app.storage.AclPrivateStorage;
 import io.github.jaeseongs95.opermand.app.storage.PosixPrivateStorage;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * What the product creates for itself (the file of known hosts and its folder) is private to its owner, and what exists is left as it is (decision; 2.x PF-04 and PF-05
  * refused a profile file that others could use, and 3.0 does not). The tests go through the file system of the machine they run on, whichever kind it is: the rule is chosen
  * by what the file store offers, so a volume with permission bits and an NTFS volume with an access control list are served by the same calls. The creation tests run on both
- * kinds; the tests that need one kind (the read-back of permission bits, the denial of an access control list) say so with {@code TestFiles#requireOrSkip}: without the property
- * {@code portal.test.require} they are skipped where the ability is missing, and a run that requires the ability (the Linux CI: {@code posix,links}) fails instead.
+ * kinds; the tests that need one kind (the read-back of permission bits, the denial of an access control list) declare {@code fs-*} tags and assert capability via
+ * {@code TestFiles#requireOrSkip} (excluded by Gradle where unsupported rather than skipped at runtime).
  */
+@VeridgerKind("SEC")
 class PrivateFileRuleTest {
 
     @TempDir
     Path directory;
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0845")
     @Test
     @DisplayName("a file made by the creator is empty and private to its owner, and so are the folders that it had to make, even below a folder that others may use")
     void newPathsAreOwnerOnly() throws IOException {
@@ -54,6 +58,7 @@ class PrivateFileRuleTest {
         TestFiles.assertNoEntryForOthers(file.getParent().getParent());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0846")
     @Test
     @DisplayName("a file and a folder that exist are left as they are, with their bytes, even when other accounts may use them")
     void existingPathsAreLeftAlone() throws IOException {
@@ -67,35 +72,38 @@ class PrivateFileRuleTest {
         assertThat(Files.readString(file)).isEqualTo("kept\n");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0847")
     @Test
     @DisplayName("several first starts that create the same new folder and file at the same moment all succeed (the one that loses a creation does not fail, and does not judge what the other made)")
     void severalCreationsOfTheSameFileAllSucceed() throws Exception {
         int threads = 8;
-        ExecutorService pool = Executors.newFixedThreadPool(threads);
-        try {
-            for (int round = 0; round < 25; round++) {
-                Path file = directory.resolve("round-" + round).resolve("inner").resolve("known_hosts");
-                CyclicBarrier together = new CyclicBarrier(threads);
-                List<Future<Void>> results = new ArrayList<>();
-                for (int thread = 0; thread < threads; thread++) {
-                    results.add(pool.submit(() -> {
-                        together.await();
-                        TestFiles.privateFiles().createPrivateFile(file);
-                        return null;
-                    }));
+        try (ExecutorService pool = Executors.newFixedThreadPool(threads)) {
+            try {
+                for (int round = 0; round < 25; round++) {
+                    Path file = directory.resolve("round-" + round).resolve("inner").resolve("known_hosts");
+                    CyclicBarrier together = new CyclicBarrier(threads);
+                    List<Future<Void>> results = new ArrayList<>();
+                    for (int thread = 0; thread < threads; thread++) {
+                        results.add(pool.submit(() -> {
+                            together.await();
+                            TestFiles.privateFiles().createPrivateFile(file);
+                            return null;
+                        }));
+                    }
+                    for (Future<Void> result : results) {
+                        result.get(); // an ExecutionException here is a creation that failed
+                    }
+                    assertThat(file).exists().isEmptyFile();
+                    TestFiles.assertOwnerOnly(file);
+                    TestFiles.assertOwnerOnly(file.getParent());
                 }
-                for (Future<Void> result : results) {
-                    result.get(); // an ExecutionException here is a creation that failed
-                }
-                assertThat(file).exists().isEmptyFile();
-                TestFiles.assertOwnerOnly(file);
-                TestFiles.assertOwnerOnly(file.getParent());
+            } finally {
+                pool.shutdownNow();
             }
-        } finally {
-            pool.shutdownNow();
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0848")
     @Test
     @DisplayName("a folder in the way of the file is not an error of the creator on any file system (Windows answers an access denial, not 'exists'): it is left as it is and judged by the caller")
     void aFolderInTheWayOfTheFileIsLeftForTheCaller() throws IOException {
@@ -107,6 +115,7 @@ class PrivateFileRuleTest {
         assertThat(Files.isRegularFile(folder)).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0849")
     @Test
     @DisplayName("a file store that no rule supports is refused with an IOException that says why, and nothing is created")
     void aFileStoreWithoutARuleIsRefused() {
@@ -116,13 +125,14 @@ class PrivateFileRuleTest {
         assertThat(file.getParent()).doesNotExist();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0850")
     @Test
     @Tag("fs-posix")
     @DisplayName("a file store that ignores the mode of what is created: the new folders and the new file are removed and the answer is an IOException (the read-back is the value of the test, see the case)")
     void newPathsWithWideRightsAreRemoved() throws IOException {
         TestFiles.requireOrSkip("posix", Files.getFileStore(directory).supportsFileAttributeView("posix"),
             "the file store of the test folder has no posix view (it is an NTFS volume); the Linux CI requires it (-Pportal.test.require=posix) and fails instead of skipping");
-        PrivateFiles ignoringModes = new PrivateFiles(List.of(new PosixPrivateStorage(path -> PosixFilePermissions.fromString("rwxr-xr-x"))));
+        PrivateFiles ignoringModes = new PrivateFiles(List.of(new PosixPrivateStorage(_ -> PosixFilePermissions.fromString("rwxr-xr-x"))));
         Path file = directory.resolve("outer").resolve("known_hosts");
 
         assertThatThrownBy(() -> ignoringModes.createPrivateFile(file)).isInstanceOf(IOException.class).hasMessageContaining("ignored the mode");
@@ -138,6 +148,7 @@ class PrivateFileRuleTest {
         assertThat(folder).as("a folder that existed is not touched").isDirectory();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0851")
     @Test
     @Tag("fs-acl")
     @DisplayName("when the list of a new folder or file cannot be set, what the call created is removed and the answer is an IOException (a real denial of the right to change the list)")
@@ -162,6 +173,7 @@ class PrivateFileRuleTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0852")
     @Test
     @Tag("fs-acl")
     @DisplayName("the folder that forbids changing the list is never locked itself: with the denial in place the account deletes it with what is below it; with the denial undone the same call works")
@@ -187,6 +199,7 @@ class PrivateFileRuleTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0853")
     @Test
     @Tag("fs-acl")
     @Tag("fs-acl-delete-blocked")
@@ -208,6 +221,7 @@ class PrivateFileRuleTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0854")
     @Test
     @Tag("fs-posix")
     @DisplayName("a file with wide rights that cannot be removed again (its folder is not writable) is named in the message and stays; nothing is claimed to be removed that was not")
@@ -217,7 +231,7 @@ class PrivateFileRuleTest {
         Path folder = Files.createDirectory(directory.resolve("parent"));
         Path file = folder.resolve("known_hosts");
         // The read-back is the test's value (wide rights); it also takes the write right of the folder away, so that the removal that follows fails (an account that is not root).
-        PosixPrivateStorage ignoringModes = new PosixPrivateStorage(path -> {
+        PosixPrivateStorage ignoringModes = new PosixPrivateStorage(_ -> {
             Files.setPosixFilePermissions(folder, PosixFilePermissions.fromString("r-x------"));
             return PosixFilePermissions.fromString("rw-rw-rw-");
         });
@@ -231,6 +245,7 @@ class PrivateFileRuleTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0855")
     @Test
     @Tag("fs-posix")
     @DisplayName("the read-back is of what the call created: a file and a folder that exist are not read at all, whatever their rights")

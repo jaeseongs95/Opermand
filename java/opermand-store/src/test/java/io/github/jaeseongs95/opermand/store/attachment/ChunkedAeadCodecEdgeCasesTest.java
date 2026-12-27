@@ -32,10 +32,13 @@ import org.junit.jupiter.api.io.TempDir;
 import io.github.jaeseongs95.opermand.store.TestStorage;
 import io.github.jaeseongs95.opermand.store.attachment.ChunkedAeadCodec.Scope;
 import io.github.jaeseongs95.opermand.store.attachment.CorruptedEncryptedPayloadException.Reason;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * Edge-case, boundary, and error-path tests for {@link ChunkedAeadCodec}.
  */
+@VeridgerKind("SEC")
 class ChunkedAeadCodecEdgeCasesTest {
 
     private static final Instant T0 = Instant.parse("2026-12-01T00:00:00Z");
@@ -45,6 +48,7 @@ class ChunkedAeadCodecEdgeCasesTest {
         return new AttachmentKeyring(dir.resolve("keyring").resolve("attachment.keys"), TestStorage.rules(), new SecureRandom(), Clock.fixed(T0, ZoneOffset.UTC));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0510")
     @Test
     @DisplayName("plaintextLengthOrRawSize handles empty files, valid PAE1 files, and corrupted files")
     void plaintextLengthOrRawSizeHandlesEmptyValidAndCorruptedFiles(@TempDir Path dir) throws IOException {
@@ -63,6 +67,7 @@ class ChunkedAeadCodecEdgeCasesTest {
         assertThat(codec.plaintextLengthOrRawSize(corrupt, Scope.ARTIFACT, FILE_ID)).isEqualTo(5L);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0511")
     @Test
     @DisplayName("plaintextLengthOrRawSize rejects directory links, NTFS junctions, and non-regular directories")
     void plaintextLengthOrRawSizeRejectsDirectoryLinksAndDirectories(@TempDir Path dir) throws Exception {
@@ -85,6 +90,7 @@ class ChunkedAeadCodecEdgeCasesTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0512")
     @Test
     @Tag("fs-links")
     @DisplayName("plaintextLengthOrRawSize rejects file symbolic links without following target")
@@ -100,6 +106,7 @@ class ChunkedAeadCodecEdgeCasesTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0513")
     @Test
     @DisplayName("append validates negative offset, mismatched offsets, and zero-length writes")
     void appendValidatesOffsetsAndEmptyPayload(@TempDir Path dir) throws IOException {
@@ -126,6 +133,7 @@ class ChunkedAeadCodecEdgeCasesTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0514")
     @Test
     @DisplayName("writeAll handles exact chunk-size multiple with zero trailing partial chunk")
     void writeAllHandlesExactChunkMultiple(@TempDir Path dir) throws IOException {
@@ -145,6 +153,7 @@ class ChunkedAeadCodecEdgeCasesTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0515")
     @Test
     @DisplayName("truncate handles empty files, no-op lengths, negative lengths, and over-length targets")
     void truncateHandlesBoundaryConditions(@TempDir Path dir) throws IOException {
@@ -169,6 +178,7 @@ class ChunkedAeadCodecEdgeCasesTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0516")
     @Test
     @DisplayName("readRange validates negative parameters, empty files, and out-of-bounds ranges")
     void readRangeValidatesBoundaries(@TempDir Path dir) throws IOException {
@@ -193,6 +203,7 @@ class ChunkedAeadCodecEdgeCasesTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0517")
     @Test
     @DisplayName("openDecryptingChannel supports empty files, zero-capacity reads, closed-channel rejection, and suppressed close failures")
     void openDecryptingChannelHandlesEmptyStreamAndLifecycleErrors(@TempDir Path dir) throws IOException {
@@ -201,14 +212,21 @@ class ChunkedAeadCodecEdgeCasesTest {
         Path empty = Files.createFile(dir.resolve("empty-stream.bin"));
         try (FileChannel ch = FileChannel.open(empty, StandardOpenOption.READ)) {
             ChunkedAeadCodec.DecryptedStream stream = codec.openDecryptingChannel(ch, Scope.ARTIFACT, FILE_ID);
-            assertThat(stream.plaintextLength()).isZero();
-            assertThat(stream.channel().isOpen()).isTrue();
-            assertThat(stream.channel().read(ByteBuffer.allocate(0))).isZero();
-            assertThat(stream.channel().read(ByteBuffer.allocate(8))).isEqualTo(-1);
-            stream.channel().close();
-            assertThat(stream.channel().isOpen()).isFalse();
-            assertThatThrownBy(() -> stream.channel().read(ByteBuffer.allocate(8)))
-                    .isInstanceOf(ClosedChannelException.class);
+            ReadableByteChannel decrypted = stream.channel();
+            try {
+                assertThat(stream.plaintextLength()).isZero();
+                assertThat(decrypted.isOpen()).isTrue();
+                assertThat(decrypted.read(ByteBuffer.allocate(0))).isZero();
+                assertThat(decrypted.read(ByteBuffer.allocate(8))).isEqualTo(-1);
+                decrypted.close();
+                assertThat(decrypted.isOpen()).isFalse();
+                assertThatThrownBy(() -> decrypted.read(ByteBuffer.allocate(8)))
+                        .isInstanceOf(ClosedChannelException.class);
+            } finally {
+                if (decrypted.isOpen()) {
+                    decrypted.close();
+                }
+            }
         }
 
         Path bad = Files.write(dir.resolve("bad-header.bin"), new byte[] {'B', 'A', 'D', '1'});
@@ -223,6 +241,7 @@ class ChunkedAeadCodecEdgeCasesTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0518")
     @Test
     @DisplayName("Rejects malformed headers: bad version, bad chunk size, zero key length, truncated key id, and unknown key")
     void rejectsMalformedHeadersAndUnknownKey(@TempDir Path dir) throws IOException {
@@ -252,6 +271,7 @@ class ChunkedAeadCodecEdgeCasesTest {
         assertHeaderError(codec, unknownKey, Reason.UNKNOWN_KEY);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0519")
     @Test
     @DisplayName("Rejects corrupted frame lengths, truncated trailing frames, and mid-read EOF")
     void rejectsCorruptedFrameFramingAndUnexpectedEof(@TempDir Path dir) throws IOException {
@@ -331,7 +351,8 @@ class ChunkedAeadCodecEdgeCasesTest {
                 java.util.Arrays.copyOf(finalizedRaw, finalizedRaw.length - ChunkedAeadCodec.FRAME_OVERHEAD_BYTES));
         try (FileChannel ch = FileChannel.open(missingSeal, StandardOpenOption.READ)) {
             assertThatThrownBy(() -> codec.plaintextLength(ch, Scope.OUTPUT_OUT, FILE_ID))
-                    .isInstanceOf(CorruptedEncryptedPayloadException.class);
+                    .isInstanceOfSatisfying(CorruptedEncryptedPayloadException.class,
+                        e -> assertThat(e.reason()).isIn(Reason.TRUNCATED_FRAME, Reason.AUTH_FAILED));
         }
         // Strip an entire full chunk while leaving header + seal intact -> seal AAD mismatch (AUTH_FAILED)
         Path droppedChunk = dir.resolve("dropped-chunk.bin");
@@ -367,6 +388,7 @@ class ChunkedAeadCodecEdgeCasesTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0520")
     @Test
     @DisplayName("Rejects out-of-range keyring ids and invalid cipher keys during encryption and decryption")
     void rejectsInvalidKeyIdLengthsAndInvalidCipherKeys(@TempDir Path dir) throws IOException {
@@ -405,6 +427,25 @@ class ChunkedAeadCodecEdgeCasesTest {
             goodCodec.append(ch, Scope.ARTIFACT, FILE_ID, 0L, new byte[] {1, 2, 3});
             assertThatThrownBy(() -> badKeyCodec.readRange(ch, Scope.ARTIFACT, FILE_ID, 0L, 3))
                     .isInstanceOfSatisfying(CorruptedEncryptedPayloadException.class, e -> assertThat(e.reason()).isEqualTo(Reason.INVALID_HEADER));
+        }
+
+        // Key id containing AAD delimiter '|' is rejected before writing header
+        AttachmentKeyring pipeKeyRing = stubKeyring(dir, "k|bad", validKey);
+        ChunkedAeadCodec pipeCodec = new ChunkedAeadCodec(pipeKeyRing, new SecureRandom());
+        Path f5 = dir.resolve("pipe-key.bin");
+        try (FileChannel ch = FileChannel.open(f5, StandardOpenOption.CREATE_NEW, StandardOpenOption.READ, StandardOpenOption.WRITE)) {
+            assertThatThrownBy(() -> pipeCodec.append(ch, Scope.ARTIFACT, FILE_ID, 0L, new byte[] {1}))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("|");
+        }
+
+        // Zero-progress FileChannel.write throws IOException instead of looping forever
+        Path f6 = dir.resolve("zero-write.bin");
+        try (FileChannel raw = FileChannel.open(f6, StandardOpenOption.CREATE_NEW, StandardOpenOption.READ, StandardOpenOption.WRITE);
+             FileChannel stuck = new ZeroWriteFileChannel(raw)) {
+            assertThatThrownBy(() -> goodCodec.append(stuck, Scope.ARTIFACT, FILE_ID, 0L, new byte[] {1, 2, 3}))
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining("no progress");
         }
     }
 
@@ -484,6 +525,17 @@ class ChunkedAeadCodecEdgeCasesTest {
         @Override
         public int read(ByteBuffer dst, long position) {
             return -1;
+        }
+    }
+
+    private static final class ZeroWriteFileChannel extends DelegatingFileChannel {
+        ZeroWriteFileChannel(FileChannel delegate) {
+            super(delegate);
+        }
+
+        @Override
+        public int write(ByteBuffer src, long position) {
+            return 0;
         }
     }
 }

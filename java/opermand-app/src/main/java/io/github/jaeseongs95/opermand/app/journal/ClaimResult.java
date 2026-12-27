@@ -18,7 +18,7 @@ public sealed interface ClaimResult permits ClaimResult.Claimed, ClaimResult.Not
         }
     }
 
-    /** The operation is no longer {@code QUEUED} at the expected version (cancelled, expired or claimed by another call). */
+    /** The operation is no longer {@code QUEUED} at the expected version (canceled, expired or claimed by another call). */
     record NotQueued() implements ClaimResult {
     }
 

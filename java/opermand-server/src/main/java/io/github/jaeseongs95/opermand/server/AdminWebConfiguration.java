@@ -8,6 +8,7 @@ import java.time.Clock;
 import java.util.Arrays;
 
 import jakarta.servlet.http.HttpSessionListener;
+import org.jspecify.annotations.NonNull;
 import org.springframework.boot.autoconfigure.ImportAutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
@@ -35,11 +36,13 @@ import org.springframework.context.annotation.Import;
 import org.springframework.core.env.Environment;
 import org.springframework.core.type.AnnotatedTypeMetadata;
 import org.springframework.scheduling.TaskScheduler;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.security.oauth2.client.registration.ClientRegistration;
 import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
 import org.springframework.security.oauth2.client.registration.ClientRegistrations;
 import org.springframework.security.oauth2.client.registration.InMemoryClientRegistrationRepository;
 
+import io.github.jaeseongs95.opermand.app.session.AdminSessionPruneService;
 import io.github.jaeseongs95.opermand.app.session.AdminSessionStore;
 import io.github.jaeseongs95.opermand.app.session.InMemoryAdminSessionStore;
 import io.github.jaeseongs95.opermand.server.config.BridgeProperties;
@@ -54,7 +57,9 @@ import io.github.jaeseongs95.opermand.app.oauth.OAuthConsentService;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthKeyAdminService;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthControlService;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthServerSettings;
-import io.github.jaeseongs95.opermand.web.admin.AdminApiConfiguration;
+import io.github.jaeseongs95.opermand.server.web.admin.AdminApiAssembly;
+import io.github.jaeseongs95.opermand.server.web.admin.AdminSecurityAssembly;
+import io.github.jaeseongs95.opermand.server.web.admin.AdminSecurityBeansAssembly;
 import io.github.jaeseongs95.opermand.web.admin.AdminRequestHelper;
 import io.github.jaeseongs95.opermand.web.admin.oauth.OAuthAdminController;
 import io.github.jaeseongs95.opermand.web.admin.oauth.OAuthControlController;
@@ -69,7 +74,6 @@ import io.github.jaeseongs95.opermand.domain.auth.AdminAuthMode;
 import io.github.jaeseongs95.opermand.web.security.AdminPersistentSessionService;
 import io.github.jaeseongs95.opermand.web.security.AdminRequestPolicy;
 import io.github.jaeseongs95.opermand.web.security.AdminRouteMatchers;
-import io.github.jaeseongs95.opermand.web.security.AdminSecurityConfiguration;
 import io.github.jaeseongs95.opermand.web.security.BearerTokenAuthenticationProvider;
 import io.github.jaeseongs95.opermand.web.security.BrowserSessionAdapter;
 import io.github.jaeseongs95.opermand.web.security.LoginRefusalRecorder;
@@ -79,17 +83,15 @@ import io.github.jaeseongs95.opermand.web.security.OwnerSubjectPolicy;
 import io.github.jaeseongs95.opermand.web.security.PreAuthSessionGuard;
 import io.github.jaeseongs95.opermand.web.security.SecurityRefusal;
 import io.github.jaeseongs95.opermand.web.security.SessionProbeController;
-import io.github.jaeseongs95.opermand.web.security.TokenAdminAuthMethod;
 import io.github.jaeseongs95.opermand.web.security.UiTicketSigner;
 import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
 import io.github.jaeseongs95.opermand.web.ui.WebUiAndReleaseConfiguration;
 
 /**
- * Admin child web context serving the admin API, authentication flows, and static UI on {@code 127.0.0.1:bridge.admin.port}
- *.
+ * Admin child web context serving the admin API, authentication flows, and static UI on {@code 127.0.0.1:bridge.admin.port}.
  *
  * <p>Uses explicit {@link ImportAutoConfiguration} only — never {@code @EnableAutoConfiguration} — so MCP server endpoints
- * and Actuator {@code /health} never activate on the admin port (review N14).
+ * and Actuator {@code /health} never activate on the admin port.
  */
 @Configuration(proxyBeanMethods = false)
 @ImportAutoConfiguration({
@@ -113,17 +115,15 @@ import io.github.jaeseongs95.opermand.web.ui.WebUiAndReleaseConfiguration;
     LoginThrottle.class,
     LoginRefusalRecorder.class,
     PreAuthSessionGuard.class,
-    BrowserSessionAdapter.class,
     AdminRequestPolicy.class,
     OwnerSubjectPolicy.class,
     UiTicketSigner.class,
     BearerTokenAuthenticationProvider.class,
-    TokenAdminAuthMethod.class,
-    OidcAdminAuthMethod.class,
     AdminRouteMatchers.class,
-    AdminSecurityConfiguration.class,
+    AdminSecurityBeansAssembly.class,
+    AdminSecurityAssembly.class,
     SessionProbeController.class,
-    AdminApiConfiguration.class,
+    AdminApiAssembly.class,
     WebUiAndReleaseConfiguration.class
 })
 public class AdminWebConfiguration {
@@ -159,10 +159,14 @@ public class AdminWebConfiguration {
     @ConditionalOnMissingBean(AdminPersistentSessionService.class)
     public AdminPersistentSessionService adminPersistentSessionService(
         WebSecuritySettings settings,
-        AdminSessionStore store,
-        Clock clock
+        ObjectProvider<AdminSessionStore> storeProvider,
+        Clock clock,
+        ObjectProvider<PlatformTransactionManager> transactionManagerProvider
     ) {
-        return new AdminPersistentSessionService(settings, store, clock);
+        AdminSessionStore store = storeProvider.getObject();
+        PlatformTransactionManager txManager = transactionManagerProvider.getIfAvailable();
+        AdminSessionPruneService pruneService = txManager != null ? new AdminSessionPruneService(store, txManager) : null;
+        return new AdminPersistentSessionService(settings, store, clock, pruneService);
     }
 
     @Bean
@@ -203,7 +207,7 @@ public class AdminWebConfiguration {
 
     /**
      * Registers the OIDC client exclusively in {@link AdminAuthMode#OIDC} mode with {@code redirect_uri} pinned to
-     * {@code BRIDGE_ADMIN_ORIGIN + "/login/oauth2/code/oidc"} and scope {@code openid} only (stage 4 design A.3, B-8a).
+     * {@code BRIDGE_ADMIN_ORIGIN + "/login/oauth2/code/oidc"} and scope {@code openid} only.
      */
     @Bean
     @Conditional(OidcModeCondition.class)
@@ -216,13 +220,20 @@ public class AdminWebConfiguration {
             .scope("openid");
         if (settings.oidcClientSecret() != null && settings.oidcClientSecret().length() > 0) {
             char[] revealed = settings.oidcClientSecret().reveal();
+            ByteBuffer buf = null;
+            byte[] bytes = null;
             try {
-                ByteBuffer buf = StandardCharsets.UTF_8.encode(CharBuffer.wrap(revealed));
-                byte[] bytes = new byte[buf.remaining()];
+                buf = StandardCharsets.UTF_8.encode(CharBuffer.wrap(revealed));
+                bytes = new byte[buf.remaining()];
                 buf.get(bytes);
                 builder.clientSecret(new String(bytes, StandardCharsets.UTF_8));
-                Arrays.fill(bytes, (byte) 0);
             } finally {
+                if (bytes != null) {
+                    Arrays.fill(bytes, (byte) 0);
+                }
+                if (buf != null && buf.hasArray()) {
+                    Arrays.fill(buf.array(), (byte) 0);
+                }
                 Arrays.fill(revealed, '\0');
             }
         }
@@ -231,7 +242,7 @@ public class AdminWebConfiguration {
 
     static final class OidcModeCondition implements Condition {
         @Override
-        public boolean matches(ConditionContext context, AnnotatedTypeMetadata metadata) {
+        public boolean matches(ConditionContext context, @NonNull AnnotatedTypeMetadata metadata) {
             String mode = context.getEnvironment().getProperty("bridge.admin.auth.mode", AdminAuthMode.WIRE_TOKEN);
             return AdminAuthMode.parse(mode) == AdminAuthMode.OIDC;
         }

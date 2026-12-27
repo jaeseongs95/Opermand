@@ -2,10 +2,10 @@ package io.github.jaeseongs95.opermand.desktop.session;
 
 import java.time.Instant;
 import java.util.Objects;
+import java.util.concurrent.Executor;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.core.task.TaskRejectedException;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 
 import io.github.jaeseongs95.opermand.app.desktop.DesktopLeaseBackend;
@@ -65,6 +65,7 @@ final class DesktopEndpointLifecycle {
     private final DesktopSessionCoordinator.ManagedXvncEndpointResolver xvncEndpointResolver;
 
     private final Object teardownLock = new Object();
+    private final Executor injectedTeardownExecutor;
     private ThreadPoolTaskExecutor asyncTeardownExecutor;
     private boolean executorShutdown;
 
@@ -79,6 +80,21 @@ final class DesktopEndpointLifecycle {
         DesktopRuntimeSettings settings,
         DesktopSessionCoordinator.ManagedXvncEndpointResolver xvncEndpointResolver
     ) {
+        this(targetSource, forwarder, rfbClientFactory, forwardRegistry, x11PreflightCheck, classifier, digester, settings, xvncEndpointResolver, null);
+    }
+
+    DesktopEndpointLifecycle(
+        TargetSource targetSource,
+        RemoteForwarder forwarder,
+        RfbClientFactory rfbClientFactory,
+        OwnedForwardRegistry forwardRegistry,
+        X11PreflightCheck x11PreflightCheck,
+        DesktopFailureClassifier classifier,
+        Digester digester,
+        DesktopRuntimeSettings settings,
+        DesktopSessionCoordinator.ManagedXvncEndpointResolver xvncEndpointResolver,
+        Executor injectedTeardownExecutor
+    ) {
         this.targetSource = Objects.requireNonNull(targetSource, "targetSource");
         this.forwarder = Objects.requireNonNull(forwarder, "forwarder");
         this.rfbClientFactory = Objects.requireNonNull(rfbClientFactory, "rfbClientFactory");
@@ -88,6 +104,7 @@ final class DesktopEndpointLifecycle {
         this.digester = Objects.requireNonNull(digester, "digester");
         this.settings = Objects.requireNonNull(settings, "settings");
         this.xvncEndpointResolver = Objects.requireNonNull(xvncEndpointResolver, "xvncEndpointResolver");
+        this.injectedTeardownExecutor = injectedTeardownExecutor;
     }
 
     ResolvedTarget requireTargetAt(TargetId targetId, TargetRevision expectedRevision) {
@@ -207,14 +224,24 @@ final class DesktopEndpointLifecycle {
             leaseExpiresAt
         );
 
-        RfbSessionOptions rfbOptions = new RfbSessionOptions(
-            endpoint.vncPassword() == null && settings.allowAttachedRfbNoneSecurity(),
-            settings.maxPixels(),
-            settings.connectTimeout(),
-            settings.observeTimeout(),
-            endpoint.vncPassword()
-        );
-        return rfbClientFactory.open(LOOPBACK_HOST, forward.localPort(), rfbOptions, cancelSource);
+        RfbSessionOptions rfbOptions;
+        try {
+            rfbOptions = new RfbSessionOptions(
+                endpoint.vncPassword() == null && settings.allowAttachedRfbNoneSecurity(),
+                settings.maxPixels(),
+                settings.connectTimeout(),
+                settings.observeTimeout(),
+                endpoint.vncPassword()
+            );
+            return rfbClientFactory.open(LOOPBACK_HOST, forward.localPort(), rfbOptions, cancelSource);
+        } catch (RuntimeException | Error ex) {
+            try {
+                forward.close();
+            } catch (RuntimeException | Error closeEx) {
+                ex.addSuppressed(closeEx);
+            }
+            throw ex;
+        }
     }
 
     void releaseEndpointSync(
@@ -242,14 +269,14 @@ final class DesktopEndpointLifecycle {
         if (endpoint == null) {
             return;
         }
-        ThreadPoolTaskExecutor executor = getOrCreateTeardownExecutor();
+        Executor executor = getOrCreateTeardownExecutor();
         if (executor == null) {
             LOG.debug("Skipping async managed Xvnc teardown for session {} because teardown executor is shut down", sessionId);
             return;
         }
         try {
             executor.execute(() -> releaseEndpointSync(target, targetRevision, endpoint, sessionId));
-        } catch (TaskRejectedException ex) {
+        } catch (java.util.concurrent.RejectedExecutionException ex) {
             LOG.warn("Async managed Xvnc teardown queue rejected session {}", sessionId, ex);
         }
     }
@@ -266,32 +293,39 @@ final class DesktopEndpointLifecycle {
         }
     }
 
-    private ThreadPoolTaskExecutor getOrCreateTeardownExecutor() {
+    private Executor getOrCreateTeardownExecutor() {
         synchronized (teardownLock) {
             if (executorShutdown) {
                 return null;
             }
+            if (injectedTeardownExecutor != null) {
+                return injectedTeardownExecutor;
+            }
             if (asyncTeardownExecutor == null) {
-                ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
-                executor.setCorePoolSize(TEARDOWN_CORE_THREADS);
-                executor.setMaxPoolSize(TEARDOWN_MAX_THREADS);
-                executor.setQueueCapacity(TEARDOWN_QUEUE_CAPACITY);
-                executor.setKeepAliveSeconds(TEARDOWN_KEEP_ALIVE_SECONDS);
-                executor.setAllowCoreThreadTimeOut(true);
-                executor.setDaemon(true);
-                executor.setThreadNamePrefix("desktop-teardown-");
-                executor.setWaitForTasksToCompleteOnShutdown(true);
-                executor.setAwaitTerminationSeconds(TEARDOWN_SHUTDOWN_WAIT_SECONDS);
-                executor.initialize();
-                asyncTeardownExecutor = executor;
+                asyncTeardownExecutor = createTeardownExecutor();
             }
             return asyncTeardownExecutor;
         }
     }
 
+    private static ThreadPoolTaskExecutor createTeardownExecutor() {
+        ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
+        executor.setCorePoolSize(TEARDOWN_CORE_THREADS);
+        executor.setMaxPoolSize(TEARDOWN_MAX_THREADS);
+        executor.setQueueCapacity(TEARDOWN_QUEUE_CAPACITY);
+        executor.setKeepAliveSeconds(TEARDOWN_KEEP_ALIVE_SECONDS);
+        executor.setAllowCoreThreadTimeOut(true);
+        executor.setDaemon(true);
+        executor.setThreadNamePrefix("desktop-teardown-");
+        executor.setWaitForTasksToCompleteOnShutdown(true);
+        executor.setAwaitTerminationSeconds(TEARDOWN_SHUTDOWN_WAIT_SECONDS);
+        executor.initialize();
+        return executor;
+    }
+
     private void verifyTargetBeforeDispatch(TargetId targetId, TargetRevision expectedRevision) {
         TargetLookup lookup = targetSource.lookup(targetId);
-        if (!(lookup instanceof TargetLookup.Found found) || !found.target().revision().equals(expectedRevision)) {
+        if (!(lookup instanceof TargetLookup.Found(var resolved)) || !resolved.revision().equals(expectedRevision)) {
             throw new DispatchRefusedException(
                 DispatchFailure.refused(DispatchReason.TARGET_CHANGED, DispatchStage.TARGET_GUARD)
             );

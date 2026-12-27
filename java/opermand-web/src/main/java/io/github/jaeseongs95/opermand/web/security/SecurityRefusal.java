@@ -9,14 +9,12 @@ import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
-import org.springframework.stereotype.Component;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
  * Renders the six {@link WebLayerErrorCode} security refusals as RFC 9457 {@code application/problem+json} responses
  * before any MVC controller executes.
  */
-@Component
 public class SecurityRefusal {
 
     private static final String ERROR_TYPE_PREFIX = "urn:opermand:error:";

@@ -1,5 +1,9 @@
 // Use cases: @Service and @Transactional classes, the port interfaces the adapters implement, the Clock / SecureRandom / digest beans, the events published
 // after commit, the scheduled work. It knows no MCP, no HTTP, no SSH library and no operating system.
+plugins {
+    id("opermand.product-module")
+}
+
 dependencies {
     api(project(":opermand-domain"))
     api("org.springframework:spring-context")
@@ -18,4 +22,13 @@ dependencies {
     // The use cases log through SLF4J like opermand-store and opermand-ssh (Principles 6); the version is the Boot BOM's. It is not an api dependency: no type of this module
     // exposes a Logger.
     implementation("org.slf4j:slf4j-api")
+}
+
+extensions.configure<org.sonarqube.gradle.SonarExtension> {
+    properties {
+        property(
+            "sonar.coverage.jacoco.xmlReportPaths",
+            layout.projectDirectory.file("../build/reports/jacoco/root/jacocoRootReport.xml").asFile.absolutePath
+        )
+    }
 }

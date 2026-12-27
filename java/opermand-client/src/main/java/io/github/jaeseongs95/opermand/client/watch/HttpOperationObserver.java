@@ -13,9 +13,12 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 
+import io.github.jaeseongs95.opermand.client.BearerTokens;
+import io.github.jaeseongs95.opermand.client.ClientHttpSupport;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -29,15 +32,15 @@ public final class HttpOperationObserver implements OperationObserver {
 
     public static final long MAX_SERVER_WAIT_MS = 60_000L;
     private static final long REQUEST_TIMEOUT_BUFFER_MS = 15_000L;
-    private static final Pattern HEX48 = Pattern.compile("^[a-f0-9]{48}$");
-    private static final Pattern OPERATION_KEY = Pattern.compile("^[A-Za-z0-9_.:-]{16,128}$");
+    private static final Pattern HEX48 = ClientHttpSupport.HEX48_PATTERN;
+    private static final Pattern OPERATION_KEY = ClientHttpSupport.OPERATION_KEY_PATTERN;
 
     private final HttpClient httpClient;
     private final JsonMapper jsonMapper;
     private final Function<URI, Map<String, String>> extraHeadersProvider;
 
     public HttpOperationObserver(HttpClient httpClient, JsonMapper jsonMapper) {
-        this(httpClient, jsonMapper, origin -> Map.of());
+        this(httpClient, jsonMapper, _ -> Map.of());
     }
 
     public HttpOperationObserver(
@@ -46,33 +49,33 @@ public final class HttpOperationObserver implements OperationObserver {
         Function<URI, Map<String, String>> extraHeadersProvider
     ) {
         this.httpClient = Objects.requireNonNull(httpClient, "httpClient");
-        this.jsonMapper = Objects.requireNonNull(jsonMapper, "jsonMapper");
+        this.jsonMapper = ClientHttpSupport.strictJsonMapper(Objects.requireNonNull(jsonMapper, "jsonMapper"));
         this.extraHeadersProvider = Objects.requireNonNull(extraHeadersProvider, "extraHeadersProvider");
     }
 
     @Override
     public ObservedOperation observeById(URI adminOrigin, String authorizationHeader, String requestId, long waitMs) {
         requireHttpOrigin(adminOrigin);
-        Objects.requireNonNull(authorizationHeader, "authorizationHeader");
+        String validAuth = BearerTokens.requireValidAuthorizationHeader(authorizationHeader);
         if (requestId == null || !HEX48.matcher(requestId).matches()) {
             throw new IllegalArgumentException("Operation id must be 48 lowercase hex characters: " + requestId);
         }
         long clampedWait = Math.clamp(waitMs, 0L, MAX_SERVER_WAIT_MS);
         URI uri = resolveEndpoint(adminOrigin, "/api/" + requestId + "?observe=1&waitMs=" + clampedWait);
-        return executeObserve(adminOrigin, uri, authorizationHeader, clampedWait);
+        return executeObserve(adminOrigin, uri, validAuth, clampedWait);
     }
 
     @Override
     public ObservedOperation observeByKey(URI adminOrigin, String authorizationHeader, String operationKey, long waitMs) {
         requireHttpOrigin(adminOrigin);
-        Objects.requireNonNull(authorizationHeader, "authorizationHeader");
+        String validAuth = BearerTokens.requireValidAuthorizationHeader(authorizationHeader);
         if (operationKey == null || !OPERATION_KEY.matcher(operationKey).matches()) {
             throw new IllegalArgumentException("Invalid operationKey format: " + operationKey);
         }
         long clampedWait = Math.clamp(waitMs, 0L, MAX_SERVER_WAIT_MS);
         String encodedKey = URLEncoder.encode(operationKey, StandardCharsets.UTF_8);
         URI uri = resolveEndpoint(adminOrigin, "/api/operations/by-key?operationKey=" + encodedKey + "&waitMs=" + clampedWait);
-        return executeObserve(adminOrigin, uri, authorizationHeader, clampedWait);
+        return executeObserve(adminOrigin, uri, validAuth, clampedWait);
     }
 
     @Override
@@ -83,35 +86,22 @@ public final class HttpOperationObserver implements OperationObserver {
         long waitMs
     ) {
         requireHttpOrigin(adminOrigin);
-        Objects.requireNonNull(authorizationHeader, "authorizationHeader");
+        String validAuth = BearerTokens.requireValidAuthorizationHeader(authorizationHeader);
         Objects.requireNonNull(targets, "targets");
         if (targets.isEmpty()) {
             return new BatchWatchResult(true, List.of(), false);
         }
         long clampedWait = Math.clamp(waitMs, 0L, MAX_SERVER_WAIT_MS);
         URI uri = resolveEndpoint(adminOrigin, "/api/operations/watch");
-        List<Map<String, Object>> payloadItems = new ArrayList<>(targets.size());
-        for (BatchWatchTarget target : targets) {
-            Map<String, Object> item = new LinkedHashMap<>();
-            if (target.id() != null && !target.id().isBlank()) {
-                item.put("id", target.id());
-            } else {
-                item.put("operationKey", target.operationKey());
-            }
-            item.put("afterVersion", Math.max(0L, target.afterVersion()));
-            payloadItems.add(item);
-        }
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("items", payloadItems);
-        body.put("waitMs", clampedWait);
+        Map<String, Object> body = buildBatchWatchRequestBody(targets, clampedWait);
         String jsonBody = jsonMapper.writeValueAsString(body);
 
-        HttpResponse<String> response = sendRequestWithCfRefresh(adminOrigin, uri, authorizationHeader, clampedWait, jsonBody);
+        HttpResponse<String> response = sendRequestWithCfRefresh(adminOrigin, uri, validAuth, clampedWait, jsonBody);
         int status = response.statusCode();
         if (status == 404 || status == 405) {
             return new BatchWatchResult(false, List.of(), false);
         }
-        JsonNode root = tryParseJson(response.body());
+        JsonNode root = tryParseJson(response.body()).orElse(null);
         if (status < 200 || status >= 300) {
             String errorCode = status == 302 ? "CLOUDFLARE_ACCESS_AUTH_REQUIRED" : extractErrorCode(root, status);
             boolean retryable = status == 302 || status == 429 || status >= 500;
@@ -152,10 +142,28 @@ public final class HttpOperationObserver implements OperationObserver {
         return new BatchWatchResult(true, List.copyOf(parsedItems), timedOut);
     }
 
+    private static Map<String, Object> buildBatchWatchRequestBody(List<BatchWatchTarget> targets, long clampedWait) {
+        List<Map<String, Object>> payloadItems = new ArrayList<>(targets.size());
+        for (BatchWatchTarget target : targets) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            if (target.id() != null && !target.id().isBlank()) {
+                item.put("id", target.id());
+            } else {
+                item.put("operationKey", target.operationKey());
+            }
+            item.put("afterVersion", Math.max(0L, target.afterVersion()));
+            payloadItems.add(item);
+        }
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("items", payloadItems);
+        body.put("waitMs", clampedWait);
+        return body;
+    }
+
     private ObservedOperation executeObserve(URI adminOrigin, URI uri, String authorizationHeader, long waitMs) {
         HttpResponse<String> response = sendRequestWithCfRefresh(adminOrigin, uri, authorizationHeader, waitMs, null);
         int status = response.statusCode();
-        JsonNode root = tryParseJson(response.body());
+        JsonNode root = tryParseJson(response.body()).orElse(null);
         if (status < 200 || status >= 300) {
             String errorCode = status == 302 ? "CLOUDFLARE_ACCESS_AUTH_REQUIRED" : extractErrorCode(root, status);
             boolean retryable = status == 302 || status == 429 || status >= 500;
@@ -218,16 +226,16 @@ public final class HttpOperationObserver implements OperationObserver {
         long waitMs,
         String postJsonBody
     ) {
+        String validAuth = BearerTokens.requireValidAuthorizationHeader(authorizationHeader);
         HttpRequest.Builder builder = HttpRequest.newBuilder(uri)
-            .header("Authorization", authorizationHeader)
             .header("Accept", "application/json")
             .timeout(Duration.ofMillis(waitMs + REQUEST_TIMEOUT_BUFFER_MS));
-        Map<String, String> extraHeaders = extraHeadersProvider.apply(adminOrigin);
-        if (extraHeaders != null) {
-            for (Map.Entry<String, String> entry : extraHeaders.entrySet()) {
-                builder.header(entry.getKey(), entry.getValue());
-            }
+        try {
+            builder.header("Authorization", validAuth);
+        } catch (IllegalArgumentException ex) {
+            throw new IllegalArgumentException("Invalid Authorization header");
         }
+        HTTP_SUPPORT.applySafeExtraHeaders(builder, adminOrigin, extraHeadersProvider);
         if (postJsonBody != null) {
             builder.header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(postJsonBody, StandardCharsets.UTF_8));
@@ -235,23 +243,28 @@ public final class HttpOperationObserver implements OperationObserver {
             builder.GET();
         }
         try {
-            return httpClient.send(builder.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            return httpClient.send(
+                builder.build(),
+                HTTP_SUPPORT.boundedUtf8BodyHandler(ClientHttpSupport.DEFAULT_MAX_RESPONSE_BYTES)
+            );
         } catch (IOException ex) {
-            throw new OperationObserveException(0, "NETWORK_ERROR", true, "Observe HTTP request failed: " + ex.getMessage(), ex);
+            String detail = BearerTokens.sanitizeExceptionMessage(ex.getMessage());
+            String reason = (detail != null && !detail.isBlank()) ? detail : ex.getClass().getSimpleName();
+            throw new OperationObserveException(0, "NETWORK_ERROR", true, "Observe HTTP request failed: " + reason, ex);
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             throw new OperationObserveException(0, "INTERRUPTED", false, "Observe HTTP request interrupted", ex);
         }
     }
 
-    private JsonNode tryParseJson(String body) {
+    private Optional<JsonNode> tryParseJson(String body) {
         if (body == null || body.isBlank()) {
-            return null;
+            return Optional.empty();
         }
         try {
-            return jsonMapper.readTree(body);
+            return Optional.ofNullable(jsonMapper.readTree(body));
         } catch (JacksonException ex) {
-            return null;
+            return Optional.empty();
         }
     }
 
@@ -289,20 +302,10 @@ public final class HttpOperationObserver implements OperationObserver {
         return child != null && child.isString() && !child.stringValue().isBlank() ? child.stringValue() : null;
     }
 
+    private static final ClientHttpSupport HTTP_SUPPORT = new ClientHttpSupport();
+
     private static void requireHttpOrigin(URI origin) {
-        Objects.requireNonNull(origin, "adminOrigin");
-        String scheme = origin.getScheme();
-        if ("https".equalsIgnoreCase(scheme)) {
-            return;
-        }
-        if ("http".equalsIgnoreCase(scheme)) {
-            String host = origin.getHost();
-            if ("localhost".equalsIgnoreCase(host) || "127.0.0.1".equals(host) || "::1".equals(host) || "[::1]".equals(host)) {
-                return;
-            }
-            throw new IllegalArgumentException("Non-loopback origins must use https: " + origin);
-        }
-        throw new IllegalArgumentException("adminOrigin must use http (loopback only) or https scheme");
+        HTTP_SUPPORT.requireHttpOrigin(origin);
     }
 
     private static URI resolveEndpoint(URI origin, String pathAndQuery) {

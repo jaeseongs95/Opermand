@@ -14,15 +14,19 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import io.github.jaeseongs95.opermand.web.presentation.SourceOffer;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
- * & verifies {@code mcp/server.json} instructions templating with {@link SourceOffer}
+ * Verifies {@code mcp/server.json} instructions templating with {@link SourceOffer}
  * and the {@link CardResource} MCP Apps URI, MIME type, and CSP {@code _meta}.
  */
+@VeridgerKind("INT")
 class McpServerInfoTest {
 
     private final JsonMapper json = JsonMapper.builder().build();
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0409")
     @Test
     @DisplayName("server instructions substitute {sourceUrl} cleanly and card resource matches baseline CSP _meta")
     void serverInstructionsAndCardResourceMatchBaseline() {
@@ -30,7 +34,7 @@ class McpServerInfoTest {
         CardResource card = new CardResource();
         McpToolCatalog catalog = new McpToolCatalog(json, card, offer);
 
-        JsonNode baselineServer = read("contract/mcp/server.json");
+        JsonNode baselineServer = readServerJson();
         String expectedInstructions = baselineServer.path("instructions").asString()
             .replace("{sourceUrl}", "https://example.org/custom-source");
 
@@ -51,7 +55,8 @@ class McpServerInfoTest {
         assertThat(actualMeta).isEqualTo(baselineServer.path("resources").get(0).path("contents").path("_meta"));
     }
 
-    private JsonNode read(String resource) {
+    private JsonNode readServerJson() {
+        String resource = "contract/mcp/server.json";
         try (InputStream in = McpServerInfoTest.class.getClassLoader().getResourceAsStream(resource)) {
             assertThat(in).as("%s on classpath", resource).isNotNull();
             return json.readTree(in);

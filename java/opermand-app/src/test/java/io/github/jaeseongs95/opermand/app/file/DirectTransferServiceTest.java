@@ -96,7 +96,10 @@ import io.github.jaeseongs95.opermand.domain.target.TtyMode;
 import io.github.jaeseongs95.opermand.domain.target.WindowsRuntime;
 import io.github.jaeseongs95.opermand.domain.text.CommandText;
 import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class DirectTransferServiceTest {
 
     private static final Instant NOW = Instant.parse("2026-11-17T00:00:00Z");
@@ -149,6 +152,7 @@ class DirectTransferServiceTest {
             StagingTimes.defaults(), DIGESTER, fixedOpIds(), CLOCK, admission, journal);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4007")
     @Test
     @DisplayName("beginUpload enforces maintenance, handles 9-arg overload, stale key cache, and transfer begin mismatch branches")
     void beginUploadHandlesMaintenanceOverloadAndConflictBranches() {
@@ -160,7 +164,7 @@ class DirectTransferServiceTest {
             .isEqualTo(ArtifactErrorCode.ARTIFACT_MAINTENANCE);
 
         when(maintenance.occupied()).thenReturn(false);
-        ArtifactRecord created = transferUploadRecord(OWNER, ArtifactState.STAGING, 5L, 0L, 0,
+        ArtifactRecord created = transferUploadRecord(ArtifactState.STAGING, 5L, 0L, 0,
             new ContentDigest.Pending(), new ArtifactSubmission.NotSubmitted(), ArtifactRetention.RELEASABLE, NOW.plusSeconds(600));
         when(registry.reserve(any(), any(), any())).thenReturn(new ArtifactReservation.Reserved(ART_ID));
         when(registry.find(ART_ID)).thenReturn(Optional.of(created));
@@ -221,6 +225,7 @@ class DirectTransferServiceTest {
             .isEqualTo(new DirectTransferService.DirectBegin.Begun(keyedCreated));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4008")
     @Test
     @DisplayName("appendChunk validates chunk size limits, prior chunk conflicts, non-transfer origins, and wrong direction")
     void appendChunkValidatesBoundsPriorChunksAndTransferOrigin() {
@@ -234,7 +239,7 @@ class DirectTransferServiceTest {
             .extracting(e -> ((RequestRefusedException) e).code())
             .isEqualTo(ArtifactErrorCode.INVALID_ARTIFACT_CHUNK);
 
-        ArtifactRecord staging = transferUploadRecord(OWNER, ArtifactState.STAGING, 10L, 5L, 1,
+        ArtifactRecord staging = transferUploadRecord(ArtifactState.STAGING, 10L, 5L, 1,
             new ContentDigest.Pending(), new ArtifactSubmission.NotSubmitted(), ArtifactRetention.RELEASABLE, NOW.plusSeconds(600));
         when(registry.find(ART_ID)).thenReturn(Optional.of(staging));
 
@@ -282,21 +287,22 @@ class DirectTransferServiceTest {
             .isEqualTo(ArtifactErrorCode.ARTIFACT_NOT_FOUND);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4009")
     @Test
     @DisplayName("status checks submitted operation owner, retention expiry, and missing journal")
     void statusChecksOperationOwnerExpiryAndMissingJournal() {
-        ArtifactRecord submittedRec = transferUploadRecord(OWNER, ArtifactState.READY, 5L, 5L, 1,
+        ArtifactRecord submittedRec = transferUploadRecord(ArtifactState.READY, 5L, 5L, 1,
             new ContentDigest.Sealed(DIGEST), new ArtifactSubmission.SubmittedAs(OP_ID), ArtifactRetention.PINNED, NOW.minusSeconds(10));
         when(registry.find(ART_ID)).thenReturn(Optional.of(submittedRec));
 
-        Operation otherOwnerOp = commandOperation(OP_ID, OTHER_OWNER);
+        Operation otherOwnerOp = commandOperation(OTHER_OWNER);
         when(journal.find(OP_ID)).thenReturn(Optional.of(otherOwnerOp));
         assertThatThrownBy(() -> service.status(ART_ID, OWNER))
             .isInstanceOf(RequestRefusedException.class)
             .extracting(e -> ((RequestRefusedException) e).code())
             .isEqualTo(ArtifactErrorCode.ARTIFACT_NOT_FOUND);
 
-        Operation sameOwnerOp = commandOperation(OP_ID, OWNER);
+        Operation sameOwnerOp = commandOperation(OWNER);
         when(journal.find(OP_ID)).thenReturn(Optional.of(sameOwnerOp));
         DirectTransferService.TransferStatusView heldView = service.status(ART_ID, OWNER);
         assertThat(heldView.operation()).isSameAs(sameOwnerOp);
@@ -306,19 +312,20 @@ class DirectTransferServiceTest {
         DirectTransferService.TransferStatusView noOpView = service.status(ART_ID, OWNER);
         assertThat(noOpView.operation()).isNull();
 
-        ArtifactRecord expiredRec = transferUploadRecord(OWNER, ArtifactState.STAGING, 5L, 0L, 0,
+        ArtifactRecord expiredRec = transferUploadRecord(ArtifactState.STAGING, 5L, 0L, 0,
             new ContentDigest.Pending(), new ArtifactSubmission.NotSubmitted(), ArtifactRetention.RELEASABLE, NOW.minusSeconds(1));
         when(registry.find(ART_ID)).thenReturn(Optional.of(expiredRec));
         assertThat(service.status(ART_ID).expired()).isTrue();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4010")
     @Test
     @DisplayName("finishUpload covers owner check on submitted op, unassigned destination, READY/DELETING states, zero-byte hash, IO error, and unavailable ports")
     void finishUploadCoversAllEdgePaths() {
-        ArtifactRecord submittedRec = transferUploadRecord(OWNER, ArtifactState.READY, 5L, 5L, 1,
+        ArtifactRecord submittedRec = transferUploadRecord(ArtifactState.READY, 5L, 5L, 1,
             new ContentDigest.Sealed(DIGEST), new ArtifactSubmission.SubmittedAs(OP_ID), ArtifactRetention.RELEASABLE, NOW.plusSeconds(600));
         when(registry.find(ART_ID)).thenReturn(Optional.of(submittedRec));
-        when(journal.find(OP_ID)).thenReturn(Optional.of(commandOperation(OP_ID, OTHER_OWNER)));
+        when(journal.find(OP_ID)).thenReturn(Optional.of(commandOperation(OTHER_OWNER)));
 
         assertThatThrownBy(() -> service.finishUpload(ART_ID, OWNER, true))
             .isInstanceOf(RequestRefusedException.class)
@@ -337,7 +344,7 @@ class DirectTransferServiceTest {
             .extracting(e -> ((RequestRefusedException) e).code())
             .isEqualTo(ArtifactErrorCode.ARTIFACT_INTERNAL_ERROR);
 
-        ArtifactRecord deleting = transferUploadRecord(OWNER, ArtifactState.DELETING, 5L, 5L, 1,
+        ArtifactRecord deleting = transferUploadRecord(ArtifactState.DELETING, 5L, 5L, 1,
             new ContentDigest.Sealed(DIGEST), new ArtifactSubmission.NotSubmitted(), ArtifactRetention.RELEASABLE, NOW.plusSeconds(600));
         when(registry.find(ART_ID)).thenReturn(Optional.of(deleting));
         assertThatThrownBy(() -> service.finishUpload(ART_ID, OWNER))
@@ -345,15 +352,15 @@ class DirectTransferServiceTest {
             .extracting(e -> ((RequestRefusedException) e).code())
             .isEqualTo(ArtifactErrorCode.ARTIFACT_NOT_READY);
 
-        ArtifactRecord zeroByteStaging = transferUploadRecord(OWNER, ArtifactState.STAGING, 0L, 0L, 0,
+        ArtifactRecord zeroByteStaging = transferUploadRecord(ArtifactState.STAGING, 0L, 0L, 0,
             new ContentDigest.Pending(), new ArtifactSubmission.NotSubmitted(), ArtifactRetention.PINNED, NOW.minusSeconds(10));
         Digest emptyDigest = DIGESTER.digest(new byte[0]);
-        ArtifactRecord zeroByteReady = transferUploadRecord(OWNER, ArtifactState.READY, 0L, 0L, 0,
+        ArtifactRecord zeroByteReady = transferUploadRecord(ArtifactState.READY, 0L, 0L, 0,
             new ContentDigest.Sealed(emptyDigest), new ArtifactSubmission.NotSubmitted(), ArtifactRetention.PINNED, NOW.minusSeconds(10));
         when(registry.find(ART_ID)).thenReturn(Optional.of(zeroByteStaging));
         when(registry.markReady(ART_ID, emptyDigest)).thenReturn(zeroByteReady);
         when(admission.admit(any(), any())).thenReturn(OP_ID);
-        Operation admittedOp = commandOperation(OP_ID, OWNER);
+        Operation admittedOp = commandOperation(OWNER);
         when(journal.find(OP_ID)).thenReturn(Optional.of(admittedOp));
         assertThat(service.finishUpload(ART_ID, OWNER)).isSameAs(admittedOp);
 
@@ -361,19 +368,66 @@ class DirectTransferServiceTest {
         when(registry.find(ART_ID)).thenReturn(Optional.of(zeroByteReady));
         assertThat(service.finishUpload(ART_ID, OWNER)).isSameAs(admittedOp);
 
-        // hashStoredBytes early EOF and IOException
-        ArtifactRecord fiveByteStaging = transferUploadRecord(OWNER, ArtifactState.STAGING, 5L, 5L, 1,
+        // hashStoredBytes early EOF, zero-progress read, and IOException all fail closed with ARTIFACT_STORAGE_IO_ERROR
+        ArtifactRecord fiveByteStaging = transferUploadRecord(ArtifactState.STAGING, 5L, 5L, 1,
             new ContentDigest.Pending(), new ArtifactSubmission.NotSubmitted(), ArtifactRetention.RELEASABLE, NOW.plusSeconds(600));
         when(registry.find(ART_ID)).thenReturn(Optional.of(fiveByteStaging));
         when(payloads.open(ART_ID)).thenReturn(new PayloadRead(Channels.newChannel(new ByteArrayInputStream("ab".getBytes(StandardCharsets.UTF_8))), 2L));
-        when(registry.markReady(ART_ID, DIGESTER.digest("ab".getBytes(StandardCharsets.UTF_8)))).thenReturn(zeroByteReady);
-        assertThat(service.finishUpload(ART_ID, OWNER)).isSameAs(admittedOp);
+        assertThatThrownBy(() -> service.finishUpload(ART_ID, OWNER))
+            .isInstanceOf(RequestRefusedException.class)
+            .extracting(e -> ((RequestRefusedException) e).code())
+            .isEqualTo(ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR);
+
+        ReadableByteChannel zeroReadChannel = new ReadableByteChannel() {
+            @Override
+            public int read(ByteBuffer dst) {
+                return 0;
+            }
+
+            @Override
+            public boolean isOpen() {
+                return true;
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+        when(payloads.open(ART_ID)).thenReturn(new PayloadRead(zeroReadChannel, 5L));
+        assertThatThrownBy(() -> service.finishUpload(ART_ID, OWNER))
+            .isInstanceOf(RequestRefusedException.class)
+            .extracting(e -> ((RequestRefusedException) e).code())
+            .isEqualTo(ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR);
 
         when(payloads.open(ART_ID)).thenReturn(new PayloadRead(failingReadChannel(), 5L));
         assertThatThrownBy(() -> service.finishUpload(ART_ID, OWNER))
             .isInstanceOf(RequestRefusedException.class)
             .extracting(e -> ((RequestRefusedException) e).code())
             .isEqualTo(ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR);
+
+        // Extra bytes beyond declared size fail closed both in a single read and across subsequent reads
+        when(payloads.open(ART_ID)).thenReturn(new PayloadRead(new ChunkedReadableChannel("abcdef".getBytes(StandardCharsets.UTF_8), 16), 6L));
+        assertThatThrownBy(() -> service.finishUpload(ART_ID, OWNER))
+            .isInstanceOfSatisfying(RequestRefusedException.class,
+                ex -> assertThat(ex.code()).isEqualTo(ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR));
+        when(payloads.open(ART_ID)).thenReturn(new PayloadRead(new ChunkedReadableChannel("abcdef".getBytes(StandardCharsets.UTF_8), 5), 6L));
+        assertThatThrownBy(() -> service.finishUpload(ART_ID, OWNER))
+            .isInstanceOfSatisfying(RequestRefusedException.class,
+                ex -> assertThat(ex.code()).isEqualTo(ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR));
+
+        // readRange and skipFully reject zero-progress read() == 0 instead of returning truncated empty pages
+        Operation completedDownload = completedDownloadOperation();
+        ArtifactRecord downloadReady = downloadArtifact(ArtifactState.READY, 10L, new ContentDigest.Sealed(DIGEST));
+        when(journal.find(OP_ID)).thenReturn(Optional.of(completedDownload));
+        when(registry.findByOperation(OP_ID)).thenReturn(Optional.of(downloadReady));
+        when(payloads.open(ART_ID)).thenReturn(new PayloadRead(zeroReadChannel, 10L));
+        assertThatThrownBy(() -> service.readDownloadPage(OP_ID, 0L, 10))
+            .isInstanceOfSatisfying(RequestRefusedException.class,
+                ex -> assertThat(ex.code()).isEqualTo(ArtifactErrorCode.ARTIFACT_READ_UNAVAILABLE));
+        when(payloads.open(ART_ID)).thenReturn(new PayloadRead(zeroReadChannel, 10L));
+        assertThatThrownBy(() -> service.readDownloadPage(OP_ID, 4L, 6))
+            .isInstanceOfSatisfying(RequestRefusedException.class,
+                ex -> assertThat(ex.code()).isEqualTo(ArtifactErrorCode.ARTIFACT_READ_UNAVAILABLE));
 
         // Unavailable admission / journal providers
         DirectTransferService noAdmission = new DirectTransferService(registry, payloads, maintenance, targets, platforms,
@@ -393,6 +447,7 @@ class DirectTransferServiceTest {
             .isEqualTo(RequestErrorCode.OPERATIONS_UNAVAILABLE);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4011")
     @Test
     @DisplayName("readDownloadPage, requireVerifiedDownload, and parseRemotePath cover range limits, state guards, seekable and non-seekable skipping, EOF, and IO errors")
     void downloadReadingAndPathParsingCoverAllBranches() throws IOException {
@@ -415,18 +470,22 @@ class DirectTransferServiceTest {
             .extracting(e -> ((RequestRefusedException) e).code())
             .isEqualTo(ArtifactErrorCode.ARTIFACT_INVALID_RANGE);
 
-        Operation nonDownloadOp = commandOperation(OP_ID, OWNER);
+        Operation nonDownloadOp = commandOperation(OWNER);
         when(journal.find(OP_ID)).thenReturn(Optional.of(nonDownloadOp));
         assertThatThrownBy(() -> service.readDownloadPage(OP_ID, 0L, 10))
             .isInstanceOf(RequestRefusedException.class)
             .extracting(e -> ((RequestRefusedException) e).code())
             .isEqualTo(ArtifactErrorCode.ARTIFACT_NOT_READY);
-        assertThatThrownBy(() -> service.requireVerifiedDownload(OP_ID))
+        assertThatThrownBy(() -> {
+            try (DirectTransferService.VerifiedDownload _ = service.requireVerifiedDownload(OP_ID)) {
+                org.assertj.core.api.Assertions.fail("Expected RequestRefusedException");
+            }
+        })
             .isInstanceOf(RequestRefusedException.class)
             .extracting(e -> ((RequestRefusedException) e).code())
             .isEqualTo(ArtifactErrorCode.ARTIFACT_NOT_READY);
 
-        Operation completedDownload = completedDownloadOperation(OP_ID, OWNER);
+        Operation completedDownload = completedDownloadOperation();
         when(journal.find(OP_ID)).thenReturn(Optional.of(completedDownload));
 
         ArtifactRecord unsealedArtifact = downloadArtifact(ArtifactState.READY, 10L, new ContentDigest.Pending());
@@ -435,7 +494,11 @@ class DirectTransferServiceTest {
             .isInstanceOf(RequestRefusedException.class)
             .extracting(e -> ((RequestRefusedException) e).code())
             .isEqualTo(ArtifactErrorCode.ARTIFACT_NOT_READY);
-        assertThatThrownBy(() -> service.requireVerifiedDownload(OP_ID))
+        assertThatThrownBy(() -> {
+            try (DirectTransferService.VerifiedDownload _ = service.requireVerifiedDownload(OP_ID)) {
+                org.assertj.core.api.Assertions.fail("Expected RequestRefusedException");
+            }
+        })
             .isInstanceOf(RequestRefusedException.class)
             .extracting(e -> ((RequestRefusedException) e).code())
             .isEqualTo(ArtifactErrorCode.ARTIFACT_NOT_READY);
@@ -446,7 +509,11 @@ class DirectTransferServiceTest {
             .isInstanceOf(RequestRefusedException.class)
             .extracting(e -> ((RequestRefusedException) e).code())
             .isEqualTo(ArtifactErrorCode.ARTIFACT_NOT_READY);
-        assertThatThrownBy(() -> service.requireVerifiedDownload(OP_ID))
+        assertThatThrownBy(() -> {
+            try (DirectTransferService.VerifiedDownload _ = service.requireVerifiedDownload(OP_ID)) {
+                org.assertj.core.api.Assertions.fail("Expected RequestRefusedException");
+            }
+        })
             .isInstanceOf(RequestRefusedException.class)
             .extracting(e -> ((RequestRefusedException) e).code())
             .isEqualTo(ArtifactErrorCode.ARTIFACT_NOT_READY);
@@ -456,6 +523,8 @@ class DirectTransferServiceTest {
         when(registry.findByOperation(OP_ID)).thenReturn(Optional.of(readyTen));
         ArtifactPage emptyAtEof = service.readDownloadPage(OP_ID, 10L, 5);
         assertThat(emptyAtEof.bytes()).isZero();
+        assertThat(emptyAtEof.nextOffset()).isEqualTo(10L);
+        assertThat(emptyAtEof.data()).isEmpty();
         assertThat(emptyAtEof.eof()).isTrue();
 
         // SeekableByteChannel skip
@@ -463,6 +532,8 @@ class DirectTransferServiceTest {
         when(payloads.open(ART_ID)).thenReturn(new PayloadRead(new InMemorySeekableChannel(content), content.length));
         ArtifactPage seeked = service.readDownloadPage(OP_ID, 4L, 3);
         assertThat(new String(java.util.Base64.getDecoder().decode(seeked.data()), StandardCharsets.UTF_8)).isEqualTo("456");
+        assertThat(seeked.bytes()).isEqualTo(3);
+        assertThat(seeked.nextOffset()).isEqualTo(7L);
         assertThat(seeked.eof()).isFalse();
 
         // Non-seekable ReadableByteChannel skip with short chunks + short read loop + early EOF
@@ -475,11 +546,37 @@ class DirectTransferServiceTest {
         when(payloads.open(ART_ID)).thenReturn(new PayloadRead(new ChunkedReadableChannel(big, 4096), big.length));
         ArtifactPage nonSeekablePage = service.readDownloadPage(OP_ID, 17000L, 100);
         assertThat(nonSeekablePage.bytes()).isEqualTo(100);
+        assertThat(nonSeekablePage.nextOffset()).isEqualTo(17100L);
+        assertThat(nonSeekablePage.eof()).isFalse();
+        assertThat(java.util.Base64.getDecoder().decode(nonSeekablePage.data()))
+            .isEqualTo(java.util.Arrays.copyOfRange(big, 17000, 17100));
 
-        // Non-seekable early EOF during skip and during read
+        // Non-seekable early EOF during skip and during read fails closed instead of returning empty/short pages with eof=false
         when(payloads.open(ART_ID)).thenReturn(new PayloadRead(new ChunkedReadableChannel("abc".getBytes(StandardCharsets.UTF_8), 2), big.length));
-        ArtifactPage shortAfterSkip = service.readDownloadPage(OP_ID, 100L, 50);
-        assertThat(shortAfterSkip.bytes()).isZero();
+        assertThatThrownBy(() -> service.readDownloadPage(OP_ID, 100L, 50))
+            .isInstanceOfSatisfying(RequestRefusedException.class,
+                ex -> assertThat(ex.code()).isEqualTo(ArtifactErrorCode.ARTIFACT_READ_UNAVAILABLE));
+
+        when(payloads.open(ART_ID)).thenReturn(new PayloadRead(new ChunkedReadableChannel("abc".getBytes(StandardCharsets.UTF_8), 2), 10L));
+        when(registry.findByOperation(OP_ID)).thenReturn(Optional.of(readyTen));
+        assertThatThrownBy(() -> service.readDownloadPage(OP_ID, 0L, 10))
+            .isInstanceOfSatisfying(RequestRefusedException.class,
+                ex -> assertThat(ex.code()).isEqualTo(ArtifactErrorCode.ARTIFACT_READ_UNAVAILABLE));
+
+        // SeekableByteChannel early EOF during skip and read fails closed instead of looping with eof=false
+        when(payloads.open(ART_ID)).thenReturn(new PayloadRead(new InMemorySeekableChannel("abc".getBytes(StandardCharsets.UTF_8)), 3L));
+        assertThatThrownBy(() -> service.readDownloadPage(OP_ID, 5L, 5))
+            .isInstanceOfSatisfying(RequestRefusedException.class,
+                ex -> assertThat(ex.code()).isEqualTo(ArtifactErrorCode.ARTIFACT_READ_UNAVAILABLE));
+        when(payloads.open(ART_ID)).thenReturn(new PayloadRead(new InMemorySeekableChannel("abc".getBytes(StandardCharsets.UTF_8)), 3L));
+        assertThatThrownBy(() -> service.readDownloadPage(OP_ID, 0L, 10))
+            .isInstanceOfSatisfying(RequestRefusedException.class,
+                ex -> assertThat(ex.code()).isEqualTo(ArtifactErrorCode.ARTIFACT_READ_UNAVAILABLE));
+        when(payloads.open(ART_ID)).thenReturn(new PayloadRead(new InMemorySeekableChannel("abc".getBytes(StandardCharsets.UTF_8), 10L), 10L));
+        assertThatThrownBy(() -> service.readDownloadPage(OP_ID, 0L, 10))
+            .isInstanceOfSatisfying(RequestRefusedException.class,
+                ex -> assertThat(ex.code()).isEqualTo(ArtifactErrorCode.ARTIFACT_READ_UNAVAILABLE));
+        when(registry.findByOperation(OP_ID)).thenReturn(Optional.of(readyBig));
 
         // Read IO failure
         when(payloads.open(ART_ID)).thenReturn(new PayloadRead(failingReadChannel(), big.length));
@@ -500,8 +597,8 @@ class DirectTransferServiceTest {
             new ArtifactDestination.Assigned(REMOTE_PATH, TARGET_ID, TARGET.revision(), BindingKind.BOUND),
             OverwriteMode.REPLACE, Elevation.NONE, UploadProtocol.MCP_JSON_V1, ArtifactRetention.RELEASABLE, Duration.ofMinutes(15), DIGEST);
         java.util.concurrent.atomic.AtomicReference<ArtifactRecord> persisted = new java.util.concurrent.atomic.AtomicReference<>();
-        when(registry.findTransferByKey(OWNER, duplicateKey)).thenAnswer(inv -> Optional.ofNullable(persisted.get()));
-        when(registry.reserve(any(), any(), any())).thenAnswer(inv -> {
+        when(registry.findTransferByKey(OWNER, duplicateKey)).thenAnswer(_ -> Optional.ofNullable(persisted.get()));
+        when(registry.reserve(any(), any(), any())).thenAnswer(_ -> {
             ArtifactId aid = new ArtifactId(String.format("%048x", 1L));
             ArtifactRecord rec = new ArtifactRecord(aid, specWithKey, ArtifactState.STAGING, 0, 0,
                 new ContentDigest.Sealed(DIGEST), new ArtifactSubmission.NotSubmitted(),
@@ -529,6 +626,7 @@ class DirectTransferServiceTest {
         assertThat(second).isEqualTo(first);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4012")
     @Test
     void concurrentDuplicateOperationKeyResolvesToSameWinningArtifact() throws Exception {
         RequestKey duplicateKey = new RequestKey("race-transfer-key-01");
@@ -537,8 +635,8 @@ class DirectTransferServiceTest {
             OverwriteMode.REPLACE, Elevation.NONE, UploadProtocol.MCP_JSON_V1, ArtifactRetention.RELEASABLE, Duration.ofMinutes(15), DIGEST);
         java.util.concurrent.CyclicBarrier barrier = new java.util.concurrent.CyclicBarrier(2);
         java.util.concurrent.atomic.AtomicReference<ArtifactRecord> persisted = new java.util.concurrent.atomic.AtomicReference<>();
-        when(registry.findTransferByKey(OWNER, duplicateKey)).thenAnswer(inv -> Optional.ofNullable(persisted.get()));
-        when(registry.reserve(any(), any(), any())).thenAnswer(inv -> {
+        when(registry.findTransferByKey(OWNER, duplicateKey)).thenAnswer(_ -> Optional.ofNullable(persisted.get()));
+        when(registry.reserve(any(), any(), any())).thenAnswer(_ -> {
             barrier.await(5, java.util.concurrent.TimeUnit.SECONDS);
             ArtifactId aid = new ArtifactId(String.format("%048x", 1L));
             ArtifactRecord rec = new ArtifactRecord(aid, specWithKey, ArtifactState.STAGING, 0, 0,
@@ -555,23 +653,25 @@ class DirectTransferServiceTest {
             return rec != null && rec.id().equals(aid) ? Optional.of(rec) : Optional.empty();
         });
 
-        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(2);
-        try {
-            java.util.concurrent.Future<DirectTransferService.DirectBegin> first = pool.submit(() -> service.beginUpload(
-                OWNER, duplicateKey, TARGET_ID, TARGET.revision(), REMOTE_PATH, FILE_NAME, 10, DIGEST,
-                OverwriteMode.REPLACE, Elevation.NONE, UploadProtocol.MCP_JSON_V1));
-            java.util.concurrent.Future<DirectTransferService.DirectBegin> second = pool.submit(() -> service.beginUpload(
-                OWNER, duplicateKey, TARGET_ID, TARGET.revision(), REMOTE_PATH, FILE_NAME, 10, DIGEST,
-                OverwriteMode.REPLACE, Elevation.NONE, UploadProtocol.MCP_JSON_V1));
-            DirectTransferService.DirectBegin r1 = first.get(5, java.util.concurrent.TimeUnit.SECONDS);
-            DirectTransferService.DirectBegin r2 = second.get(5, java.util.concurrent.TimeUnit.SECONDS);
-            assertThat(r1).isInstanceOf(DirectTransferService.DirectBegin.Begun.class);
-            assertThat(r2).isEqualTo(r1);
-        } finally {
-            pool.shutdownNow();
+        try (java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            try {
+                java.util.concurrent.Future<DirectTransferService.DirectBegin> first = pool.submit(() -> service.beginUpload(
+                    OWNER, duplicateKey, TARGET_ID, TARGET.revision(), REMOTE_PATH, FILE_NAME, 10, DIGEST,
+                    OverwriteMode.REPLACE, Elevation.NONE, UploadProtocol.MCP_JSON_V1));
+                java.util.concurrent.Future<DirectTransferService.DirectBegin> second = pool.submit(() -> service.beginUpload(
+                    OWNER, duplicateKey, TARGET_ID, TARGET.revision(), REMOTE_PATH, FILE_NAME, 10, DIGEST,
+                    OverwriteMode.REPLACE, Elevation.NONE, UploadProtocol.MCP_JSON_V1));
+                DirectTransferService.DirectBegin r1 = first.get(5, java.util.concurrent.TimeUnit.SECONDS);
+                DirectTransferService.DirectBegin r2 = second.get(5, java.util.concurrent.TimeUnit.SECONDS);
+                assertThat(r1).isInstanceOf(DirectTransferService.DirectBegin.Begun.class);
+                assertThat(r2).isEqualTo(r1);
+            } finally {
+                pool.shutdownNow();
+            }
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4013")
     @Test
     void validatesChunkBoundsEarlyAndCompensatesDiskOnDbCommitFailure() {
         // sequence = -1 refused before hashing or DB access
@@ -580,7 +680,7 @@ class DirectTransferServiceTest {
                 ex -> assertThat(ex.code()).isEqualTo(ArtifactErrorCode.ARTIFACT_SEQUENCE_OR_SIZE));
         org.mockito.Mockito.verifyNoInteractions(payloads);
 
-        ArtifactRecord staging1 = transferUploadRecord(OWNER, ArtifactState.STAGING, 20, 4, 1,
+        ArtifactRecord staging1 = transferUploadRecord(ArtifactState.STAGING, 20, 4, 1,
             new ContentDigest.Pending(), new ArtifactSubmission.NotSubmitted(), ArtifactRetention.RELEASABLE, NOW.plusSeconds(600));
         when(registry.find(ART_ID)).thenReturn(Optional.of(staging1));
         when(registry.appendIdempotent(org.mockito.ArgumentMatchers.eq(ART_ID), org.mockito.ArgumentMatchers.eq(1), any(), any()))
@@ -592,7 +692,7 @@ class DirectTransferServiceTest {
         org.mockito.Mockito.verify(payloads).append(ART_ID, 4L, chunk);
         org.mockito.Mockito.verify(payloads).truncate(ART_ID, 4L);
 
-        ArtifactRecord staging0 = transferUploadRecord(OWNER, ArtifactState.STAGING, 20, 0, 0,
+        ArtifactRecord staging0 = transferUploadRecord(ArtifactState.STAGING, 20, 0, 0,
             new ContentDigest.Pending(), new ArtifactSubmission.NotSubmitted(), ArtifactRetention.RELEASABLE, NOW.plusSeconds(600));
         when(registry.find(ART_ID)).thenReturn(Optional.of(staging0));
         when(registry.appendIdempotent(org.mockito.ArgumentMatchers.eq(ART_ID), org.mockito.ArgumentMatchers.eq(0), any(), any()))
@@ -602,6 +702,7 @@ class DirectTransferServiceTest {
         org.mockito.Mockito.verify(payloads).delete(ART_ID);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4014")
     @Test
     @DisplayName("Covers beginUpload race conflict branches, keyed finishUpload request key, appendChunk cleanup suppression, and requireVerifiedDownload beforeOpen gate")
     void coversConcurrentBeginConflictBranchesKeyedFinishCleanupSuppressionAndBeforeOpenGate() throws IOException {
@@ -678,13 +779,13 @@ class DirectTransferServiceTest {
             admittedSpec.set(inv.getArgument(0));
             return OP_ID;
         });
-        Operation admittedOp = commandOperation(OP_ID, OWNER);
+        Operation admittedOp = commandOperation(OWNER);
         when(journal.find(OP_ID)).thenReturn(Optional.of(admittedOp));
         assertThat(service.finishUpload(ART_ID, OWNER)).isSameAs(admittedOp);
         assertThat(admittedSpec.get().requestKey()).isEqualTo(opKey);
 
         // 6. appendChunk attaches cleanup exception as suppressed when compensating truncate fails
-        ArtifactRecord stagingOne = transferUploadRecord(OWNER, ArtifactState.STAGING, 20, 4, 1,
+        ArtifactRecord stagingOne = transferUploadRecord(ArtifactState.STAGING, 20, 4, 1,
             new ContentDigest.Pending(), new ArtifactSubmission.NotSubmitted(), ArtifactRetention.RELEASABLE, NOW.plusSeconds(600));
         when(registry.find(ART_ID)).thenReturn(Optional.of(stagingOne));
         when(registry.appendIdempotent(org.mockito.ArgumentMatchers.eq(ART_ID), org.mockito.ArgumentMatchers.eq(1), any(), any()))
@@ -701,7 +802,7 @@ class DirectTransferServiceTest {
             });
 
         // 7. 1-arg requireVerifiedDownload succeeds on READY sealed download; failing beforeOpen predicate refuses without opening payload
-        Operation completedDownload = completedDownloadOperation(OP_ID, OWNER);
+        Operation completedDownload = completedDownloadOperation();
         ArtifactRecord readyDownload = downloadArtifact(ArtifactState.READY, 5L, new ContentDigest.Sealed(DIGEST));
         when(journal.find(OP_ID)).thenReturn(Optional.of(completedDownload));
         when(registry.findByOperation(OP_ID)).thenReturn(Optional.of(readyDownload));
@@ -713,15 +814,19 @@ class DirectTransferServiceTest {
         }
 
         org.mockito.Mockito.clearInvocations(payloads);
-        assertThatThrownBy(() -> service.requireVerifiedDownload(OP_ID, (art, sha) -> false))
+        assertThatThrownBy(() -> {
+            try (DirectTransferService.VerifiedDownload _ = service.requireVerifiedDownload(OP_ID, (_, _) -> false)) {
+                org.assertj.core.api.Assertions.fail("Expected RequestRefusedException");
+            }
+        })
             .isInstanceOfSatisfying(RequestRefusedException.class,
                 ex -> assertThat(ex.code()).isEqualTo(ArtifactErrorCode.ARTIFACT_NOT_READY));
-        org.mockito.Mockito.verify(payloads, org.mockito.Mockito.never()).open(any());
+        org.mockito.Mockito.verifyNoInteractions(payloads);
     }
 
-    private ArtifactRecord transferUploadRecord(OwnerId owner, ArtifactState state, long size, long received, int chunks,
+    private ArtifactRecord transferUploadRecord(ArtifactState state, long size, long received, int chunks,
                                                 ContentDigest content, ArtifactSubmission submission, ArtifactRetention retention, Instant expiresAt) {
-        ArtifactSpec spec = new ArtifactSpec(ArtifactDirection.UPLOAD, FILE_NAME, size, new ArtifactOrigin.Transfer(owner),
+        ArtifactSpec spec = new ArtifactSpec(ArtifactDirection.UPLOAD, FILE_NAME, size, new ArtifactOrigin.Transfer(OWNER),
             new ArtifactDestination.Assigned(REMOTE_PATH, TARGET_ID, TARGET.revision(), BindingKind.BOUND),
             OverwriteMode.REPLACE, Elevation.NONE, UploadProtocol.MCP_JSON_V1, retention, Duration.ofMinutes(15), DIGEST);
         return new ArtifactRecord(ART_ID, spec, state, received, chunks, content, submission,
@@ -736,19 +841,19 @@ class DirectTransferServiceTest {
             new ArtifactProvenance.NoProvenance(), new ConsumeState.NotConsumed(), 1L, NOW, NOW.plusSeconds(600));
     }
 
-    private Operation commandOperation(OperationId id, OwnerId owner) {
+    private Operation commandOperation(OwnerId owner) {
         NewOperation spec = NewOperation.of(DIGESTER, new RequestKey("cmd-key-1234567890"), owner, TARGET_ID, TARGET.revision(),
             TARGET.target().writeProfile(), new CommandInput(new CommandText("id"), new Utf8Text(""), new Utf8Text("")),
             new ConflictKey.None(), new Deadline.None());
-        return Operation.admit(spec, id, NOW, Admission.of(DecisionReason.NO_MATCHING_RULE, spec.kind(), 0L));
+        return Operation.admit(spec, OP_ID, NOW, Admission.of(DecisionReason.NO_MATCHING_RULE, spec.kind(), 0L));
     }
 
-    private Operation completedDownloadOperation(OperationId id, OwnerId owner) {
+    private Operation completedDownloadOperation() {
         DownloadInput input = new DownloadInput(REMOTE_PATH, Elevation.NONE,
             new FileBinding.Bound(new FileTargetBinding(TARGET_ID, TARGET.revision())), new Utf8Text("caller"), new Utf8Text("display"));
-        NewOperation spec = NewOperation.of(DIGESTER, new RequestKey("dl-key-1234567890"), owner, TARGET_ID, TARGET.revision(),
+        NewOperation spec = NewOperation.of(DIGESTER, new RequestKey("dl-key-1234567890"), OWNER, TARGET_ID, TARGET.revision(),
             TARGET.target().readProfile(), input, new ConflictKey.None(), new Deadline.None());
-        Operation pending = Operation.admit(spec, id, NOW, Admission.of(DecisionReason.NO_MATCHING_RULE, spec.kind(), 0L));
+        Operation pending = Operation.admit(spec, OP_ID, NOW, Admission.of(DecisionReason.NO_MATCHING_RULE, spec.kind(), 0L));
         Operation queued = pending.enqueue(new StartAuthority.Owner(), NOW);
         Operation starting = queued.claim(NOW);
         Operation running = starting.markRunning(NOW);
@@ -846,11 +951,17 @@ class DirectTransferServiceTest {
 
     private static final class InMemorySeekableChannel implements SeekableByteChannel {
         private final byte[] data;
+        private final long reportedSize;
         private long pos;
         private boolean open = true;
 
         InMemorySeekableChannel(byte[] data) {
+            this(data, data.length);
+        }
+
+        InMemorySeekableChannel(byte[] data, long reportedSize) {
             this.data = data;
+            this.reportedSize = reportedSize;
         }
 
         @Override
@@ -882,7 +993,7 @@ class DirectTransferServiceTest {
 
         @Override
         public long size() {
-            return data.length;
+            return reportedSize;
         }
 
         @Override
@@ -899,5 +1010,90 @@ class DirectTransferServiceTest {
         public void close() {
             open = false;
         }
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4375")
+    @Test
+    @DisplayName("Duration bounds saturate without overflow, zero-byte payloads reject rogue files, extra==0 EOF fails, and Error rolls back appended bytes")
+    void durationSaturationZeroByteVerificationExtraZeroAndErrorRollback() throws Exception {
+        Duration huge = Duration.ofSeconds(Long.MAX_VALUE);
+        var outcome = new TransferOutcomes().notDispatched(io.github.jaeseongs95.opermand.app.remote.TransferFailureCause.DEADLINE, huge);
+        assertThat(outcome.timeout()).isEqualTo(new io.github.jaeseongs95.opermand.domain.operation.TimeoutMs.After(Long.MAX_VALUE));
+
+        var running = new io.github.jaeseongs95.opermand.app.operation.RunningExecutions();
+        var activeOp = new io.github.jaeseongs95.opermand.domain.id.OperationId("0".repeat(48));
+        running.register(activeOp);
+        var waiterStarted = new java.util.concurrent.CountDownLatch(1);
+        var waiterDone = new java.util.concurrent.CompletableFuture<Boolean>();
+        Thread waiter = Thread.ofVirtual().start(() -> {
+            waiterStarted.countDown();
+            try {
+                waiterDone.complete(running.awaitEmpty(huge));
+            } catch (Throwable t) {
+                waiterDone.completeExceptionally(t);
+            }
+        });
+        assertThat(waiterStarted.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
+        while (waiter.getState() != Thread.State.TIMED_WAITING && !waiterDone.isDone() && System.nanoTime() < deadline) {
+            Thread.onSpinWait();
+        }
+        running.release(activeOp);
+        assertThat(waiterDone.get(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+        waiter.join(5_000);
+        assertThat(waiter.isAlive()).isFalse();
+
+        // 0-byte upload: absent file (ARTIFACT_NOT_FOUND) -> EMPTY_SHA256; non-zero file or UNSAFE -> rejected
+        Digest emptyDigest = DIGESTER.digest(new byte[0]);
+        ArtifactRecord zeroByte = transferUploadRecord(ArtifactState.STAGING, 0L, 0L, 0,
+            new ContentDigest.Pending(), new ArtifactSubmission.NotSubmitted(), ArtifactRetention.PINNED, NOW.minusSeconds(10));
+        when(registry.find(ART_ID)).thenReturn(Optional.of(zeroByte));
+        org.mockito.Mockito.doThrow(new RequestRefusedException(ArtifactErrorCode.ARTIFACT_NOT_FOUND)).when(payloads).length(ART_ID);
+        StoredPayloadDigests digests = new StoredPayloadDigests(DIGESTER);
+        assertThat(digests.hashStoredBytes(payloads, zeroByte)).isEqualTo(emptyDigest);
+
+        org.mockito.Mockito.doReturn(0L).when(payloads).length(ART_ID);
+        assertThat(digests.hashStoredBytes(payloads, zeroByte)).isEqualTo(emptyDigest);
+
+        org.mockito.Mockito.doReturn(5L).when(payloads).length(ART_ID);
+        assertThatThrownBy(() -> digests.hashStoredBytes(payloads, zeroByte))
+            .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR));
+
+        org.mockito.Mockito.doThrow(new RequestRefusedException(ArtifactErrorCode.ARTIFACT_STORAGE_UNSAFE)).when(payloads).length(ART_ID);
+        assertThatThrownBy(() -> digests.hashStoredBytes(payloads, zeroByte))
+            .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(ArtifactErrorCode.ARTIFACT_STORAGE_UNSAFE));
+
+        // Non-empty extra == 0 EOF verification fails closed
+        ArtifactRecord fiveBytes = transferUploadRecord(ArtifactState.STAGING, 5L, 5L, 1,
+            new ContentDigest.Pending(), new ArtifactSubmission.NotSubmitted(), ArtifactRetention.PINNED, NOW.minusSeconds(10));
+        ReadableByteChannel exactThenZeroChannel = new ReadableByteChannel() {
+            private boolean sent;
+            @Override public int read(ByteBuffer dst) {
+                if (!sent) {
+                    sent = true;
+                    dst.put("12345".getBytes(StandardCharsets.UTF_8));
+                    return 5;
+                }
+                return 0;
+            }
+            @Override public boolean isOpen() { return true; }
+            @Override public void close() { }
+        };
+        when(payloads.open(ART_ID)).thenReturn(new PayloadRead(exactThenZeroChannel, 5L));
+        assertThatThrownBy(() -> digests.hashStoredBytes(payloads, fiveBytes))
+            .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR));
+
+        // Pre-commit Error rolls back appended bytes and attaches cleanup Error as suppressed
+        ArtifactRecord staging = transferUploadRecord(ArtifactState.STAGING, 5L, 0L, 0,
+            new ContentDigest.Pending(), new ArtifactSubmission.NotSubmitted(), ArtifactRetention.PINNED, NOW.plusSeconds(600));
+        when(registry.find(ART_ID)).thenReturn(Optional.of(staging));
+        when(registry.appendIdempotent(any(), any(Integer.class), any(), any()))
+            .thenThrow(new AssertionError("tx fatal error"));
+        org.mockito.Mockito.doThrow(new AssertionError("cleanup error")).when(payloads).delete(ART_ID);
+        assertThatThrownBy(() -> service.appendChunk(ART_ID, 0, "hello".getBytes(StandardCharsets.UTF_8), null, UploadProtocol.MCP_JSON_V1, OWNER))
+            .isInstanceOfSatisfying(AssertionError.class, err -> {
+                assertThat(err).hasMessageContaining("tx fatal error");
+                assertThat(err.getSuppressed()).anyMatch(s -> s instanceof AssertionError && s.getMessage().contains("cleanup error"));
+            });
     }
 }

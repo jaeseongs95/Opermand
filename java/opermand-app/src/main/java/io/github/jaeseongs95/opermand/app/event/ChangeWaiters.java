@@ -12,9 +12,9 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.springframework.scheduling.TaskScheduler;
-import org.springframework.stereotype.Component;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
 
@@ -28,11 +28,10 @@ import io.github.jaeseongs95.opermand.domain.schedule.ConcurrencyLimits;
 /**
  * Who waits for one or more operations to change. A waiter is woken by {@link OperationChanged} and by its
  * own deadline, both from the infrastructure, so no thread sleeps or polls. An abort of the waiter ends the wait
- * and nothing else: the operation is never cancelled by a caller that stops waiting. The number of active waits
+ * and nothing else: the operation is never canceled by a caller that stops waiting. The number of active waits
  * is bounded by the observer capacity ({@code OPERATION_OBSERVER_CAPACITY}), and a multi-operation batch wait
  * ({@link #awaitAny(Map, Duration, CancelToken)}) consumes a single observer slot.
  */
-@Component
 public class ChangeWaiters {
 
     private final TaskScheduler scheduler;
@@ -42,7 +41,6 @@ public class ChangeWaiters {
     private final Map<OperationId, Set<Waiter>> byOperation = new HashMap<>();
     private int waiting;
 
-    @org.springframework.beans.factory.annotation.Autowired
     public ChangeWaiters(TaskScheduler scheduler, ConcurrencyLimitsSource limitsSource, Clock clock) {
         this.scheduler = Objects.requireNonNull(scheduler, "scheduler");
         this.limitsSource = Objects.requireNonNull(limitsSource, "limitsSource");
@@ -87,14 +85,25 @@ public class ChangeWaiters {
                 throw new RequestRefusedException(OperationErrorCode.OPERATION_OBSERVER_CAPACITY);
             }
             for (OperationId id : waiter.afterVersions.keySet()) {
-                byOperation.computeIfAbsent(id, key -> new LinkedHashSet<>()).add(waiter);
+                byOperation.computeIfAbsent(id, ignored -> new LinkedHashSet<>()).add(waiter);
             }
             waiting++;
         }
-        result.whenComplete((value, failure) -> forget(waiter));
+        // Register a removable cancel subscription so a reused CancelToken retains zero nodes once settled.
+        AtomicReference<CancelToken.Registration> registrationRef = new AtomicReference<>();
+        result.whenComplete((_, _) -> {
+            CancelToken.Registration reg = registrationRef.getAndSet(null);
+            if (reg != null) {
+                reg.close();
+            }
+            forget(waiter);
+        });
         ScheduledFuture<?> scheduled;
         try {
-            scheduled = scheduler.schedule(() -> result.complete(new WaitResult.TimedOut()), clock.instant().plus(timeout));
+            scheduled = scheduler.schedule(() -> {
+                forget(waiter);
+                result.complete(new WaitResult.TimedOut());
+            }, clock.instant().plus(timeout));
         } catch (RuntimeException ex) {
             forget(waiter);
             throw ex;
@@ -104,10 +113,20 @@ public class ChangeWaiters {
             waiter.timer = scheduled;
             cancelNow = !waiter.active;
         }
-        if (cancelNow && scheduled != null) {
+        if (cancelNow) {
             scheduled.cancel(false);
         }
-        cancel.whenRequested().thenRun(() -> result.completeExceptionally(new RequestRefusedException(OperationErrorCode.OPERATION_OBSERVER_ABORTED)));
+        CancelToken.Registration registration = cancel.onCancel(() -> {
+            forget(waiter);
+            result.completeExceptionally(new RequestRefusedException(OperationErrorCode.OPERATION_OBSERVER_ABORTED));
+        });
+        registrationRef.set(registration);
+        if (result.isDone()) {
+            CancelToken.Registration reg = registrationRef.getAndSet(null);
+            if (reg != null) {
+                reg.close();
+            }
+        }
         return result;
     }
 
@@ -131,6 +150,7 @@ public class ChangeWaiters {
             }
         }
         for (Waiter waiter : due) {
+            forget(waiter);
             waiter.result.complete(new WaitResult.Changed(event.version()));
         }
     }

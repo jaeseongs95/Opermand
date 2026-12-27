@@ -116,17 +116,14 @@ final class ScriptedTransfer implements RemoteFileTransfer {
         if (path instanceof WindowsRemotePath && runProbe(target, WINDOWS_REPARSE_PROBE, control).outcome().reason() == ExecutionReason.CANCEL) {
             return true;
         }
-        if (access instanceof FileAccess.Elevated(ElevationPlan.WindowsAdministratorCheck check)
-            && runProbe(target, check.probe().commandLine(), control).outcome().reason() == ExecutionReason.CANCEL) {
-            return true;
-        }
-        return false;
+        return access instanceof FileAccess.Elevated(ElevationPlan.WindowsAdministratorCheck check)
+            && runProbe(target, check.probe().commandLine(), control).outcome().reason() == ExecutionReason.CANCEL;
     }
 
     private ExecutionReport runProbe(RemoteTarget target, String commandLine, ExecutionControl control) {
         RemoteExecution execution = new RemoteExecution(target, new PreparedCommand(commandLine, StdinBytes.none(), CommandKind.COMMAND),
             ExecutionLimits.defaults(), ExecReply.AWAITED);
-        return executor.run(execution, frame -> new SinkResult.Accepted(), control);
+        return executor.run(execution, _ -> new SinkResult.Accepted(), control);
     }
 
     @Override
@@ -175,22 +172,22 @@ final class ScriptedTransfer implements RemoteFileTransfer {
 
     /** The replacement is in place and confirmed, but the content has another digest than the one the owner approved. */
     UploadBehavior publishesAnotherDigest() {
-        return request -> new UploadResult.Published(new Digest("f".repeat(64)), Instant.now(), ReplaceMethod.POSIX_RENAME);
+        return _ -> new UploadResult.Published(new Digest("f".repeat(64)), Instant.now(), ReplaceMethod.POSIX_RENAME);
     }
 
     /** The replacement happened and then failed, and the original is confirmed back in place. */
     UploadBehavior rollsBack() {
-        return request -> new UploadResult.RolledBack(TransferErrorCode.PERMISSION_DENIED, new FileDiagnostic.SftpStatus(3), new RestoreEvidence(Instant.now()));
+        return _ -> new UploadResult.RolledBack(TransferErrorCode.PERMISSION_DENIED, new FileDiagnostic.SftpStatus(3), new RestoreEvidence(Instant.now()));
     }
 
     /** The replacement failed and the original could not be confirmed back in place. */
     UploadBehavior losesTheOriginal() {
-        return request -> new UploadResult.Unconfirmed(new UnconfirmedCause.RestoreUnconfirmed(".opermand-bak-1"), CleanupState.COMPLETE);
+        return _ -> new UploadResult.Unconfirmed(new UnconfirmedCause.RestoreUnconfirmed(".opermand-bak-1"), CleanupState.COMPLETE);
     }
 
     /** The file is read to the end into the sink and confirmed. */
     DownloadBehavior fetches(byte[] content) {
-        return (request, sink) -> {
+        return (_, sink) -> {
             sink.expect(content.length);
             sink.append(content);
             return new DownloadResult.Fetched(content.length, new Sha256Digester().digest(content));
@@ -199,6 +196,6 @@ final class ScriptedTransfer implements RemoteFileTransfer {
 
     /** The connection is lost while the file is read. */
     DownloadBehavior disconnects() {
-        return (request, sink) -> new DownloadResult.Failed(TransferFailureCause.TRANSPORT_LOST);
+        return (_, _) -> new DownloadResult.Failed(TransferFailureCause.TRANSPORT_LOST);
     }
 }

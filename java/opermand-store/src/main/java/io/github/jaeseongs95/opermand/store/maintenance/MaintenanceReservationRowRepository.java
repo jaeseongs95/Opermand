@@ -8,7 +8,7 @@ import org.springframework.data.repository.CrudRepository;
 import org.springframework.data.repository.query.Param;
 
 /** Spring Data JDBC repository of the single-row {@code maintenance_reservation} table. */
-interface MaintenanceReservationRowRepository extends CrudRepository<MaintenanceReservationRow, Integer> {
+public interface MaintenanceReservationRowRepository extends CrudRepository<MaintenanceReservationRow, Integer> {
 
     @Modifying
     @Query("UPDATE maintenance_reservation SET baseline_captured_at = :capturedAt, baseline_counts_json = :countsJson WHERE id = 1 AND (owner_id IS NULL OR owner_id = :ownerId)")

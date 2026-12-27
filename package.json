@@ -1,0 +1,6 @@
+{
+  "private": true,
+  "devDependencies": {
+    "@jaeseongs95/veridger-test-adapter": "18.1.1"
+  }
+}

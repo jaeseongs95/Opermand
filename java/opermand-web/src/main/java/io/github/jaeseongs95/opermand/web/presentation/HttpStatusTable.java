@@ -3,7 +3,6 @@ package io.github.jaeseongs95.opermand.web.presentation;
 import java.util.Objects;
 
 import org.springframework.http.HttpStatus;
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.domain.error.ArtifactErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.CapacityErrorCode;
@@ -19,7 +18,6 @@ import io.github.jaeseongs95.opermand.domain.error.TransferErrorCode;
  * Exhaustive HTTP status table for every {@link ErrorCode} constant across all 8 sealed categories.
  * Uses complete {@code switch} expressions so adding any new enum constant without an explicit status fails compilation.
  */
-@Component
 public class HttpStatusTable {
 
     public HttpStatus statusFor(ErrorCode code) {
@@ -148,8 +146,7 @@ public class HttpStatusTable {
 
     private HttpStatus statusForExecution(ExecutionErrorCode code) {
         return switch (code) {
-            case ARTIFACT_QUOTA -> HttpStatus.INSUFFICIENT_STORAGE;
-            case ARTIFACT_STORAGE_FULL -> HttpStatus.INSUFFICIENT_STORAGE;
+            case ARTIFACT_QUOTA, ARTIFACT_STORAGE_FULL -> HttpStatus.INSUFFICIENT_STORAGE;
             case OUTPUT_CAPACITY -> HttpStatus.CONTENT_TOO_LARGE;
             case SSH_CONNECT_FAILED, SSH_CHANNEL_OPEN_FAILED -> HttpStatus.BAD_GATEWAY;
             case SSH_EXECUTION_FAILED, OUTPUT_CAPTURE_FAILED, OPERATION_FAILED -> HttpStatus.INTERNAL_SERVER_ERROR;

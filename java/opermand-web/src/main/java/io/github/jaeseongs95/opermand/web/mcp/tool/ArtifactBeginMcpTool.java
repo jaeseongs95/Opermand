@@ -8,6 +8,7 @@ import io.modelcontextprotocol.spec.McpSchema.CallToolRequest;
 import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
 
 import io.github.jaeseongs95.opermand.app.artifact.ArtifactRecord;
+import io.github.jaeseongs95.opermand.app.artifact.ArtifactRefusal;
 import io.github.jaeseongs95.opermand.app.file.DirectTransferService;
 import io.github.jaeseongs95.opermand.app.operation.CurrentTargets;
 import io.github.jaeseongs95.opermand.domain.contract.BeginData;
@@ -92,10 +93,10 @@ public final class ArtifactBeginMcpTool implements McpTool {
 
             DirectTransferService.DirectBegin begun = directTransfers.beginUpload(
                 callerOwner, opKey, targetId, expectedRev, remotePath, fileName, size, sha256, overwrite, elevation, UploadProtocol.MCP_JSON_V1);
-            if (begun instanceof DirectTransferService.DirectBegin.Refused refused) {
-                throw new ArtifactRefusedException(refused.refusal());
-            }
-            ArtifactRecord created = ((DirectTransferService.DirectBegin.Begun) begun).artifact();
+            ArtifactRecord created = switch (begun) {
+                case DirectTransferService.DirectBegin.Refused(ArtifactRefusal refusal) -> throw new ArtifactRefusedException(refusal);
+                case DirectTransferService.DirectBegin.Begun(ArtifactRecord artifact) -> artifact;
+            };
             return BeginData.of(presenter.presentTransferData(created));
         });
     }

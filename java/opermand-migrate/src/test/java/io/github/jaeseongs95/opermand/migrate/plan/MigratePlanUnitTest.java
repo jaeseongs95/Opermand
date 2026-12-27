@@ -25,17 +25,22 @@ import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import org.jspecify.annotations.NonNull;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.json.JsonParseException;
 import org.springframework.boot.json.JsonParser;
 import org.springframework.boot.json.JsonParserFactory;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class MigratePlanUnitTest {
 
     private final JsonParser parser = JsonParserFactory.getJsonParser();
     private final Sha256Digester digester = new Sha256Digester();
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3576")
     @Test
     @DisplayName("JsonObject enforces strict types, rejects malformed JSON and non-string map keys, and accepts whole numbers")
     void jsonObjectTypeEnforcement() {
@@ -62,27 +67,7 @@ class MigratePlanUnitTest {
         assertThatThrownBy(() -> obj.strings("str")).isInstanceOf(RowRejectedException.class).hasMessageContaining("not a list");
         assertThatThrownBy(() -> obj.strings("badArr")).isInstanceOf(RowRejectedException.class).hasMessageContaining("not text");
 
-        Map<Object, Object> nonStringKeyNested = new HashMap<>();
-        nonStringKeyNested.put(123, "v");
-        Map<String, Object> rawNumbers = new HashMap<>();
-        rawNumbers.put("shortVal", (short) 7);
-        rawNumbers.put("byteVal", (byte) 3);
-        rawNumbers.put("longVal", 9L);
-        rawNumbers.put("wholeDouble", 12.0);
-        rawNumbers.put("hugeDouble", 1.0e16);
-        rawNumbers.put("badMap", nonStringKeyNested);
-
-        JsonParser synthetic = new JsonParser() {
-            @Override
-            public Map<String, Object> parseMap(String json) throws JsonParseException {
-                return rawNumbers;
-            }
-
-            @Override
-            public List<Object> parseList(String json) throws JsonParseException {
-                return List.of();
-            }
-        };
+        JsonParser synthetic = syntheticJsonParser();
         JsonObject syntheticObj = JsonObject.parse(synthetic, "{}");
         assertThat(syntheticObj.integer("shortVal")).isEqualTo(7L);
         assertThat(syntheticObj.integer("byteVal")).isEqualTo(3L);
@@ -92,6 +77,7 @@ class MigratePlanUnitTest {
         assertThatThrownBy(() -> syntheticObj.object("badMap")).isInstanceOf(RowRejectedException.class).hasMessageContaining("not text");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3577")
     @Test
     @DisplayName("DecisionReader maps policy denial, negative policy revision, read-only, bypass, and owner modes")
     void decisionReaderBranches() {
@@ -123,6 +109,7 @@ class MigratePlanUnitTest {
         assertThat(reviewReadOnly.reason()).isEqualTo(DecisionReason.NO_MATCHING_RULE);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3578")
     @Test
     @DisplayName("OutcomeReader handles defaults, signals, capture/timeout states, dispatch failures, and malformed fields")
     void outcomeReaderBranches() {
@@ -193,6 +180,7 @@ class MigratePlanUnitTest {
             .hasMessageContaining("failure.stage is missing");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3579")
     @Test
     @DisplayName("LegacyTranslator translates denied, cancelled, failed, unknown, accepted, and fallback fields accurately")
     void legacyTranslatorStateAndFallbackCoverage() {
@@ -266,7 +254,7 @@ class MigratePlanUnitTest {
         assertThat(downgradedPlan.spec().targetId().value()).isEqualTo("prod-web-1");
         assertThat(downgradedPlan.spec().profile().value()).isEqualTo("ops");
 
-        // 8. Cancelled WITH execution -> settles; Failed with dispatchFailure -> Step.Refuse; Failed without execution/dispatchFailure -> Step.Refuse(Unclassified)
+        // 8. Canceled WITH execution -> settles; Failed with dispatchFailure -> Step.Refuse; Failed without execution/dispatchFailure -> Step.Refuse(Unclassified)
         String id14 = opId(14);
         Translation cancelledWithExec = translator.translate(row(id14,
             "{\"id\":\"" + id14 + "\",\"kind\":\"command\",\"state\":\"cancelled\",\"createdAt\":" + t0 + ",\"command\":\"sleep 10\","
@@ -318,6 +306,29 @@ class MigratePlanUnitTest {
 
     private static String opId(int n) {
         return String.format("%048x", n);
+    }
+
+    private static JsonParser syntheticJsonParser() {
+        Map<Object, Object> nonStringKeyNested = new HashMap<>();
+        nonStringKeyNested.put(123, "v");
+        Map<String, Object> rawNumbers = new HashMap<>();
+        rawNumbers.put("shortVal", (short) 7);
+        rawNumbers.put("byteVal", (byte) 3);
+        rawNumbers.put("longVal", 9L);
+        rawNumbers.put("wholeDouble", 12.0);
+        rawNumbers.put("hugeDouble", 1.0e16);
+        rawNumbers.put("badMap", nonStringKeyNested);
+        return new JsonParser() {
+            @Override
+            public @NonNull Map<String, Object> parseMap(String json) throws JsonParseException {
+                return rawNumbers;
+            }
+
+            @Override
+            public @NonNull List<Object> parseList(String json) throws JsonParseException {
+                return List.of();
+            }
+        };
     }
 
     private static LegacyRow row(String id, String body) {

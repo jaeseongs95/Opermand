@@ -28,6 +28,7 @@ public final class VernacularRfbClientFactory implements RfbClientFactory {
 
     private final DesktopFailureClassifier classifier;
     private final SocketConnector socketConnector;
+    private final int targetFramesPerSecond;
 
     /** Opens a TCP socket with the given connect timeout. */
     @FunctionalInterface
@@ -36,12 +37,20 @@ public final class VernacularRfbClientFactory implements RfbClientFactory {
     }
 
     public VernacularRfbClientFactory(DesktopFailureClassifier classifier) {
-        this(classifier, VernacularRfbClientFactory::defaultConnect);
+        this(classifier, VernacularRfbClientFactory::defaultConnect, 2);
     }
 
     public VernacularRfbClientFactory(DesktopFailureClassifier classifier, SocketConnector socketConnector) {
+        this(classifier, socketConnector, 2);
+    }
+
+    VernacularRfbClientFactory(DesktopFailureClassifier classifier, SocketConnector socketConnector, int targetFramesPerSecond) {
         this.classifier = Objects.requireNonNull(classifier, "classifier");
         this.socketConnector = Objects.requireNonNull(socketConnector, "socketConnector");
+        if (targetFramesPerSecond < 1) {
+            throw new IllegalArgumentException("targetFramesPerSecond must be positive");
+        }
+        this.targetFramesPerSecond = targetFramesPerSecond;
     }
 
     @Override
@@ -75,24 +84,56 @@ public final class VernacularRfbClientFactory implements RfbClientFactory {
                 ex
             );
         }
-        if (cancel.requested()) {
+        boolean cancelledAfterSocket;
+        try {
+            cancelledAfterSocket = cancel.requested();
+        } catch (RuntimeException | Error ex) {
+            try {
+                closeQuietly(socket);
+            } catch (RuntimeException | Error closeEx) {
+                ex.addSuppressed(closeEx);
+            }
+            throw ex;
+        }
+        if (cancelledAfterSocket) {
             closeQuietly(socket);
             throw new DesktopFailureException(
                 classifier.classify(DesktopErrorCode.DESKTOP_CLOSED, false, ExecutionAttempt.NOT_ATTEMPTED, "")
             );
         }
-        VernacularRfbClient client = new VernacularRfbClient(classifier, options);
+        VernacularRfbClient client;
         try {
-            client.connect(socket);
-        } catch (RuntimeException ex) {
+            client = new VernacularRfbClient(classifier, options, targetFramesPerSecond);
+        } catch (RuntimeException | Error ex) {
             try {
-                client.close();
-            } catch (RuntimeException closeEx) {
+                closeQuietly(socket);
+            } catch (RuntimeException | Error closeEx) {
                 ex.addSuppressed(closeEx);
             }
             throw ex;
         }
-        if (cancel.requested()) {
+        try {
+            client.connect(socket);
+        } catch (RuntimeException | Error ex) {
+            try {
+                client.close();
+            } catch (RuntimeException | Error closeEx) {
+                ex.addSuppressed(closeEx);
+            }
+            throw ex;
+        }
+        boolean cancelledAfterConnect;
+        try {
+            cancelledAfterConnect = cancel.requested();
+        } catch (RuntimeException | Error ex) {
+            try {
+                client.close();
+            } catch (RuntimeException | Error closeEx) {
+                ex.addSuppressed(closeEx);
+            }
+            throw ex;
+        }
+        if (cancelledAfterConnect) {
             client.close();
             throw new DesktopFailureException(
                 classifier.classify(DesktopErrorCode.DESKTOP_CLOSED, false, ExecutionAttempt.UNKNOWN, "")
@@ -101,15 +142,27 @@ public final class VernacularRfbClientFactory implements RfbClientFactory {
         return client;
     }
 
-    private static Socket defaultConnect(String host, int port, Duration timeout) throws IOException {
+    static Socket defaultConnect(String host, int port, Duration timeout) throws IOException {
         Socket socket = new Socket();
-        int timeoutMs = (int) Math.min(Integer.MAX_VALUE, Math.max(1L, timeout.toMillis()));
+        int timeoutMs = clampDurationToIntMillis(timeout);
         try {
             socket.connect(new InetSocketAddress(host, port), timeoutMs);
             return socket;
-        } catch (IOException | RuntimeException ex) {
-            closeQuietly(socket);
+        } catch (IOException | RuntimeException | Error ex) {
+            try {
+                closeQuietly(socket);
+            } catch (RuntimeException | Error closeEx) {
+                ex.addSuppressed(closeEx);
+            }
             throw ex;
+        }
+    }
+
+    static int clampDurationToIntMillis(Duration duration) {
+        try {
+            return (int) Math.clamp(duration.toMillis(), 1L, Integer.MAX_VALUE);
+        } catch (ArithmeticException overflow) {
+            return duration.isNegative() ? 1 : Integer.MAX_VALUE;
         }
     }
 

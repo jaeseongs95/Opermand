@@ -72,9 +72,13 @@ import io.github.jaeseongs95.opermand.domain.target.WindowsPythonExecutable;
 import io.github.jaeseongs95.opermand.domain.target.WindowsRuntime;
 import io.github.jaeseongs95.opermand.store.StorageRoots;
 import io.github.jaeseongs95.opermand.store.StoreTest;
+import io.github.jaeseongs95.opermand.store.TestStorage;
 import io.github.jaeseongs95.opermand.store.UtcTimestamps;
 import io.github.jaeseongs95.opermand.store.attachment.AttachmentKeyring;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
+@VeridgerKind("SEC")
 @StoreTest
 class ManagedTargetStoreAndSecretTest {
 
@@ -97,10 +101,11 @@ class ManagedTargetStoreAndSecretTest {
         this.timestamps = timestamps;
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0609")
     @Test
     @DisplayName("persists Linux + Windows targets with desktop settings, advances version with CAS, and checks active operations + open leases")
     void persistsTargetsAndChecksBusyWorkload() {
-        JdbcManagedTargetStore store = new JdbcManagedTargetStore(jdbcClient, timestamps);
+        JdbcManagedTargetStore store = new JdbcManagedTargetStore(jdbcClient, jdbc, timestamps);
         assertThat(store.isInitialized()).isFalse();
 
         ManagedProfileRecord ro = new ManagedProfileRecord(
@@ -185,17 +190,10 @@ class ManagedTargetStoreAndSecretTest {
 
         // Busy check: open op & open desktop lease
         List<DesktopLeaseRecord> openLeases = new ArrayList<>();
-        DesktopLeaseStore leaseStore = new DesktopLeaseStore() {
-            @Override public Optional<DesktopLeaseRecord> findByOperationKey(RequestKey k) { return Optional.empty(); }
-            @Override public Optional<DesktopLeaseRecord> findBySessionId(String s) { return Optional.empty(); }
-            @Override public void insert(DesktopLeaseRecord r) { openLeases.add(r); }
-            @Override public boolean closeIfOpen(String s, long v, Instant t) { return false; }
-            @Override public boolean expireIfOpen(String s, long v, Instant t) { return false; }
-            @Override public int expireAllOpen(Instant t) { return 0; }
-            @Override public List<DesktopLeaseRecord> listOpen() { return openLeases; }
-            @Override public long countOpen() { return openLeases.size(); }
-        };
-        JdbcActiveTargetWorkCheck busyCheck = new JdbcActiveTargetWorkCheck(jdbcClient, new SimpleProvider<>(leaseStore));
+        DesktopLeaseStore leaseStore = recordingLeaseStore(openLeases);
+        assertThatThrownBy(() -> new JdbcActiveTargetWorkCheck(jdbcClient, null))
+            .isInstanceOf(NullPointerException.class);
+        JdbcActiveTargetWorkCheck busyCheck = new JdbcActiveTargetWorkCheck(jdbcClient, leaseStore);
         assertThat(busyCheck.check(new TargetId("lin")).busy()).isFalse();
 
         String opId = "1".repeat(48);
@@ -212,6 +210,7 @@ class ManagedTargetStoreAndSecretTest {
         assertThat(status.openDesktopLeases()).isEqualTo(1L);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0610")
     @Test
     @DisplayName("initializeSeed with batch JdbcOperations persists all optional profile/target fields and defaults null RFB desktop port to 5900")
     void initializeSeedBatchUpdateCoversAllOptionalColumnsAndRfbDefaultPort() {
@@ -289,6 +288,7 @@ class ManagedTargetStoreAndSecretTest {
             .isEqualTo(new DesktopSettings.AttachedRfb(Toggle.ON, 5900, DesktopGeometry.standard()));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0611")
     @Test
     @DisplayName("loadAll fails closed with IllegalStateException when stored desktop_backend is unrecognized")
     void loadAllFailsClosedOnUnsupportedStoredDesktopBackend() {
@@ -326,13 +326,14 @@ class ManagedTargetStoreAndSecretTest {
             timestamps.write(NOW)
         );
 
-        JdbcManagedTargetStore isolatedStore = new JdbcManagedTargetStore(JdbcClient.create(isolated), timestamps);
+        JdbcManagedTargetStore isolatedStore = new JdbcManagedTargetStore(JdbcClient.create(isolated), raw, timestamps);
         assertThatThrownBy(isolatedStore::loadAll)
             .isInstanceOf(IllegalStateException.class)
             .hasMessageContaining("Unsupported stored desktop backend: SPICE")
             .hasCauseInstanceOf(IllegalArgumentException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0612")
     @Test
     @DisplayName("FileTargetSecretStore encrypts with AES-256-GCM, binds AAD to alias/kind/id, survives keyring rotation, and rejects bad ids")
     void encryptsBindsAadAndRotatesKeysCleanly(@TempDir Path dir) {
@@ -425,7 +426,10 @@ class ManagedTargetStoreAndSecretTest {
             Path hugeFile = roots.targetSecrets().resolve(hugeSecretId + ".enc");
             try (var ch = storages.open(hugeFile, java.util.Set.of(
                 java.nio.file.StandardOpenOption.CREATE_NEW, java.nio.file.StandardOpenOption.WRITE))) {
-                ch.write(java.nio.ByteBuffer.wrap(new byte[FileTargetSecretStore.MAX_ENVELOPE_BYTES + 1]));
+                java.nio.ByteBuffer buffer = java.nio.ByteBuffer.wrap(new byte[FileTargetSecretStore.MAX_ENVELOPE_BYTES + 1]);
+                while (buffer.hasRemaining()) {
+                    assertThat(ch.write(buffer)).isPositive();
+                }
             }
             assertThat(secrets.resolve(hugeSecretId, alias, TargetSecretKind.PRIVATE_KEY))
                 .isInstanceOf(TargetSecretStore.SecretResolution.Missing.class);
@@ -439,6 +443,7 @@ class ManagedTargetStoreAndSecretTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0613")
     @Test
     @DisplayName("FileTargetSecretStore attempts ATOMIC_MOVE first, falls back on AtomicMoveNotSupportedException, and cleans temp files on move failure")
     void atomicMoveAttemptFallbackAndTempCleanup(@TempDir Path dir) throws IOException {
@@ -478,7 +483,7 @@ class ManagedTargetStoreAndSecretTest {
             .isEqualTo(new TargetSecretStore.SecretResolution.Found(SecretValue.of("fallback-pass")));
 
         // 3. Move failure cleans up temp file
-        FileTargetSecretStore failingStore = new FileTargetSecretStore(roots, keyring, storages, random, (src, dst, opts) -> {
+        FileTargetSecretStore failingStore = new FileTargetSecretStore(roots, keyring, storages, random, (_, _, _) -> {
             throw new IOException("simulated move failure");
         });
         assertThatThrownBy(() -> failingStore.store(alias, TargetSecretKind.PASSWORD, SecretValue.of("fail-pass")))
@@ -503,7 +508,8 @@ class ManagedTargetStoreAndSecretTest {
             .isInstanceOf(TargetSecretStore.SecretResolution.Missing.class);
         assertThatThrownBy(() -> fileRootStore.store(alias, TargetSecretKind.PASSWORD, SecretValue.of("blocked")))
             .isInstanceOf(UncheckedIOException.class);
-        fileRootStore.deleteIfExists("b".repeat(48));
+        assertThatThrownBy(() -> fileRootStore.deleteIfExists("b".repeat(48)))
+            .isInstanceOf(UnsafeStorageException.class);
 
         // 6. Destination path already occupied by a directory is rejected before atomic move
         SecureRandom deterministicIdRandom = new SecureRandom() {
@@ -546,6 +552,7 @@ class ManagedTargetStoreAndSecretTest {
             .isEqualTo(new TargetSecretStore.SecretResolution.Found(SecretValue.of("fresh-pass")));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0614")
     @Test
     @DisplayName("FileTargetSecretStore.resolve propagates unexpected RuntimeExceptions while failing closed on expected storage and keyring errors")
     void resolvePropagatesUnexpectedRuntimeExceptionsWhileFailingClosedOnStorageFailures(@TempDir Path dir) {
@@ -600,9 +607,10 @@ class ManagedTargetStoreAndSecretTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0615")
     @Test
     @DisplayName("FileTargetSecretStore constructor proactively rejects UNC, device, and reserved Windows device paths")
-    void constructorRejectsUncAndDeviceSecretRootsProactively(@TempDir Path dir) {
+    void constructorRejectsUncAndDeviceSecretRootsProactively(@TempDir Path dir) throws IOException {
         PrivateStorages storages = new PrivateStorages(List.of(new PosixPrivateStorage(), new AclPrivateStorage()));
         SecureRandom random = new SecureRandom();
         StorageRoots validRoots = new StorageRoots(dir.resolve("artifacts"), dir.resolve("outputs"));
@@ -613,6 +621,7 @@ class ManagedTargetStoreAndSecretTest {
             Path.of("\\\\.\\pipe\\opermand"),
             Path.of("\\\\?\\UNC\\127.0.0.1\\share\\opermand"),
             dir.resolve("CON"),
+            dir.resolve("CON").resolve("..").resolve("secrets"),
             dir.resolve("nul.txt")
         )) {
             StorageRoots unsafeRoots = new StorageRoots(unsafeArtifacts, dir.resolve("outputs"));
@@ -621,8 +630,21 @@ class ManagedTargetStoreAndSecretTest {
                 .isInstanceOfSatisfying(UnsafeStorageException.class,
                     ex -> assertThat(ex.reasonKind()).isEqualTo(UnsafeStorageException.Reason.UNSAFE_PATH));
         }
+
+        // Verify TestStorage.readStreamUtf8 propagates stream I/O failures with cause instead of returning empty text
+        try (java.io.InputStream brokenStream = new java.io.InputStream() {
+            @Override
+            public int read() throws IOException {
+                throw new IOException("simulated stream failure");
+            }
+        }) {
+            assertThatThrownBy(() -> TestStorage.readStreamUtf8(brokenStream))
+                .isInstanceOf(java.io.UncheckedIOException.class)
+                .hasCauseInstanceOf(IOException.class);
+        }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0616")
     @Test
     @DisplayName("FileTargetSecretStore attaches temp cleanup IOException as suppressed when writeEnvelope fails")
     void writeEnvelopeAttachesSuppressedExceptionWhenTempCleanupFails(@TempDir Path dir) throws IOException {
@@ -633,7 +655,7 @@ class ManagedTargetStoreAndSecretTest {
         ProfileAlias alias = new ProfileAlias("prod_rw");
         List<Path> blockedDirs = new ArrayList<>();
 
-        FileTargetSecretStore failingCleanupStore = new FileTargetSecretStore(roots, keyring, storages, random, (src, dst, opts) -> {
+        FileTargetSecretStore failingCleanupStore = new FileTargetSecretStore(roots, keyring, storages, random, (src, _, _) -> {
             Files.delete(src);
             Files.createDirectory(src);
             Files.writeString(src.resolve("blocker"), "keep");
@@ -651,7 +673,7 @@ class ManagedTargetStoreAndSecretTest {
                     assertThat(thrown.getSuppressed()[0]).isInstanceOf(DirectoryNotEmptyException.class);
                 });
 
-            FileTargetSecretStore runtimeFailingCleanupStore = new FileTargetSecretStore(roots, keyring, storages, random, (src, dst, opts) -> {
+            FileTargetSecretStore runtimeFailingCleanupStore = new FileTargetSecretStore(roots, keyring, storages, random, (src, _, _) -> {
                 Files.delete(src);
                 Files.createDirectory(src);
                 Files.writeString(src.resolve("blocker"), "keep");
@@ -673,6 +695,7 @@ class ManagedTargetStoreAndSecretTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0617")
     @Test
     @Tag("fs-links")
     @DisplayName("FileTargetSecretStore.resolve rejects symbolic-link secret files and symlinked secret vault roots")
@@ -717,10 +740,12 @@ class ManagedTargetStoreAndSecretTest {
             .isInstanceOf(TargetSecretStore.SecretResolution.Missing.class);
         assertThatThrownBy(() -> ancestorStore.store(alias, TargetSecretKind.PASSWORD, SecretValue.of("blocked-ancestor")))
             .isInstanceOf(UncheckedIOException.class);
-        ancestorStore.deleteIfExists(realId);
+        assertThatThrownBy(() -> ancestorStore.deleteIfExists(realId))
+            .isInstanceOf(UnsafeStorageException.class);
         assertThat(Files.isRegularFile(realInside)).isTrue();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0618")
     @Test
     @Tag("windows-only")
     @DisplayName("FileTargetSecretStore rejects non-privileged Windows NTFS junctions (mklink /J) on both root and ancestor directories")
@@ -739,64 +764,293 @@ class ManagedTargetStoreAndSecretTest {
         // 1. Direct NTFS junction on target-secrets folder (non-privileged mklink /J)
         Path directData = dir.resolve("direct-junction-data");
         Files.createDirectories(directData);
-        Path directJunction = directData.resolve("target-secrets");
-        createWindowsJunction(directJunction, realRoots.targetSecrets());
-        StorageRoots directRoots = new StorageRoots(directData.resolve("artifacts"), directData.resolve("outputs"));
-        FileTargetSecretStore directStore = new FileTargetSecretStore(directRoots, keyring, storages, random);
-        assertThat(directStore.resolve(secretId, alias, TargetSecretKind.PASSWORD))
-            .isInstanceOf(TargetSecretStore.SecretResolution.Missing.class);
-        assertThatThrownBy(() -> directStore.store(alias, TargetSecretKind.PASSWORD, SecretValue.of("blocked")))
-            .isInstanceOf(UncheckedIOException.class);
-        directStore.deleteIfExists(secretId);
-        assertThat(Files.isRegularFile(realSecretFile)).isTrue();
+        Path directJunction = TestStorage.createNtfsJunction(directData.resolve("target-secrets"), realRoots.targetSecrets());
+        Path ancestorJunction = null;
+        try {
+            StorageRoots directRoots = new StorageRoots(directData.resolve("artifacts"), directData.resolve("outputs"));
+            FileTargetSecretStore directStore = new FileTargetSecretStore(directRoots, keyring, storages, random);
+            assertThat(directStore.resolve(secretId, alias, TargetSecretKind.PASSWORD))
+                .isInstanceOf(TargetSecretStore.SecretResolution.Missing.class);
+            assertThatThrownBy(() -> directStore.store(alias, TargetSecretKind.PASSWORD, SecretValue.of("blocked")))
+                .isInstanceOf(UncheckedIOException.class);
+            assertThatThrownBy(() -> directStore.deleteIfExists(secretId))
+                .isInstanceOf(UnsafeStorageException.class);
+            assertThat(Files.isRegularFile(realSecretFile)).isTrue();
 
-        // 2. Ancestor NTFS junction above target-secrets folder
-        Path ancestorJunction = dir.resolve("ancestor-junction-data");
-        createWindowsJunction(ancestorJunction, dir.resolve("real-data"));
-        StorageRoots ancestorRoots = new StorageRoots(ancestorJunction.resolve("artifacts"), ancestorJunction.resolve("outputs"));
-        FileTargetSecretStore ancestorStore = new FileTargetSecretStore(ancestorRoots, keyring, storages, random);
-        assertThat(ancestorStore.resolve(secretId, alias, TargetSecretKind.PASSWORD))
-            .isInstanceOf(TargetSecretStore.SecretResolution.Missing.class);
-        assertThatThrownBy(() -> ancestorStore.store(alias, TargetSecretKind.PASSWORD, SecretValue.of("blocked-ancestor")))
-            .isInstanceOf(UncheckedIOException.class);
-        ancestorStore.deleteIfExists(secretId);
-        assertThat(Files.isRegularFile(realSecretFile)).isTrue();
+            // 2. Ancestor NTFS junction above target-secrets folder
+            ancestorJunction = TestStorage.createNtfsJunction(dir.resolve("ancestor-junction-data"), dir.resolve("real-data"));
+            StorageRoots ancestorRoots = new StorageRoots(ancestorJunction.resolve("artifacts"), ancestorJunction.resolve("outputs"));
+            FileTargetSecretStore ancestorStore = new FileTargetSecretStore(ancestorRoots, keyring, storages, random);
+            assertThat(ancestorStore.resolve(secretId, alias, TargetSecretKind.PASSWORD))
+                .isInstanceOf(TargetSecretStore.SecretResolution.Missing.class);
+            assertThatThrownBy(() -> ancestorStore.store(alias, TargetSecretKind.PASSWORD, SecretValue.of("blocked-ancestor")))
+                .isInstanceOf(UncheckedIOException.class);
+            assertThatThrownBy(() -> ancestorStore.deleteIfExists(secretId))
+                .isInstanceOf(UnsafeStorageException.class);
+            assertThat(Files.isRegularFile(realSecretFile)).isTrue();
+        } finally {
+            if (ancestorJunction != null) {
+                Files.deleteIfExists(ancestorJunction);
+            }
+            Files.deleteIfExists(directJunction);
+        }
     }
 
-    private static void createWindowsJunction(Path link, Path target) throws Exception {
-        Process p = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", link.toAbsolutePath().toString(), target.toAbsolutePath().toString())
-            .redirectErrorStream(true)
-            .start();
-        String out = new String(p.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
-        int code = p.waitFor();
-        assertThat(code).as("mklink /J output: %s", out).isZero();
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0619")
+    @Test
+    @DisplayName("FileTargetSecretStore rejects unnormalized traversal through directory links, retries transient move AccessDeniedException, and handles tampered AEAD payloads")
+    void rejectsTraversalThroughDirectoryLinksAndRetriesTransientMoveErrors(@TempDir Path dir) throws Exception {
+        PrivateStorages storages = new PrivateStorages(List.of(new PosixPrivateStorage(), new AclPrivateStorage()));
+        SecureRandom random = new SecureRandom();
+        ProfileAlias alias = new ProfileAlias("retry_rw");
+
+        // 1. Transient AccessDeniedException during move is retried via shared PrivateFileVault move policy
+        StorageRoots retryRoots = new StorageRoots(dir.resolve("retry-data").resolve("artifacts"), dir.resolve("retry-data").resolve("outputs"));
+        AttachmentKeyring keyring = new AttachmentKeyring(retryRoots, storages, random, Clock.fixed(NOW, ZoneOffset.UTC), null);
+        java.util.concurrent.atomic.AtomicInteger moveAttempts = new java.util.concurrent.atomic.AtomicInteger();
+        FileTargetSecretStore retryingStore = new FileTargetSecretStore(retryRoots, keyring, storages, random, (src, dst, opts) -> {
+            if (moveAttempts.incrementAndGet() <= 2) {
+                throw new java.nio.file.AccessDeniedException(src.toString(), dst.toString(), "transient antivirus lock");
+            }
+            Files.move(src, dst, opts);
+        });
+        String storedId = retryingStore.store(alias, TargetSecretKind.PASSWORD, SecretValue.of("retried-secret"));
+        assertThat(moveAttempts.get()).isEqualTo(3);
+        assertThat(retryingStore.resolve(storedId, alias, TargetSecretKind.PASSWORD))
+            .isEqualTo(new TargetSecretStore.SecretResolution.Found(SecretValue.of("retried-secret")));
+
+        // 2. Tampering ciphertext triggers AEADBadTagException handling and returns Missing
+        Path encFile = retryRoots.targetSecrets().resolve(storedId + ".enc");
+        byte[] tampered = Files.readAllBytes(encFile);
+        tampered[tampered.length - 1] ^= 0x01;
+        Files.write(encFile, tampered);
+        assertThat(retryingStore.resolve(storedId, alias, TargetSecretKind.PASSWORD))
+            .isInstanceOf(TargetSecretStore.SecretResolution.Missing.class);
+
+        // 3. Unnormalized root path traversing through a directory link (base/linked/../retry-data/...) is rejected
+        Path externalDir = Files.createDirectories(dir.resolve("external-link-target"));
+        Path linked = TestStorage.createDirectoryLink(dir.resolve("linked-hop"), externalDir);
+        try {
+            Path traversalBase = dir.resolve("linked-hop").resolve("..").resolve("retry-data");
+            StorageRoots traversalRoots = new StorageRoots(traversalBase.resolve("artifacts"), traversalBase.resolve("outputs"));
+            FileTargetSecretStore traversalStore = new FileTargetSecretStore(traversalRoots, keyring, storages, random);
+            assertThatThrownBy(() -> traversalStore.store(alias, TargetSecretKind.PASSWORD, SecretValue.of("blocked")))
+                .isInstanceOf(UncheckedIOException.class);
+            assertThat(traversalStore.resolve(storedId, alias, TargetSecretKind.PASSWORD))
+                .isInstanceOf(TargetSecretStore.SecretResolution.Missing.class);
+            assertThatThrownBy(() -> traversalStore.deleteIfExists(storedId))
+                .isInstanceOf(UnsafeStorageException.class);
+            assertThat(Files.isRegularFile(encFile)).isTrue();
+        } finally {
+            Files.deleteIfExists(linked);
+        }
+
+        // 4. Cryptographic failure (invalid AES key length -> GeneralSecurityException) fails closed as Missing
+        String validId = retryingStore.store(alias, TargetSecretKind.PASSWORD, SecretValue.of("valid-for-crypto-check"));
+        AttachmentKeyring badKeyLengthRing = new AttachmentKeyring(retryRoots, storages, random, Clock.fixed(NOW, ZoneOffset.UTC), null) {
+            @Override
+            public synchronized Optional<SecretKey> findKey(String keyId) {
+                return Optional.of(new javax.crypto.spec.SecretKeySpec(new byte[5], "AES"));
+            }
+        };
+        FileTargetSecretStore badCryptoStore = new FileTargetSecretStore(retryRoots, badKeyLengthRing, storages, random);
+        assertThat(badCryptoStore.resolve(validId, alias, TargetSecretKind.PASSWORD))
+            .isInstanceOf(TargetSecretStore.SecretResolution.Missing.class);
+
+        // 5. UnsafeStorageException during moveReplacingWithSync is translated to UncheckedIOException and temp file is cleaned up
+        FileTargetSecretStore unsafeMoveStore = new FileTargetSecretStore(retryRoots, keyring, storages, random, (_, dst, _) -> {
+            throw new UnsafeStorageException(dst.toString(), UnsafeStorageException.Reason.LINK_OR_REPARSE, "simulated link race during move");
+        });
+        assertThatThrownBy(() -> unsafeMoveStore.store(alias, TargetSecretKind.PASSWORD, SecretValue.of("blocked-by-move-safety")))
+            .isInstanceOf(UncheckedIOException.class)
+            .hasCauseInstanceOf(IOException.class)
+            .satisfies(ex -> assertThat(ex.getCause().getCause()).isInstanceOf(UnsafeStorageException.class));
+        try (var files = Files.list(retryRoots.targetSecrets())) {
+            assertThat(files.map(p -> p.getFileName().toString()).toList()).noneMatch(name -> name.startsWith(".tmp-"));
+        }
     }
 
-    private static final class SimpleProvider<T> implements org.springframework.beans.factory.ObjectProvider<T> {
-        private final T instance;
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0620")
+    @Test
+    @DisplayName("FileTargetSecretStore.deleteIfExists propagates IOException wrapped in UncheckedIOException with cause preserved")
+    void deleteIfExistsPropagatesIoFailure(@TempDir Path dir) {
+        StorageRoots roots = new StorageRoots(dir.resolve("artifacts"), dir.resolve("outputs"));
+        PrivateStorages storages = TestStorage.rules();
+        SecureRandom random = new SecureRandom();
+        AttachmentKeyring keyring = new AttachmentKeyring(roots, storages, random, Clock.fixed(NOW, ZoneOffset.UTC), null);
+        FileTargetSecretStore store = new FileTargetSecretStore(
+            roots,
+            keyring,
+            storages,
+            random,
+            Files::move,
+            _ -> {
+                throw new IOException("simulated delete failure");
+            }
+        );
+        ProfileAlias alias = new ProfileAlias("del_rw");
+        String secretId = store.store(alias, TargetSecretKind.PASSWORD, SecretValue.of("keep-on-delete-fail"));
+        assertThatThrownBy(() -> store.deleteIfExists(secretId))
+            .isInstanceOf(UncheckedIOException.class)
+            .hasCauseInstanceOf(IOException.class)
+            .satisfies(ex -> assertThat(ex.getCause().getMessage()).isEqualTo("simulated delete failure"));
+    }
 
-        SimpleProvider(T instance) {
-            this.instance = instance;
-        }
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0621")
+    @Test
+    @DisplayName("JdbcManagedTargetStore atomic upserts insert and update via Savepoint without SELECT COUNT(*) TOCTOU")
+    void atomicUpsertsWorkWithJdbcOperations() {
+        JdbcManagedTargetStore store = new JdbcManagedTargetStore(jdbcClient, jdbc, timestamps);
+        store.initializeSeed(new ManagedTargetSnapshot(1L, NOW, List.of(), List.of()));
 
-        @Override
-        public T getObject() {
-            return instance;
-        }
+        ManagedProfileRecord profile = new ManagedProfileRecord(
+            new ProfileAlias("atomic_ro"), new TargetId("atomic_node"), TargetOrigin.MANAGED,
+            new ConnectionProfile("10.0.0.9", 22, "ops", Setting.given(PIN), Setting.unset(),
+                AuthMethod.KEY, Setting.given("~/.ssh/id"), Setting.given("/srv"), AccessMode.READ_ONLY, TtyMode.NO_TTY),
+            false, Setting.unset(), null, null, null, NOW
+        );
+        ManagedProfileRecord writeProfile = new ManagedProfileRecord(
+            new ProfileAlias("atomic_rw"), new TargetId("atomic_node"), TargetOrigin.MANAGED,
+            new ConnectionProfile("10.0.0.9", 22, "ops", Setting.given(PIN), Setting.unset(),
+                AuthMethod.KEY, Setting.given("~/.ssh/id"), Setting.given("/srv"), AccessMode.READ_WRITE, TtyMode.NO_TTY),
+            false, Setting.unset(), null, null, null, NOW
+        );
+        store.upsertProfile(profile);
+        store.upsertProfile(writeProfile);
+        store.upsertProfile(new ManagedProfileRecord(
+            profile.alias(), profile.ownerTargetId(), TargetOrigin.MANAGED, profile.connection(), true, Setting.unset(), null, null, null, NOW.plusSeconds(5)
+        ));
+        Target target = new Target(
+            new TargetId("atomic_node"), TargetDisplayName.of("Atomic Node"),
+            new ProfileAlias("atomic_ro"), new ProfileAlias("atomic_rw"), new ProfileAlias("v1"),
+            Toggle.ON, TargetOs.LINUX, WindowsRuntime.none(),
+            Setting.unset(), new CapacityOverride.Inherited(), new CapacityOverride.Inherited(),
+            new DesktopSettings.NoDesktop(), Setting.unset()
+        );
+        store.upsertTarget(new ManagedTargetRecord(target, TargetOrigin.MANAGED, NOW));
+        store.upsertTarget(new ManagedTargetRecord(
+            new Target(
+                target.id(), TargetDisplayName.of("Atomic Node Updated"),
+                target.readProfile(), target.writeProfile(), new ProfileAlias("v2"),
+                Toggle.ON, TargetOs.LINUX, WindowsRuntime.none(),
+                Setting.unset(), new CapacityOverride.Inherited(), new CapacityOverride.Inherited(),
+                new DesktopSettings.NoDesktop(), Setting.unset()
+            ),
+            TargetOrigin.MANAGED, NOW.plusSeconds(5)
+        ));
 
-        @Override
-        public T getObject(Object... args) {
-            return instance;
-        }
+        ManagedTargetSnapshot loaded = store.loadAll();
+        assertThat(loaded.profiles()).hasSize(2);
+        assertThat(loaded.profiles().stream().filter(p -> p.alias().value().equals("atomic_ro")).findFirst().orElseThrow().cert()).isTrue();
+        assertThat(loaded.targets()).hasSize(1);
+        assertThat(loaded.targets().getFirst().target().displayName().value()).isEqualTo("Atomic Node Updated");
+    }
 
-        @Override
-        public T getIfAvailable() {
-            return instance;
-        }
+    @VeridgerCase("SSH_PORTAL-TC-SEC-1010")
+    @Test
+    @DisplayName("JdbcManagedTargetStore retries upsert when a concurrent DELETE removes the row between UPDATE and INSERT")
+    void upsertRetriesAfterConcurrentDeleteRace() {
+        java.util.concurrent.atomic.AtomicBoolean deletedOnce = new java.util.concurrent.atomic.AtomicBoolean(false);
+        java.util.concurrent.atomic.AtomicBoolean targetDeletedOnce = new java.util.concurrent.atomic.AtomicBoolean(false);
+        org.springframework.jdbc.core.simple.JdbcClient racingClient = (org.springframework.jdbc.core.simple.JdbcClient) java.lang.reflect.Proxy.newProxyInstance(
+            org.springframework.jdbc.core.simple.JdbcClient.class.getClassLoader(),
+            new Class<?>[] {org.springframework.jdbc.core.simple.JdbcClient.class},
+            (_, method, args) -> {
+                Object result;
+                try {
+                    result = method.invoke(jdbcClient, args);
+                } catch (java.lang.reflect.InvocationTargetException ex) {
+                    throw ex.getTargetException();
+                }
+                if ("sql".equals(method.getName()) && args != null && args.length == 1
+                    && args[0] instanceof String sql
+                    && (sql.trim().startsWith("UPDATE managed_profile") || sql.trim().startsWith("UPDATE managed_target"))
+                    && result instanceof org.springframework.jdbc.core.simple.JdbcClient.StatementSpec realSpec) {
+                    boolean isTarget = sql.trim().startsWith("UPDATE managed_target");
+                    return java.lang.reflect.Proxy.newProxyInstance(
+                        org.springframework.jdbc.core.simple.JdbcClient.StatementSpec.class.getClassLoader(),
+                        new Class<?>[] {org.springframework.jdbc.core.simple.JdbcClient.StatementSpec.class},
+                        (specProxy, sm, sargs) -> {
+                            if ("update".equals(sm.getName())) {
+                                if (!isTarget && deletedOnce.compareAndSet(false, true)) {
+                                    jdbc.update("DELETE FROM managed_profile WHERE alias = ?", "race_del_ro");
+                                } else if (isTarget && targetDeletedOnce.compareAndSet(false, true)) {
+                                    jdbc.update("DELETE FROM managed_target WHERE id = ?", "race_del_node");
+                                }
+                            }
+                            Object sr;
+                            try {
+                                sr = sm.invoke(realSpec, sargs);
+                            } catch (java.lang.reflect.InvocationTargetException ex) {
+                                throw ex.getTargetException();
+                            }
+                            return sr == realSpec ? specProxy : sr;
+                        }
+                    );
+                }
+                return result;
+            }
+        );
+        JdbcManagedTargetStore seedStore = new JdbcManagedTargetStore(jdbcClient, jdbc, timestamps);
+        seedStore.initializeSeed(new ManagedTargetSnapshot(1L, NOW, List.of(), List.of()));
+        ManagedProfileRecord profile = new ManagedProfileRecord(
+            new ProfileAlias("race_del_ro"), new TargetId("race_del_node"), TargetOrigin.MANAGED,
+            new ConnectionProfile("10.0.0.10", 22, "ops", Setting.given(PIN), Setting.unset(),
+                AuthMethod.KEY, Setting.given("~/.ssh/id"), Setting.given("/srv"), AccessMode.READ_ONLY, TtyMode.NO_TTY),
+            false, Setting.unset(), null, null, null, NOW
+        );
+        seedStore.upsertProfile(profile);
+        ManagedProfileRecord rwProfile = new ManagedProfileRecord(
+            new ProfileAlias("race_del_rw"), new TargetId("race_del_node"), TargetOrigin.MANAGED,
+            new ConnectionProfile("10.0.0.10", 22, "ops", Setting.given(PIN), Setting.unset(),
+                AuthMethod.KEY, Setting.given("~/.ssh/id"), Setting.given("/srv"), AccessMode.READ_WRITE, TtyMode.NO_TTY),
+            false, Setting.unset(), null, null, null, NOW
+        );
+        seedStore.upsertProfile(rwProfile);
+        JdbcManagedTargetStore racingStore = new JdbcManagedTargetStore(racingClient, jdbc, timestamps);
+        racingStore.upsertProfile(new ManagedProfileRecord(
+            profile.alias(), profile.ownerTargetId(), TargetOrigin.MANAGED, profile.connection(), true, Setting.unset(), null, null, null, NOW.plusSeconds(2)
+        ));
+        ManagedTargetRecord target = new ManagedTargetRecord(
+            new Target(
+                new TargetId("race_del_node"), TargetDisplayName.of("Race Node"),
+                profile.alias(), rwProfile.alias(), new ProfileAlias("v1"),
+                Toggle.ON, TargetOs.LINUX, WindowsRuntime.none(),
+                Setting.unset(), new CapacityOverride.Inherited(), new CapacityOverride.Inherited(),
+                new DesktopSettings.NoDesktop(), Setting.unset()
+            ),
+            TargetOrigin.MANAGED, NOW
+        );
+        seedStore.upsertTarget(target);
+        racingStore.upsertTarget(new ManagedTargetRecord(
+            new Target(
+                new TargetId("race_del_node"), TargetDisplayName.of("Race Node Updated"),
+                profile.alias(), rwProfile.alias(), new ProfileAlias("v2"),
+                Toggle.ON, TargetOs.LINUX, WindowsRuntime.none(),
+                Setting.unset(), new CapacityOverride.Inherited(), new CapacityOverride.Inherited(),
+                new DesktopSettings.NoDesktop(), Setting.unset()
+            ),
+            TargetOrigin.MANAGED, NOW.plusSeconds(2)
+        ));
+        assertThat(deletedOnce.get()).isTrue();
+        assertThat(targetDeletedOnce.get()).isTrue();
+        assertThat(seedStore.loadAll().profiles())
+            .anyMatch(p -> p.alias().value().equals("race_del_ro") && p.cert());
+        assertThat(seedStore.loadAll().targets())
+            .anyMatch(t -> t.target().id().value().equals("race_del_node")
+                && t.target().displayName().value().equals("Race Node Updated"));
+    }
 
-        @Override
-        public T getIfUnique() {
-            return instance;
-        }
+    private static DesktopLeaseStore recordingLeaseStore(List<DesktopLeaseRecord> openLeases) {
+        return new DesktopLeaseStore() {
+            @Override public Optional<DesktopLeaseRecord> findByOperationKey(RequestKey k) { return Optional.empty(); }
+            @Override public Optional<DesktopLeaseRecord> findBySessionId(String s) { return Optional.empty(); }
+            @Override public void insert(DesktopLeaseRecord r) { openLeases.add(r); }
+            @Override public boolean closeIfOpen(String s, long v, Instant t) { return false; }
+            @Override public boolean expireIfOpen(String s, long v, Instant t) { return false; }
+            @Override public int expireAllOpen(Instant t) { return 0; }
+            @Override public List<DesktopLeaseRecord> listOpen() { return openLeases; }
+            @Override public long countOpen() { return openLeases.size(); }
+        };
     }
 }

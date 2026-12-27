@@ -16,6 +16,15 @@ public interface CommandRunner {
         return run(command);
     }
 
+    /**
+     * Runs an internal Antigravity host-wake command while preserving strictly the four explicit
+     * Antigravity connection keys alongside the base OS/runtime allowlist. External callers and
+     * {@link #run(List, Set)} cannot bypass {@code ANTIGRAVITY_*} scrubbing.
+     */
+    default CommandResult runForAntigravityWake(List<String> command) {
+        return run(command);
+    }
+
     long spawnDetached(List<String> command, Path workingDirectory);
 
     default long spawnDetached(List<String> command, Path workingDirectory, Set<String> preserveEnvKeys) {

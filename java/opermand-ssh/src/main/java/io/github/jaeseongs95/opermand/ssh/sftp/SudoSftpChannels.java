@@ -13,9 +13,6 @@ import org.apache.sshd.sftp.client.SftpClient;
 import org.apache.sshd.sftp.common.SftpException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.core.NestedExceptionUtils;
-import org.springframework.stereotype.Component;
 
 /**
  * Opens an SFTP channel with elevated rights on a POSIX target: the SFTP server of the target started with {@code sudo -n} on an {@code exec} channel and spoken to with
@@ -36,7 +33,6 @@ import org.springframework.stereotype.Component;
  * not there, as on the plain path (the caller has no other use for telling them apart, so they are one result); only a session that is gone is {@link Opening.Lost}.
  * The failure to close the channel that looked is the channel's own and does not change what the look found.
  */
-@Component
 public class SudoSftpChannels {
 
     private static final Logger LOG = LoggerFactory.getLogger(SudoSftpChannels.class);
@@ -111,7 +107,6 @@ public class SudoSftpChannels {
      * @param classifier the meaning of an SFTP failure
      * @param serverPaths the places to look for the server program of a target, in order
      */
-    @Autowired
     public SudoSftpChannels(SftpChannels plain, SftpFailureClassifier classifier, SftpServerPaths serverPaths) {
         this.plain = Objects.requireNonNull(plain, "plain");
         this.classifier = Objects.requireNonNull(classifier, "classifier");
@@ -164,6 +159,7 @@ public class SudoSftpChannels {
         try {
             look = plain.open(session);
         } catch (IOException e) {
+            TransferWatch.restoreIfInterrupted(e);
             LOG.debug("The SFTP channel that looks for the server program could not be opened", e);
             if (!session.isOpen()) {
                 return new Opening.Lost(e);
@@ -175,13 +171,14 @@ public class SudoSftpChannels {
         try {
             server = serverProgram(look, serverPaths.candidates(target));
         } catch (IOException e) {
+            boolean interrupted = TransferWatch.restoreIfInterrupted(e);
             LOG.debug("The look for the SFTP server program failed", e);
-            if (watch != null && watch.fired().isPresent() && session.isOpen()) {
+            if ((interrupted || (watch != null && watch.fired().isPresent())) && session.isOpen()) {
                 return new Opening.ChannelFailed(false);
             }
             return switch (classifier.verdict(e, SftpFailureClassifier.Site.TARGET_FILE)) {
                 case SftpFailureClassifier.Verdict.Refusal refusal -> new Opening.LookRefused(refusal.code());
-                case SftpFailureClassifier.Verdict.Lost lost -> new Opening.Lost(e);
+                case SftpFailureClassifier.Verdict.Lost _ -> new Opening.Lost(e);
             };
         } finally {
             plain.closeAndAwaitQuietly(look, watch);
@@ -224,14 +221,7 @@ public class SudoSftpChannels {
      * </ul>
      */
     Opening failedStart(ClientSession session, IOException failure, TransferWatch watch) {
-        // MINA's exceptions wrap what happened, so the most specific cause of the chain is the one to ask. Spring's NestedExceptionUtils is the standard tool for a chain
-        // of causes (org.springframework.core.NestedExceptionUtils#getMostSpecificCause); Commons Lang's ExceptionUtils is not a dependency of the portal.
-        Throwable cause = NestedExceptionUtils.getMostSpecificCause(failure);
-        if (cause instanceof InterruptedException) {
-            // A thread that is interrupted in the wait ends it with an InterruptedIOException that carries the InterruptedException, and the status is cleared by then. (A
-            // SocketTimeoutException is an InterruptedIOException too, but nobody interrupted the thread: it is the wait that ended.)
-            Thread.currentThread().interrupt();
-        }
+        TransferWatch.restoreIfInterrupted(failure);
         if (!session.isOpen()) {
             return new Opening.Lost(failure);
         }

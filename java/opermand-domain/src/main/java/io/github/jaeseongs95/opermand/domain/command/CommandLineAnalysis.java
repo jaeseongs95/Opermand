@@ -4,7 +4,7 @@ import java.util.List;
 import java.util.Objects;
 
 /**
- * What a grammar found in a command line: the program names (comparison keys, see {@link PolicyName#key()}), whether it is sure of all of them and whether the
+ * What a grammar found in a command line: the program names (comparison keys, see {@link PolicyName#key()}), whether it is certain of all of them and whether the
  * line uses {@code sudo}. A complete analysis names at least one program (2.x command-line.mjs:162: {@code complete = names.size > 0}); a line the grammar cannot
  * fully read is {@link Completeness#INCOMPLETE} with whatever names it did find.
  */

@@ -91,6 +91,18 @@ final class DesktopLeaseSynchronizer {
         }
     }
 
+    void verifyOpenLease(String sessionId, long epoch) {
+        DesktopLeaseRecord current = leaseService.findBySessionId(sessionId).orElse(null);
+        if (current == null || current.epoch() != epoch || current.state() == DesktopLeaseState.CLOSED) {
+            throw new DesktopFailureException(
+                classifier.classify(DesktopErrorCode.DESKTOP_STALE_LEASE, false, ExecutionAttempt.NOT_ATTEMPTED, "")
+            );
+        }
+        if (current.state() == DesktopLeaseState.EXPIRED || !current.expiresAt().isAfter(clock.instant())) {
+            throw new DesktopFailureException(classifier.leaseExpired());
+        }
+    }
+
     DesktopFailureException resolveAbsentSessionFailure(String ownerId, String sessionId, long epoch) {
         DesktopLeaseRecord record = leaseService.findBySessionId(sessionId).orElse(null);
         if (record == null || !record.owner().value().equals(ownerId)) {

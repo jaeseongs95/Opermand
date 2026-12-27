@@ -6,13 +6,13 @@ import java.security.SecureRandom;
 import java.util.Arrays;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.Function;
 
 import javax.crypto.AEADBadTagException;
 import javax.crypto.Cipher;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
 
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.app.attachment.AttachmentUnreadableException;
 import io.github.jaeseongs95.opermand.domain.attachment.AttachmentId;
@@ -24,7 +24,6 @@ import io.github.jaeseongs95.opermand.domain.attachment.AttachmentRole;
  * <p>Binary layout: {@code [magic "PAT1" 4B][ver 1B (=1)][keyIdLen 1B][keyId UTF-8][iv 12B][ciphertext + 16B GCM tag]}.
  * Associated Authenticated Data (AAD) binds {@code ver}, {@code keyId}, {@code attachmentId}, and {@code role}.
  */
-@Component
 public class Pat1Envelope {
 
     static final byte[] MAGIC = {'P', 'A', 'T', '1'};
@@ -47,6 +46,25 @@ public class Pat1Envelope {
         Objects.requireNonNull(id, "id");
         Objects.requireNonNull(role, "role");
         Objects.requireNonNull(plaintext, "plaintext");
+        try {
+            return sealEnvelope(keyring, random, MAGIC, VERSION, keyId -> aad(VERSION, keyId, id, role), plaintext);
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException("Failed to encrypt attachment " + id.value(), e);
+        }
+    }
+
+    /**
+     * Encrypts {@code plaintext} using {@code keyring}'s active key and packs
+     * {@code [magic][version][keyIdLen][keyId UTF-8][iv 12B][ciphertext + 16B GCM tag]}.
+     */
+    public static byte[] sealEnvelope(
+        AttachmentKeyring keyring,
+        SecureRandom random,
+        byte[] magic,
+        byte version,
+        Function<String, byte[]> aadBuilder,
+        byte[] plaintext
+    ) throws GeneralSecurityException {
         AttachmentKeyring.KeyEntry active = keyring.activeKey();
         byte[] keyIdBytes = active.keyId().getBytes(StandardCharsets.UTF_8);
         if (keyIdBytes.length == 0 || keyIdBytes.length > 255) {
@@ -54,22 +72,17 @@ public class Pat1Envelope {
         }
         byte[] iv = new byte[IV_BYTES];
         random.nextBytes(iv);
-        byte[] aad = aad(VERSION, active.keyId(), id, role);
-        byte[] sealed;
-        try {
-            Cipher cipher = Cipher.getInstance(TRANSFORMATION);
-            cipher.init(Cipher.ENCRYPT_MODE, active.secretKey(), new GCMParameterSpec(GCM_TAG_BITS, iv));
-            cipher.updateAAD(aad);
-            sealed = cipher.doFinal(plaintext);
-        } catch (GeneralSecurityException e) {
-            throw new IllegalStateException("Failed to encrypt attachment " + id.value(), e);
-        }
-        int headerLength = MAGIC.length + 1 + 1 + keyIdBytes.length + IV_BYTES;
+        byte[] aad = aadBuilder.apply(active.keyId());
+        Cipher cipher = Cipher.getInstance(TRANSFORMATION);
+        cipher.init(Cipher.ENCRYPT_MODE, active.secretKey(), new GCMParameterSpec(GCM_TAG_BITS, iv));
+        cipher.updateAAD(aad);
+        byte[] sealed = cipher.doFinal(plaintext);
+        int headerLength = magic.length + 1 + 1 + keyIdBytes.length + IV_BYTES;
         byte[] out = new byte[headerLength + sealed.length];
         int pos = 0;
-        System.arraycopy(MAGIC, 0, out, pos, MAGIC.length);
-        pos += MAGIC.length;
-        out[pos++] = VERSION;
+        System.arraycopy(magic, 0, out, pos, magic.length);
+        pos += magic.length;
+        out[pos++] = version;
         out[pos++] = (byte) keyIdBytes.length;
         System.arraycopy(keyIdBytes, 0, out, pos, keyIdBytes.length);
         pos += keyIdBytes.length;
@@ -107,7 +120,17 @@ public class Pat1Envelope {
             throw new AttachmentUnreadableException(id, role, AttachmentUnreadableException.Reason.CORRUPTED_ENVELOPE,
                 "Attachment envelope key header is malformed");
         }
-        String keyId = new String(envelope, 6, keyIdLen, StandardCharsets.UTF_8);
+        String keyId;
+        try {
+            keyId = StandardCharsets.UTF_8.newDecoder()
+                .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+                .decode(java.nio.ByteBuffer.wrap(envelope, 6, keyIdLen))
+                .toString();
+        } catch (java.nio.charset.CharacterCodingException e) {
+            throw new AttachmentUnreadableException(id, role, AttachmentUnreadableException.Reason.CORRUPTED_ENVELOPE,
+                "Attachment envelope key id is not valid UTF-8", e);
+        }
         Optional<SecretKey> key = keyring.findKey(keyId);
         if (key.isEmpty()) {
             throw new AttachmentUnreadableException(id, role, AttachmentUnreadableException.Reason.UNKNOWN_KEY,

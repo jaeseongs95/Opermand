@@ -17,6 +17,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 import jakarta.servlet.http.Cookie;
+import org.jspecify.annotations.NonNull;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
@@ -56,12 +57,16 @@ import io.github.jaeseongs95.opermand.web.security.OAuthDcrRateLimiter;
 import io.github.jaeseongs95.opermand.web.security.SourceAddressKey;
 import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
 import java.util.concurrent.atomic.AtomicReference;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
+@VeridgerKind("SEC")
 class OAuthBearerAndCookieTest {
 
     private static final Instant T0 = Instant.parse("2026-12-09T10:00:00Z");
     private static final String PUBLIC_URL = "https://mcp.example/mcp";
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0300")
     @Test
     void oauthBearerAuthenticatorCoversAllOutcomes() throws Exception {
         KeyPair kp = KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
@@ -79,16 +84,17 @@ class OAuthBearerAndCookieTest {
 
         Map<OAuthFamilyId, Boolean> activeFamilies = new ConcurrentHashMap<>();
         OAuthRepository repo = new MinimalFamilyRepo(activeFamilies);
+        Path unusedDir = Path.of("/tmp/unused");
         OAuthServerSettings enabledSettings = new OAuthServerSettings(
-            true, true, PUBLIC_URL, "https://admin.example/oauth/authorize", PUBLIC_URL, Path.of("/tmp/unused")
+            true, true, PUBLIC_URL, "https://admin.example/oauth/authorize", PUBLIC_URL, unusedDir
         );
         OAuthServerSettings disabledSettings = new OAuthServerSettings(
-            false, false, PUBLIC_URL, "https://admin.example/oauth/authorize", PUBLIC_URL, Path.of("/tmp/unused")
+            false, false, PUBLIC_URL, "https://admin.example/oauth/authorize", PUBLIC_URL, unusedDir
         );
         OAuthServerRuntime runtime = new OAuthServerRuntime(
             enabledSettings, policyHolder, keyRing, uriPolicy, Clock.fixed(T0, ZoneOffset.UTC), new SecureRandom()
         );
-        AuditLog noopAudit = event -> {};
+        AuditLog noopAudit = _ -> {};
         OAuthTokenService tokenService = new OAuthTokenService(runtime, repo, codec, noopAudit, noopTxManager());
 
         OAuthBearerAuthenticator disabledAuth = new OAuthBearerAuthenticator(
@@ -140,6 +146,7 @@ class OAuthBearerAndCookieTest {
         assertThat(auth.authenticate(missingScopeToken)).isInstanceOf(AuthResult.InsufficientScope.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0301")
     @Test
     void oauthHandoffCookieCoversSecureAndLoopbackModesAndReads() {
         WebSecuritySettings httpsSettings = new WebSecuritySettings(
@@ -164,25 +171,75 @@ class OAuthBearerAndCookieTest {
         secureHelper.writeCookie(res, "raw-tok-1", 120);
         secureHelper.clearCookie(res);
         assertThat(res.getHeaders("Set-Cookie")).hasSize(2);
-        assertThat(res.getHeaders("Set-Cookie").get(0)).contains(OAuthHandoffCookie.HOST_COOKIE_NAME + "=raw-tok-1").contains("Secure");
-        assertThat(res.getHeaders("Set-Cookie").get(1)).contains("Max-Age=0");
+        assertThat(res.getHeaders("Set-Cookie").get(0))
+            .contains(OAuthHandoffCookie.HOST_COOKIE_NAME + "=raw-tok-1")
+            .contains("Secure")
+            .contains("Max-Age=120")
+            .contains("Expires=");
+        assertThat(res.getHeaders("Set-Cookie").get(1)).contains("Max-Age=0").contains("Expires=");
 
         MockHttpServletResponse res2 = new MockHttpServletResponse();
         OAuthHandoffCookie loopbackHelper = new OAuthHandoffCookie(false);
         loopbackHelper.writeCookie(res2, "raw-tok-2", 0);
-        assertThat(res2.getHeader("Set-Cookie")).contains(OAuthHandoffCookie.LOOPBACK_COOKIE_NAME + "=raw-tok-2");
+        assertThat(res2.getHeader("Set-Cookie"))
+            .contains(OAuthHandoffCookie.LOOPBACK_COOKIE_NAME + "=raw-tok-2")
+            .contains("Max-Age=1")
+            .contains("Expires=");
 
-        assertThat(OAuthHandoffCookie.read(null)).isNull();
-        assertThat(OAuthHandoffCookie.read(plainReq)).isNull();
+        assertThat(OAuthHandoffCookie.read(null, true)).isNull();
+        assertThat(OAuthHandoffCookie.read(null, httpSettings)).isNull();
+        assertThat(OAuthHandoffCookie.read(plainReq, httpSettings)).isNull();
         plainReq.setCookies(new Cookie("other", "x"), new Cookie(OAuthHandoffCookie.LOOPBACK_COOKIE_NAME, "  "));
-        assertThat(OAuthHandoffCookie.read(plainReq)).isNull();
+        assertThat(OAuthHandoffCookie.read(plainReq, httpSettings)).isNull();
         plainReq.setCookies(new Cookie(OAuthHandoffCookie.LOOPBACK_COOKIE_NAME, "tok-loop"));
-        assertThat(OAuthHandoffCookie.read(plainReq)).isEqualTo("tok-loop");
+        assertThat(OAuthHandoffCookie.read(plainReq, httpSettings)).isEqualTo("tok-loop");
+        assertThat(loopbackHelper.readCookie(plainReq)).isEqualTo("tok-loop");
+
+        // HTTPS (either direct TLS or https:// adminOrigin behind proxy) must ignore insecure loopback cookie
+        assertThat(OAuthHandoffCookie.read(plainReq, httpsSettings)).isNull();
+        secureReq.setCookies(new Cookie(OAuthHandoffCookie.LOOPBACK_COOKIE_NAME, "tossed-loopback"));
+        assertThat(OAuthHandoffCookie.read(secureReq, httpSettings)).isNull();
+        assertThat(OAuthHandoffCookie.read(secureReq, httpsSettings)).isNull();
+
+        // HTTPS reads only __Host- cookie and ignores an accompanying insecure loopback cookie
+        secureReq.setCookies(
+            new Cookie(OAuthHandoffCookie.LOOPBACK_COOKIE_NAME, "tossed-loopback"),
+            new Cookie(OAuthHandoffCookie.HOST_COOKIE_NAME, "tok-host")
+        );
+        assertThat(OAuthHandoffCookie.read(secureReq, httpsSettings)).isEqualTo("tok-host");
+        assertThat(secureHelper.readCookie(secureReq)).isEqualTo("tok-host");
+
+        // Loopback HTTP must not accept __Host- cookie name
         plainReq.setCookies(new Cookie(OAuthHandoffCookie.HOST_COOKIE_NAME, "tok-host"));
-        assertThat(OAuthHandoffCookie.read(plainReq)).isEqualTo("tok-host");
+        assertThat(OAuthHandoffCookie.read(plainReq, httpSettings)).isNull();
+        assertThat(OAuthHandoffCookie.read(plainReq, httpsSettings)).isEqualTo("tok-host");
+
+        // Duplicate handoff cookies (same expected name) are rejected as ambiguous
+        secureReq.setCookies(
+            new Cookie(OAuthHandoffCookie.HOST_COOKIE_NAME, "tok-1"),
+            new Cookie(OAuthHandoffCookie.HOST_COOKIE_NAME, "tok-2")
+        );
+        assertThat(OAuthHandoffCookie.read(secureReq, httpsSettings)).isNull();
+        secureReq.setCookies(
+            new Cookie(OAuthHandoffCookie.HOST_COOKIE_NAME, "tok-1"),
+            new Cookie(OAuthHandoffCookie.HOST_COOKIE_NAME, "   ")
+        );
+        assertThat(OAuthHandoffCookie.read(secureReq, httpsSettings)).isNull();
+        plainReq.setCookies(
+            new Cookie(OAuthHandoffCookie.LOOPBACK_COOKIE_NAME, "loop-1"),
+            new Cookie(OAuthHandoffCookie.LOOPBACK_COOKIE_NAME, "loop-2")
+        );
+        assertThat(OAuthHandoffCookie.read(plainReq, httpSettings)).isNull();
+
+        // Case-variant cookie name and whitespace-padded values are rejected
+        secureReq.setCookies(new Cookie("__host-portal-oauth-handoff", "tok-case"));
+        assertThat(OAuthHandoffCookie.read(secureReq, httpsSettings)).isNull();
+        secureReq.setCookies(new Cookie(OAuthHandoffCookie.HOST_COOKIE_NAME, " tok-padded "));
+        assertThat(OAuthHandoffCookie.read(secureReq, httpsSettings)).isNull();
     }
 
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0302")
     @Test
     void dcrRateLimiterEnforcesWindowLimitsResetsAndEvictsExpiredEntries() {
         AtomicReference<Instant> nowRef = new AtomicReference<>(T0);
@@ -225,9 +282,9 @@ class OAuthBearerAndCookieTest {
 
     private static PlatformTransactionManager noopTxManager() {
         return new PlatformTransactionManager() {
-            @Override public TransactionStatus getTransaction(TransactionDefinition definition) { return new SimpleTransactionStatus(); }
-            @Override public void commit(TransactionStatus status) {}
-            @Override public void rollback(TransactionStatus status) {}
+            @Override public @NonNull TransactionStatus getTransaction(TransactionDefinition definition) { return new SimpleTransactionStatus(); }
+            @Override public void commit(@NonNull TransactionStatus status) {}
+            @Override public void rollback(@NonNull TransactionStatus status) {}
         };
     }
 

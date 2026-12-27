@@ -1,45 +1,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { FakeElement as BaseFakeElement } from './helpers/fake-dom.mjs';
+import { assertAbortsOnRouteLeave } from './helpers/test-fixtures.mjs';
 
-class FakeElement {
-  constructor(tag) {
-    this.tagName = tag.toUpperCase();
-    this.children = [];
-    this.attributes = new Map();
-    this.dataset = {};
-    this.disabled = false;
-    this.isConnected = true;
-    this.listeners = new Map();
-    this.value = '';
-    this.checked = false;
-    this.textContent = '';
-    this.className = '';
-    this.hidden = false;
-  }
+import { veridgerKind, veridgerCase } from '@jaeseongs95/veridger-test-adapter/veridger-sdk.js';
 
-  setAttribute(k, v) {
-    this.attributes.set(k, String(v));
-    if (k === 'value') this.value = String(v);
-    if (k === 'id') this.id = String(v);
-  }
-  getAttribute(k) { return this.attributes.get(k) ?? null; }
-  removeAttribute(k) { this.attributes.delete(k); }
-  addEventListener(type, fn) {
-    if (!this.listeners.has(type)) this.listeners.set(type, []);
-    this.listeners.get(type).push(fn);
-  }
-  async click() {
-    for (const fn of this.listeners.get('click') || []) {
-      await fn({ preventDefault: () => {} });
-    }
-  }
-  async dispatch(type, ev = {}) {
-    for (const fn of this.listeners.get(type) || []) {
-      await fn({ preventDefault: () => {}, ...ev });
-    }
-  }
+veridgerKind('UI');
+
+
+class FakeElement extends BaseFakeElement {
   append(...nodes) {
-    this.children.push(...nodes);
+    super.append(...nodes);
     if (this.tagName === 'SELECT') {
       const selectedOpt = this.children.find(c => c?.tagName === 'OPTION' && c.getAttribute('selected') !== null);
       if (selectedOpt) {
@@ -49,19 +20,6 @@ class FakeElement {
         if (firstOpt) this.value = firstOpt.value;
       }
     }
-  }
-  replaceChildren(...nodes) { this.children = [...nodes]; }
-  get lastElementChild() { return this.children.at(-1) ?? null; }
-  focus() {}
-  queryAll(pred) {
-    const out = [];
-    const walk = node => {
-      if (!(node instanceof FakeElement)) return;
-      if (pred(node)) out.push(node);
-      for (const ch of node.children) walk(ch);
-    };
-    walk(this);
-    return out;
   }
 }
 
@@ -94,7 +52,7 @@ function jsonResponse(obj, status = 200) {
 
 const VALID_PIN = 'SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU';
 
-test('validateTargetFormInput enforces id length, SHA256 pin, port range, and Windows constraints', () => {
+test('validateTargetFormInput enforces id length, SHA256 pin, port range, and Windows constraints', veridgerCase('SSH_PORTAL-TC-UI-0225', () => {
   assert.equal(validateTargetFormInput({
     targetId: 'a'.repeat(30),
     profileMode: 'direct',
@@ -156,9 +114,9 @@ test('validateTargetFormInput enforces id length, SHA256 pin, port range, and Wi
     queueCapacity: '50',
     maxConcurrency: '8',
   }).ok, true);
-});
+}));
 
-test('payload builders format attach, update (keep/replace/clear), and toggle payloads cleanly', () => {
+test('payload builders format attach, update (keep/replace/clear), and toggle payloads cleanly', veridgerCase('SSH_PORTAL-TC-UI-0226', () => {
   const attach = buildAttachPayload({
     targetId: 'edge-1',
     displayName: 'Edge One',
@@ -217,9 +175,9 @@ test('payload builders format attach, update (keep/replace/clear), and toggle pa
   assert.equal(toggled.privateKeyAction, 'keep');
   assert.equal(toggled.passwordAction, 'keep');
   assert.equal(toggled.passphraseAction, 'keep');
-});
+}));
 
-test('renderManagedTargetsPanel lists servers, runs connection test, toggles enabled, and detaches safely', async () => {
+test('renderManagedTargetsPanel lists servers, runs connection test, toggles enabled, and detaches safely', veridgerCase('SSH_PORTAL-TC-UI-0227', async () => {
   const calls = [];
   let version = 1;
   let targets = [
@@ -304,9 +262,9 @@ test('renderManagedTargetsPanel lists servers, runs connection test, toggles ena
   await new Promise(r => setTimeout(r, 10));
   assert.equal(calls.some(c => c.method === 'DELETE' && c.url.includes('expectedVersion=2')), true);
   assert.equal(refreshedCount, 2);
-});
+}));
 
-test('target edit form omits duplicate capacity inputs, preserves existing capacity overrides, hides direct-only fields in existing mode, and links to Capacity tab', async () => {
+test('target edit form omits duplicate capacity inputs, preserves existing capacity overrides, hides direct-only fields in existing mode, and links to Capacity tab', veridgerCase('SSH_PORTAL-TC-UI-0228', async () => {
   const putPayloads = [];
   let openedCapacityTab = false;
   const target = {
@@ -392,9 +350,9 @@ test('target edit form omits duplicate capacity inputs, preserves existing capac
   assert.equal(putPayloads.length, 1);
   assert.equal(putPayloads[0].queueCapacity, 42);
   assert.equal(putPayloads[0].maxConcurrency, 7);
-});
+}));
 
-test('target refresh button locks while fetching, preserves open edit form state, and ignores stale responses', async () => {
+test('target refresh button locks while fetching, preserves open edit form state, and ignores stale responses', veridgerCase('SSH_PORTAL-TC-UI-0229', async () => {
   let resolveSlow;
   let fetchCount = 0;
   const target = {
@@ -428,35 +386,13 @@ test('target refresh button locks while fetching, preserves open edit form state
   await new Promise(r => setTimeout(r, 10));
   assert.equal(refreshBtn.disabled, false);
   assert.equal(container.queryAll(n => n.id === 'tm-display')[0].value, 'Unsaved Custom Name');
-});
+}));
 
-test('renderManagedTargetsPanel propagates route AbortSignal and aborts in-flight inventory fetch on route leave', async () => {
-  let capturedSignal = null;
-  const routeController = new AbortController();
-  globalThis.fetch = async (url, opts = {}) => {
-    capturedSignal = opts.signal;
-    return new Promise((_, reject) => {
-      opts.signal.addEventListener('abort', () => {
-        const err = new Error('aborted');
-        err.name = 'AbortError';
-        reject(err);
-      });
-    });
-  };
-  const container = new FakeElement('div');
-  const pending = renderManagedTargetsPanel(container, {
-    isStale: () => routeController.signal.aborted,
-    signal: routeController.signal,
-  });
-  await new Promise(r => setTimeout(r, 5));
-  assert.ok(capturedSignal && !capturedSignal.aborted);
-  routeController.abort();
-  await pending;
-  assert.equal(capturedSignal.aborted, true);
-  assert.equal(container.queryAll(n => n.getAttribute('role') === 'alert').length, 0);
-});
+test('renderManagedTargetsPanel propagates route AbortSignal and aborts in-flight inventory fetch on route leave', veridgerCase('SSH_PORTAL-TC-UI-0230', async () => {
+  await assertAbortsOnRouteLeave('targets-manage', renderManagedTargetsPanel);
+}));
 
-test('validateTargetFormInput and buildAttachPayload cover remaining host, port, user, capacity, and existing-profile branches', () => {
+test('validateTargetFormInput and buildAttachPayload cover remaining host, port, user, capacity, and existing-profile branches', veridgerCase('SSH_PORTAL-TC-UI-0231', () => {
   assert.equal(validateTargetFormInput({ targetId: 'a1', profileMode: 'direct', host: '', port: 22, user: 'ops', trustedHostKey: VALID_PIN }).key, 'targetErrHost');
   assert.equal(validateTargetFormInput({ targetId: 'a1', profileMode: 'direct', host: '10.0.0.1', port: 0, user: 'ops', trustedHostKey: VALID_PIN }).key, 'targetErrPort');
   assert.equal(validateTargetFormInput({ targetId: 'a1', profileMode: 'direct', host: '10.0.0.1', port: 22, user: '', trustedHostKey: VALID_PIN }).key, 'targetErrUser');
@@ -476,9 +412,9 @@ test('validateTargetFormInput and buildAttachPayload cover remaining host, port,
   assert.equal(existingAttach.writeProfile, 'win_rw');
   assert.equal(existingAttach.windowsWorkdir, 'C:\\Work');
   assert.equal(existingAttach.allowedRoot, null);
-});
+}));
 
-test('renderManagedTargetsPanel covers add/cancel form, validation errors, step-up reauth, unreachable test, detach cancel/edit-close, and fallback', async () => {
+test('renderManagedTargetsPanel covers add/cancel form, validation errors, step-up reauth, unreachable test, detach cancel/edit-close, and fallback', veridgerCase('SSH_PORTAL-TC-UI-0232', async () => {
   let version = 1;
   let attachStepUpDone = false;
   let testMode = 'unreachable';
@@ -651,4 +587,30 @@ test('renderManagedTargetsPanel covers add/cancel form, validation errors, step-
   const errContainer = new FakeElement('div');
   await renderManagedTargetsPanel(errContainer, {});
   assert.ok(errContainer.queryAll(n => n.textContent.includes('inventory down')).length > 0);
-});
+}));
+
+test('renderManagedTargetsPanel retains loading-state while inventory request is pending and clears it on success and error', veridgerCase('SSH_PORTAL-TC-UI-0269', async () => {
+  const prevFetch = globalThis.fetch;
+  try {
+    let resolveOk;
+    globalThis.fetch = () => new Promise(resolve => { resolveOk = resolve; });
+    const okContainer = new FakeElement('div');
+    const pendingOk = renderManagedTargetsPanel(okContainer, {});
+    assert.equal(okContainer.queryAll(n => n.className.includes('loading-state')).length, 1, 'loading-state must stay visible while GET /api/targets/manage is in flight');
+    resolveOk(jsonResponse({ version: 1, updatedAt: '2026-12-27T00:00:00Z', targets: [], profiles: [] }));
+    await pendingOk;
+    assert.equal(okContainer.queryAll(n => n.className.includes('loading-state')).length, 0, 'loading-state must clear after success');
+
+    let resolveErr;
+    globalThis.fetch = () => new Promise(resolve => { resolveErr = resolve; });
+    const errContainer = new FakeElement('div');
+    const pendingErr = renderManagedTargetsPanel(errContainer, {});
+    assert.equal(errContainer.queryAll(n => n.className.includes('loading-state')).length, 1, 'loading-state must stay visible while error request is in flight');
+    resolveErr(jsonResponse({ detail: 'load boom' }, 500));
+    await pendingErr;
+    assert.equal(errContainer.queryAll(n => n.className.includes('loading-state')).length, 0, 'loading-state must clear after error');
+    assert.ok(errContainer.queryAll(n => n.getAttribute('role') === 'alert' && n.textContent.includes('load boom')).length === 1);
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+}));

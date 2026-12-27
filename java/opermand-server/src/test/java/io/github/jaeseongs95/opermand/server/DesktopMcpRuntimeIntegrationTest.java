@@ -21,6 +21,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Primary;
@@ -92,7 +93,10 @@ import io.github.jaeseongs95.opermand.domain.target.WindowsRuntime;
 import io.github.jaeseongs95.opermand.web.admin.DesktopAdminController;
 import io.github.jaeseongs95.opermand.web.admin.DesktopAdminPort;
 import io.github.jaeseongs95.opermand.web.desktop.DesktopMcpPort;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
+@VeridgerKind("INT")
 class DesktopMcpRuntimeIntegrationTest {
 
     private static final Instant T0 = Instant.parse("2026-12-01T10:00:00Z");
@@ -103,6 +107,7 @@ class DesktopMcpRuntimeIntegrationTest {
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final byte[] SAMPLE_PNG = new byte[] {(byte) 0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a};
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0994")
     @Test
     @DisplayName("DesktopMcpBridge maps RFB and Xvnc lifecycle, readiness states, blockers, teardowns, and failures")
     void desktopMcpBridgeCoversAllMappingsAndErrors(@TempDir Path tempDir) {
@@ -166,7 +171,7 @@ class DesktopMcpRuntimeIntegrationTest {
         DesktopSessionCoordinator coordinator = new DesktopSessionCoordinator(
             new DesktopLeaseService(new InMemoryLeaseStore(), digester, clock),
             targetSource,
-            (req, ctrl) -> new ForwardOpenResult.Opened(new ForwardHandle() {
+            (_, _) -> new ForwardOpenResult.Opened(new ForwardHandle() {
                 @Override
                 public int localPort() {
                     return 45901;
@@ -177,11 +182,11 @@ class DesktopMcpRuntimeIntegrationTest {
                     return forwardReleaseState.get();
                 }
             }),
-            (h, p, o, c) -> fakeRfb,
+            (_, _, _, _) -> fakeRfb,
             new OwnedForwardRegistry(classifier, clock),
-            new X11PreflightCheck(tempDir, classifier, path -> new X11PreflightCheck.ModeResult.PosixMode(01777)),
+            new X11PreflightCheck(tempDir, classifier, _ -> new X11PreflightCheck.ModeResult.PosixMode(0x3FF)),
             classifier, digester, clock, settings,
-            (target, sessionId, cancel) -> 5912
+            (_, _, _) -> 5912
         );
 
         DesktopMcpPort port = new DesktopWebBridgeConfiguration().desktopMcpPort(coordinator);
@@ -313,7 +318,29 @@ class DesktopMcpRuntimeIntegrationTest {
         Clock clock,
         DesktopRuntimeSettings settings
     ) {
-        RfbClientPort fakeRfb = new RfbClientPort() {
+        return new DesktopSessionCoordinator(
+            leaseService,
+            targetSource,
+            (_, _) -> new ForwardOpenResult.Opened(new ForwardHandle() {
+                @Override
+                public int localPort() {
+                    return 45901;
+                }
+
+                @Override
+                public CleanupState release() {
+                    return CleanupState.COMPLETE;
+                }
+            }),
+            (_, _, _, _) -> createStubRfb(),
+            new OwnedForwardRegistry(classifier, clock),
+            new X11PreflightCheck(settings.preflightTmpDir(), classifier, _ -> new X11PreflightCheck.ModeResult.PosixMode(0x3FF)),
+            classifier, digester, clock, settings
+        );
+    }
+
+    private static RfbClientPort createStubRfb() {
+        return new RfbClientPort() {
             private boolean closed;
 
             @Override
@@ -346,25 +373,6 @@ class DesktopMcpRuntimeIntegrationTest {
                 closed = true;
             }
         };
-        return new DesktopSessionCoordinator(
-            leaseService,
-            targetSource,
-            (req, ctrl) -> new ForwardOpenResult.Opened(new ForwardHandle() {
-                @Override
-                public int localPort() {
-                    return 45901;
-                }
-
-                @Override
-                public CleanupState release() {
-                    return CleanupState.COMPLETE;
-                }
-            }),
-            (h, p, o, c) -> fakeRfb,
-            new OwnedForwardRegistry(classifier, clock),
-            new X11PreflightCheck(settings.preflightTmpDir(), classifier, path -> new X11PreflightCheck.ModeResult.PosixMode(01777)),
-            classifier, digester, clock, settings
-        );
     }
 
     @Configuration(proxyBeanMethods = false)
@@ -372,14 +380,17 @@ class DesktopMcpRuntimeIntegrationTest {
         @Bean
         @Primary
         DesktopMcpPort stubLiveDesktopMcpPort(
-            DesktopLeaseService leaseService,
-            TargetSource targetSource,
-            DesktopFailureClassifier classifier,
-            Digester digester,
-            Clock clock,
-            DesktopRuntimeSettings settings
+            ObjectProvider<DesktopLeaseService> leaseService,
+            ObjectProvider<TargetSource> targetSource,
+            ObjectProvider<DesktopFailureClassifier> classifier,
+            ObjectProvider<Digester> digester,
+            ObjectProvider<Clock> clock,
+            ObjectProvider<DesktopRuntimeSettings> settings
         ) {
-            return new DesktopMcpBridge(createStubCoordinator(leaseService, targetSource, classifier, digester, clock, settings));
+            return new DesktopMcpBridge(createStubCoordinator(
+                leaseService.getObject(), targetSource.getObject(), classifier.getObject(),
+                digester.getObject(), clock.getObject(), settings.getObject()
+            ));
         }
     }
 
@@ -388,18 +399,22 @@ class DesktopMcpRuntimeIntegrationTest {
         @Bean
         @Primary
         DesktopAdminPort stubLiveDesktopAdminPort(
-            DesktopLeaseService leaseService,
-            TargetSource targetSource,
-            DesktopFailureClassifier classifier,
-            Digester digester,
-            Clock clock,
-            DesktopRuntimeSettings settings,
-            JsonMapper jsonMapper
+            ObjectProvider<DesktopLeaseService> leaseService,
+            ObjectProvider<TargetSource> targetSource,
+            ObjectProvider<DesktopFailureClassifier> classifier,
+            ObjectProvider<Digester> digester,
+            ObjectProvider<Clock> clock,
+            ObjectProvider<DesktopRuntimeSettings> settings,
+            ObjectProvider<JsonMapper> jsonMapper
         ) {
+            DesktopFailureClassifier resolvedClassifier = classifier.getObject();
             DesktopAdminHandler handler = new DesktopAdminHandler(
-                createStubCoordinator(leaseService, targetSource, classifier, digester, clock, settings),
-                classifier,
-                jsonMapper
+                createStubCoordinator(
+                    leaseService.getObject(), targetSource.getObject(), resolvedClassifier,
+                    digester.getObject(), clock.getObject(), settings.getObject()
+                ),
+                resolvedClassifier,
+                jsonMapper.getObject()
             );
             return (action, payload, derivedOwnerId) -> {
                 DesktopActionOutcome out = handler.handle(action, payload, derivedOwnerId);
@@ -417,8 +432,9 @@ class DesktopMcpRuntimeIntegrationTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0995")
     @Test
-    @DisplayName("PortalServerApplication with opermand.desktop.enabled=true wires DesktopRuntimeConfiguration, RemoteManagedXvncEndpointResolver, and all five MCP desktop tools over Streamable HTTP")
+    @DisplayName("PortalServerApplication with opermand.desktop.enabled=true wires DesktopAssembly, RemoteManagedXvncEndpointResolver, and all five MCP desktop tools over Streamable HTTP")
     void portalServerWiresDesktopRuntimeAndExecutesMcpDesktopToolsEndToEnd(@TempDir Path root) throws Exception {
         Path dataDir = root.resolve("data");
         Path profiles = Files.writeString(root.resolve("profiles.toml"), """
@@ -485,7 +501,7 @@ class DesktopMcpRuntimeIntegrationTest {
             assertThat(portal.admin().getBeansOfType(DesktopAdminController.class)).hasSize(1);
 
             // End-to-end Streamable HTTP calls for all five MCP desktop tools
-            McpHttpClient mcp = new McpHttpClient("http://127.0.0.1:" + portal.mcpPort(), MCP_TOKEN);
+            McpHttpClient mcp = new McpHttpClient("http://127.0.0.1:" + portal.mcpPort());
             mcp.initialize();
 
             JsonNode targetsEnv = mcp.callTool("targets", Map.of()).path("structuredContent");
@@ -692,19 +708,17 @@ class DesktopMcpRuntimeIntegrationTest {
 
     private static final class McpHttpClient {
         private final RestClient client;
-        private final String token;
         private String sessionId;
         private int nextId = 1;
 
-        McpHttpClient(String baseUrl, String token) {
+        McpHttpClient(String baseUrl) {
             this.client = RestClient.create(baseUrl);
-            this.token = token;
         }
 
         void initialize() {
             var response = client.post()
                 .uri("/mcp")
-                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + MCP_TOKEN)
                 .contentType(MediaType.APPLICATION_JSON)
                 .accept(MediaType.APPLICATION_JSON, MediaType.TEXT_EVENT_STREAM)
                 .body(Map.of(
@@ -725,7 +739,7 @@ class DesktopMcpRuntimeIntegrationTest {
 
             client.post()
                 .uri("/mcp")
-                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + MCP_TOKEN)
                 .header("Mcp-Session-Id", sessionId)
                 .header("MCP-Protocol-Version", PROTOCOL_VERSION)
                 .contentType(MediaType.APPLICATION_JSON)
@@ -738,7 +752,7 @@ class DesktopMcpRuntimeIntegrationTest {
         JsonNode callTool(String name, Map<String, Object> args) {
             var response = client.post()
                 .uri("/mcp")
-                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + MCP_TOKEN)
                 .header("Mcp-Session-Id", sessionId)
                 .header("MCP-Protocol-Version", PROTOCOL_VERSION)
                 .contentType(MediaType.APPLICATION_JSON)

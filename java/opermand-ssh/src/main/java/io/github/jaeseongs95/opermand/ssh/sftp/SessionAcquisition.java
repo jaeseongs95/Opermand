@@ -18,7 +18,7 @@ public sealed interface SessionAcquisition permits SessionAcquisition.Acquired, 
     }
 
     /**
-     * No session: the connection, the authentication or the host key failed ({@link TransferFailureCause#CONNECT_FAILED}), the owner cancelled or the time ran out
+     * No session: the connection, the authentication or the host key failed ({@link TransferFailureCause#CONNECT_FAILED}), the owner canceled or the time ran out
      * while it was made. Nothing was sent to the target.
      *
      * @param cause why

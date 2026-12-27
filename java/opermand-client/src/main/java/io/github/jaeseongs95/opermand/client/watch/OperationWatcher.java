@@ -3,13 +3,15 @@ package io.github.jaeseongs95.opermand.client.watch;
 import java.net.URI;
 import java.time.Clock;
 import java.time.Instant;
-import java.util.Locale;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+import java.util.function.LongSupplier;
 
 import io.github.jaeseongs95.opermand.client.TerminalOperationStates;
 import io.github.jaeseongs95.opermand.client.inbox.CompletionInbox;
 import io.github.jaeseongs95.opermand.client.inbox.CompletionNotice;
+import io.github.jaeseongs95.opermand.domain.operation.OperationState;
 
 /**
  * Long-polls the Opermand server until an operation reaches a terminal state (after owner approval and execution,
@@ -31,41 +33,48 @@ public final class OperationWatcher {
     private final TerminalOperationStates terminalStates;
     private final Clock clock;
     private final Sleeper sleeper;
+    private final LongSupplier millisClock;
 
     public OperationWatcher(OperationObserver observer, Clock clock) {
-        this(observer, clock, Thread::sleep);
+        this(observer, clock, Thread::sleep, System::nanoTime);
     }
 
     public OperationWatcher(OperationObserver observer, Clock clock, Sleeper sleeper) {
+        this(observer, clock, sleeper, System::nanoTime);
+    }
+
+    public OperationWatcher(OperationObserver observer, Clock clock, Sleeper sleeper, LongSupplier nanoClock) {
         this.observer = Objects.requireNonNull(observer, "observer");
         this.terminalStates = new TerminalOperationStates();
         this.clock = Objects.requireNonNull(clock, "clock");
         this.sleeper = Objects.requireNonNull(sleeper, "sleeper");
+        Objects.requireNonNull(nanoClock, "nanoClock");
+        this.millisClock = () -> TimeUnit.NANOSECONDS.toMillis(nanoClock.getAsLong());
     }
 
     public WatchOutcome watchUntilTerminal(WatchRequest request, CompletionInbox inbox) {
         Objects.requireNonNull(request, "request");
         Objects.requireNonNull(inbox, "inbox");
 
-        long deadlineMs = clock.millis() + Math.max(0L, request.maxWaitMs());
+        long deadlineMs = saturatingAdd(millisClock.getAsLong(), Math.max(0L, request.maxWaitMs()));
         long backoffMs = INITIAL_BACKOFF_MS;
         String currentId = request.requestId();
         String lastState = null;
         boolean finalProbeDone = false;
 
         while (true) {
-            long remainingMs = deadlineMs - clock.millis();
+            long remainingMs = saturatingSub(deadlineMs, millisClock.getAsLong());
             if (remainingMs < 0L) {
                 if (finalProbeDone) {
-                    return new WatchOutcome(false, null, "TIMEOUT", lastState);
+                    return new WatchOutcome(false, null, WatchStopReason.TIMEOUT.wire(), lastState);
                 }
                 // Always perform one immediate post-sleep / post-deadline probe (waitMs=0) so completions
                 // that occurred during PC sleep are never silently dropped.
                 finalProbeDone = true;
                 remainingMs = 0L;
             }
-            long pollWaitMs = Math.min(Math.min(request.pollWaitMs(), HttpOperationObserver.MAX_SERVER_WAIT_MS), Math.max(0L, remainingMs));
-            long cycleStartedMs = clock.millis();
+            long pollWaitMs = Math.min(Math.min(request.pollWaitMs(), HttpOperationObserver.MAX_SERVER_WAIT_MS), remainingMs);
+            long cycleStartedMs = millisClock.getAsLong();
             try {
                 OperationObserver.ObservedOperation obs = currentId != null && !currentId.isBlank()
                     ? observer.observeById(request.origin(), request.authorizationHeader(), currentId, pollWaitMs)
@@ -75,18 +84,19 @@ public final class OperationWatcher {
                     currentId = obs.id();
                 }
                 lastState = obs.state();
-                if (terminalStates.isTerminalWire(obs.state())) {
-                    CompletionNotice notice = buildTerminalNotice(request, obs);
+                OperationState observedState = terminalStates.parseWire(obs.state());
+                if (terminalStates.isTerminal(observedState)) {
+                    CompletionNotice notice = buildTerminalNotice(request, obs, observedState);
                     inbox.record(notice);
-                    return new WatchOutcome(true, notice, "TERMINAL", obs.state());
+                    return new WatchOutcome(true, notice, WatchStopReason.TERMINAL.wire(), obs.state());
                 }
-                long afterMs = clock.millis();
+                long afterMs = millisClock.getAsLong();
                 if (afterMs >= deadlineMs) {
-                    return new WatchOutcome(false, null, "TIMEOUT", lastState);
+                    return new WatchOutcome(false, null, WatchStopReason.TIMEOUT.wire(), lastState);
                 }
-                long elapsedMs = Math.max(0L, afterMs - cycleStartedMs);
+                long elapsedMs = Math.max(0L, saturatingSub(afterMs, cycleStartedMs));
                 if (elapsedMs < MIN_POLL_INTERVAL_MS) {
-                    long pauseMs = Math.min(MIN_POLL_INTERVAL_MS - elapsedMs, Math.max(0L, deadlineMs - afterMs));
+                    long pauseMs = Math.min(MIN_POLL_INTERVAL_MS - elapsedMs, saturatingSub(deadlineMs, afterMs));
                     if (pauseMs > 0L) {
                         sleeper.sleep(pauseMs);
                     }
@@ -95,11 +105,11 @@ public final class OperationWatcher {
                 if (!ex.retryable()) {
                     return new WatchOutcome(false, null, ex.errorCode(), lastState);
                 }
-                long nowMs = clock.millis();
+                long nowMs = millisClock.getAsLong();
                 if (nowMs >= deadlineMs) {
-                    return new WatchOutcome(false, null, "TIMEOUT", lastState);
+                    return new WatchOutcome(false, null, WatchStopReason.TIMEOUT.wire(), lastState);
                 }
-                long sleepMs = Math.min(backoffMs, Math.max(0L, deadlineMs - nowMs));
+                long sleepMs = Math.min(backoffMs, saturatingSub(deadlineMs, nowMs));
                 backoffMs = Math.min(backoffMs * 2L, MAX_BACKOFF_MS);
                 try {
                     if (sleepMs > 0L) {
@@ -107,20 +117,24 @@ public final class OperationWatcher {
                     }
                 } catch (InterruptedException ie) {
                     Thread.currentThread().interrupt();
-                    return new WatchOutcome(false, null, "INTERRUPTED", lastState);
+                    return new WatchOutcome(false, null, WatchStopReason.INTERRUPTED.wire(), lastState);
                 }
             } catch (InterruptedException ie) {
                 Thread.currentThread().interrupt();
-                return new WatchOutcome(false, null, "INTERRUPTED", lastState);
+                return new WatchOutcome(false, null, WatchStopReason.INTERRUPTED.wire(), lastState);
             }
         }
     }
 
-    private CompletionNotice buildTerminalNotice(WatchRequest request, OperationObserver.ObservedOperation obs) {
-        String outcome = obs.state().trim().toUpperCase(Locale.ROOT);
+    private CompletionNotice buildTerminalNotice(
+        WatchRequest request,
+        OperationObserver.ObservedOperation obs,
+        OperationState observedState
+    ) {
+        String outcome = observedState.name();
         int exitCode = obs.exitCode() != null
             ? obs.exitCode()
-            : ("COMPLETED".equals(outcome) && !Boolean.TRUE.equals(obs.failed()) ? 0 : -1);
+            : (observedState == OperationState.COMPLETED && !Boolean.TRUE.equals(obs.failed()) ? 0 : -1);
         String receipt = request.receipt() != null && !request.receipt().isBlank()
             ? request.receipt()
             : UUID.randomUUID().toString();
@@ -147,6 +161,22 @@ public final class OperationWatcher {
             Instant.now(clock).toString(),
             null
         );
+    }
+
+    private static long saturatingAdd(long a, long b) {
+        long sum = a + b;
+        if (((a ^ sum) & (b ^ sum)) < 0L) {
+            return a >= 0L ? Long.MAX_VALUE : Long.MIN_VALUE;
+        }
+        return sum;
+    }
+
+    private static long saturatingSub(long a, long b) {
+        long diff = a - b;
+        if (((a ^ b) & (a ^ diff)) < 0L) {
+            return a >= 0L ? Long.MAX_VALUE : Long.MIN_VALUE;
+        }
+        return diff;
     }
 
     public record WatchRequest(

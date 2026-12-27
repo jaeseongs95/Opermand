@@ -4,7 +4,6 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Objects;
 
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.app.artifact.ArtifactRefusal;
 import io.github.jaeseongs95.opermand.app.remote.DownloadResult;
@@ -36,9 +35,9 @@ import io.github.jaeseongs95.opermand.domain.operation.StreamCapture;
 import io.github.jaeseongs95.opermand.domain.operation.TimeoutMs;
 
 /**
- * Turns what a file transfer answered into the {@link ExecutionOutcome} that the operation settles from. This is the one place that decides which transfer result is a
- * completion, a failure or an unknown outcome, so the decision of (no completed operation without confirming evidence) and of (a read-only
- * download never leaves the target in doubt) is written once.
+ * Turns what a file transfer answered into the {@link ExecutionOutcome} that the operation settles from. It is the single place that decides whether a transfer result is a
+ * completion, a failure, or an unknown outcome. Thus no operation completes without confirming evidence, and a read-only
+ * download never leaves the target in doubt.
  *
  * <ul>
  * <li><b>Upload.</b> Only {@link UploadResult.Published} carries evidence ({@link CompletionEvidence.FilePublished}), and only when the digest it confirmed is the digest the
@@ -50,7 +49,6 @@ import io.github.jaeseongs95.opermand.domain.operation.TimeoutMs;
  *
  * <p>The sentences are fixed: a code name, a short sentence of the portal and typed numbers, never the text of a server or of an exception.
  */
-@Component
 public class TransferOutcomes {
 
     private static final ExecutionFailure OPERATION_NOT_STARTED = new ExecutionFailure.Classified(ExecutionStage.OPERATION, ExecutionErrorCode.OPERATION_FAILED,
@@ -86,12 +84,12 @@ public class TransferOutcomes {
         Objects.requireNonNull(published, "published");
         Objects.requireNonNull(permission, "permission");
         return switch (permission) {
-            case PermissionResult.Applied applied -> published(published);
-            case PermissionResult.Unsupported unsupported -> failedAtKnownPoint(false,
+            case PermissionResult.Applied _ -> published(published);
+            case PermissionResult.Unsupported _ -> failedAtKnownPoint(false,
                 "TARGET_CAPABILITY_UNSUPPORTED: The file is published, but the target cannot set its permission bits.");
             case PermissionResult.Refused refused -> permissionFailed(texts(refused.code(), refused.diagnostic(),
                 "The file is published, but its permission bits were refused."));
-            case PermissionResult.Unconfirmed unconfirmed -> unknown(ExecutionReason.TRANSPORT_LOST, List.of(
+            case PermissionResult.Unconfirmed _ -> unknown(ExecutionReason.TRANSPORT_LOST, List.of(
                 "The file is published, but the connection was lost before the permission bits were confirmed; compare the target."));
             case PermissionResult.NotDispatched notDispatched -> failedAtKnownPoint(false,
                 "The file is published, but its permission bits were not sent (" + notDispatched.cause() + ").");
@@ -122,12 +120,12 @@ public class TransferOutcomes {
 
     private ExecutionOutcome unconfirmed(UnconfirmedCause cause) {
         return switch (cause) {
-            case UnconfirmedCause.TransportLost lost -> ExecutionOutcome.transportLost(new ExecutionFailure.Classified(ExecutionStage.SSH_EXECUTION,
+            case UnconfirmedCause.TransportLost _ -> ExecutionOutcome.transportLost(new ExecutionFailure.Classified(ExecutionStage.SSH_EXECUTION,
                 ExecutionErrorCode.SSH_EXECUTION_FAILED, RemoteOutcome.UNKNOWN), List.of("The connection was lost after the first write; the target may or may not hold the file. "
                 + "Compare the target before sending again."));
             case UnconfirmedCause.RestoreUnconfirmed restore -> unknown(ExecutionReason.EXIT, List.of(
                 "The replacement failed and the original file could not be confirmed back in place; a backup named " + restore.leftoverName() + " may remain."));
-            case UnconfirmedCause.DurabilityUnconfirmed durability -> unknown(ExecutionReason.EXIT, List.of(
+            case UnconfirmedCause.DurabilityUnconfirmed _ -> unknown(ExecutionReason.EXIT, List.of(
                 "The file is in place, but the flush that makes it durable failed; compare the target."));
             case UnconfirmedCause.CleanupUnconfirmed cleanup -> unknown(ExecutionReason.EXIT, List.of(
                 "The temporary file " + cleanup.leftoverName() + " could not be removed; compare the target before sending again."));
@@ -149,7 +147,7 @@ public class TransferOutcomes {
         Objects.requireNonNull(result, "result");
         Objects.requireNonNull(deadline, "deadline");
         return switch (result) {
-            case DownloadResult.Fetched fetched -> throw new IllegalArgumentException("A fetched file is stored and verified before it is an outcome; see downloaded()");
+            case DownloadResult.Fetched _ -> throw new IllegalArgumentException("A fetched file is stored and verified before it is an outcome; see downloaded()");
             case DownloadResult.Refused refused -> readOnlyFailure(ExecutionReason.INPUT_FAILED, OPERATION_NOT_STARTED, texts(refused.code(), refused.diagnostic(), "The target is unchanged."));
             case DownloadResult.TooLarge large -> readOnlyFailure(ExecutionReason.INPUT_FAILED, OPERATION_NOT_STARTED, List.of(
                 "FILE_TOO_LARGE: The file is larger than a transfer carries. actualBytes=" + large.actualBytes() + " limitBytes=" + large.limitBytes()));
@@ -236,13 +234,7 @@ public class TransferOutcomes {
             ResultFlag.FAILED, List.of(text), new CompletionEvidence.NoEvidence());
     }
 
-    /** The target may or may not have been changed: the owner reconciles it and nothing is sent again by itself. */
-    public ExecutionOutcome unknownAfterEffect(String text) {
-        Objects.requireNonNull(text, "text");
-        return unknown(ExecutionReason.EXIT, List.of(text));
-    }
-
-    /** The request never changed the target: the connection, the channel or the SFTP subsystem failed, the time ran out, the owner cancelled, or a local file failed. */
+    /** The request never changed the target: the connection, the channel or the SFTP subsystem failed, the time ran out, the owner canceled, or a local file failed. */
     public ExecutionOutcome notDispatched(TransferFailureCause cause, Duration deadline) {
         return switch (cause) {
             case CONNECT_FAILED -> readOnlyFailure(ExecutionReason.CHANNEL_OPEN_FAILED, new ExecutionFailure.Classified(ExecutionStage.SSH_CONNECT,
@@ -252,7 +244,7 @@ public class TransferOutcomes {
             case TRANSPORT_LOST -> readOnlyFailure(ExecutionReason.TRANSPORT_LOST, new ExecutionFailure.Classified(ExecutionStage.SSH_EXECUTION,
                 ExecutionErrorCode.SSH_EXECUTION_FAILED, RemoteOutcome.NOT_STARTED), List.of("SSH_EXECUTION_FAILED: The connection was lost before the target was changed."));
             case DEADLINE -> new ExecutionOutcome(ExecutionReason.DEADLINE, RemoteState.NOT_DISPATCHED, new ExitStatus.NoExit(), SignalDelivery.NOT_SENT, CleanupState.COMPLETE,
-                Reconciliation.NOT_REQUIRED, OutputState.NOT_REPORTED, CaptureState.NOT_REPORTED, new TimeoutMs.After(Math.max(1L, deadline.toMillis())),
+                Reconciliation.NOT_REQUIRED, OutputState.NOT_REPORTED, CaptureState.NOT_REPORTED, new TimeoutMs.After(toPositiveMillisSaturated(deadline)),
                 new StreamCapture.NotCaptured(), new StreamCapture.NotCaptured(), new ExecutionFailure.Unclassified(), ResultFlag.FAILED,
                 List.of("The time limit of the transfer was reached before the target was changed."), new CompletionEvidence.NoEvidence());
             case CANCELLED -> readOnlyFailure(ExecutionReason.CANCEL, new ExecutionFailure.Unclassified(), List.of("The transfer was cancelled before the target was changed."));
@@ -278,9 +270,9 @@ public class TransferOutcomes {
 
     private List<String> texts(TransferErrorCode code, FileDiagnostic diagnostic, String closing) {
         String detail = switch (diagnostic) {
-            case FileDiagnostic.None none -> "";
+            case FileDiagnostic.None _ -> "";
             case FileDiagnostic.SftpStatus status -> " sftpStatus=" + status.code();
-            case FileDiagnostic.NoSpace noSpace -> " The file system of the target has no space left.";
+            case FileDiagnostic.NoSpace _ -> " The file system of the target has no space left.";
         };
         return List.of(sentence(code) + detail, closing);
     }
@@ -309,5 +301,16 @@ public class TransferOutcomes {
             case UNTRUSTED_OWNER, MISSING_DACL, UNSAFE_ANCESTOR, UNTRUSTED_WRITER, UNSUPPORTED_ACE, SECURITY_DESCRIPTOR_TOO_LARGE ->
                 "The ownership and access checks of the target refused the file.";
         };
+    }
+
+    private static long toPositiveMillisSaturated(Duration deadline) {
+        if (deadline.isNegative() || deadline.isZero()) {
+            return 1L;
+        }
+        try {
+            return Math.max(1L, deadline.toMillis());
+        } catch (ArithmeticException overflow) {
+            return Long.MAX_VALUE;
+        }
     }
 }

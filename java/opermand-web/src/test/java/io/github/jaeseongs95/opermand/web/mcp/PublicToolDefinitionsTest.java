@@ -1,5 +1,7 @@
 package io.github.jaeseongs95.opermand.web.mcp;
 
+import io.github.jaeseongs95.opermand.web.codec.ArtifactChunkCodec;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -35,6 +37,7 @@ import io.modelcontextprotocol.spec.McpSchema.CallToolRequest;
 import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
 import io.modelcontextprotocol.spec.McpSchema.ImageContent;
 import io.modelcontextprotocol.spec.McpSchema.TextContent;
+import org.jspecify.annotations.NonNull;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
@@ -209,8 +212,11 @@ import io.github.jaeseongs95.opermand.web.presentation.HttpStatusTable;
 import io.github.jaeseongs95.opermand.web.presentation.OperationViewPresenter;
 import io.github.jaeseongs95.opermand.web.presentation.ResultPresenter;
 import io.github.jaeseongs95.opermand.web.presentation.SourceOffer;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /** Direct unit tests for all 15 public MCP tools and edge/error branches in {@link PublicToolDefinitions}. */
+@VeridgerKind("INT")
 class PublicToolDefinitionsTest {
 
     private static final Instant NOW = Instant.parse("2026-12-01T00:00:00Z");
@@ -220,6 +226,50 @@ class PublicToolDefinitionsTest {
     private final JsonMapper json = JsonMapper.builder().build();
     private final McpJsonMapper mcpJson = new JacksonMcpJsonMapper(json);
 
+    @org.junit.jupiter.api.BeforeEach
+    void authenticateOwner() {
+        var ctx = org.springframework.security.core.context.SecurityContextHolder.createEmptyContext();
+        ctx.setAuthentication(org.springframework.security.authentication.UsernamePasswordAuthenticationToken.authenticated(
+            new OwnerId("owner"),
+            null,
+            List.of()
+        ));
+        org.springframework.security.core.context.SecurityContextHolder.setContext(ctx);
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-INT-1173")
+    @Test
+    @DisplayName("McpToolSupport.resolveCallerOwner fails closed when unauthenticated or holding an unrecognized principal")
+    void resolveCallerOwnerFailsClosedWithoutAuthenticatedOwner() {
+        io.github.jaeseongs95.opermand.web.mcp.tool.McpToolSupport support = new io.github.jaeseongs95.opermand.web.mcp.tool.McpToolSupport();
+        org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        assertThatThrownBy(support::resolveCallerOwner)
+            .isInstanceOf(io.github.jaeseongs95.opermand.domain.error.RequestRefusedException.class)
+            .extracting(ex -> ((io.github.jaeseongs95.opermand.domain.error.RequestRefusedException) ex).code())
+            .isEqualTo(RequestErrorCode.REQUEST_REFUSED);
+
+        var unknownCtx = org.springframework.security.core.context.SecurityContextHolder.createEmptyContext();
+        unknownCtx.setAuthentication(org.springframework.security.authentication.UsernamePasswordAuthenticationToken.authenticated(
+            "unexpected-string-principal", null, List.of()
+        ));
+        org.springframework.security.core.context.SecurityContextHolder.setContext(unknownCtx);
+        assertThatThrownBy(support::resolveCallerOwner)
+            .isInstanceOf(io.github.jaeseongs95.opermand.domain.error.RequestRefusedException.class)
+            .extracting(ex -> ((io.github.jaeseongs95.opermand.domain.error.RequestRefusedException) ex).code())
+            .isEqualTo(RequestErrorCode.REQUEST_REFUSED);
+
+        var unauthCtx = org.springframework.security.core.context.SecurityContextHolder.createEmptyContext();
+        unauthCtx.setAuthentication(org.springframework.security.authentication.UsernamePasswordAuthenticationToken.unauthenticated(
+            new OwnerId("owner"), null
+        ));
+        org.springframework.security.core.context.SecurityContextHolder.setContext(unauthCtx);
+        assertThatThrownBy(support::resolveCallerOwner)
+            .isInstanceOf(io.github.jaeseongs95.opermand.domain.error.RequestRefusedException.class)
+            .extracting(ex -> ((io.github.jaeseongs95.opermand.domain.error.RequestRefusedException) ex).code())
+            .isEqualTo(RequestErrorCode.REQUEST_REFUSED);
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-INT-0411")
     @Test
     @DisplayName("Covers submit command/source/download validation, Windows drive roots, target resolution, and source plan cleanup")
     void coversSubmitKindsValidationAndSourceCleanup() {
@@ -228,14 +278,14 @@ class PublicToolDefinitionsTest {
         ResolvedTarget windowsSrc = resolvedTarget("win-src", TargetOs.WINDOWS, true, new DesktopSettings.Rdp(Toggle.ON, SecretReference.parse("secret://local-file/rdp"), DesktopGeometry.standard()));
         ResolvedTarget linuxXvnc = resolvedTarget("xvnc", TargetOs.LINUX, true, new DesktopSettings.ManagedXvnc(Toggle.ON, DesktopGeometry.standard()));
 
-        Fixture f = new Fixture(List.of(linuxDefault, winNoSrc, windowsSrc, linuxXvnc), null);
+        Fixture f = new Fixture(List.of(linuxDefault, winNoSrc, windowsSrc, linuxXvnc));
 
         // 1. targets tool
         CallToolResult targetsRes = invoke(f.specs, "targets", Map.of());
         assertThat(targetsRes.isError()).isFalse();
 
         // 2. submit with null request / missing required / unknown kind / conflicting fields / missing kind-specific fields
-        assertError(invokeNull(f.specs, "submit"), "OPERATION_INPUT_REQUIRED");
+        assertError(invokeSubmitNull(f.specs), "OPERATION_INPUT_REQUIRED");
         assertError(invoke(f.specs, "submit", Map.of("kind", "bogus", "operationKey", "op_key_1234567890_01")), "INVALID_OPERATION_INPUT");
         assertError(invoke(f.specs, "submit", Map.of("kind", "command", "operationKey", "op_key_1234567890_01", "remotePath", "/tmp/x")), "OPERATION_INPUT_CONFLICT");
         assertError(invoke(f.specs, "submit", Map.of("kind", "command", "operationKey", "op_key_1234567890_01")), "OPERATION_INPUT_REQUIRED");
@@ -358,13 +408,14 @@ class PublicToolDefinitionsTest {
         f.backlogFull.set(false);
 
         // 9. Multi-target without "default" refuses omitted target with OPERATION_INPUT_REQUIRED
-        Fixture noDefaultFixture = new Fixture(List.of(winNoSrc, windowsSrc), null);
+        Fixture noDefaultFixture = new Fixture(List.of(winNoSrc, windowsSrc));
         assertError(invoke(noDefaultFixture.specs, "submit", Map.of(
             "kind", "command", "operationKey", "op_no_default_000001",
             "expectedTargetRevision", winNoSrc.revision().hex(), "command", "echo hi"
         )), "OPERATION_INPUT_REQUIRED");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0412")
     @Test
     @DisplayName("Covers observe error paths, cancel, files, artifact tools, numeric parsers, and desktop session states")
     void coversObserveFilesArtifactsNumbersAndDesktopStates() {
@@ -373,7 +424,7 @@ class PublicToolDefinitionsTest {
         ResolvedTarget linuxXvnc = resolvedTarget("xvnc", TargetOs.LINUX, true, new DesktopSettings.ManagedXvnc(Toggle.ON, DesktopGeometry.standard()));
         ResolvedTarget winRdp = resolvedTarget("win-rdp", TargetOs.WINDOWS, true, new DesktopSettings.Rdp(Toggle.ON, SecretReference.parse("secret://local-file/rdp"), DesktopGeometry.standard()));
 
-        Fixture f = new Fixture(List.of(linuxDefault, linuxNoDesk, linuxXvnc, winRdp), null);
+        Fixture f = new Fixture(List.of(linuxDefault, linuxNoDesk, linuxXvnc, winRdp));
 
         // Submit one command to observe and cancel
         CallToolResult submitted = invoke(f.specs, "submit", Map.of(
@@ -567,19 +618,9 @@ class PublicToolDefinitionsTest {
             "operationKey", "op_art_badsha_000001", "target", "default", "expectedTargetRevision", linuxDefault.revision().hex(),
             "fileName", "a.bin", "size", 1, "sha256", "not-sha", "remotePath", "/tmp/a.bin"
         )), "ARTIFACT_INVALID_HASH");
-
-        // McpServerConfiguration beans: customizer and resources
-        CardResource card = new CardResource();
-        McpToolCatalog catalog = new McpToolCatalog(json, card, SourceOffer.resolve("", "3.0.1"));
-        var bpp = McpServerConfiguration.mcpServerPropertiesCustomizer(fixedProvider(catalog));
-        org.springframework.ai.mcp.server.common.autoconfigure.properties.McpServerProperties props =
-            new org.springframework.ai.mcp.server.common.autoconfigure.properties.McpServerProperties();
-        bpp.postProcessAfterInitialization(props, "mcpServerProperties");
-        assertThat(props.getName()).isEqualTo(catalog.serverName());
-        assertThat(bpp.postProcessAfterInitialization("other", "other")).isEqualTo("other");
-        assertThat(new McpServerConfiguration().mcpResources(card)).hasSize(1);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0413")
     @Test
     @DisplayName("Delegates all five desktop MCP tools through DesktopMcpPort with PNG image content, input validation, and error propagation")
     void delegatesDesktopToolsThroughDesktopMcpPort() {
@@ -614,7 +655,8 @@ class PublicToolDefinitionsTest {
         assertThat(f1.pngBytes()).containsExactly(samplePng);
         assertThat(f1).isEqualTo(new DesktopMcpPort.ObservedFrame(frameData, samplePng));
         assertThat(f1.hashCode()).isEqualTo(new DesktopMcpPort.ObservedFrame(frameData, samplePng).hashCode());
-        assertThat(f1.equals("other")).isFalse();
+        Object otherType = new Object();
+        assertThat(f1.equals(otherType)).isFalse();
         assertThat(f1).isNotEqualTo(new DesktopMcpPort.ObservedFrame(frameData, new byte[] {1, 2}));
         FrameData otherFrame = new FrameData(
             sessionUuid, 1L, "default", revHex,
@@ -678,7 +720,7 @@ class PublicToolDefinitionsTest {
             }
         };
 
-        Fixture f = new Fixture(List.of(linuxDefault), null, fixedProvider(port));
+        Fixture f = new Fixture(List.of(linuxDefault), fixedProvider(port));
 
         // 1. desktop-open
         CallToolResult opened = invoke(f.specs, "desktop-open", Map.of(
@@ -786,15 +828,16 @@ class PublicToolDefinitionsTest {
         assertError(invoke(f.specs, "desktop-observe", Map.of("sessionId", sessionUuid, "epoch", 1)), "DESKTOP_TRANSPORT_CLOSED");
 
         // 8. 20-arg constructor handles null ObjectProvider cleanly
-        Fixture nullProviderFixture = new Fixture(List.of(linuxDefault), null, null);
+        Fixture nullProviderFixture = new Fixture(List.of(linuxDefault), (ObjectProvider<DesktopMcpPort>) null);
         assertThat(nullProviderFixture.specs).containsKey("desktop-open");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0414")
     @Test
     @DisplayName("isolates MCP agent callers across submit key collisions and observe/cancel operations")
     void isolatesMcpAgentCallers() {
         ResolvedTarget linuxDefault = resolvedTarget("default", TargetOs.LINUX, true, new DesktopSettings.NoDesktop());
-        Fixture f = new Fixture(List.of(linuxDefault), null);
+        Fixture f = new Fixture(List.of(linuxDefault));
         String revHex = linuxDefault.revision().hex();
 
         try {
@@ -850,13 +893,37 @@ class PublicToolDefinitionsTest {
         return specs.get(name).callHandler().apply(null, CallToolRequest.builder(name).arguments(args).build());
     }
 
-    private static CallToolResult invokeNull(Map<String, SyncToolSpecification> specs, String name) {
-        return specs.get(name).callHandler().apply(null, null);
+    private static CallToolResult invokeSubmitNull(Map<String, SyncToolSpecification> specs) {
+        return specs.get("submit").callHandler().apply(null, null);
     }
 
     private JsonNode textJson(CallToolResult result) {
         String text = ((TextContent) result.content().getFirst()).text();
         return json.readTree(text);
+    }
+
+    private final List<SimpleAsyncTaskScheduler> createdSchedulers = new ArrayList<>();
+
+    @org.junit.jupiter.api.AfterEach
+    void tearDownAfterEach() {
+        try {
+            closeSchedulers();
+        } finally {
+            org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        }
+    }
+
+    void closeSchedulers() {
+        for (SimpleAsyncTaskScheduler s : createdSchedulers) {
+            s.close();
+        }
+        createdSchedulers.clear();
+    }
+
+    private SimpleAsyncTaskScheduler trackedScheduler() {
+        SimpleAsyncTaskScheduler scheduler = new SimpleAsyncTaskScheduler();
+        createdSchedulers.add(scheduler);
+        return scheduler;
     }
 
     private void assertError(CallToolResult result, String expectedCode) {
@@ -875,17 +942,22 @@ class PublicToolDefinitionsTest {
         final AtomicBoolean refuseNextDirectBegin = new AtomicBoolean();
         final AtomicBoolean returnExistingOnSubmit = new AtomicBoolean();
         final AtomicReference<RuntimeException> failNextSubmit = new AtomicReference<>();
+        final AtomicReference<java.util.function.Function<CancelToken, CompletionStage<Observation>>> nextObserveHook = new AtomicReference<>();
         final AtomicReference<Throwable> nextObserveFailure = new AtomicReference<>();
         final StagedFileService stagedFiles;
         final List<McpTool> tools;
         final Map<String, SyncToolSpecification> specs;
 
+        Fixture(List<ResolvedTarget> targets) {
+            this(targets, null, null, false);
+        }
+
         Fixture(List<ResolvedTarget> targets, DesktopLeaseBackend configuredBackend) {
             this(targets, configuredBackend, null, false);
         }
 
-        Fixture(List<ResolvedTarget> targets, DesktopLeaseBackend configuredBackend, ObjectProvider<DesktopMcpPort> desktopMcpPortProvider) {
-            this(targets, configuredBackend, desktopMcpPortProvider, true);
+        Fixture(List<ResolvedTarget> targets, ObjectProvider<DesktopMcpPort> desktopMcpPortProvider) {
+            this(targets, null, desktopMcpPortProvider, true);
         }
 
         private Fixture(
@@ -953,12 +1025,12 @@ class PublicToolDefinitionsTest {
                     return new PolicySnapshot(expectedRevision + 1, next);
                 }
             };
-            AuditGate auditGate = new AuditGate(event -> { });
+            AuditGate auditGate = new AuditGate(_ -> { });
             OutcomeAudit outcomeAudit = new OutcomeAudit(auditGate, journal, CLOCK);
-            SimpleAsyncTaskScheduler scheduler = new SimpleAsyncTaskScheduler();
+            SimpleAsyncTaskScheduler scheduler = trackedScheduler();
             OperationWrites writes = new OperationWrites(
                 journal,
-                new OperationEvents(ev -> { }),
+                new OperationEvents(_ -> { }),
                 new TerminalNotifier(null) {
                     @Override
                     public void ended(Operation op) {
@@ -1006,6 +1078,10 @@ class PublicToolDefinitionsTest {
             ) {
                 @Override
                 public CompletionStage<Observation> observe(OperationId id, Duration wait, CancelToken cancel, OwnerId caller) {
+                    var hook = nextObserveHook.getAndSet(null);
+                    if (hook != null) {
+                        return hook.apply(cancel);
+                    }
                     Throwable fail = nextObserveFailure.getAndSet(null);
                     if (fail != null) {
                         return CompletableFuture.failedFuture(fail);
@@ -1063,7 +1139,7 @@ class PublicToolDefinitionsTest {
                 }
             };
             OperationViewPresenter presenter = new OperationViewPresenter(
-                configuredTargets, targetSource, (tid, op) -> new PathPolicyDecision.NotApplicable(),
+                configuredTargets, targetSource, (_, _) -> new PathPolicyDecision.NotApplicable(),
                 artifactRegistry, new EmptyOutputManifestStore(), new EmptyOutputPayloadStore(), journal, CLOCK,
                 fixedProvider(null), fixedProvider(configuredBackend)
             );
@@ -1122,7 +1198,11 @@ class PublicToolDefinitionsTest {
 
     static List<McpTool> registeredPublicTools() {
         PublicToolDefinitionsTest holder = new PublicToolDefinitionsTest();
-        return holder.new Fixture(List.of(resolvedTarget("default", TargetOs.LINUX, true, new DesktopSettings.NoDesktop())), null).tools;
+        try {
+            return holder.new Fixture(List.of(resolvedTarget("default", TargetOs.LINUX, true, new DesktopSettings.NoDesktop()))).tools;
+        } finally {
+            holder.closeSchedulers();
+        }
     }
 
     private static ResolvedTarget resolvedTarget(String id, TargetOs os, boolean withSourceRuntime, DesktopSettings desktop) {
@@ -1230,7 +1310,7 @@ class PublicToolDefinitionsTest {
     private static <T> ObjectProvider<T> fixedProvider(T value) {
         return new ObjectProvider<>() {
             @Override
-            public T getObject() {
+            public @NonNull T getObject() {
                 if (value == null) {
                     throw new IllegalStateException("absent");
                 }
@@ -1238,7 +1318,7 @@ class PublicToolDefinitionsTest {
             }
 
             @Override
-            public T getObject(Object... args) {
+            public @NonNull T getObject(Object @NonNull ... args) {
                 return getObject();
             }
 
@@ -1441,11 +1521,6 @@ class PublicToolDefinitionsTest {
         }
 
         @Override
-        public Optional<ArtifactRecord> findByOperation(OperationId operationId) {
-            return Optional.empty();
-        }
-
-        @Override
         public List<ArtifactRecord> holding() {
             return List.copyOf(records.values());
         }
@@ -1531,7 +1606,7 @@ class PublicToolDefinitionsTest {
 
         @Override
         public void addAction(StagedAction action) {
-            actionLists.computeIfAbsent(action.artifactId(), k -> new ArrayList<>()).add(action);
+            actionLists.computeIfAbsent(action.artifactId(), _ -> new ArrayList<>()).add(action);
         }
 
         @Override
@@ -1601,11 +1676,6 @@ class PublicToolDefinitionsTest {
         @Override
         public OutputLookup find(io.github.jaeseongs95.opermand.app.output.OutputId id, Instant now) {
             throw new UnsupportedOperationException();
-        }
-
-        @Override
-        public Optional<OutputManifest> findByOperation(OperationId operationId) {
-            return Optional.empty();
         }
 
         @Override
@@ -1694,6 +1764,67 @@ class PublicToolDefinitionsTest {
         @Override
         public DiskSpace usable() {
             return new DiskSpace(10_000_000L);
+        }
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-INT-1183")
+    @Test
+    @DisplayName("ObserveMcpTool cancels CancelSource and restores interrupt flag on wait interruption, and rejects timeout")
+    void observeMcpToolPropagatesCancelOnInterruptAndTimeout() {
+        ResolvedTarget linuxDefault = resolvedTarget("default", TargetOs.LINUX, true, new DesktopSettings.NoDesktop());
+        Fixture f = new Fixture(List.of(linuxDefault));
+        String revHex = linuxDefault.revision().hex();
+        try {
+            var auth = org.springframework.security.authentication.UsernamePasswordAuthenticationToken.authenticated(
+                new OwnerId("mcp:observer"), null, List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_MCP"))
+            );
+            var ctx = org.springframework.security.core.context.SecurityContextHolder.createEmptyContext();
+            ctx.setAuthentication(auth);
+            org.springframework.security.core.context.SecurityContextHolder.setContext(ctx);
+
+            CallToolResult created = invoke(f.specs, "submit", Map.of(
+                "kind", "command",
+                "operationKey", "obs-cancel-timeout-key-01",
+                "target", "default",
+                "expectedTargetRevision", revHex,
+                "command", "uname -a"
+            ));
+            assertThat(created.isError()).isFalse();
+            String opId = textJson(created).path("data").path("id").asString();
+
+            // (a) Interrupt path: cancels CancelSource and restores thread interrupt flag
+            java.util.concurrent.atomic.AtomicBoolean cancelled = new java.util.concurrent.atomic.AtomicBoolean();
+            f.nextObserveHook.set(cancel -> {
+                cancel.onCancel(() -> cancelled.set(true));
+                return new CompletableFuture<>();
+            });
+            Thread.currentThread().interrupt();
+            try {
+                CallToolResult res = invoke(f.specs, "observe", Map.of("id", opId, "waitMs", 5000));
+                assertError(res, "REQUEST_REFUSED");
+                assertThat(Thread.currentThread().isInterrupted()).isTrue();
+                assertThat(cancelled.get()).isTrue();
+            } finally {
+                Thread.interrupted();
+            }
+
+            // (b) Timeout path (synthetic, 0ms): cancels CancelSource and returns REQUEST_REFUSED
+            java.util.concurrent.atomic.AtomicBoolean timeoutCancelled = new java.util.concurrent.atomic.AtomicBoolean();
+            f.nextObserveHook.set(cancel -> {
+                cancel.onCancel(() -> timeoutCancelled.set(true));
+                return new CompletableFuture<>() {
+                    @Override
+                    public Observation get(long timeout, java.util.concurrent.TimeUnit unit)
+                        throws java.util.concurrent.TimeoutException {
+                        throw new java.util.concurrent.TimeoutException("synthetic-timeout");
+                    }
+                };
+            });
+            CallToolResult timeoutRes = invoke(f.specs, "observe", Map.of("id", opId, "waitMs", 5000));
+            assertError(timeoutRes, "REQUEST_REFUSED");
+            assertThat(timeoutCancelled.get()).isTrue();
+        } finally {
+            org.springframework.security.core.context.SecurityContextHolder.clearContext();
         }
     }
 }

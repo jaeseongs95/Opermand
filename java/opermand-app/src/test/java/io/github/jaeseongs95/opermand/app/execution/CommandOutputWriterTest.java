@@ -39,13 +39,17 @@ import io.github.jaeseongs95.opermand.domain.target.ProfileAlias;
 import io.github.jaeseongs95.opermand.domain.target.TargetRevision;
 import io.github.jaeseongs95.opermand.domain.text.CommandText;
 import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class CommandOutputWriterTest {
 
     private static final Instant NOW = Instant.parse("2026-11-17T00:00:00Z");
     private static final Clock CLOCK = Clock.fixed(NOW, ZoneOffset.UTC);
     private static final Sha256Digester DIGESTER = new Sha256Digester();
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3972")
     @Test
     @DisplayName("open maps every OutputReservation outcome to Opened or classified ExecutionErrorCode")
     void openMapsAllReservationOutcomes() {
@@ -53,7 +57,7 @@ class CommandOutputWriterTest {
         OutputPayloadStore payloads = mock(OutputPayloadStore.class);
         when(payloads.usable()).thenReturn(new DiskSpace(1024L * 1024L));
 
-        CommandOutputWriter writer = new CommandOutputWriter(manifests, payloads, RedactedText::new, JsonMapper.builder().build(), DIGESTER, CLOCK);
+        CommandOutputWriter writer = new CommandOutputWriter(manifests, payloads, RedactedText::new, JsonMapper.builder().build(), CLOCK);
         NewOperation spec = NewOperation.of(DIGESTER, new RequestKey("out-writer-key-12345"), new OwnerId("owner"),
             new TargetId("linux-1"), new TargetRevision(DIGESTER.digestUtf8("rev")), new ProfileAlias("rw"),
             new CommandInput(new CommandText("id"), new Utf8Text(""), new Utf8Text("")), new ConflictKey.None(), new Deadline.None());

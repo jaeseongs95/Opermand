@@ -3,9 +3,9 @@ package io.github.jaeseongs95.opermand.server.config;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Set;
 
+import org.jspecify.annotations.Nullable;
 import org.springframework.boot.context.properties.ConfigurationPropertiesBinding;
 import org.springframework.core.convert.converter.Converter;
 import org.springframework.stereotype.Component;
@@ -48,7 +48,7 @@ public class BridgeTargetsConverter implements Converter<String, ConfiguredTarge
         .build();
 
     @Override
-    public ConfiguredTargetList convert(String source) {
+    public ConfiguredTargetList convert(@Nullable String source) {
         if (source == null || source.isBlank()) {
             return ConfiguredTargetList.EMPTY;
         }
@@ -196,11 +196,8 @@ public class BridgeTargetsConverter implements Converter<String, ConfiguredTarge
     }
 
     private static TargetOs parseOs(String value) {
-        return switch (value.toLowerCase(Locale.ROOT)) {
-            case "linux" -> TargetOs.LINUX;
-            case "windows" -> TargetOs.WINDOWS;
-            default -> throw new IllegalArgumentException("Unsupported target os: " + value);
-        };
+        return TargetOs.fromWire(value)
+            .orElseThrow(() -> new IllegalArgumentException("Unsupported target os: " + value));
     }
 
     private static String readRequiredString(JsonParser parser, JsonToken token, String field) {
@@ -276,7 +273,7 @@ public class BridgeTargetsConverter implements Converter<String, ConfiguredTarge
         DesktopGeometry geometry = width != null ? new DesktopGeometry(width, height) : DesktopGeometry.standard();
         return switch (backend) {
             case NONE -> {
-                if (port != null || (credentialRef != null && !credentialRef.isBlank()) || width != null || height != null) {
+                if (port != null || (credentialRef != null && !credentialRef.isBlank()) || width != null) {
                     throw new IllegalArgumentException("desktop backend 'none' does not accept port, credentialRef, or geometry");
                 }
                 yield new DesktopSettings.NoDesktop();

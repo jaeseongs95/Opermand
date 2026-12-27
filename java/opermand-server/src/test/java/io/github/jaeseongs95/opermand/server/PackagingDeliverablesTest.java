@@ -2,7 +2,9 @@ package io.github.jaeseongs95.opermand.server;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.io.Closeable;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
@@ -11,6 +13,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -18,11 +21,14 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * Verifies OS packaging deliverables (Debian, RPM, Linux installer, systemd, and Windows procrun installers)
  * for format integrity, non-root execution, strict permissions, and locale-independent Windows ACL SIDs.
  */
+@VeridgerKind("CLI")
 class PackagingDeliverablesTest {
 
     private static final List<String> REQUIRED_PACKAGING_FILES = List.of(
@@ -39,6 +45,7 @@ class PackagingDeliverablesTest {
         "packaging/windows/uninstall-service.ps1"
     );
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0105")
     @Test
     @DisplayName("all 11 OS packaging deliverables exist, are non-empty valid UTF-8 without BOM, and use LF line endings")
     void allDeliverablesExistWithUtf8AndLfLineEndings() throws IOException {
@@ -66,6 +73,7 @@ class PackagingDeliverablesTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0106")
     @Test
     @DisplayName("systemd unit runs non-root opermand user with native access and strict sandboxing")
     void systemdUnitEnforcesNonRootNativeAccessAndSandboxing() throws IOException {
@@ -87,6 +95,7 @@ class PackagingDeliverablesTest {
         assertThat(unit).contains("UMask=0077");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0107")
     @Test
     @DisplayName("Debian packaging metadata, lifecycle scripts, and builder enforce non-root permissions and purge semantics")
     void debianPackagingEnforcesPermissionsAndLifecycle() throws IOException {
@@ -136,12 +145,14 @@ class PackagingDeliverablesTest {
         assertThat(buildDeb).contains("dpkg-deb --build");
         assertThat(buildDeb).contains("opermand-server.jar");
         assertThat(buildDeb).contains("opermand-server-*-exec.jar");
+        assertThat(buildDeb).contains("chmod 0755 \"$STAGE_DIR\"");
         assertThat(buildDeb).contains("0755");
         assertThat(buildDeb).contains("0640");
         assertThat(buildDeb).contains("install -m 0640 \"$BUILT_JAR\" \"$STAGE_DIR/usr/lib/opermand/opermand.jar\"");
         assertThat(buildDeb).doesNotContain("install -m 0644 \"$BUILT_JAR\"");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0108")
     @Test
     @DisplayName("RPM spec and builder enforce systemd scriptlets, ownership separation, and symlink checks")
     void rpmSpecAndBuilderEnforcePermissionsAndScriptlets() throws IOException {
@@ -174,6 +185,7 @@ class PackagingDeliverablesTest {
         assertThat(buildRpm).contains("opermand.service");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0109")
     @Test
     @DisplayName("Windows service installers validate canonical paths and harden ACLs using locale-independent SIDs only")
     void windowsInstallersUseProcrunSafePathsAndLocaleIndependentSidsOnly() throws IOException {
@@ -186,7 +198,13 @@ class PackagingDeliverablesTest {
         assertThat(installPs1).contains("//IS//");
         assertThat(installPs1).contains("//US//");
         assertThat(installPs1).contains("NT AUTHORITY\\LocalService");
-        assertThat(installPs1).contains("SetAccessRuleProtection");
+        assertThat(installPs1).contains("DiscretionaryAcl");
+        assertThat(installPs1).contains("FILE_FLAG_OPEN_REPARSE_POINT");
+        assertThat(installPs1).contains("GetFinalPathNameByHandleW");
+        assertThat(installPs1).contains("GetFileInformationByHandle");
+        assertThat(installPs1).contains("SetSecurityInfo");
+        assertThat(installPs1).contains("nNumberOfLinks");
+        assertThat(installPs1).contains("CreateEnvFileIfAbsent");
         assertThat(installPs1).contains("-Dopermand.secret-env-file=");
         assertThat(installPs1).contains("-Dopermand.env.file=");
         assertThat(installPs1).contains("'--StopParams=0'");
@@ -195,20 +213,18 @@ class PackagingDeliverablesTest {
         assertThat(installPs1).contains("GetFullPath");
         assertThat(installPs1).contains("IsUnc");
         assertThat(installPs1).contains("ReparsePoint");
-        assertThat(installPs1).contains("icacls.exe");
-        assertThat(installPs1).contains("/inheritance:r");
-        assertThat(installPs1).contains("*S-1-5-18:(OI)(CI)F");
-        assertThat(installPs1).contains("*S-1-5-32-544:(OI)(CI)F");
-        assertThat(installPs1).contains("*S-1-5-19");
-        assertThat(installPs1).contains("*S-1-1-0");
-        assertThat(installPs1).contains("*S-1-5-11");
-        assertThat(installPs1).contains("*S-1-5-32-545");
+        assertThat(installPs1).contains("S-1-5-18");
+        assertThat(installPs1).contains("S-1-5-32-544");
+        assertThat(installPs1).contains("S-1-5-19");
 
         assertThat(installPs1)
+            .doesNotContain("takeown.exe")
+            .doesNotContain("icacls.exe")
             .doesNotContain("SYSTEM:")
             .doesNotContain("Administrators:")
             .doesNotContain("Users:")
-            .doesNotContain("Everyone:");
+            .doesNotContain("Everyone:")
+            .contains("[#;\\x00-\\x1F\\x7F]");
 
         String uninstallPs1 = readRepoFile("packaging/windows/uninstall-service.ps1");
         assertThat(uninstallPs1).contains("//SS//");
@@ -219,21 +235,30 @@ class PackagingDeliverablesTest {
         assertThat(uninstallPs1).doesNotContain("if (Test-Path -LiteralPath $current)");
         assertThat(uninstallPs1).contains("Assert-SafePurgeTarget");
         assertThat(uninstallPs1).contains("Assert-NoNestedReparsePoints");
+        assertThat(uninstallPs1).contains("FILE_FLAG_OPEN_REPARSE_POINT");
+        assertThat(uninstallPs1).contains("GetFinalPathNameByHandleW");
+        assertThat(uninstallPs1).contains("GetFileInformationByHandle");
+        assertThat(uninstallPs1).contains("SetFileInformationByHandle");
+        assertThat(uninstallPs1).contains("FileDispositionInfo");
+        assertThat(uninstallPs1).contains("Remove-SafeDirectoryTree");
+        assertThat(uninstallPs1).doesNotContain("Remove-Item -LiteralPath $resolvedDataRoot -Recurse -Force");
+        assertThat(uninstallPs1).contains("[#;\\x00-\\x1F\\x7F]");
 
         String installSh = readRepoFile("packaging/linux/install-server.sh");
         assertThat(installSh).startsWith("#!/usr/bin/env bash\n");
         assertThat(installSh).contains("umask 077");
         assertThat(installSh).contains("refuse_symlink()");
         assertThat(installSh).contains("[[ -L \"$1\" ]]");
+        assertThat(installSh).contains("[[ -d \"$INSTALL_JAR\" ]]");
         assertThat(installSh).contains("install -d -m 0750 -o root -g \"$SERVICE_GROUP\" \"$ENV_DIR\"");
         assertThat(installSh).contains("chown -h root:root \"$ENV_FILE\"");
         assertThat(installSh).contains("JAR_STAGE_DIR=$(mktemp -d /usr/lib/.opermand-stage.XXXXXX)");
         assertThat(installSh).contains("install -m 0640 -o \"$SERVICE_USER\" -g \"$SERVICE_GROUP\" -- \"$JAR_SRC\" \"$JAR_STAGE_DIR/opermand.jar\"");
         assertThat(installSh).contains("sha256sum -- \"$JAR_STAGE_DIR/opermand.jar\"");
-        assertThat(installSh).contains("mv -f -- \"$JAR_STAGE_DIR/opermand.jar\" \"$INSTALL_JAR\"");
+        assertThat(installSh).contains("mv -fT -- \"$JAR_STAGE_DIR/opermand.jar\" \"$INSTALL_JAR\"");
         int stageIdx = installSh.indexOf("install -m 0640 -o \"$SERVICE_USER\" -g \"$SERVICE_GROUP\" -- \"$JAR_SRC\" \"$JAR_STAGE_DIR/opermand.jar\"");
         int shaIdx = installSh.indexOf("sha256sum -- \"$JAR_STAGE_DIR/opermand.jar\"");
-        int mvIdx = installSh.indexOf("mv -f -- \"$JAR_STAGE_DIR/opermand.jar\" \"$INSTALL_JAR\"");
+        int mvIdx = installSh.indexOf("mv -fT -- \"$JAR_STAGE_DIR/opermand.jar\" \"$INSTALL_JAR\"");
         assertThat(stageIdx).isPositive();
         assertThat(shaIdx).isGreaterThan(stageIdx);
         assertThat(mvIdx).isGreaterThan(shaIdx);
@@ -245,9 +270,12 @@ class PackagingDeliverablesTest {
         String dockerfileJava = readRepoFile("docker/Dockerfile.java");
         assertThat(dockerfileJava).contains("eclipse-temurin:25-jdk-jammy@sha256:");
         assertThat(dockerfileJava).contains("eclipse-temurin:25-jre-jammy@sha256:");
+        assertThat(dockerfileJava).contains("chmod +x ./gradlew");
+        assertThat(dockerfileJava).contains("chmod 0700 /var/lib/opermand");
         assertThat(dockerfileJava).contains("--chown=0:0 --chmod=0444");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0110")
     @Test
     @Tag("windows-only")
     @DisplayName("Windows service scripts pass PowerShell AST parsing and reject reserved device names, UNC paths, and dangling junctions")
@@ -255,20 +283,6 @@ class PackagingDeliverablesTest {
         Path repoRoot = findRepoRoot();
         Path installScript = repoRoot.resolve("packaging/windows/install-service.ps1").toAbsolutePath();
         Path uninstallScript = repoRoot.resolve("packaging/windows/uninstall-service.ps1").toAbsolutePath();
-
-        String astCheck = """
-            $ErrorActionPreference = 'Stop'
-            foreach ($p in @('%s', '%s')) {
-                $tokens = $null
-                $errors = $null
-                [void][System.Management.Automation.Language.Parser]::ParseFile($p, [ref]$tokens, [ref]$errors)
-                if ($errors.Count -gt 0) {
-                    throw "Parse errors in $($p): $($errors | ForEach-Object { $_.Message } | Out-String)"
-                }
-            }
-            """.formatted(psLiteral(installScript.toString()), psLiteral(uninstallScript.toString()));
-        CommandResult astResult = runPowershell(astCheck);
-        assertThat(astResult.exitCode()).as("PowerShell AST check output: %s", astResult.output()).isZero();
 
         Path junctionTarget = Files.createDirectory(tempDir.resolve("target"));
         Path danglingJunction = TestAclAndLinkFixtures.createNtfsJunction(
@@ -281,105 +295,296 @@ class PackagingDeliverablesTest {
         String dummyPrunsrv = Files.writeString(tempDir.resolve("prunsrv.exe"), "stub", StandardCharsets.UTF_8).toString();
         String junctionChild = danglingJunction.resolve("prunsrv.exe").toString();
 
-        CommandResult installReserved = runPowershell("& '%s' -PrunsrvPath 'C:\\temp\\CON\\prunsrv.exe' -JarPath '%s' -DataRoot '%s'"
-            .formatted(psLiteral(installScript.toString()), psLiteral(dummyJar), psLiteral(tempDir.resolve("data").toString())));
-        assertThat(installReserved.exitCode()).isNotZero();
-        assertThat(installReserved.output()).contains("reserved Windows device name");
-
-        CommandResult installReservedSpace = runPowershell("& '%s' -PrunsrvPath 'C:\\temp\\CON \\prunsrv.exe' -JarPath '%s' -DataRoot '%s'"
-            .formatted(psLiteral(installScript.toString()), psLiteral(dummyJar), psLiteral(tempDir.resolve("data").toString())));
-        assertThat(installReservedSpace.exitCode()).isNotZero();
-        assertThat(installReservedSpace.output()).contains("reserved Windows device name");
-
-        CommandResult installAds = runPowershell("& '%s' -PrunsrvPath '%s' -JarPath 'C:\\temp\\app.jar:stream' -DataRoot '%s'"
-            .formatted(psLiteral(installScript.toString()), psLiteral(dummyPrunsrv), psLiteral(tempDir.resolve("data").toString())));
-        assertThat(installAds.exitCode()).isNotZero();
-        assertThat(installAds.output()).contains("NTFS alternate data stream");
-
-        CommandResult uninstallReserved = runPowershell("& '%s' -PrunsrvPath 'C:\\temp\\LPT1\\prunsrv.exe'"
-            .formatted(psLiteral(uninstallScript.toString())));
-        assertThat(uninstallReserved.exitCode()).isNotZero();
-        assertThat(uninstallReserved.output()).contains("reserved Windows device name");
-
-        CommandResult uninstallReservedSpace = runPowershell("& '%s' -PrunsrvPath 'C:\\temp\\LPT1 \\prunsrv.exe'"
-            .formatted(psLiteral(uninstallScript.toString())));
-        assertThat(uninstallReservedSpace.exitCode()).isNotZero();
-        assertThat(uninstallReservedSpace.output()).contains("reserved Windows device name");
-
-        CommandResult uninstallAds = runPowershell("& '%s' -PrunsrvPath 'C:\\temp\\prunsrv.exe:ads'"
-            .formatted(psLiteral(uninstallScript.toString())));
-        assertThat(uninstallAds.exitCode()).isNotZero();
-        assertThat(uninstallAds.output()).contains("NTFS alternate data stream");
-
-        CommandResult installJunction = runPowershell("& '%s' -PrunsrvPath '%s' -JarPath '%s' -DataRoot '%s'"
-            .formatted(psLiteral(installScript.toString()), psLiteral(junctionChild), psLiteral(dummyJar), psLiteral(tempDir.resolve("data2").toString())));
-        assertThat(installJunction.exitCode()).isNotZero();
-        assertThat(installJunction.output()).contains("Refusing reparse point");
-
-        CommandResult uninstallJunction = runPowershell("& '%s' -PrunsrvPath '%s'"
-            .formatted(psLiteral(uninstallScript.toString()), psLiteral(junctionChild)));
-        assertThat(uninstallJunction.exitCode()).isNotZero();
-        assertThat(uninstallJunction.output()).contains("Refusing reparse point");
-
-        CommandResult installEnsureDirJunction = runPowershell("& '%s' -PrunsrvPath '%s' -JarPath '%s' -DataRoot '%s'"
-            .formatted(psLiteral(installScript.toString()), psLiteral(dummyPrunsrv), psLiteral(dummyJar), psLiteral(danglingJunction.resolve("sub").toString())));
-        assertThat(installEnsureDirJunction.exitCode()).isNotZero();
-        assertThat(installEnsureDirJunction.output()).contains("Refusing reparse point");
-
-        CommandResult installHashDelim = runPowershell("& '%s' -PrunsrvPath '%s' -JarPath '%s' -DataRoot '%s'"
-            .formatted(psLiteral(installScript.toString()), psLiteral(dummyPrunsrv), psLiteral(dummyJar), psLiteral(tempDir.resolve("bad#dir").toString())));
-        assertThat(installHashDelim.exitCode()).isNotZero();
-        assertThat(installHashDelim.output()).contains("must not contain '#'");
-
-        CommandResult installBadSha = runPowershell("& '%s' -PrunsrvPath '%s' -JarPath '%s' -InstallDir '%s' -DataRoot '%s' -ExpectedJarSha256 '%s'"
-            .formatted(psLiteral(installScript.toString()), psLiteral(dummyPrunsrv), psLiteral(dummyJar),
-                psLiteral(tempDir.resolve("inst-sha").toString()), psLiteral(tempDir.resolve("data-sha").toString()), "0".repeat(64)));
-        assertThat(installBadSha.exitCode()).isNotZero();
-        assertThat(installBadSha.output()).contains("SHA-256 verification failed");
-
-        CommandResult uninstallDriveRoot = runPowershell("& '%s' -PrunsrvPath '%s' -PurgeData -DataRoot 'C:\\'"
-            .formatted(psLiteral(uninstallScript.toString()), psLiteral(dummyPrunsrv)));
-        assertThat(uninstallDriveRoot.exitCode()).isNotZero();
-        assertThat(uninstallDriveRoot.output()).contains("drive root");
-
         Path purgeRoot = Files.createDirectory(tempDir.resolve("purge-root"));
         Path realPurgeTarget = Files.createDirectory(tempDir.resolve("keep-me-intact"));
         Path sentinelFile = Files.writeString(realPurgeTarget.resolve("keep.txt"), "safe", StandardCharsets.UTF_8);
         TestAclAndLinkFixtures.createNtfsJunction(purgeRoot.resolve("nested-junc"), realPurgeTarget);
 
-        CommandResult uninstallNestedJunction = runPowershell("& '%s' -PrunsrvPath '%s' -PurgeData -DataRoot '%s'"
-            .formatted(psLiteral(uninstallScript.toString()), psLiteral(dummyPrunsrv), psLiteral(purgeRoot.toString())));
-        assertThat(uninstallNestedJunction.exitCode()).isNotZero();
-        assertThat(uninstallNestedJunction.output()).contains("Refusing reparse point");
+        Path safePurgeRoot = Files.createDirectory(tempDir.resolve("safe-purge-root"));
+        Path safePurgeSub = Files.createDirectory(safePurgeRoot.resolve("nested"));
+        Path safeReadOnly = Files.writeString(safePurgeSub.resolve("readonly.txt"), "ro", StandardCharsets.UTF_8);
+        java.nio.file.attribute.DosFileAttributeView dosView = Files.getFileAttributeView(
+            safeReadOnly,
+            java.nio.file.attribute.DosFileAttributeView.class
+        );
+        if (dosView != null) {
+            dosView.setReadOnly(true);
+        }
+
+        Path hlTarget = Files.writeString(tempDir.resolve("hl-target.env"), "x", StandardCharsets.UTF_8);
+        Path hlAlias = tempDir.resolve("hl-alias.env");
+        Files.createLink(hlAlias, hlTarget);
+
+        Path liveJunctionTarget = Files.createDirectory(tempDir.resolve("live-junc-target"));
+        Path liveJunction = TestAclAndLinkFixtures.createNtfsJunction(
+            tempDir.resolve("live-junc"),
+            liveJunctionTarget
+        );
+
+        String batchScript = """
+            $ErrorActionPreference = 'Stop'
+            $results = New-Object System.Collections.Generic.List[string]
+            function Invoke-NegCase([string]$Name, [scriptblock]$Action) {
+                $global:LASTEXITCODE = 0
+                try {
+                    & $Action | Out-Null
+                    $code = if ($LASTEXITCODE -ne 0) { $LASTEXITCODE } else { 0 }
+                    $msg = ''
+                } catch {
+                    $code = 1
+                    $msg = $_.Exception.Message
+                }
+                $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($msg))
+                $results.Add("$Name|$code|$b64")
+            }
+            $install = '%s'
+            $uninstall = '%s'
+            $dummyJar = '%s'
+            $dummyPrunsrv = '%s'
+            $junctionChild = '%s'
+            $ensureDirJunc = '%s'
+            $badHashDir = '%s'
+            $instSha = '%s'
+            $dataSha = '%s'
+            $data1 = '%s'
+            $data2 = '%s'
+            $purgeRoot = '%s'
+            $safePurgeRoot = '%s'
+            $hlTarget = '%s'
+            $liveJunction = '%s'
+            foreach ($p in @($install, $uninstall)) {
+                $tokens = $null
+                $errors = $null
+                [void][System.Management.Automation.Language.Parser]::ParseFile($p, [ref]$tokens, [ref]$errors)
+                if ($errors.Count -gt 0) {
+                    throw "Parse errors in $($p): $($errors | ForEach-Object { $_.Message } | Out-String)"
+                }
+            }
+            $results.Add('ast|0|')
+            Invoke-NegCase 'installReserved' { & $install -PrunsrvPath 'C:\\temp\\CON\\prunsrv.exe' -JarPath $dummyJar -DataRoot $data1 }
+            Invoke-NegCase 'installReservedSpace' { & $install -PrunsrvPath 'C:\\temp\\CON \\prunsrv.exe' -JarPath $dummyJar -DataRoot $data1 }
+            Invoke-NegCase 'installAds' { & $install -PrunsrvPath $dummyPrunsrv -JarPath 'C:\\temp\\app.jar:stream' -DataRoot $data1 }
+            Invoke-NegCase 'uninstallReserved' { & $uninstall -PrunsrvPath 'C:\\temp\\LPT1\\prunsrv.exe' }
+            Invoke-NegCase 'uninstallReservedSpace' { & $uninstall -PrunsrvPath 'C:\\temp\\LPT1 \\prunsrv.exe' }
+            Invoke-NegCase 'uninstallAds' { & $uninstall -PrunsrvPath 'C:\\temp\\prunsrv.exe:ads' }
+            Invoke-NegCase 'installJunction' { & $install -PrunsrvPath $junctionChild -JarPath $dummyJar -DataRoot $data2 }
+            Invoke-NegCase 'uninstallJunction' { & $uninstall -PrunsrvPath $junctionChild }
+            Invoke-NegCase 'installEnsureDirJunction' { & $install -PrunsrvPath $dummyPrunsrv -JarPath $dummyJar -DataRoot $ensureDirJunc }
+            Invoke-NegCase 'installHashDelim' { & $install -PrunsrvPath $dummyPrunsrv -JarPath $dummyJar -DataRoot $badHashDir }
+            Invoke-NegCase 'installBadSha' { & $install -PrunsrvPath $dummyPrunsrv -JarPath $dummyJar -InstallDir $instSha -DataRoot $dataSha -ExpectedJarSha256 '%s' }
+            Invoke-NegCase 'uninstallDriveRoot' { & $uninstall -PrunsrvPath $dummyPrunsrv -PurgeData -DataRoot 'C:\\' }
+            Invoke-NegCase 'uninstallHashDelim' { & $uninstall -PrunsrvPath $dummyPrunsrv -DataRoot $badHashDir }
+            Invoke-NegCase 'uninstallNestedJunction' { & $uninstall -PrunsrvPath $dummyPrunsrv -PurgeData -DataRoot $purgeRoot }
+            & $uninstall -ServiceName 'OpermandNonExistentTestSvc' -PrunsrvPath $dummyPrunsrv -PurgeData -DataRoot $safePurgeRoot | Out-Null
+            $results.Add('safePurge|0|')
+            $installSrc = [System.IO.File]::ReadAllText($install, [System.Text.Encoding]::UTF8)
+            $startMarker = "Add-Type -Language CSharp -TypeDefinition @'`n"
+            $csStart = $installSrc.IndexOf($startMarker)
+            if ($csStart -lt 0) {
+                $startMarker = "Add-Type -Language CSharp -TypeDefinition @'`r`n"
+                $csStart = $installSrc.IndexOf($startMarker)
+            }
+            $csEnd = $installSrc.IndexOf("`n'@", $csStart + $startMarker.Length)
+            if ($csStart -lt 0 -or $csEnd -lt 0) {
+                throw 'Could not extract Opermand.ServiceFs source from install-service.ps1'
+            }
+            $csCode = $installSrc.Substring($csStart + $startMarker.Length, $csEnd - ($csStart + $startMarker.Length))
+            if (-not ('Opermand.ServiceFs' -as [type])) {
+                Add-Type -Language CSharp -TypeDefinition $csCode
+            }
+            Invoke-NegCase 'pinnedHardlink' { [Opermand.ServiceFs]::AssertPinnedEntry($hlTarget, $false) }
+            Invoke-NegCase 'pinnedJunction' { [Opermand.ServiceFs]::AssertPinnedEntry($liveJunction, $true) }
+            $atomicDir = Join-Path (Split-Path -Parent $hlTarget) 'atomic-env-test'
+            New-Item -ItemType Directory -Path $atomicDir -Force | Out-Null
+            $atomicEnv = Join-Path $atomicDir 'opermand.env'
+            $meSid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+            $fsSec = [System.Security.AccessControl.FileSecurity]::new()
+            $fsSec.SetAccessRuleProtection($true, $false)
+            $fsSec.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new(
+                $meSid,
+                [System.Security.AccessControl.FileSystemRights]::FullControl,
+                [System.Security.AccessControl.AccessControlType]::Allow
+            ))
+            $rawSd = [System.Security.AccessControl.RawSecurityDescriptor]::new($fsSec.GetSecurityDescriptorBinaryForm(), 0)
+            $daclBytes = [byte[]]::new($rawSd.DiscretionaryAcl.BinaryLength)
+            $rawSd.DiscretionaryAcl.GetBinaryForm($daclBytes, 0)
+            $payload1 = [Text.Encoding]::UTF8.GetBytes("BRIDGE_MCP_PORT=39124`r`n")
+            $payload2 = [Text.Encoding]::UTF8.GetBytes("OVERWRITE=bad`r`n")
+            $created1 = [Opermand.ServiceFs]::CreateEnvFileIfAbsent($atomicEnv, $payload1, $daclBytes, $null)
+            $created2 = [Opermand.ServiceFs]::CreateEnvFileIfAbsent($atomicEnv, $payload2, $daclBytes, $null)
+            if (-not $created1 -or $created2) {
+                throw "Unexpected CreateEnvFileIfAbsent flags: created1=$created1 created2=$created2"
+            }
+            $readBack = [System.IO.File]::ReadAllText($atomicEnv, [Text.Encoding]::UTF8)
+            if ($readBack -ne "BRIDGE_MCP_PORT=39124`r`n") {
+                throw "Unexpected atomic env content: $readBack"
+            }
+            $aclAfterCreate = [System.IO.File]::GetAccessControl($atomicEnv)
+            if (-not $aclAfterCreate.AreAccessRulesProtected) {
+                throw 'CreateEnvFileIfAbsent did not apply protected DACL atomically on open handle'
+            }
+            [Opermand.ServiceFs]::ApplyPinnedSecurity($atomicEnv, $false, $daclBytes, $null)
+            $aclAfterReapply = [System.IO.File]::GetAccessControl($atomicEnv)
+            if (-not $aclAfterReapply.AreAccessRulesProtected) {
+                throw 'ApplyPinnedSecurity did not preserve protected DACL'
+            }
+            & $uninstall -ServiceName 'OpermandNonExistentTestSvc' -PrunsrvPath $dummyPrunsrv -PurgeData -DataRoot $atomicDir | Out-Null
+            if (Test-Path -LiteralPath $atomicDir) {
+                throw 'uninstall-service.ps1 -PurgeData did not purge protected owner-only env directory'
+            }
+            $results.Add('atomicEnvLifecycle|0|')
+            $results | ForEach-Object { Write-Output $_ }
+            """.formatted(
+            psLiteral(installScript.toString()),
+            psLiteral(uninstallScript.toString()),
+            psLiteral(dummyJar),
+            psLiteral(dummyPrunsrv),
+            psLiteral(junctionChild),
+            psLiteral(danglingJunction.resolve("sub").toString()),
+            psLiteral(tempDir.resolve("bad#dir").toString()),
+            psLiteral(tempDir.resolve("inst-sha").toString()),
+            psLiteral(tempDir.resolve("data-sha").toString()),
+            psLiteral(tempDir.resolve("data").toString()),
+            psLiteral(tempDir.resolve("data2").toString()),
+            psLiteral(purgeRoot.toString()),
+            psLiteral(safePurgeRoot.toString()),
+            psLiteral(hlTarget.toString()),
+            psLiteral(liveJunction.toString()),
+            "0".repeat(64)
+        );
+        Path batchFile = Files.writeString(tempDir.resolve("verify-packaging.ps1"), batchScript, StandardCharsets.UTF_8);
+        CommandResult batchResult = runPowershellFile(batchFile);
+        assertThat(batchResult.exitCode()).as("Batched PowerShell check output: %s", batchResult.output()).isZero();
+        java.util.Map<String, CommandResult> cases = new java.util.LinkedHashMap<>();
+        for (String line : batchResult.output().lines().map(String::trim).filter(l -> !l.isEmpty()).toList()) {
+            String[] parts = line.split("\\|", 3);
+            if (parts.length == 3) {
+                String decoded = parts[2].isEmpty()
+                    ? ""
+                    : new String(java.util.Base64.getDecoder().decode(parts[2]), StandardCharsets.UTF_8);
+                cases.put(parts[0], new CommandResult(Integer.parseInt(parts[1]), decoded));
+            }
+        }
+        assertThat(cases.get("ast").exitCode()).isZero();
+        assertNegCase(cases, "installReserved", "reserved Windows device name");
+        assertNegCase(cases, "installReservedSpace", "reserved Windows device name");
+        assertNegCase(cases, "installAds", "NTFS alternate data stream");
+        assertNegCase(cases, "uninstallReserved", "reserved Windows device name");
+        assertNegCase(cases, "uninstallReservedSpace", "reserved Windows device name");
+        assertNegCase(cases, "uninstallAds", "NTFS alternate data stream");
+        assertNegCase(cases, "installJunction", "Refusing reparse point");
+        assertNegCase(cases, "uninstallJunction", "Refusing reparse point");
+        assertNegCase(cases, "installEnsureDirJunction", "Refusing reparse point");
+        assertNegCase(cases, "installHashDelim", "must not contain '#'");
+        assertNegCase(cases, "installBadSha", "SHA-256 verification failed");
+        assertNegCase(cases, "uninstallDriveRoot", "drive root");
+        assertNegCase(cases, "uninstallHashDelim", "must not contain '#'");
+        assertNegCase(cases, "uninstallNestedJunction", "Refusing reparse point");
+        assertThat(cases.get("safePurge").exitCode()).isZero();
+        assertThat(Files.exists(safePurgeRoot)).isFalse();
+        assertNegCase(cases, "pinnedHardlink", "Refusing hardlinked file");
+        assertNegCase(cases, "pinnedJunction", "Refusing reparse point");
+        assertThat(cases.get("atomicEnvLifecycle")).isNotNull();
+        assertThat(cases.get("atomicEnvLifecycle").exitCode()).isZero();
         assertThat(Files.exists(sentinelFile)).isTrue();
+    }
+
+    private static void assertNegCase(java.util.Map<String, CommandResult> cases, String name, String expectedFragment) {
+        CommandResult result = cases.get(name);
+        assertThat(result).as("missing PowerShell case %s", name).isNotNull();
+        assertThat(result.exitCode()).as("case %s expected non-zero exit, out=%s", name, result.output()).isNotZero();
+        assertThat(result.output()).as("case %s output", name).contains(expectedFragment);
     }
 
     private static String psLiteral(String value) {
         return value.replace("'", "''");
     }
 
-    private static CommandResult runPowershell(String script) throws Exception {
-        Process process = new ProcessBuilder("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script)
+    private static CommandResult runPowershellFile(Path scriptFile) throws Exception {
+        return runPowershellArgs("-NoProfile", "-NonInteractive", "-File", scriptFile.toAbsolutePath().toString());
+    }
+
+    private static CommandResult runPowershellArgs(String... psArgs) throws Exception {
+        String psExe = io.github.jaeseongs95.opermand.testing.TestFsLinks
+            .resolveWindowsSystemExecutable("System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+            .toString();
+        List<String> cmd = new java.util.ArrayList<>(psArgs.length + 1);
+        cmd.add(psExe);
+        cmd.addAll(List.of(psArgs));
+        Process process = new ProcessBuilder(cmd)
             .redirectErrorStream(true)
             .start();
-        String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-        assertThat(process.waitFor(20, TimeUnit.SECONDS)).isTrue();
-        return new CommandResult(process.exitValue(), output);
+        AtomicReference<String> outRef = new AtomicReference<>("");
+        Thread drainer = Thread.ofVirtual().start(() -> {
+            try (InputStream in = process.getInputStream()) {
+                java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream();
+                byte[] chunk = new byte[4096];
+                boolean truncated = false;
+                int n;
+                while ((n = in.read(chunk)) >= 0) {
+                    int rem = (64 * 1024) - buf.size();
+                    if (rem > 0) {
+                        int copy = Math.min(rem, n);
+                        buf.write(chunk, 0, copy);
+                        if (copy < n) {
+                            truncated = true;
+                        }
+                    } else {
+                        truncated = true;
+                    }
+                }
+                String text = buf.toString(StandardCharsets.UTF_8);
+                outRef.set(truncated ? text + "\n<truncated>" : text);
+            } catch (IOException ignored) {
+                // Pipe closed during forced termination.
+            }
+        });
+        try {
+            process.getOutputStream().close();
+            boolean finished = process.waitFor(20, TimeUnit.SECONDS);
+            if (!finished) {
+                process.destroyForcibly();
+                process.waitFor(2, TimeUnit.SECONDS);
+            }
+            drainer.join(2_000L);
+            String output = outRef.get();
+            assertThat(finished).as("PowerShell command timed out; output: %s", output).isTrue();
+            return new CommandResult(process.exitValue(), output);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw ex;
+        } finally {
+            if (process.isAlive()) {
+                process.destroyForcibly();
+            }
+            drainer.interrupt();
+            closeQuietly(process.getOutputStream());
+            closeQuietly(process.getInputStream());
+            closeQuietly(process.getErrorStream());
+        }
+    }
+
+    private static void closeQuietly(Closeable closeable) {
+        try {
+            closeable.close();
+        } catch (IOException ignored) {
+            // Best-effort test helper stream cleanup.
+        }
     }
 
     private record CommandResult(int exitCode, String output) {
     }
 
     private static Path findRepoRoot() {
-        Path current = Path.of("").toAbsolutePath().normalize();
+        Path start = Path.of("").toAbsolutePath().normalize();
+        Path current = start;
         while (current != null) {
             if (Files.isRegularFile(current.resolve("packaging/debian/control"))) {
                 return current;
             }
             current = current.getParent();
         }
-        throw new IllegalStateException("Could not locate repository root containing packaging/debian/control from "
-            + Path.of("").toAbsolutePath().normalize());
+        throw new IllegalStateException("Could not locate repository root containing packaging/debian/control from " + start);
     }
 
     private static String readRepoFile(String relativePath) throws IOException {

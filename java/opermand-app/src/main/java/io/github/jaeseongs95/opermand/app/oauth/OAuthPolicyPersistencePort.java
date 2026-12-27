@@ -8,7 +8,7 @@ package io.github.jaeseongs95.opermand.app.oauth;
 public interface OAuthPolicyPersistencePort {
 
     /**
-     * Persists the 7 editable OAuth policy keys to the managed {@code .env} file if available.
+     * Persists the 8 editable OAuth policy keys to the managed {@code .env} file if available.
      * Returns {@code true} if persisted to {@code .env}, or {@code false} if applied in-memory only.
      */
     boolean persistPolicy(OAuthRuntimePolicy policy);

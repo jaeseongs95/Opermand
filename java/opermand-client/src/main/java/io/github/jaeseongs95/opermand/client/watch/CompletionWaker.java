@@ -9,10 +9,11 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.Set;
 import java.util.concurrent.TimeoutException;
 import java.util.regex.Pattern;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.core.env.Environment;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -23,7 +24,7 @@ import io.github.jaeseongs95.opermand.client.fs.SafeFilesystem;
 
 /**
  * Dispatches an opaque completion wake marker after a terminal {@code CompletionNotice} has been
- * durably committed to {@link CompletionInbox}, so idle host sessions (Claude Code, Codex, Antigravity)
+ * durably committed to {@link io.github.jaeseongs95.opermand.client.inbox.CompletionInbox}, so idle host sessions (Claude Code, Codex, Antigravity)
  * can wake up and consume the completion notice without polling.
  *
  * <p>Never includes remote command text, stdout/stderr, or credentials in the wake marker and never
@@ -31,16 +32,9 @@ import io.github.jaeseongs95.opermand.client.fs.SafeFilesystem;
  */
 public final class CompletionWaker {
 
-    private static final Pattern UUID_PATTERN = Pattern.compile(
-        "^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[1-8][a-fA-F0-9]{3}-[89abAB][a-fA-F0-9]{3}-[a-fA-F0-9]{12}$"
-    );
-    private static final SafeFilesystem SAFE_FS = new SafeFilesystem();
-    private static final Set<String> ANTIGRAVITY_ENV_ALLOWLIST = Set.of(
-        "ANTIGRAVITY_LS_ADDRESS",
-        "ANTIGRAVITY_CSRF_TOKEN",
-        "ANTIGRAVITY_PROJECT_ID",
-        "ANTIGRAVITY_AGENTAPI_EXE"
-    );
+    private static final Logger LOG = LoggerFactory.getLogger(CompletionWaker.class);
+    private static final Pattern UUID_PATTERN = io.github.jaeseongs95.opermand.client.ClientHttpSupport.UUID_PATTERN;
+    private static final SafeFilesystem SAFE_FS = SafeFilesystem.INSTANCE;
 
     private final Environment environment;
     private final CommandRunner commandRunner;
@@ -78,11 +72,11 @@ public final class CompletionWaker {
     }
 
     private WakeResult wakeAntigravity(String sessionId, String marker, String explicitExecutable) {
-        String rawExe = trimToNull(explicitExecutable);
+        String rawExe = nonBlankOrNull(explicitExecutable);
         if (rawExe == null) {
-            rawExe = trimToNull(environment.getProperty("ANTIGRAVITY_AGENTAPI_EXE"));
+            rawExe = nonBlankOrNull(environment.getProperty("ANTIGRAVITY_AGENTAPI_EXE"));
         }
-        Path exe = validateExecutableFile(rawExe);
+        Path exe = validateExecutableFile(rawExe).orElse(null);
         if (exe == null) {
             return WakeResult.unavailable("ANTIGRAVITY_AGENTAPI_UNAVAILABLE");
         }
@@ -94,9 +88,8 @@ public final class CompletionWaker {
 
         CommandRunner.CommandResult sendResult;
         try {
-            sendResult = commandRunner.run(
-                List.of(exe.toString(), "agentapi", "send-message", sessionId, marker),
-                ANTIGRAVITY_ENV_ALLOWLIST
+            sendResult = commandRunner.runForAntigravityWake(
+                List.of(exe.toString(), "agentapi", "send-message", sessionId, marker)
             );
         } catch (RuntimeException ex) {
             return classifyRuntimeFailure(ex, "ANTIGRAVITY_SEND");
@@ -108,7 +101,7 @@ public final class CompletionWaker {
     }
 
     private WakeResult wakeCodex(String sessionId, String marker, String explicitExecutable) {
-        List<String> prefix = resolveCodexCommandPrefix(explicitExecutable);
+        List<String> prefix = resolveCodexCommandPrefix(explicitExecutable).orElse(null);
         if (prefix == null) {
             return WakeResult.unavailable("CODEX_EXECUTABLE_MISSING");
         }
@@ -138,16 +131,15 @@ public final class CompletionWaker {
         return WakeResult.unknown("CODEX_QUEUE_EXIT_NONZERO");
     }
 
-    private List<String> resolveCodexCommandPrefix(String explicitExecutable) {
-        String explicit = trimToNull(explicitExecutable);
+    private Optional<List<String>> resolveCodexCommandPrefix(String explicitExecutable) {
+        String explicit = nonBlankOrNull(explicitExecutable);
         if (explicit == null) {
-            explicit = trimToNull(environment.getProperty("OPERMAND_WAKE_EXECUTABLE"));
+            explicit = nonBlankOrNull(environment.getProperty("OPERMAND_WAKE_EXECUTABLE"));
         }
         if (explicit != null) {
-            Path exe = validateExecutableFile(explicit);
-            return exe != null ? List.of(exe.toString()) : null;
+            return validateExecutableFile(explicit).map(exe -> List.of(exe.toString()));
         }
-        String managedRoot = trimToNull(environment.getProperty("CODEX_MANAGED_PACKAGE_ROOT"));
+        String managedRoot = nonBlankOrNull(environment.getProperty("CODEX_MANAGED_PACKAGE_ROOT"));
         if (managedRoot != null) {
             try {
                 Path safeRoot = SAFE_FS.validateSafePath(managedRoot);
@@ -155,21 +147,21 @@ public final class CompletionWaker {
                 if (Files.isRegularFile(launcher, LinkOption.NOFOLLOW_LINKS)) {
                     Path nodeExe = resolveAnyFromPath(List.of("node.exe", "node"));
                     if (nodeExe != null) {
-                        return List.of(nodeExe.toString(), launcher.toString());
+                        return Optional.of(List.of(nodeExe.toString(), launcher.toString()));
                     }
                 }
             } catch (IllegalArgumentException | IllegalStateException ex) {
-                return null;
+                return Optional.empty();
             }
         }
         Path pathCodex = resolveAnyFromPath(List.of("codex.exe", "codex"));
-        return pathCodex != null ? List.of(pathCodex.toString()) : null;
+        return pathCodex != null ? Optional.of(List.of(pathCodex.toString())) : Optional.empty();
     }
 
     private Path resolveAnyFromPath(List<String> binaryNames) {
-        String pathEnv = trimToNull(environment.getProperty("PATH"));
+        String pathEnv = nonBlankOrNull(environment.getProperty("PATH"));
         if (pathEnv == null) {
-            pathEnv = trimToNull(environment.getProperty("Path"));
+            pathEnv = nonBlankOrNull(environment.getProperty("Path"));
         }
         if (pathEnv == null) {
             return null;
@@ -177,7 +169,7 @@ public final class CompletionWaker {
         List<String> entries = splitPathEntries(pathEnv);
         for (String entry : entries) {
             for (String binaryName : binaryNames) {
-                Path found = tryResolveBinary(entry, binaryName);
+                Path found = tryResolveBinary(entry, binaryName).orElse(null);
                 if (found != null) {
                     return found;
                 }
@@ -189,7 +181,7 @@ public final class CompletionWaker {
     private List<String> splitPathEntries(String pathEnv) {
         String configuredSep = trimToNull(environment.getProperty("path.separator"));
         String delimiter;
-        if (configuredSep != null && (";".equals(configuredSep) || ":".equals(configuredSep))) {
+        if (";".equals(configuredSep) || ":".equals(configuredSep)) {
             delimiter = configuredSep;
         } else if (pathEnv.indexOf(';') >= 0) {
             delimiter = ";";
@@ -201,41 +193,44 @@ public final class CompletionWaker {
         String[] raw = pathEnv.split(Pattern.quote(delimiter));
         List<String> entries = new ArrayList<>(raw.length);
         for (String part : raw) {
-            String trimmed = trimToNull(part);
-            if (trimmed != null) {
-                entries.add(trimmed);
+            String nonBlank = nonBlankOrNull(part);
+            if (nonBlank != null) {
+                entries.add(nonBlank);
             }
         }
         return entries;
     }
 
-    private static Path tryResolveBinary(String entry, String binaryName) {
+    private static Optional<Path> tryResolveBinary(String entry, String binaryName) {
         try {
-            Path candidate = Path.of(entry).resolve(binaryName).toAbsolutePath().normalize();
-            if (!Files.exists(candidate, LinkOption.NOFOLLOW_LINKS)) {
-                return null;
-            }
+            SAFE_FS.validatePathSyntax(entry);
+            Path entryPath = Path.of(entry);
+            SAFE_FS.validatePathSyntax(entryPath);
+            Path candidate = entryPath.resolve(binaryName).toAbsolutePath().normalize();
+            SAFE_FS.validatePathSyntax(candidate);
             return validateExecutableFile(candidate.toString());
         } catch (IllegalArgumentException | IllegalStateException ex) {
-            return null;
+            return Optional.empty();
         }
     }
 
-    private static Path validateExecutableFile(String rawPath) {
+    private static Optional<Path> validateExecutableFile(String rawPath) {
         if (rawPath == null || rawPath.isBlank()) {
-            return null;
+            return Optional.empty();
         }
         try {
-            return SAFE_FS.validateExecutableFile(rawPath.trim());
+            return Optional.of(SAFE_FS.validateExecutableFile(rawPath));
         } catch (IllegalArgumentException | IllegalStateException ex) {
-            return null;
+            return Optional.empty();
         }
     }
 
     private static WakeResult classifyRuntimeFailure(RuntimeException ex, String prefix) {
         if (hasTimeoutCause(ex)) {
+            LOG.debug("Completion wake '{}' timed out: {}", prefix, ex.getClass().getSimpleName(), ex);
             return WakeResult.unknown(prefix + "_TIMEOUT");
         }
+        LOG.debug("Completion wake '{}' failed with {}: {}", prefix, ex.getClass().getSimpleName(), ex.getMessage(), ex);
         return WakeResult.unknown(prefix + "_EXEC_FAILED");
     }
 
@@ -251,11 +246,19 @@ public final class CompletionWaker {
         return false;
     }
 
+    private static String nonBlankOrNull(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        return value;
+    }
+
     private static String trimToNull(String value) {
         if (value == null || value.isBlank()) {
             return null;
         }
-        return value.trim();
+        io.github.jaeseongs95.opermand.client.ClientHttpSupport.rejectControlOrOuterWhitespace(value, "environment value");
+        return value;
     }
 
     public record WakeResult(WakeOutcome state, String reasonCode) {

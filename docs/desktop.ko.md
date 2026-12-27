@@ -18,7 +18,13 @@
 
 ```json
 {"enabled":true,"backend":"xvnc","width":1280,"height":720}
+```
+
+```json
 {"enabled":true,"backend":"rdp","credentialRef":"secret://local-file/windows-gui"}
+```
+
+```json
 {"enabled":true,"backend":"rfb","port":5901}
 ```
 

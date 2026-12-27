@@ -15,6 +15,7 @@ import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
 import io.github.jaeseongs95.opermand.domain.id.OperationId;
 import io.github.jaeseongs95.opermand.domain.id.OwnerId;
 import io.github.jaeseongs95.opermand.domain.operation.ApprovalMode;
+import io.github.jaeseongs95.opermand.domain.operation.DecisionAction;
 import io.github.jaeseongs95.opermand.domain.operation.Operation;
 import io.github.jaeseongs95.opermand.domain.operation.OperationInput;
 import io.github.jaeseongs95.opermand.domain.operation.OperationState;
@@ -85,10 +86,11 @@ public final class UiDecideRequestMcpTool implements McpTool {
             if (current.state() != OperationState.PENDING) {
                 throw new RequestRefusedException(RequestErrorCode.REQUEST_REFUSED);
             }
-            Operation result = switch (action) {
-                case "approve" -> intake.approve(opId);
-                case "deny" -> intake.deny(opId);
-                default -> throw new RequestRefusedException(RequestErrorCode.INVALID_OPERATION_INPUT);
+            DecisionAction decision = DecisionAction.fromWire(action)
+                .orElseThrow(() -> new RequestRefusedException(RequestErrorCode.INVALID_OPERATION_INPUT));
+            Operation result = switch (decision) {
+                case APPROVE -> intake.approve(opId);
+                case DENY -> intake.deny(opId);
             };
             return new UiResult(jobPresenter.presentJob(result), Map.of("sshApproval", jobPresenter.baseCardMeta(opId.value(), null, true)));
         });

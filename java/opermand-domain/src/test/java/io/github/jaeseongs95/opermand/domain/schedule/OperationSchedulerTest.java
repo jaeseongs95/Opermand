@@ -22,13 +22,17 @@ import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class OperationSchedulerTest {
 
     private static final Instant NOW = T0.plusSeconds(100);
     private static final Deadline FAR = new Deadline.At(T0.plus(Duration.ofHours(1)));
     private final OperationScheduler scheduler = new OperationScheduler();
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3807")
     @Test
     @DisplayName("S2-SC-01 the target that rested longest goes first, whatever the queue depths, and the same view always gives the same decision")
     void longestRestingTargetFirst() {
@@ -44,6 +48,7 @@ class OperationSchedulerTest {
             .as("inside a target the order is first come first served").isEqualTo(new SchedulingDecision.Claim(id('1'), 1));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3808")
     @Test
     @DisplayName("targets that never started go first by their place in line; the order of starts is a1 b1 c1 a2 b2 a3, one at a time")
     void targetRingFairness() {
@@ -66,6 +71,7 @@ class OperationSchedulerTest {
         assertThat(scheduler.select(view(remaining, 0, Map.of(), 0, last, Set.of(), oneAtATime))).isEqualTo(new SchedulingDecision.Idle());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3809")
     @Test
     @DisplayName("S2-SC-02 each limit has its own reason: global concurrency, target concurrency, unknown budget, conflict fence; an empty queue is idle")
     void saturationReasons() {
@@ -82,6 +88,7 @@ class OperationSchedulerTest {
         assertThat(scheduler.select(view(List.of(fencedEntry), 0, Map.of(), 0, Map.of(), fence, defaults))).isEqualTo(new SchedulingDecision.Saturated(SaturationReason.CONFLICT_FENCE));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3810")
     @Test
     @DisplayName("S2-SC-02 operations whose deadline has passed are expired before anything is claimed")
     void expiredBeforeClaim() {
@@ -93,6 +100,7 @@ class OperationSchedulerTest {
         assertThat(scheduler.select(view(List.of(early), 0, Map.of(), 0, Map.of(), Set.of(), ConcurrencyLimits.defaults()))).isInstanceOf(SchedulingDecision.Claim.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3811")
     @Test
     @DisplayName("a fenced resource blocks only its own operations: the next operation of the same target starts, another revision is not fenced")
     void unknownFencesOneConflictKey() {
@@ -107,6 +115,7 @@ class OperationSchedulerTest {
         assertThat(scheduler.select(view(List.of(otherKey), 0, Map.of(), 0, Map.of(), fence, limits))).isEqualTo(new SchedulingDecision.Claim(id('4'), 1));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3812")
     @Test
     @DisplayName("the limits are checked values; at the limit nothing is claimed, below it one is, and a released slot is claimable again")
     void claimLimitsAndRelease() {
@@ -124,6 +133,7 @@ class OperationSchedulerTest {
         assertThat(onePerTarget.withTargetConcurrency(new TargetId("alpha"), new Capacity(3)).concurrencyOf(new TargetId("beta"))).isEqualTo(new Capacity(1));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3813")
     @Test
     @DisplayName("a read waits in the same queue behind a running operation; a target runs one at a time while another target proceeds, never more than the global limit")
     void waitingAndSerialization() {
@@ -137,6 +147,7 @@ class OperationSchedulerTest {
         assertThat(scheduler.select(view(mixed, 2, Map.of(new TargetId("alpha"), 1, new TargetId("beta"), 1), 0, Map.of(), Set.of(), two))).isEqualTo(new SchedulingDecision.Saturated(SaturationReason.GLOBAL_CONCURRENCY));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3814")
     @Test
     @DisplayName("S2-SC-03 the queue admits up to its capacity in total and per target, and refuses the next with OPERATION_QUEUE_FULL")
     void queueAdmission() {
@@ -144,21 +155,22 @@ class OperationSchedulerTest {
         assertThat(defaults.queueCapacity()).as("default 32").isEqualTo(new Capacity(32));
         assertThat(defaults.targetQueueCapacity()).isEqualTo(new Capacity(32));
         TargetId alpha = new TargetId("alpha");
-        assertThat(scheduler.admitToQueue(alpha, view(waiting("alpha", 31), 0, Map.of(), 0, Map.of(), Set.of(), defaults))).isEqualTo(new AdmissionDecision.Admit());
-        AdmissionDecision full = scheduler.admitToQueue(alpha, view(waiting("alpha", 32), 0, Map.of(), 0, Map.of(), Set.of(), defaults));
+        assertThat(scheduler.admitToQueue(alpha, view(waiting(31), 0, Map.of(), 0, Map.of(), Set.of(), defaults))).isEqualTo(new AdmissionDecision.Admit());
+        AdmissionDecision full = scheduler.admitToQueue(alpha, view(waiting(32), 0, Map.of(), 0, Map.of(), Set.of(), defaults));
         assertThat(full).isEqualTo(new AdmissionDecision.RejectedCapacity(CapacityKind.EXECUTION_QUEUE));
         ConcurrencyLimits roomy = defaults.withQueueCapacity(new Capacity(100)).withTargetQueueCapacity(alpha, new Capacity(2));
-        assertThat(scheduler.admitToQueue(alpha, view(waiting("alpha", 2), 0, Map.of(), 0, Map.of(), Set.of(), roomy))).isEqualTo(new AdmissionDecision.RejectedCapacity(CapacityKind.TARGET_QUEUE));
-        assertThat(scheduler.admitToQueue(new TargetId("beta"), view(waiting("alpha", 2), 0, Map.of(), 0, Map.of(), Set.of(), roomy))).isEqualTo(new AdmissionDecision.Admit());
+        assertThat(scheduler.admitToQueue(alpha, view(waiting(2), 0, Map.of(), 0, Map.of(), Set.of(), roomy))).isEqualTo(new AdmissionDecision.RejectedCapacity(CapacityKind.TARGET_QUEUE));
+        assertThat(scheduler.admitToQueue(new TargetId("beta"), view(waiting(2), 0, Map.of(), 0, Map.of(), Set.of(), roomy))).isEqualTo(new AdmissionDecision.Admit());
         ConcurrencyLimits shrunk = defaults.withGlobalConcurrency(new Capacity(1)).withTargetConcurrency(new Capacity(1)).withQueueCapacity(new Capacity(1));
-        assertThat(scheduler.admitToQueue(alpha, view(waiting("alpha", 2), 2, Map.of(alpha, 2), 0, Map.of(), Set.of(), shrunk))).as("a reduced capacity refuses new work")
+        assertThat(scheduler.admitToQueue(alpha, view(waiting(2), 2, Map.of(alpha, 2), 0, Map.of(), Set.of(), shrunk))).as("a reduced capacity refuses new work")
             .isEqualTo(new AdmissionDecision.RejectedCapacity(CapacityKind.EXECUTION_QUEUE));
-        assertThat(scheduler.select(view(waiting("alpha", 2), 2, Map.of(alpha, 2), 0, Map.of(), Set.of(), shrunk))).as("the running ones are kept and nothing new starts")
+        assertThat(scheduler.select(view(waiting(2), 2, Map.of(alpha, 2), 0, Map.of(), Set.of(), shrunk))).as("the running ones are kept and nothing new starts")
             .isEqualTo(new SchedulingDecision.Saturated(SaturationReason.GLOBAL_CONCURRENCY));
-        assertThat(scheduler.select(view(waiting("alpha", 2), 1, Map.of(alpha, 1), 0, Map.of(), Set.of(), shrunk))).isEqualTo(new SchedulingDecision.Saturated(SaturationReason.GLOBAL_CONCURRENCY));
-        assertThat(scheduler.select(view(waiting("alpha", 2), 0, Map.of(), 0, Map.of(), Set.of(), shrunk))).isInstanceOf(SchedulingDecision.Claim.class);
+        assertThat(scheduler.select(view(waiting(2), 1, Map.of(alpha, 1), 0, Map.of(), Set.of(), shrunk))).isEqualTo(new SchedulingDecision.Saturated(SaturationReason.GLOBAL_CONCURRENCY));
+        assertThat(scheduler.select(view(waiting(2), 0, Map.of(), 0, Map.of(), Set.of(), shrunk))).isInstanceOf(SchedulingDecision.Claim.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3815")
     @Test
     @DisplayName("S2-SC-03 operations of unknown result that wait for the owner use a shared budget; a new one is refused with OPERATION_RECONCILIATION_CAPACITY")
     void unknownBudgetIsShared() {
@@ -171,6 +183,7 @@ class OperationSchedulerTest {
             .as("one running and one unknown fill a budget of two").isEqualTo(new SchedulingDecision.Saturated(SaturationReason.UNKNOWN_BUDGET));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3816")
     @Test
     @DisplayName("there is no arbitrary upper bound, and the unknown budget follows the global concurrency unless it was set")
     void noArbitraryBounds() {
@@ -189,10 +202,10 @@ class OperationSchedulerTest {
         return new QueuedOperation(id(digit), 1, new TargetId(target), REVISION, new ConflictKey.None(), FAR, sequence);
     }
 
-    private static List<QueuedOperation> waiting(String target, int count) {
+    private static List<QueuedOperation> waiting(int count) {
         List<QueuedOperation> queue = new ArrayList<>();
         for (int i = 0; i < count; i++) {
-            queue.add(new QueuedOperation(new OperationId(String.format("%048x", i + 1)), 1, new TargetId(target), REVISION, new ConflictKey.None(), FAR, i + 1));
+            queue.add(new QueuedOperation(new OperationId(String.format("%048x", i + 1)), 1, new TargetId("alpha"), REVISION, new ConflictKey.None(), FAR, i + 1));
         }
         return queue;
     }

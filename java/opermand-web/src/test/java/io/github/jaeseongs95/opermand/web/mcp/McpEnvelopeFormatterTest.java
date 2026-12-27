@@ -22,18 +22,22 @@ import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
 import io.github.jaeseongs95.opermand.web.presentation.ArtifactRefusedException;
 import io.github.jaeseongs95.opermand.web.presentation.HttpStatusTable;
 import io.github.jaeseongs95.opermand.web.presentation.ResultPresenter;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * Unit tests covering all formatting and refusal translation branches of {@link McpEnvelopeFormatter}.
  */
+@VeridgerKind("UNIT")
 class McpEnvelopeFormatterTest {
 
     private final JsonMapper mapper = JsonMapper.builder().build();
     private final McpEnvelopeFormatter formatter = new McpEnvelopeFormatter(mapper, new ResultPresenter(new HttpStatusTable()));
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3846")
     @Test
     @DisplayName("Formats Contract 3.0 success, PNG image attachment, and all refusal exception types without leaking quota details")
-    void formatsSuccessImageAndRefusals() throws Exception {
+    void formatsSuccessImageAndRefusals() {
         CallToolResult ok = formatter.executePublic(() -> Map.of("hello", "world"));
         assertThat(ok.isError()).isFalse();
         assertThat(ok.content()).hasSize(1);
@@ -82,9 +86,10 @@ class McpEnvelopeFormatterTest {
             .isEqualTo("REQUEST_REFUSED");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3847")
     @Test
     @DisplayName("Formats runtime exceptions as MCP error envelopes while propagating fatal JVM Error subclasses uncaught")
-    void formatsExceptionsAndPropagatesFatalErrors() throws Exception {
+    void formatsExceptionsAndPropagatesFatalErrors() {
         CallToolResult publicRuntimeErr = formatter.executePublic(() -> {
             throw new IllegalStateException("unexpected runtime failure");
         });

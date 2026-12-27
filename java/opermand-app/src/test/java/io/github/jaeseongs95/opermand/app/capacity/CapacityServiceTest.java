@@ -11,6 +11,12 @@ import static org.mockito.Mockito.when;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -21,7 +27,10 @@ import io.github.jaeseongs95.opermand.app.maintenance.MaintenanceStore;
 import io.github.jaeseongs95.opermand.domain.capacity.Capacity;
 import io.github.jaeseongs95.opermand.domain.error.CapacityErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class CapacityServiceTest {
 
     private RuntimeCapacityStore store;
@@ -39,6 +48,7 @@ class CapacityServiceTest {
         service = new CapacityService(store, maintenance, targets, () -> 4);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3955")
     @Test
     @DisplayName("current recovers from DuplicateKeyException by reading the winning row, or throws IllegalStateException if it vanished")
     void currentHandlesDuplicateKeyRaceAndMissingWinner() {
@@ -54,6 +64,7 @@ class CapacityServiceTest {
             .hasMessageContaining("vanished");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3956")
     @Test
     @DisplayName("update initializes absent row before compareAndSet and translates DuplicateKeyException to CAPACITY_REVISION_CONFLICT")
     void updateInitializesAbsentRowAndHandlesDuplicateKeyConflict() {
@@ -74,6 +85,7 @@ class CapacityServiceTest {
             .isEqualTo(CapacityErrorCode.CAPACITY_REVISION_CONFLICT);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3957")
     @Test
     @DisplayName("currentLimits merges live dynamic target capacities and updated runtime overrides")
     void currentLimitsReflectsRuntimeUpdatesAndDynamicTargetCapacities() {
@@ -114,6 +126,7 @@ class CapacityServiceTest {
         assertThat(service.currentLimits().concurrencyOf(dynId)).isEqualTo(new Capacity(1));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3958")
     @Test
     @DisplayName("currentLimits caches uninitialized empty runtime state so repeated lookups query the store at most once")
     void currentLimitsCachesAbsentRuntimeStateWithoutRepeatedReads() {
@@ -143,5 +156,50 @@ class CapacityServiceTest {
         assertThat(startupService.currentLimits().queueCapacity()).isEqualTo(new Capacity(150));
         assertThat(startupService.currentLimits().globalConcurrency()).isEqualTo(new Capacity(6));
         verify(startupStore, times(2)).read();
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3959")
+    @Test
+    @DisplayName("cached runtime state advances monotonically so a stale concurrent read or empty reload never regresses a newer update")
+    void cachedRuntimeStateNeverRegressesOnConcurrentReadAndUpdate() throws Exception {
+        CapacityState v1 = new CapacityState(1L, new Capacity(100), new Capacity(10), List.of());
+        CapacityState v2 = new CapacityState(2L, new Capacity(20), new Capacity(2), List.of());
+
+        CountDownLatch staleReadEntered = new CountDownLatch(1);
+        CountDownLatch allowStaleReadReturn = new CountDownLatch(1);
+        AtomicInteger readCount = new AtomicInteger();
+
+        when(store.read()).thenAnswer(_ -> {
+            int n = readCount.incrementAndGet();
+            if (n == 1) {
+                staleReadEntered.countDown();
+                assertThat(allowStaleReadReturn.await(5, TimeUnit.SECONDS)).isTrue();
+                return Optional.of(v1);
+            }
+            return Optional.of(v1);
+        });
+        when(store.compareAndSet(eq(1L), eq(v2))).thenReturn(v2);
+
+        try (ExecutorService pool = Executors.newSingleThreadExecutor()) {
+            Future<CapacityState> staleReader = pool.submit(() -> service.current());
+            assertThat(staleReadEntered.await(5, TimeUnit.SECONDS)).isTrue();
+
+            assertThat(service.update(1L, v2)).isSameAs(v2);
+            assertThat(service.currentLimits().globalConcurrency()).isEqualTo(new Capacity(2));
+            assertThat(service.currentLimits().queueCapacity()).isEqualTo(new Capacity(20));
+
+            allowStaleReadReturn.countDown();
+            assertThat(staleReader.get(5, TimeUnit.SECONDS)).isSameAs(v1);
+        }
+
+        // Stale v1 read finishing after v2 commit must not overwrite cached v2 limits
+        assertThat(service.currentLimits().globalConcurrency()).isEqualTo(new Capacity(2));
+        assertThat(service.currentLimits().queueCapacity()).isEqualTo(new Capacity(20));
+
+        // Empty startup read must likewise never regress a cached non-empty state
+        when(store.read()).thenReturn(Optional.empty());
+        service.run();
+        assertThat(service.currentLimits().globalConcurrency()).isEqualTo(new Capacity(2));
+        assertThat(service.currentLimits().queueCapacity()).isEqualTo(new Capacity(20));
     }
 }

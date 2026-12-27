@@ -18,8 +18,6 @@ import java.util.regex.Pattern;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.app.output.OutputId;
 import io.github.jaeseongs95.opermand.domain.error.ExecutionErrorCode;
@@ -37,7 +35,6 @@ import io.github.jaeseongs95.opermand.app.storage.UnsafeStorageException;
  * of the rule. A refusing or failing file system is a {@link RequestRefusedException} with {@link ExecutionErrorCode#OUTPUT_CAPTURE_FAILED} (the output has no code of its
  * own for an unusable store yet) and the cause attached.
  */
-@Component
 public class OutputFiles {
 
     /**
@@ -75,14 +72,13 @@ public class OutputFiles {
     private final Path root;
     private final PrivateFileVault vault;
 
-    @Autowired
     public OutputFiles(StorageRoots roots, PrivateStorages storages) {
         this.root = Objects.requireNonNull(roots, "roots").outputs().toAbsolutePath();
         this.vault = new PrivateFileVault(Objects.requireNonNull(storages, "storages"));
     }
 
     OutputFiles(StorageRoots roots, PrivateStorages storages, FileMover mover, DirectorySyncer syncer) {
-        this(roots, storages, mover, syncer, ms -> { });
+        this(roots, storages, mover, syncer, _ -> { });
     }
 
     OutputFiles(StorageRoots roots, PrivateStorages storages, FileMover mover, DirectorySyncer syncer, LongConsumer retryWait) {
@@ -126,8 +122,14 @@ public class OutputFiles {
 
     /** Refuses a file that is not a regular non-link file (a folder, a device, a symbolic link, a dangling link, or an NTFS junction). */
     public void requireRegular(Path file) {
+        requireRegularPath(file);
+    }
+
+    private Path requireRegularPath(Path file) {
         try {
-            vault.requireRegularNonLink(file);
+            Path safeFile = PrivateFileVault.validateNoLinkOrReparseInChain(file);
+            vault.requireRegularNonLink(safeFile);
+            return safeFile;
         } catch (UnsafeStorageException e) {
             throw unsafe(file, e);
         } catch (IOException e) {
@@ -158,9 +160,9 @@ public class OutputFiles {
 
     /** Opens a regular non-link file for reading without following symbolic links. */
     public FileChannel openRead(Path file) {
-        requireRegular(file);
+        Path safeFile = requireRegularPath(file);
         try {
-            return FileChannel.open(file, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS);
+            return FileChannel.open(safeFile, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS);
         } catch (IOException e) {
             throw failure(e);
         }
@@ -168,11 +170,11 @@ public class OutputFiles {
 
     /** The size of a regular non-link file without following symbolic links. */
     public long sizeOf(Path file) {
-        requireRegular(file);
+        Path safeFile = requireRegularPath(file);
         try {
-            return PrivateFileVault.requireNotLinkOrReparse(file).size();
+            return PrivateFileVault.requireNotLinkOrReparse(safeFile).size();
         } catch (UnsafeStorageException e) {
-            throw unsafe(file, e);
+            throw unsafe(safeFile, e);
         } catch (IOException e) {
             throw failure(e);
         }
@@ -180,7 +182,7 @@ public class OutputFiles {
 
     /**
      * Renames {@code part} to {@code target} with explicit {@code REPLACE_EXISTING} semantics across operating systems, falling back to a non-atomic replace when the
-     * file system does not support {@code ATOMIC_MOVE}, retrying boundedly on transient {@link AccessDeniedException},
+     * file system does not support {@code ATOMIC_MOVE}, retrying boundedly on transient {@link java.nio.file.AccessDeniedException},
      * and best-effort forces the folder entry to disk where supported.
      */
     public void moveIntoPlace(Path part, Path target) {
@@ -211,11 +213,13 @@ public class OutputFiles {
         }
     }
 
-    /** Moves the file into the quarantine folder inside the output folder, under a name that is not taken yet. */
+    /** Moves the regular non-link file into the quarantine folder inside the output folder, under a name that is not taken yet. */
     public void quarantine(Path file) {
         try {
-            vault.quarantineUnique(file, directory().resolve(QUARANTINE_FOLDER), file.getFileName().toString());
-            LOG.warn("Moved the payload {} of an output without a manifest to the quarantine folder", file.getFileName());
+            Path safeFile = PrivateFileVault.validateNoLinkOrReparseInChain(file);
+            vault.requireRegularNonLink(safeFile);
+            vault.quarantineUnique(safeFile, directory().resolve(QUARANTINE_FOLDER), safeFile.getFileName().toString());
+            LOG.warn("Moved the payload {} of an output without a manifest to the quarantine folder", safeFile.getFileName());
         } catch (UnsafeStorageException e) {
             throw unsafe(file, e);
         } catch (IOException e) {

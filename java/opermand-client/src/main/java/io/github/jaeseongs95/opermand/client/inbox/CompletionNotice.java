@@ -1,7 +1,5 @@
 package io.github.jaeseongs95.opermand.client.inbox;
 
-import java.util.Objects;
-
 /**
  * Metadata-only completion inbox entry stored locally for host hook pickup and explicit ACK.
  */
@@ -26,11 +24,15 @@ public record CompletionNotice(
         host = requireNonBlank(host, "host");
         sessionId = requireNonBlank(sessionId, "sessionId");
         requestId = requireNonBlank(requestId, "requestId");
-        operationKey = operationKey == null ? "" : operationKey.trim();
-        target = target == null ? "" : target.trim();
+        operationKey = normalizeOptional(operationKey, "operationKey");
+        target = normalizeOptional(target, "target");
         outcome = requireNonBlank(outcome, "outcome");
         createdAt = requireNonBlank(createdAt, "createdAt");
-        ackedAt = ackedAt != null && ackedAt.isBlank() ? null : ackedAt;
+        if (ackedAt == null || ackedAt.isEmpty()) {
+            ackedAt = null;
+        } else {
+            io.github.jaeseongs95.opermand.client.ClientHttpSupport.rejectControlOrOuterWhitespace(ackedAt, "ackedAt");
+        }
     }
 
     public boolean isPending() {
@@ -54,10 +56,19 @@ public record CompletionNotice(
         );
     }
 
+    private static String normalizeOptional(String value, String name) {
+        if (value == null || value.isEmpty()) {
+            return "";
+        }
+        io.github.jaeseongs95.opermand.client.ClientHttpSupport.rejectControlOrOuterWhitespace(value, name);
+        return value;
+    }
+
     private static String requireNonBlank(String value, String name) {
         if (value == null || value.isBlank()) {
             throw new IllegalArgumentException(name + " must not be blank");
         }
-        return Objects.requireNonNull(value.trim());
+        io.github.jaeseongs95.opermand.client.ClientHttpSupport.rejectControlOrOuterWhitespace(value, name);
+        return value;
     }
 }

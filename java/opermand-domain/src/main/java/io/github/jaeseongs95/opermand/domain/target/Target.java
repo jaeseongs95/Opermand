@@ -94,23 +94,23 @@ public record Target(TargetId id, TargetDisplayName displayName, ProfileAlias re
     public Setting<SourceRuntime> sourceRuntime() {
         return switch (os) {
             case LINUX -> Setting.given(new SourceRuntime.Posix(posixPython.orElse(PosixPythonExecutable.DEFAULT)));
-            case WINDOWS -> windows.python() instanceof Setting.Given<WindowsPythonExecutable> py
-                ? Setting.given(new SourceRuntime.WindowsPython(py.value())) : Setting.unset();
+            case WINDOWS -> windows.python() instanceof Setting.Given<WindowsPythonExecutable>(WindowsPythonExecutable py)
+                ? Setting.given(new SourceRuntime.WindowsPython(py)) : Setting.unset();
         };
     }
 
     /** Writes every field into a canonical form, for the revision of the target. */
-    CanonicalForm describeTo(CanonicalForm form) {
+    void describeTo(CanonicalForm form) {
         form.field("target.id", id.value()).field("target.displayName", displayName.value()).field("target.readProfile", readProfile.value())
             .field("target.writeProfile", writeProfile.value()).field("target.credentialRevision", credentialRevision.value()).field("target.enabled", enabled.name())
             .field("target.os", os.name());
         windows.describeTo(form);
         posixPython.describeTo(form, "posix.python", PosixPythonExecutable::value);
-        if (allowedRoot instanceof Setting.Given<PosixRemotePath> givenRoot) {
-            form.field("posix.allowedRoot", givenRoot.value().value());
+        if (allowedRoot instanceof Setting.Given<PosixRemotePath>(PosixRemotePath root)) {
+            form.field("posix.allowedRoot", root.value());
         }
         queueCapacity.describeTo(form, "target.queueCapacity");
         maxConcurrency.describeTo(form, "target.maxConcurrency");
-        return desktop.describeTo(form);
+        desktop.describeTo(form);
     }
 }

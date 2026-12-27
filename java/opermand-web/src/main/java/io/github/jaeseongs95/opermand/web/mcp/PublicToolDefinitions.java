@@ -1,13 +1,13 @@
 package io.github.jaeseongs95.opermand.web.mcp;
 
+import io.github.jaeseongs95.opermand.web.codec.ArtifactChunkCodec;
+
 import java.util.List;
 import java.util.Objects;
 
 import io.modelcontextprotocol.json.McpJsonMapper;
 import io.modelcontextprotocol.server.McpServerFeatures.SyncToolSpecification;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Component;
 import tools.jackson.databind.json.JsonMapper;
 
 import io.github.jaeseongs95.opermand.app.capacity.ConfiguredTargets;
@@ -49,7 +49,6 @@ import io.github.jaeseongs95.opermand.web.presentation.OperationViewPresenter;
  * ({@code targets}, {@code submit}, {@code observe}, {@code cancel}, {@code files},
  * {@code artifact-*}, {@code desktop-*}).
  */
-@Component
 public class PublicToolDefinitions {
 
     private final McpToolCatalog catalog;
@@ -100,7 +99,6 @@ public class PublicToolDefinitions {
         );
     }
 
-    @Autowired
     public PublicToolDefinitions(
         McpToolCatalog catalog,
         McpEnvelopeFormatter formatter,
@@ -205,7 +203,7 @@ public class PublicToolDefinitions {
         return tools.stream()
             .map(tool -> SyncToolSpecification.builder()
                 .tool(catalog.toolSpec(tool.toolName(), mcpJson))
-                .callHandler((exchange, request) -> tool.execute(request))
+                .callHandler((_, request) -> tool.execute(request))
                 .build())
             .toList();
     }

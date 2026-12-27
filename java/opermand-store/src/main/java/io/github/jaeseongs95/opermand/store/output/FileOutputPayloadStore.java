@@ -16,8 +16,6 @@ import java.util.Set;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.app.output.FormatSpan;
 import io.github.jaeseongs95.opermand.app.output.OutputFormat;
@@ -49,7 +47,6 @@ import io.github.jaeseongs95.opermand.store.output.OutputFiles.PayloadKind;
  * </ul>
  * Every method does file I/O and is called outside a database transaction (Principles 4.4).
  */
-@Component
 public class FileOutputPayloadStore implements OutputPayloadStore {
 
     /** The size of one page whose digest the manifest keeps (2.x {@code OUTPUT_PAGE_BYTES}). */
@@ -66,7 +63,6 @@ public class FileOutputPayloadStore implements OutputPayloadStore {
     private final OutputLimits limits;
     private final ChunkedAeadCodec codec;
 
-    @Autowired
     public FileOutputPayloadStore(OutputFiles files, Digester digester, OutputLimits limits, ChunkedAeadCodec codec) {
         this.files = Objects.requireNonNull(files, "files");
         this.digester = Objects.requireNonNull(digester, "digester");
@@ -83,10 +79,11 @@ public class FileOutputPayloadStore implements OutputPayloadStore {
         byte[] data = frame.data();
         try (FileChannel spool = files.openReadWrite(files.path(id, PayloadKind.STREAM))) {
             long size = codec.plaintextLength(spool, ChunkedAeadCodec.Scope.OUTPUT_STREAM, id.value());
-            int room = (int) Math.max(0L, Math.min(data.length, limits.maxOutputBytes() - size - FRAME_HEADER_BYTES));
-            if (room == 0) {
+            long available = limits.maxOutputBytes() - size - FRAME_HEADER_BYTES;
+            if (available <= 0L) {
                 return size;
             }
+            int room = (int) Math.min(data.length, available);
             ByteBuffer bytes = ByteBuffer.allocate(FRAME_HEADER_BYTES + room);
             bytes.put(code(frame.kind())).putInt(room).put(data, 0, room);
             return codec.append(spool, ChunkedAeadCodec.Scope.OUTPUT_STREAM, id.value(), size, bytes.array());
@@ -110,12 +107,26 @@ public class FileOutputPayloadStore implements OutputPayloadStore {
         spans.put(OutputFormat.JSON, span(0L, json));
         spans.put(OutputFormat.TEXT, span(json.length, text));
         Path part = files.path(id, PayloadKind.PART);
-        try (FileChannel channel = files.openFreshReadWrite(part)) {
-            codec.writeAll(channel, ChunkedAeadCodec.Scope.OUTPUT_OUT, id.value(), json, text);
-        } catch (CorruptedEncryptedPayloadException | IOException e) {
-            throw new RequestRefusedException(ExecutionErrorCode.OUTPUT_CAPTURE_FAILED, e);
+        boolean partOpened = false;
+        boolean moved = false;
+        Throwable primary = null;
+        try {
+            try (FileChannel channel = files.openFreshReadWrite(part)) {
+                partOpened = true;
+                codec.writeAll(channel, ChunkedAeadCodec.Scope.OUTPUT_OUT, id.value(), json, text);
+            } catch (CorruptedEncryptedPayloadException | IOException e) {
+                throw new RequestRefusedException(ExecutionErrorCode.OUTPUT_CAPTURE_FAILED, e);
+            }
+            files.moveIntoPlace(part, out);
+            moved = true;
+        } catch (RuntimeException | Error ex) {
+            primary = ex;
+            throw ex;
+        } finally {
+            if (partOpened && !moved) {
+                cleanupPart(id, part, primary);
+            }
         }
-        files.moveIntoPlace(part, out);
         removeSpool(id);
         return new OutputFormats(spans);
     }
@@ -175,7 +186,7 @@ public class FileOutputPayloadStore implements OutputPayloadStore {
                     throw damaged(id, "the spool ended before its size");
                 }
                 if (n == 0) {
-                    continue;
+                    throw new IOException("Reading spool made no progress");
                 }
                 streamDigest.update(buffer.array(), 0, n);
                 totalRead += n;
@@ -270,6 +281,16 @@ public class FileOutputPayloadStore implements OutputPayloadStore {
         }
     }
 
+    private void cleanupPart(OutputId id, Path part, Throwable primary) {
+        try {
+            files.delete(part);
+        } catch (RuntimeException cleanupEx) {
+            if (primary != null) {
+                primary.addSuppressed(cleanupEx);
+            }
+            LOG.warn("The temporary part file of output {} could not be removed", id.value(), cleanupEx);
+        }
+    }
     private RequestRefusedException damaged(OutputId id, OutputFormat format, String reason) {
         LOG.warn("The {} rendering of the output {} failed verification: {}", format, id.value(), reason);
         return new RequestRefusedException(ExecutionErrorCode.OUTPUT_CAPTURE_FAILED);

@@ -22,20 +22,24 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import io.github.jaeseongs95.opermand.migrate.settings.OwnerOnlyFile;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /** The file that holds secrets is private to its owner on the file system the test runs on (permission bits on Linux, an access control list on Windows), written whole or not at all. */
+@VeridgerKind("SEC")
 class OwnerOnlyFileTest {
 
     private final OwnerOnlyFile files = new OwnerOnlyFile();
 
     private static final byte[] CONTENT = "KEY=invented-value\n".getBytes(StandardCharsets.UTF_8);
 
-    private static void assertOnlyThese(Path folder, String... names) throws IOException {
+    private static void assertOnlySettingsEnv(Path folder) throws IOException {
         try (Stream<Path> files = Files.list(folder)) {
-            assertThat(files.map(path -> path.getFileName().toString())).containsExactlyInAnyOrder(names);
+            assertThat(files.map(path -> path.getFileName().toString())).containsExactlyInAnyOrder("settings.env");
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0212")
     @Test
     void aNewFileHasTheContentAndOnlyItsOwnerCanUseIt(@TempDir Path root) throws IOException {
         Path file = root.resolve("settings.env");
@@ -44,7 +48,7 @@ class OwnerOnlyFileTest {
 
         assertThat(Files.readAllBytes(file)).isEqualTo(CONTENT);
         LegacyEnvFixture.assertOwnerOnly(file);
-        assertOnlyThese(root, "settings.env");
+        assertOnlySettingsEnv(root);
     }
 
     private static void assertOwnerOnlyFolder(Path folder) throws IOException {
@@ -62,6 +66,7 @@ class OwnerOnlyFileTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0213")
     @Test
     void theMissingFoldersAreMadeAndTheFileIsStillPrivate(@TempDir Path root) throws IOException {
         Path file = root.resolve("a").resolve("b").resolve("settings.env");
@@ -74,6 +79,7 @@ class OwnerOnlyFileTest {
         assertOwnerOnlyFolder(root.resolve("a").resolve("b"));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0214")
     @Test
     @Tag("fs-links")
     void aBrokenSymbolicLinkAtThePathIsRefusedAndLeftAlone(@TempDir Path root) throws IOException {
@@ -90,9 +96,10 @@ class OwnerOnlyFileTest {
         assertThatThrownBy(() -> files.createNew(link, CONTENT)).isInstanceOf(FileAlreadyExistsException.class);
 
         assertThat(Files.isSymbolicLink(link)).isTrue();
-        assertOnlyThese(root, "settings.env");
+        assertOnlySettingsEnv(root);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0215")
     @Test
     void aFileThatIsThereIsNeverReplacedAndNothingIsLeftBeside(@TempDir Path root) throws IOException {
         Path file = root.resolve("settings.env");
@@ -101,9 +108,10 @@ class OwnerOnlyFileTest {
         assertThatThrownBy(() -> files.createNew(file, CONTENT)).isInstanceOf(FileAlreadyExistsException.class);
 
         assertThat(Files.readString(file)).isEqualTo("what the operator wrote\n");
-        assertOnlyThese(root, "settings.env");
+        assertOnlySettingsEnv(root);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0216")
     @Test
     void aFolderAtThePathFailsAndLeavesNoStagingFile(@TempDir Path root) throws IOException {
         Path file = root.resolve("settings.env");
@@ -111,10 +119,11 @@ class OwnerOnlyFileTest {
 
         assertThatThrownBy(() -> files.createNew(file, CONTENT)).isInstanceOf(IOException.class);
 
-        assertOnlyThese(root, "settings.env");
+        assertOnlySettingsEnv(root);
         assertThat(file).isDirectory();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0217")
     @Test
     void aLargeContentIsWrittenWhole(@TempDir Path root) throws IOException {
         Path file = root.resolve("settings.env");
@@ -125,18 +134,23 @@ class OwnerOnlyFileTest {
         assertThat(Files.readAllBytes(file)).isEqualTo(large);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0218")
     @Test
     @Tag("windows-only")
     void anNtfsJunctionParentIsRefusedWithoutFollowing(@TempDir Path root) throws Exception {
         Path target = Files.createDirectories(root.resolve("junction-target"));
-        Path junction = root.resolve("junction-parent");
-        Process p = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", junction.toString(), target.toString())
-            .redirectErrorStream(true).start();
-        assertThat(p.waitFor()).isZero();
+        Path junction = TestMigrateFsLinks.createNtfsJunction(root.resolve("junction-parent"), target);
         try {
             assertThatThrownBy(() -> files.createNew(junction.resolve("settings.env"), CONTENT))
-                .isInstanceOf(IOException.class);
+                .isInstanceOf(IOException.class)
+                .isNotInstanceOf(FileAlreadyExistsException.class);
             assertThat(Files.exists(target.resolve("settings.env"), LinkOption.NOFOLLOW_LINKS)).isFalse();
+
+            // Even when a file already exists inside the junction target, parent link check precedes Files.exists
+            Files.write(target.resolve("existing.env"), CONTENT);
+            assertThatThrownBy(() -> files.createNew(junction.resolve("existing.env"), CONTENT))
+                .isInstanceOf(IOException.class)
+                .isNotInstanceOf(FileAlreadyExistsException.class);
         } finally {
             Files.deleteIfExists(junction);
         }

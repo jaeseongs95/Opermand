@@ -8,15 +8,19 @@ import io.github.jaeseongs95.opermand.domain.text.CommandText;
 import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
- * the rule judgement at intake, decided from values only. The order of a command line is the lead's decision Q2: deny list, read-only, allow
+ * The rule judgment at intake, decided from values only. The order of a command line is the lead's decision Q2: deny list, read-only, allow
  * list, anything else is the owner's.
  */
+@VeridgerKind("SEC")
 class RuleApprovalPolicyTest {
 
     private final RuleApprovalPolicy policy = new RuleApprovalPolicy();
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0232")
     @Test
     @DisplayName("a command whose names are all on the allow list is executed by rule; one unlisted name, or an unsure line, is the owner's")
     void allowListRunsTheCommand() {
@@ -26,6 +30,7 @@ class RuleApprovalPolicyTest {
         assertThat(command(rule, "ls $(cat x)", new CommandLineAnalysis(List.of("ls"), Completeness.INCOMPLETE, SudoUse.NO_SUDO), false)).isEqualTo(DecisionReason.NO_MATCHING_RULE);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0233")
     @Test
     @DisplayName("a denied name is refused, also inside sudo /bin/rm; the deny list wins over the allow list")
     void deniedIsRefused() {
@@ -34,6 +39,7 @@ class RuleApprovalPolicyTest {
         assertThat(DecisionReason.POLICY_DENIED.kind()).isEqualTo(DecisionKind.DENY);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0234")
     @Test
     @DisplayName("a command no rule covers, and a target without a rule, is the owner's: nothing is pre-approved and nothing is refused")
     void noRuleIsReview() {
@@ -42,6 +48,7 @@ class RuleApprovalPolicyTest {
         assertThat(DecisionReason.NO_MATCHING_RULE.kind()).isEqualTo(DecisionKind.REVIEW);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0235")
     @Test
     @DisplayName("sudo is the owner's unless the automaticSudo switch is on and the other names are listed")
     void sudoNeedsItsSwitch() {
@@ -51,6 +58,7 @@ class RuleApprovalPolicyTest {
         assertThat(command(RuleFixture.rule().commands("ls").sudo().build(), "sudo systemctl status x", analysis, false)).isEqualTo(DecisionReason.NO_MATCHING_RULE);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0236")
     @Test
     @DisplayName("the order is deny list, read-only, allow list, the owner's: a read-only command runs without a rule, the deny list also stops a read-only command")
     void readOnlyComesAfterTheDenyList() {
@@ -61,6 +69,7 @@ class RuleApprovalPolicyTest {
         assertThat(DecisionReason.READ_ONLY.isAutomatic()).isTrue();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0237")
     @Test
     @DisplayName("the test server switch lifts the deny list and the sudo screening, for commands and for files")
     void testServerBypass() {
@@ -72,6 +81,7 @@ class RuleApprovalPolicyTest {
         assertThat(command(RuleFixture.rule().denied("rm").build(), "rm x", complete("rm"), false)).isEqualTo(DecisionReason.POLICY_DENIED);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0238")
     @Test
     @DisplayName("submitted source never runs by rule alone: the owner's with a reason for each unmet condition, refused for a denied word, run on the test server")
     void submittedSource() {
@@ -88,6 +98,7 @@ class RuleApprovalPolicyTest {
         assertThat(decide(new RuleLookup.Rule(RuleFixture.rule().testServer().build()), source, false)).isEqualTo(DecisionReason.TEST_SERVER_BYPASS);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0239")
     @Test
     @DisplayName("an upload runs by rule only under its switch with a confined root, without overwriting or elevation; it is never refused")
     void uploads() {
@@ -101,6 +112,7 @@ class RuleApprovalPolicyTest {
         assertThat(DecisionReason.AUTOMATIC_UPLOAD.kind()).isEqualTo(DecisionKind.EXECUTE);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0240")
     @Test
     @DisplayName("a download runs by rule under its switch with a confined root; elevation also needs the sudo switch")
     void downloads() {
@@ -114,13 +126,159 @@ class RuleApprovalPolicyTest {
         assertThat(policy.decideDownload(new RuleLookup.NoRule(), false, true)).isEqualTo(DecisionReason.NO_MATCHING_RULE);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0241")
+    @Test
+    @DisplayName("Windows deny rules reject obfuscated cmdlets, module-qualified cmdlets, and absolute paths in both shell commands and submitted source")
+    void windowsDenyRulesBlockObfuscatedQualifiedAndAbsoluteNames() {
+        TargetRule windowsRule = RuleFixture.rule()
+            .windows()
+            .pythonSource()
+            .sudo()
+            .denied(
+                "C:\\Windows\\System32\\cmd.exe",
+                "powershell.exe",
+                "C:\\Program Files\\My App\\bad tool.exe",
+                "Microsoft.PowerShell.Utility\\Invoke-Expression",
+                "Microsoft.PowerShell.Management\\Remove-Item",
+                "C:\\scripts\\evil.ps1",
+                "danger.bat"
+            )
+            .build();
+        RuleLookup lookup = new RuleLookup.Rule(windowsRule);
+        CommandLineAnalysis incomplete = new CommandLineAnalysis(List.of(), Completeness.INCOMPLETE, SudoUse.NO_SUDO);
+
+        for (String deniedShell : List.of(
+            "powershell.exe -Command \"C:\\Windows\\System32\\cmd.exe /c whoami\"",
+            "C:/Windows/System32/cm^d.exe /c whoami",
+            "cmd /c echo ok",
+            "C:\\Windows\\System32\\cmd /c echo ok",
+            "C:cmd /c whoami",
+            "powershell -c whoami",
+            "C:\\scripts\\evil arg",
+            "danger arg",
+            "& ('cm'+'d.exe') /c echo ok",
+            "& ('cm' + 'd') /c echo ok",
+            "& (('Rem') + ('ove-Item')) C:\\temp\\x",
+            "& ('Rem'+'ove-Item') C:\\temp\\x",
+            "& \"C:\\Program Files\\My App\\bad tool.exe\" arg",
+            "& \"C:/Program Files/My App/bad tool\" arg",
+            "& ('C:\\Program ' + 'Files\\My App\\bad tool.exe') arg",
+            "remove-item C:\\temp\\x",
+            "REMOVE-ITEM C:\\temp\\x",
+            "Re`move-I`tem C:\\temp\\x",
+            "remove" + Character.toString(0x2019) + "-item C:\\temp\\x",
+            "in'voke-ex\"pression 'whoami'",
+            "Microsoft.PowerShell.Utility\\Invoke-Expression 'whoami'"
+        )) {
+            assertThat(command(windowsRule, deniedShell, incomplete, false))
+                .as(deniedShell)
+                .isEqualTo(DecisionReason.POLICY_DENIED);
+        }
+
+        CommandLineAnalysis pythonLauncher = complete("c:\\python312\\python.exe");
+        for (String deniedSourcePayload : List.of(
+            "C:\\Python312\\python.exe -I - [\"C:\\Windows\\System32\\cmd.exe\", \"/c\", \"whoami\"]",
+            "C:\\Python312\\python.exe -I - [\"C:/Windows/System32/cm^d.exe\"]",
+            "C:\\Python312\\python.exe -I - [\"cmd\", \"/c\", \"whoami\"]",
+            "C:\\Python312\\python.exe -I - [\"C:\\\\Program Files\\\\My App\\\\bad tool.exe\"]",
+            "C:\\Python312\\python.exe -I - [\"& ('cm'+'d.exe') /c whoami\"]",
+            "C:\\Python312\\python.exe -I - [\"Microsoft.PowerShell.Utility\\Invoke-Expression\"]",
+            "C:\\Python312\\python.exe -I - [\"Re`move-I`tem\"]",
+            "C:\\Python312\\python.exe -I - [\"remove" + Character.toString(0x2019) + "-item\"]"
+        )) {
+            ApprovalSubject source = new ApprovalSubject.SubmittedSource(
+                new CommandText("C:\\Python312\\python.exe -I -"),
+                pythonLauncher,
+                deniedSourcePayload,
+                ApprovalSubject.EvidenceSize.WITHIN_LIMIT
+            );
+            assertThat(source.deniedBy(windowsRule)).as(deniedSourcePayload).isTrue();
+            assertThat(decide(lookup, source, false)).as(deniedSourcePayload).isEqualTo(DecisionReason.POLICY_DENIED);
+        }
+
+        assertThat(windowsRule.denies(complete("microsoft.powershell.utility\\get-date"), new CommandText("Microsoft.PowerShell.Utility\\Get-Date")))
+            .isFalse();
+        assertThat(windowsRule.denies(incomplete, new CommandText("mycmd /c echo ok"))).isFalse();
+        assertThat(windowsRule.denies(incomplete, new CommandText("\"C:\\Program Files\\My App\\bad tooling.exe\" arg"))).isFalse();
+        assertThat(windowsRule.denies(incomplete, new CommandText("C:\\Program Files\\My App\\mybad tool.exe arg"))).isFalse();
+        assertThat(SourceContract.NONE.wire()).isEqualTo("none");
+        assertThat(SourceContract.PYTHON_SOURCE_V1.wire()).isEqualTo("python-source-v1");
+        assertThat(SourceContract.fromWire("none")).contains(SourceContract.NONE);
+        assertThat(SourceContract.fromWire("python-source-v1")).contains(SourceContract.PYTHON_SOURCE_V1);
+        assertThat(SourceContract.fromWire(null)).isEmpty();
+        assertThat(SourceContract.fromWire("")).isEmpty();
+        assertThat(SourceContract.fromWire(" none ")).isEmpty();
+        assertThat(SourceContract.fromWire("NONE")).isEmpty();
+        assertThat(SourceContract.fromWire("PYTHON_SOURCE_V1")).isEmpty();
+        assertThat(SourceContract.fromWire("unknown")).isEmpty();
+        TargetRule linuxDenied = RuleFixture.rule().denied("rm").build();
+        CommandLineAnalysis incompleteAnalysis = new CommandLineAnalysis(List.of(), Completeness.INCOMPLETE, SudoUse.NO_SUDO);
+        for (String deniedPosix : List.of(
+            "$'\\x72\\x6d' -f /tmp/x",
+            "$'\\162\\155' -f /tmp/x",
+            "$'\\u0072m' -f /tmp/x",
+            "# '\n$'\\x72\\x6d' /tmp/x",
+            "# \"\n$'\\x72\\x6d' /tmp/x",
+            "echo ok # '\n$'\\x72\\x6d' /tmp/x",
+            "r\\\nm /tmp/x",
+            "r\\\r\nm /tmp/x",
+            "{r,x}m /tmp/x",
+            "r{m,x} /tmp/x",
+            "r{l..n} /tmp/x",
+            "{ r{m,x} /tmp/x; }",
+            "{ {r,x}m /tmp/x; }",
+            "{ r{l..n} /tmp/x; }",
+            "echo {; r{m,x} /tmp/x",
+            "'r'{m,x} /tmp/x",
+            "\"r\"{m,x} /tmp/x",
+            "r''{m,x} /tmp/x",
+            "{r,x}''m /tmp/x",
+            "/bin/{r,x}{m,x}{,a}{,b}{,c}{,d} /tmp/x",
+            "$(r{m,x}{,1}{,2}{,3}{,4}{,5})",
+            "echo $'\\' #' ; $'\\x72\\x6d' /tmp/x",
+            "echo \"\n\" ; $'\\x72\\x6d' /tmp/x",
+            "echo '\n' ; $'\\x72\\x6d' /tmp/x"
+        )) {
+            assertThat(linuxDenied.deniesWords(incompleteAnalysis, deniedPosix)).as(deniedPosix).isTrue();
+        }
+        assertThat(linuxDenied.deniesWords(incompleteAnalysis, "echo ok")).isFalse();
+        assertThat(windowsRule.denies(incomplete, new CommandText("cm^\nd.exe /c whoami"))).isTrue();
+        assertThat(windowsRule.denies(incomplete, new CommandText("cm^\r\nd.exe /c whoami"))).isTrue();
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-SEC-1012")
+    @Test
+    @DisplayName("WindowsPolicyName rejects non-ASCII trailing whitespace and reserved DOS device segments consistently with WindowsRemotePath")
+    void windowsPolicyNameRejectsTrailingUnicodeSpaceAndReservedDevices() {
+        for (String rejected : List.of(
+            "C:\\a\u00A0\\tool.exe",
+            "C:\\CON .exe",
+            "C:\\NUL.exe",
+            "C:\\COM\u00B9.exe",
+            "C:\\PRN\u3000\\tool.exe",
+            "CON.exe",
+            "NUL.exe",
+            "PRN.bat",
+            "AUX.cmd",
+            "COM1.exe",
+            "LPT1.com",
+            "CON..exe"
+        )) {
+            assertThat(WindowsPolicyName.parse(rejected))
+                .as(rejected)
+                .isInstanceOf(NormalizedName.Rejected.class);
+        }
+        assertThat(WindowsPolicyName.parse("C:\\tools\\app.exe"))
+            .isInstanceOf(NormalizedName.Accepted.class);
+    }
+
     private DecisionReason command(TargetRule rule, String text, CommandLineAnalysis analysis, boolean readOnly) {
         return decide(new RuleLookup.Rule(rule), shell(text, analysis), readOnly);
     }
 
     /** The judge asks the target platform whether the deny list forbids the line; the tests ask the rule, which is what a Linux target does. */
     private DecisionReason decide(RuleLookup lookup, ApprovalSubject subject, boolean readOnly) {
-        boolean denied = lookup instanceof RuleLookup.Rule found && subject.deniedBy(found.rule());
+        boolean denied = lookup instanceof RuleLookup.Rule(TargetRule rule) && subject.deniedBy(rule);
         return policy.decideCommand(lookup, subject, denied, readOnly);
     }
 

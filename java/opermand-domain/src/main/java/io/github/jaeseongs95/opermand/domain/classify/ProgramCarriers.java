@@ -20,7 +20,17 @@ final class ProgramCarriers {
     /** The words that name standard input as the program source (CL-I08). */
     private static final Set<String> STDIN_PATHS = Set.of("-", "/dev/stdin", "/dev/fd/0", "/proc/self/fd/0");
 
-    /** {@code /^-[A-Za-z]{2,3}$/}: a bundle of two or three short flags such as {@code -xc} or {@code -enc} (CL-I04). */
+    private static final List<String> POWERSHELL_VALUE_FLAG_CANONICALS = List.of(
+        "executionpolicy", "windowstyle", "inputformat", "outputformat",
+        "configurationname", "configurationfile", "workingdirectory",
+        "version", "settingsfile", "custompipename", "encodedarguments", "psconsolefile"
+    );
+
+    private static final Set<String> POWERSHELL_VALUE_FLAG_ALIASES = Set.of(
+        "ep", "w", "if", "of", "wd", "v", "ea"
+    );
+
+    /** {@code /^[-/][A-Za-z]{2,3}$/}: a bundle of two or three short flags such as {@code -xc} or {@code -enc} (CL-I04). */
     private static final Pattern FLAG_CLUSTER = Pattern.compile("-[A-Za-z]{2,3}");
 
     private final ShellText text;
@@ -70,7 +80,10 @@ final class ProgramCarriers {
                 if (isFlagValue(words, j, spec.programBearingWords(), caseInsensitive)) {
                     continue;
                 }
-                if (programAfterFlag(words, j, spec.programBearingWords(), caseInsensitive, caseInsensitive).isPresent()) {
+                if (programAfterFlag(words, segment.rawWords(), j, spec.programBearingWords(), caseInsensitive, caseInsensitive).isPresent()) {
+                    return true;
+                }
+                if (caseInsensitive && positionalPowerShellProgram(words, j).isPresent()) {
                     return true;
                 }
             }
@@ -78,9 +91,12 @@ final class ProgramCarriers {
         return false;
     }
 
-    /** True when the word before {@code index} is a program flag of the interpreter: this word is then its value, not an interpreter ({@code grep -e perl}) (CL-I06). */
+    /** True when the word before {@code index} is a program flag of a non-interpreter command: this word is then its value, not an interpreter ({@code grep -e perl}) (CL-I06). */
     boolean isFlagValue(List<String> words, int index, List<String> flags, boolean caseInsensitive) {
         if (index == 0) {
+            return false;
+        }
+        if (index >= 2 && Interpreter.resolve(text.stripPath(text.unquote(words.get(index - 2)))).isPresent()) {
             return false;
         }
         String previous = words.get(index - 1);
@@ -101,34 +117,75 @@ final class ProgramCarriers {
      * {@code tolerateUnknownWordsAtHead} the interpreter that is the segment's program also skips words it does not know (PowerShell options with a value).
      */
     Optional<ProgramRef> programAfterFlag(List<String> words, int from, List<String> flags, boolean caseInsensitive, boolean tolerateUnknownWordsAtHead) {
-        boolean tolerateUnknownWords = tolerateUnknownWordsAtHead && from == prefixes.effectiveCommandIndex(words);
+        return programAfterFlag(words, words, from, flags, caseInsensitive, tolerateUnknownWordsAtHead);
+    }
+
+    Optional<ProgramRef> programAfterFlag(List<String> words, List<String> rawWords, int from, List<String> flags, boolean caseInsensitive, boolean tolerateUnknownWordsAtHead) {
+        boolean tolerateUnknownWords = tolerateUnknownWordsAtHead && (caseInsensitive || from == prefixes.effectiveCommandIndex(words));
         for (int j = from + 1; j < words.size(); j++) {
             String word = words.get(j);
+            String rawWord = j < rawWords.size() ? rawWords.get(j) : word;
             String exact = firstSameFlag(word, flags, caseInsensitive);
             if (exact != null) {
                 int k = j + 1;
                 if (!exact.startsWith("-")) {
-                    while (k < words.size() && skippableBetweenFlags(words.get(k))) {
+                    while (k < words.size() && skippableBetweenFlags(words.get(k), caseInsensitive)) {
                         k++;
                     }
                 }
                 return k < words.size() ? Optional.of(new ProgramRef(words.get(k), exact, k)) : Optional.empty();
             }
-            String attached = firstAttachedFlag(word, flags);
+            AttachedMatch attached = firstAttachedFlag(word, flags, caseInsensitive);
+            if (attached == null && caseInsensitive && !rawWord.equals(word)) {
+                attached = attachedRawQuotedPowerShellFlag(rawWord, word);
+            }
             if (attached != null) {
-                String rest = word.substring(attached.length());
-                if (text.containsSpace(rest) || rest.startsWith("=")) {
-                    return Optional.of(new ProgramRef(rest.startsWith("=") ? rest.substring(1) : rest, attached, j));
+                String rest = attached.rest();
+                if (hasAttachedValueDelimiter(rest, caseInsensitive)) {
+                    String value = (rest.startsWith("=") || rest.startsWith(":")) ? rest.substring(1) : rest;
+                    return Optional.of(new ProgramRef(value, attached.flag(), j));
                 }
-                return nextWordAsProgram(words, j, attached);
+                return nextWordAsProgram(words, j, attached.flag());
             }
             String clusterFlag = clusterCarriesFlag(word, flags, caseInsensitive);
             if (clusterFlag != null) {
                 return nextWordAsProgram(words, j, clusterFlag);
             }
-            if (!skippableBetweenFlags(word) && !tolerateUnknownWords) {
+            if (!skippableBetweenFlags(word, caseInsensitive) && !tolerateUnknownWords) {
                 return Optional.empty();
             }
+        }
+        return Optional.empty();
+    }
+
+    /**
+     * Windows PowerShell 5.1 treats a trailing positional operand (without {@code -File}) as a {@code -Command} body.
+     * Skips known switch options and value-taking options (with either {@code -} or {@code /} prefix).
+     */
+    Optional<ProgramRef> positionalPowerShellProgram(List<String> words, int from) {
+        for (int j = from + 1; j < words.size(); j++) {
+            String word = words.get(j);
+            if (word.isEmpty()) {
+                continue;
+            }
+            if (isFlagPrefix(word.charAt(0), true) && word.length() > 1) {
+                int split = findAttachedSplitIndex(word);
+                String name = (split > 0 ? word.substring(1, split) : word.substring(1)).toLowerCase(Locale.ROOT);
+                if (isPowerShellFileFlag(name)) {
+                    String fileArg = extractPowerShellFileArg(words, j, split);
+                    if (fileArg == null || STDIN_PATHS.contains(fileArg)) {
+                        int refIndex = split > 0 ? j : Math.min(j + 1, words.size() - 1);
+                        return Optional.of(new ProgramRef(fileArg == null ? "-" : fileArg, "-File", refIndex));
+                    }
+                    return Optional.empty();
+                }
+                if (split < 0 && isPowerShellValueFlag(name)) {
+                    j++;
+                }
+                continue;
+            }
+            String joined = String.join(" ", words.subList(j, words.size()));
+            return Optional.of(new ProgramRef(joined, "-Command", j));
         }
         return Optional.empty();
     }
@@ -146,11 +203,13 @@ final class ProgramCarriers {
         if (resolved.isEmpty()) {
             return false;
         }
-        List<String> flags = resolved.orElseThrow().programBearingWords();
+        Interpreter spec = resolved.orElseThrow();
+        List<String> flags = spec.programBearingWords();
+        boolean caseInsensitive = spec.isCaseInsensitive();
         boolean sawStdinFlag = false;
         for (int j = index + 1; j < words.size(); j++) {
             String word = words.get(j);
-            if (startsWithAny(word, flags)) {
+            if (startsWithAny(word, flags, caseInsensitive)) {
                 return false;
             }
             if ("-s".equals(word)) {
@@ -164,7 +223,7 @@ final class ProgramCarriers {
             if (STDIN_PATHS.contains(word)) {
                 return true;
             }
-            if (!word.startsWith("-")) {
+            if (word.isEmpty() || !isFlagPrefix(word.charAt(0), caseInsensitive)) {
                 return false;
             }
         }
@@ -176,16 +235,21 @@ final class ProgramCarriers {
         return next < words.size() ? Optional.of(new ProgramRef(words.get(next), flag, next)) : Optional.empty();
     }
 
-    private boolean startsWithAny(String word, List<String> flags) {
-        for (String flag : flags) {
-            if (word.startsWith(flag)) {
-                return true;
-            }
-        }
-        return false;
+    private record AttachedMatch(String flag, String rest) {
+    }
+
+    private boolean startsWithAny(String word, List<String> flags, boolean caseInsensitive) {
+        return firstSameFlag(word, flags, caseInsensitive) != null
+            || firstAttachedFlag(word, flags, caseInsensitive) != null;
     }
 
     private String firstSameFlag(String word, List<String> flags, boolean caseInsensitive) {
+        if (caseInsensitive) {
+            String canonical = canonicalPowerShellFlag(word);
+            if (canonical != null) {
+                return canonical;
+            }
+        }
         for (String flag : flags) {
             if (sameFlag(word, flag, caseInsensitive)) {
                 return flag;
@@ -194,21 +258,127 @@ final class ProgramCarriers {
         return null;
     }
 
-    private String firstAttachedFlag(String word, List<String> flags) {
+    private AttachedMatch firstAttachedFlag(String word, List<String> flags, boolean caseInsensitive) {
+        if (caseInsensitive) {
+            return attachedPowerShellFlag(word);
+        }
         for (String flag : flags) {
             if (word.startsWith(flag) && word.length() > flag.length()) {
-                return flag;
+                return new AttachedMatch(flag, word.substring(flag.length()));
             }
         }
         return null;
     }
 
-    /** The short flag (two characters) that a bundle such as {@code -xc} contains, scanning its letters in order, or null (CL-I04 item 3). */
-    private String clusterCarriesFlag(String word, List<String> flags, boolean caseInsensitive) {
-        if (!FLAG_CLUSTER.matcher(word).matches()) {
+    private static boolean isFlagPrefix(char ch, boolean caseInsensitive) {
+        return ch == '-' || (caseInsensitive && (ch == '/' || ch == 0x2013 || ch == 0x2014 || ch == 0x2015));
+    }
+
+    private static boolean isPowerShellFileFlag(String lowerName) {
+        return !lowerName.isEmpty() && "file".startsWith(lowerName);
+    }
+
+    private static String extractPowerShellFileArg(List<String> words, int flagIndex, int split) {
+        if (split > 0) {
+            String rest = words.get(flagIndex).substring(split);
+            if (rest.startsWith(":") || rest.startsWith("=")) {
+                rest = rest.substring(1);
+            }
+            return rest.isEmpty() ? null : rest;
+        }
+        return flagIndex + 1 < words.size() ? words.get(flagIndex + 1) : null;
+    }
+
+    private static boolean isPowerShellValueFlag(String lowerName) {
+        if (POWERSHELL_VALUE_FLAG_ALIASES.contains(lowerName)) {
+            return true;
+        }
+        if (lowerName.length() < 2) {
+            return false;
+        }
+        if ("encodedcommand".startsWith(lowerName) || "commandwithargs".startsWith(lowerName)) {
+            return false;
+        }
+        for (String canonical : POWERSHELL_VALUE_FLAG_CANONICALS) {
+            if (canonical.startsWith(lowerName)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String canonicalPowerShellFlag(String word) {
+        if (word.length() < 2 || !isFlagPrefix(word.charAt(0), true)) {
             return null;
         }
-        String body = caseInsensitive ? word.substring(1).toLowerCase(Locale.ROOT) : word.substring(1);
+        String lower = "-" + word.substring(1).toLowerCase(Locale.ROOT);
+        if ("-ec".equals(lower) || "-encodedcommand".startsWith(lower)) {
+            return "-EncodedCommand";
+        }
+        if ("-cwa".equals(lower) || "-commandwithargs".startsWith(lower)) {
+            return "-Command";
+        }
+        return null;
+    }
+
+    private static AttachedMatch attachedRawQuotedPowerShellFlag(String rawWord, String unquotedWord) {
+        if (rawWord.length() < 3 || !isFlagPrefix(rawWord.charAt(0), true)) {
+            return null;
+        }
+        int split = findAttachedSplitIndex(rawWord);
+        if (split < 2) {
+            return null;
+        }
+        char delim = rawWord.charAt(split);
+        if (delim != '"' && delim != '\'') {
+            return null;
+        }
+        String canonical = canonicalPowerShellFlag(rawWord.substring(0, split));
+        if (canonical == null) {
+            return null;
+        }
+        String unquotedValue = unquotedWord.length() > split ? unquotedWord.substring(split) : "";
+        return new AttachedMatch(canonical, ":" + unquotedValue);
+    }
+
+    private static AttachedMatch attachedPowerShellFlag(String word) {
+        if (word.length() < 3 || !isFlagPrefix(word.charAt(0), true)) {
+            return null;
+        }
+        int split = findAttachedSplitIndex(word);
+        if (split >= 2) {
+            String canonical = canonicalPowerShellFlag(word.substring(0, split));
+            if (canonical != null) {
+                return new AttachedMatch(canonical, word.substring(split));
+            }
+        }
+        return null;
+    }
+
+    private static int findAttachedSplitIndex(String word) {
+        for (int i = 1; i < word.length(); i++) {
+            char c = word.charAt(i);
+            if (c == '=' || c == ':' || c == '"' || c == '\'' || Character.isWhitespace(c) || Character.isSpaceChar(c)) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private boolean hasAttachedValueDelimiter(String rest, boolean caseInsensitive) {
+        if (text.containsSpace(rest) || rest.startsWith("=")) {
+            return true;
+        }
+        return caseInsensitive && (rest.startsWith(":") || rest.startsWith("\"") || rest.startsWith("'"));
+    }
+
+    /** The short flag (two characters) that a bundle such as {@code -xc} contains, scanning its letters in order, or null (CL-I04 item 3). */
+    private String clusterCarriesFlag(String word, List<String> flags, boolean caseInsensitive) {
+        String normalized = (caseInsensitive && word.length() > 1 && isFlagPrefix(word.charAt(0), true)) ? "-" + word.substring(1) : word;
+        if (!FLAG_CLUSTER.matcher(normalized).matches()) {
+            return null;
+        }
+        String body = caseInsensitive ? normalized.substring(1).toLowerCase(Locale.ROOT) : normalized.substring(1);
         for (int n = 0; n < body.length(); n++) {
             char letter = body.charAt(n);
             for (String flag : flags) {
@@ -225,10 +395,19 @@ final class ProgramCarriers {
     }
 
     private boolean sameFlag(String word, String flag, boolean caseInsensitive) {
-        return caseInsensitive ? word.toLowerCase(Locale.ROOT).equals(flag.toLowerCase(Locale.ROOT)) : word.equals(flag);
+        if (!caseInsensitive) {
+            return word.equals(flag);
+        }
+        String canonicalWord = canonicalPowerShellFlag(word);
+        String canonicalFlag = canonicalPowerShellFlag(flag);
+        if (canonicalWord != null && canonicalFlag != null) {
+            return canonicalWord.equals(canonicalFlag);
+        }
+        String normalizedWord = (!word.isEmpty() && isFlagPrefix(word.charAt(0), true)) ? "-" + word.substring(1) : word;
+        return normalizedWord.toLowerCase(Locale.ROOT).equals(flag.toLowerCase(Locale.ROOT));
     }
 
-    private boolean skippableBetweenFlags(String word) {
-        return word.isEmpty() || word.startsWith("-");
+    private boolean skippableBetweenFlags(String word, boolean caseInsensitive) {
+        return word.isEmpty() || isFlagPrefix(word.charAt(0), caseInsensitive);
     }
 }

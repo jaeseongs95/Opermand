@@ -9,7 +9,7 @@ import io.github.jaeseongs95.opermand.domain.operation.DecisionReason;
  */
 final class DecisionReader {
 
-    /** The reason, and the policy revision it was decided under (0 when 2.x recorded none). */
+    /** The reason and the policy revision it was decided under (0 when 2.x recorded none). */
     record Choice(DecisionReason reason, long policyRevision) {
     }
 

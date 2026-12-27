@@ -14,6 +14,7 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import org.jspecify.annotations.NonNull;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -23,9 +24,7 @@ import org.springframework.transaction.support.SimpleTransactionStatus;
 
 import io.github.jaeseongs95.opermand.app.audit.AuditAction;
 import io.github.jaeseongs95.opermand.app.audit.AuditEvent;
-import io.github.jaeseongs95.opermand.app.audit.AuditLog;
 import io.github.jaeseongs95.opermand.app.remote.SecretValue;
-import io.github.jaeseongs95.opermand.app.remote.SessionPoolControl;
 import io.github.jaeseongs95.opermand.app.remote.SshConnectionTester;
 import io.github.jaeseongs95.opermand.domain.id.Sha256Digester;
 import io.github.jaeseongs95.opermand.domain.id.TargetId;
@@ -37,7 +36,10 @@ import io.github.jaeseongs95.opermand.domain.target.Setting;
 import io.github.jaeseongs95.opermand.domain.target.TargetLookup;
 import io.github.jaeseongs95.opermand.domain.target.TargetOs;
 import io.github.jaeseongs95.opermand.domain.target.TtyMode;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
+@VeridgerKind("SEC")
 class TargetManagementServiceTest {
 
     private static final Instant NOW = Instant.parse("2026-12-03T10:00:00Z");
@@ -153,18 +155,18 @@ class TargetManagementServiceTest {
         }
 
         @Override
-        public TransactionStatus getTransaction(TransactionDefinition definition) {
+        public @NonNull TransactionStatus getTransaction(TransactionDefinition definition) {
             checkpoint = store.checkpoint();
             return new SimpleTransactionStatus();
         }
 
         @Override
-        public void commit(TransactionStatus status) {
+        public void commit(@NonNull TransactionStatus status) {
             checkpoint = null;
         }
 
         @Override
-        public void rollback(TransactionStatus status) {
+        public void rollback(@NonNull TransactionStatus status) {
             if (checkpoint != null) {
                 store.restore(checkpoint);
                 checkpoint = null;
@@ -188,6 +190,7 @@ class TargetManagementServiceTest {
         );
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0487")
     @Test
     @DisplayName("attaches, updates with secret keep/replace/clear + eviction, probes connection, and detaches cleanly with audit trail")
     void fullLifecycleWorksEndToEnd() {
@@ -208,12 +211,12 @@ class TargetManagementServiceTest {
 
         TargetManagementService svc = new TargetManagementService(
             registry, store, secretStore,
-            id -> busy.get() ? new ActiveTargetWorkCheck.TargetBusyStatus(1, 0) : new ActiveTargetWorkCheck.TargetBusyStatus(0, 0),
-            (SessionPoolControl) evicted::add,
-            alias -> failProbe.get()
+            _ -> busy.get() ? new ActiveTargetWorkCheck.TargetBusyStatus(1, 0) : new ActiveTargetWorkCheck.TargetBusyStatus(0, 0),
+            evicted::add,
+            _ -> failProbe.get()
                 ? new SshConnectionTester.ConnectionTestResult.Unreachable("AUTHENTICATION_FAILED", "denied")
                 : new SshConnectionTester.ConnectionTestResult.Reachable(12L),
-            (AuditLog) audits::add,
+            audits::add,
             new InMemoryTxManager(store),
             new Sha256Digester(),
             Clock.fixed(NOW, ZoneOffset.UTC),
@@ -267,6 +270,7 @@ class TargetManagementServiceTest {
         assertThat(audits.getLast().action()).isEqualTo(AuditAction.TARGET_DETACHED);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0488")
     @Test
     @DisplayName("rolls back pre-written secret files on tx failure and rejects invalid/conflict inputs")
     void validatesFailuresAndCleansUpSecretsOnRollback() {
@@ -278,10 +282,10 @@ class TargetManagementServiceTest {
 
         TargetManagementService svc = new TargetManagementService(
             registry, store, secretStore,
-            id -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0),
-            alias -> {},
-            alias -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
-            ev -> {
+            _ -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0),
+            _ -> {},
+            _ -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
+            _ -> {
                 if (failAudit.get()) {
                     throw new IllegalStateException("simulated tx abort");
                 }
@@ -317,6 +321,7 @@ class TargetManagementServiceTest {
         assertThat(secretStore.stored).isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0489")
     @Test
     @DisplayName("supports EXISTING_PROFILES, WINDOWS runtime, switching direct->existing, reverse-jump eviction, and enforces all jump/secret/pin boundaries")
     void coversExistingProfilesWindowsAndValidationBoundaries() {
@@ -342,12 +347,12 @@ class TargetManagementServiceTest {
 
         TargetManagementService svc = new TargetManagementService(
             registry, store, secretStore,
-            id -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0),
+            _ -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0),
             evicted::add,
             alias -> failReadProbe.get() && alias.value().endsWith("_ro")
                 ? new SshConnectionTester.ConnectionTestResult.Unreachable("AUTHENTICATION_FAILED", "read denied")
                 : new SshConnectionTester.ConnectionTestResult.Reachable(7L),
-            ev -> {
+            _ -> {
                 if (failAudit.get()) {
                     throw new IllegalStateException("abort update");
                 }
@@ -531,9 +536,9 @@ class TargetManagementServiceTest {
 
         // Null secretStore rejects stored secret write with SECRET_ERROR
         TargetManagementService noVaultSvc = new TargetManagementService(
-            registry, store, null, id -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0),
-            alias -> {}, alias -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
-            ev -> {}, new InMemoryTxManager(store), new Sha256Digester(), Clock.fixed(NOW, ZoneOffset.UTC), seed
+            registry, store, null, _ -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0),
+            _ -> {}, _ -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
+            _ -> {}, new InMemoryTxManager(store), new Sha256Digester(), Clock.fixed(NOW, ZoneOffset.UTC), seed
         );
         assertThatThrownBy(() -> noVaultSvc.attach(directAttach(7L, "nv1", "h.internal", null, SecretValue.of("pw")), "o"))
             .isInstanceOf(TargetManagementException.class)
@@ -628,9 +633,9 @@ class TargetManagementServiceTest {
         InMemoryTargetStore jumpStore = new InMemoryTargetStore();
         TargetManagementService jumpSvc = new TargetManagementService(
             new LiveTargetRegistry(jumpSeed, new Sha256Digester()), jumpStore, secretStore,
-            id -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0), alias -> {},
-            alias -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
-            ev -> {}, new InMemoryTxManager(jumpStore), new Sha256Digester(), Clock.fixed(NOW, ZoneOffset.UTC), jumpSeed
+            _ -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0), _ -> {},
+            _ -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
+            _ -> {}, new InMemoryTxManager(jumpStore), new Sha256Digester(), Clock.fixed(NOW, ZoneOffset.UTC), jumpSeed
         );
         jumpSvc.run();
         assertThatThrownBy(() -> jumpSvc.attach(directAttach(1L, "cyc", "h.internal", "j1", null), "o"))
@@ -648,6 +653,7 @@ class TargetManagementServiceTest {
             .extracting(e -> ((TargetManagementException) e).error()).isEqualTo(TargetManagementError.PROFILE_IN_USE);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0490")
     @Test
     @DisplayName("rejects invalid identifiers, mismatched existing profiles, direct-alias hijack, concurrent CAS conflicts, and preserves matching desktop settings")
     void enforcesDomainInvariantsAndConcurrencyConflicts() {
@@ -711,9 +717,9 @@ class TargetManagementServiceTest {
 
         TargetManagementService svc = new TargetManagementService(
             registry, store, secretStore,
-            id -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0), alias -> {},
-            alias -> new SshConnectionTester.ConnectionTestResult.Reachable(2L),
-            ev -> {}, new InMemoryTxManager(store), new Sha256Digester(), Clock.fixed(NOW, ZoneOffset.UTC), seed
+            _ -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0), _ -> {},
+            _ -> new SshConnectionTester.ConnectionTestResult.Reachable(2L),
+            _ -> {}, new InMemoryTxManager(store), new Sha256Digester(), Clock.fixed(NOW, ZoneOffset.UTC), seed
         );
         svc.run();
 
@@ -775,9 +781,9 @@ class TargetManagementServiceTest {
         };
         TargetManagementService casSvc = new TargetManagementService(
             registry, racingCasStore, secretStore,
-            id -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0), alias -> {},
-            alias -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
-            ev -> {}, new InMemoryTxManager(store), new Sha256Digester(), Clock.fixed(NOW, ZoneOffset.UTC), seed
+            _ -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0), _ -> {},
+            _ -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
+            _ -> {}, new InMemoryTxManager(store), new Sha256Digester(), Clock.fixed(NOW, ZoneOffset.UTC), seed
         );
         casSvc.run();
         assertThatThrownBy(() -> casSvc.attach(directAttach(3L, "race1", "h.internal", null, null), "owner"))
@@ -792,9 +798,9 @@ class TargetManagementServiceTest {
         MemorySecretStore lazySecrets = new MemorySecretStore();
         TargetManagementService lazySvc = new TargetManagementService(
             lazyRegistry, lazyStore, lazySecrets,
-            id -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0), alias -> {},
-            alias -> new SshConnectionTester.ConnectionTestResult.Reachable(3L),
-            ev -> {}, new InMemoryTxManager(lazyStore), new Sha256Digester(), Clock.fixed(NOW, ZoneOffset.UTC), seed
+            _ -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0), _ -> {},
+            _ -> new SshConnectionTester.ConnectionTestResult.Reachable(3L),
+            _ -> {}, new InMemoryTxManager(lazyStore), new Sha256Digester(), Clock.fixed(NOW, ZoneOffset.UTC), seed
         );
         assertThat(lazySvc.testConnection(new TargetId("desknode"), "owner").reachable()).isTrue();
 
@@ -843,6 +849,28 @@ class TargetManagementServiceTest {
             .extracting(e -> ((TargetManagementException) e).error()).isEqualTo(TargetManagementError.INVALID_CONFIG);
         assertThatThrownBy(() -> lazySvc.attach(directAttach(4L, "blankh", "   ", null, null), "o"))
             .extracting(e -> ((TargetManagementException) e).error()).isEqualTo(TargetManagementError.INVALID_CONFIG);
+        for (String hiddenOnly : List.of("\n\r\t", "\uFEFF", "\u2028", "\u2029", "\u202E")) {
+            assertThatThrownBy(() -> lazySvc.attach(new TargetManagementPort.AttachTargetCommand(
+                4L, "hiddendn", hiddenOnly, TargetOs.LINUX, true, ProfileMode.DIRECT,
+                "h.internal", 22, "ops", PIN, null, AuthMethod.KEY,
+                null, null, false, null, false, null, null, null, null, null, null, null, null, null, null, null), "o"))
+                .extracting(e -> ((TargetManagementException) e).error()).isEqualTo(TargetManagementError.INVALID_CONFIG);
+            assertThatThrownBy(() -> lazySvc.attach(new TargetManagementPort.AttachTargetCommand(
+                4L, "hiddenvia", "Hidden Via", TargetOs.LINUX, true, ProfileMode.DIRECT,
+                "h.internal", 22, "ops", PIN, hiddenOnly, AuthMethod.KEY,
+                null, null, false, null, false, null, null, null, null, null, null, null, null, null, null, null), "o"))
+                .extracting(e -> ((TargetManagementException) e).error()).isEqualTo(TargetManagementError.INVALID_CONFIG);
+            assertThatThrownBy(() -> lazySvc.attach(new TargetManagementPort.AttachTargetCommand(
+                4L, "hiddenkr", "Hidden KR", TargetOs.LINUX, true, ProfileMode.DIRECT,
+                "h.internal", 22, "ops", PIN, null, AuthMethod.KEY,
+                hiddenOnly, null, false, null, false, null, null, null, null, null, null, null, null, null, null, null), "o"))
+                .extracting(e -> ((TargetManagementException) e).error()).isEqualTo(TargetManagementError.INVALID_CONFIG);
+            assertThatThrownBy(() -> lazySvc.attach(new TargetManagementPort.AttachTargetCommand(
+                4L, "hiddenpy", "Hidden PY", TargetOs.LINUX, true, ProfileMode.DIRECT,
+                "h.internal", 22, "ops", PIN, null, AuthMethod.KEY,
+                null, null, false, null, false, null, null, null, null, null, null, null, hiddenOnly, null, null, null), "o"))
+                .extracting(e -> ((TargetManagementException) e).error()).isEqualTo(TargetManagementError.INVALID_CONFIG);
+        }
         assertThatThrownBy(() -> lazySvc.attach(new TargetManagementPort.AttachTargetCommand(
             4L, "winpy", null, TargetOs.LINUX, true, ProfileMode.DIRECT,
             "h.internal", 22, "ops", PIN, null, AuthMethod.KEY,
@@ -940,9 +968,9 @@ class TargetManagementServiceTest {
         };
         TargetManagementService dupSvc = new TargetManagementService(
             lazyRegistry, racingDupStore, lazySecrets,
-            id -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0), alias -> {},
-            alias -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
-            ev -> {}, new InMemoryTxManager(lazyStore), new Sha256Digester(), Clock.fixed(NOW, ZoneOffset.UTC), seed
+            _ -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0), _ -> {},
+            _ -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
+            _ -> {}, new InMemoryTxManager(lazyStore), new Sha256Digester(), Clock.fixed(NOW, ZoneOffset.UTC), seed
         );
         dupSvc.run();
         loadCount.set(0);
@@ -951,6 +979,7 @@ class TargetManagementServiceTest {
             .isEqualTo(TargetManagementError.ALREADY_EXISTS);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0491")
     @Test
     @DisplayName("evicts transitive 3-hop jump dependents, validates readProfile jump chains, and isolates deleteSecretsBestEffort failures")
     void evictsTransitiveJumpDependentsAndIsolatesSecretDeleteFailures() {
@@ -1024,10 +1053,10 @@ class TargetManagementServiceTest {
         List<ProfileAlias> evicted = new ArrayList<>();
         TargetManagementService svc = new TargetManagementService(
             registry, store, throwingDeleteSecrets,
-            id -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0),
+            _ -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0),
             evicted::add,
-            alias -> new SshConnectionTester.ConnectionTestResult.Reachable(5L),
-            ev -> {},
+            _ -> new SshConnectionTester.ConnectionTestResult.Reachable(5L),
+            _ -> {},
             new InMemoryTxManager(store),
             new Sha256Digester(),
             Clock.fixed(NOW, ZoneOffset.UTC),
@@ -1065,9 +1094,9 @@ class TargetManagementServiceTest {
         InMemoryTargetStore cycStore = new InMemoryTargetStore();
         TargetManagementService cycSvc = new TargetManagementService(
             new LiveTargetRegistry(cycSeed, new Sha256Digester()), cycStore, throwingDeleteSecrets,
-            id -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0), alias -> {},
-            alias -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
-            ev -> {}, new InMemoryTxManager(cycStore), new Sha256Digester(), Clock.fixed(NOW, ZoneOffset.UTC), cycSeed
+            _ -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0), _ -> {},
+            _ -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
+            _ -> {}, new InMemoryTxManager(cycStore), new Sha256Digester(), Clock.fixed(NOW, ZoneOffset.UTC), cycSeed
         );
         cycSvc.run();
         assertThatThrownBy(() -> cycSvc.attach(new TargetManagementPort.AttachTargetCommand(
@@ -1077,6 +1106,7 @@ class TargetManagementServiceTest {
         ), "owner-1")).isInstanceOf(TargetManagementException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0492")
     @Test
     @DisplayName("isolates secret deletion errors on detach, rejects dangling jumps/write-alias collisions/missing readProfile, and handles partial-owner & ro-secret views")
     void coversSecretDeleteIsolationDanglingJumpMissingPostCommitAndProfileReuseEdges() {
@@ -1155,9 +1185,9 @@ class TargetManagementServiceTest {
         };
         TargetManagementService svc = new TargetManagementService(
             new LiveTargetRegistry(seed, new Sha256Digester()), store, throwingDeleteSecrets,
-            id -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0), alias -> {},
-            alias -> new SshConnectionTester.ConnectionTestResult.Reachable(4L),
-            ev -> {}, new InMemoryTxManager(store), new Sha256Digester(), Clock.fixed(NOW, ZoneOffset.UTC), seed
+            _ -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0), _ -> {},
+            _ -> new SshConnectionTester.ConnectionTestResult.Reachable(4L),
+            _ -> {}, new InMemoryTxManager(store), new Sha256Digester(), Clock.fixed(NOW, ZoneOffset.UTC), seed
         );
         svc.run();
 
@@ -1250,9 +1280,9 @@ class TargetManagementServiceTest {
         };
         TargetManagementService droppingSvc = new TargetManagementService(
             new LiveTargetRegistry(seed, new Sha256Digester()), droppingStore, throwingDeleteSecrets,
-            id -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0), alias -> {},
-            alias -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
-            ev -> {}, new InMemoryTxManager(store), new Sha256Digester(), Clock.fixed(NOW, ZoneOffset.UTC), seed
+            _ -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0), _ -> {},
+            _ -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
+            _ -> {}, new InMemoryTxManager(store), new Sha256Digester(), Clock.fixed(NOW, ZoneOffset.UTC), seed
         );
         droppingSvc.run();
         assertThatThrownBy(() -> droppingSvc.attach(directAttach(6L, "dropped", "d.internal", null, null), "owner"))
@@ -1260,6 +1290,7 @@ class TargetManagementServiceTest {
             .hasMessageContaining("missing after commit");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0493")
     @Test
     @DisplayName("tracks direct-mode field changes, keeps retained owned profiles on mode switch, resets incompatible desktop on OS change, and enforces null/blank/length bounds")
     void coversDirectUpdateChangeDetectionDesktopOsResetAndInputBoundaryBranches() {
@@ -1304,9 +1335,9 @@ class TargetManagementServiceTest {
         MemorySecretStore secrets = new MemorySecretStore();
         TargetManagementService svc = new TargetManagementService(
             registry, store, secrets,
-            id -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0), alias -> {},
-            alias -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
-            ev -> {}, new InMemoryTxManager(store), new Sha256Digester(), Clock.fixed(NOW, ZoneOffset.UTC), seed
+            _ -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0), _ -> {},
+            _ -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
+            _ -> {}, new InMemoryTxManager(store), new Sha256Digester(), Clock.fixed(NOW, ZoneOffset.UTC), seed
         );
         svc.run();
 
@@ -1452,5 +1483,796 @@ class TargetManagementServiceTest {
                 assertThat(ex.error()).isEqualTo(TargetManagementError.INVALID_CONFIG);
                 assertThat(ex.getCause()).isInstanceOf(IllegalArgumentException.class);
             });
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0494")
+    @Test
+    @DisplayName("preserves committed secrets on post-commit failures, isolates eviction errors, exposes enum wire values, and truncates surrogate actor keys safely")
+    void preservesCommittedSecretsOnPostCommitFailureAndIsolatesEviction() {
+        assertThat(TargetOrigin.BOOTSTRAP.wire()).isEqualTo("bootstrap");
+        assertThat(TargetOrigin.MANAGED.wire()).isEqualTo("managed");
+        assertThat(ProfileMode.DIRECT.wire()).isEqualTo("direct");
+        assertThat(ProfileMode.EXISTING_PROFILES.wire()).isEqualTo("existing");
+
+        InMemoryTargetStore store = new InMemoryTargetStore();
+        MemorySecretStore secrets = new MemorySecretStore();
+        List<AuditEvent> audits = new ArrayList<>();
+        AtomicBoolean failEvict = new AtomicBoolean();
+        ManagedTargetSnapshot seed = new ManagedTargetSnapshot(1L, NOW, List.of(), List.of());
+
+        TargetManagementService svc = new TargetManagementService(
+            new LiveTargetRegistry(seed, new Sha256Digester()),
+            store,
+            secrets,
+            _ -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0),
+            alias -> {
+                if (failEvict.get()) {
+                    throw new IllegalStateException("evict boom for " + alias.value());
+                }
+            },
+            _ -> new SshConnectionTester.ConnectionTestResult.Reachable(2L),
+            audits::add,
+            new InMemoryTxManager(store),
+            new Sha256Digester(),
+            Clock.fixed(NOW, ZoneOffset.UTC),
+            seed
+        );
+        svc.run();
+
+        // 1. Surrogate pair at char index 127 in actor correlation key must not produce a broken lone high surrogate
+        String actorWithBoundaryEmoji = "a".repeat(AuditEvent.MAX_CORRELATION_KEY_CHARS - 1) + "\uD83D\uDE00";
+        var attached = svc.attach(directAttach(1L, "postok", "ok.internal", null, SecretValue.of("pw-initial")), actorWithBoundaryEmoji);
+        assertThat(attached.version()).isEqualTo(2L);
+        assertThat(audits.getLast().correlationKey()).hasSize(AuditEvent.MAX_CORRELATION_KEY_CHARS - 1);
+        assertThat(secrets.stored).hasSize(2);
+
+        // 2. Post-commit eviction failure during update is isolated: obsolete secrets are cleaned and new secrets remain intact
+        failEvict.set(true);
+        java.util.Set<String> beforeUpdateSecretIds = java.util.Set.copyOf(secrets.stored.keySet());
+        var updated = svc.update(new TargetId("postok"), new TargetManagementPort.UpdateTargetCommand(
+            2L, "Post OK", TargetOs.LINUX, true, ProfileMode.DIRECT,
+            "ok.internal", 22, "ops", PIN, null, AuthMethod.PASSWORD,
+            null, "/srv", false, null, false,
+            SecretUpdateAction.KEEP, null,
+            SecretUpdateAction.REPLACE, SecretValue.of("pw-rotated"),
+            SecretUpdateAction.KEEP, null,
+            null, null, "/srv", "/usr/bin/python3", null, null, 12, 4
+        ), "owner");
+        assertThat(updated.version()).isEqualTo(3L);
+        assertThat(secrets.stored).hasSize(2);
+        assertThat(secrets.stored.keySet()).doesNotContainAnyElementsOf(beforeUpdateSecretIds);
+        assertThat(secrets.stored.values()).containsExactlyInAnyOrder("postok_ro:PASSWORD", "postok_rw:PASSWORD");
+
+        // 3. Post-commit eviction failure during detach is isolated: owned secrets are still deleted
+        var detached = svc.detach(new TargetId("postok"), 3L, "owner");
+        assertThat(detached.version()).isEqualTo(4L);
+        assertThat(secrets.stored).isEmpty();
+        failEvict.set(false);
+
+        // 4. Post-commit failure on attach (snapshot omits target after commit) must NEVER delete committed createdSecrets
+        ManagedTargetStore postCommitDroppingAttachStore = new ManagedTargetStore() {
+            private boolean committedWrite;
+            @Override public boolean isInitialized() { return store.isInitialized(); }
+            @Override public ManagedTargetSnapshot loadAll() {
+                ManagedTargetSnapshot snap = store.loadAll();
+                if (!committedWrite) {
+                    return snap;
+                }
+                return new ManagedTargetSnapshot(snap.version(), snap.updatedAt(), snap.profiles(),
+                    snap.targets().stream().filter(t -> !t.target().id().equals(new TargetId("keepsec"))).toList());
+            }
+            @Override public void initializeSeed(ManagedTargetSnapshot initial) { store.initializeSeed(initial); }
+            @Override public boolean advanceVersion(long expectedVersion, Instant at) { return store.advanceVersion(expectedVersion, at); }
+            @Override public void upsertProfile(ManagedProfileRecord profile) { store.upsertProfile(profile); }
+            @Override public void upsertTarget(ManagedTargetRecord target) {
+                store.upsertTarget(target);
+                committedWrite = true;
+            }
+            @Override public void deleteTarget(TargetId id) { store.deleteTarget(id); }
+            @Override public void deleteProfile(ProfileAlias alias) { store.deleteProfile(alias); }
+        };
+        TargetManagementService attachPostFailSvc = new TargetManagementService(
+            new LiveTargetRegistry(seed, new Sha256Digester()),
+            postCommitDroppingAttachStore,
+            secrets,
+            _ -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0),
+            _ -> {},
+            _ -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
+            audits::add,
+            new InMemoryTxManager(store),
+            new Sha256Digester(),
+            Clock.fixed(NOW, ZoneOffset.UTC),
+            seed
+        );
+        attachPostFailSvc.run();
+        assertThatThrownBy(() -> attachPostFailSvc.attach(
+            directAttach(4L, "keepsec", "keep.internal", null, SecretValue.of("pw-committed-attach")), "owner"))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("missing after commit");
+        assertThat(secrets.stored).hasSize(2);
+        assertThat(secrets.stored.values()).containsExactlyInAnyOrder("keepsec_ro:PASSWORD", "keepsec_rw:PASSWORD");
+        java.util.Set<String> keepSecAttachIds = java.util.Set.copyOf(secrets.stored.keySet());
+
+        // 5. Post-commit failure on update (after obsolete secrets cleanup) must NEVER delete committed createdSecrets
+        ManagedTargetStore postCommitDroppingUpdateStore = new ManagedTargetStore() {
+            private boolean committedUpdate;
+            @Override public boolean isInitialized() { return store.isInitialized(); }
+            @Override public ManagedTargetSnapshot loadAll() {
+                ManagedTargetSnapshot snap = store.loadAll();
+                if (!committedUpdate) {
+                    return snap;
+                }
+                return new ManagedTargetSnapshot(snap.version(), snap.updatedAt(), snap.profiles(),
+                    snap.targets().stream().filter(t -> !t.target().id().equals(new TargetId("keepsec"))).toList());
+            }
+            @Override public void initializeSeed(ManagedTargetSnapshot initial) { store.initializeSeed(initial); }
+            @Override public boolean advanceVersion(long expectedVersion, Instant at) { return store.advanceVersion(expectedVersion, at); }
+            @Override public void upsertProfile(ManagedProfileRecord profile) { store.upsertProfile(profile); }
+            @Override public void upsertTarget(ManagedTargetRecord target) {
+                store.upsertTarget(target);
+                committedUpdate = true;
+            }
+            @Override public void deleteTarget(TargetId id) { store.deleteTarget(id); }
+            @Override public void deleteProfile(ProfileAlias alias) { store.deleteProfile(alias); }
+        };
+        TargetManagementService updatePostFailSvc = new TargetManagementService(
+            new LiveTargetRegistry(seed, new Sha256Digester()),
+            postCommitDroppingUpdateStore,
+            secrets,
+            _ -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0),
+            _ -> {},
+            _ -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
+            audits::add,
+            new InMemoryTxManager(store),
+            new Sha256Digester(),
+            Clock.fixed(NOW, ZoneOffset.UTC),
+            seed
+        );
+        updatePostFailSvc.run();
+        assertThatThrownBy(() -> updatePostFailSvc.update(new TargetId("keepsec"), new TargetManagementPort.UpdateTargetCommand(
+            5L, "Keep Sec Updated", TargetOs.LINUX, true, ProfileMode.DIRECT,
+            "keep.internal", 22, "ops", PIN, null, AuthMethod.PASSWORD,
+            null, "/srv", false, null, false,
+            SecretUpdateAction.KEEP, null,
+            SecretUpdateAction.REPLACE, SecretValue.of("pw-committed-update"),
+            SecretUpdateAction.KEEP, null,
+            null, null, "/srv", "/usr/bin/python3", null, null, 12, 4
+        ), "owner"))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("missing after commit");
+        assertThat(secrets.stored).hasSize(2);
+        assertThat(secrets.stored.keySet()).doesNotContainAnyElementsOf(keepSecAttachIds);
+        assertThat(secrets.stored.values()).containsExactlyInAnyOrder("keepsec_ro:PASSWORD", "keepsec_rw:PASSWORD");
+
+        // 6. Post-commit registry.publish failure on attach (missing profile in returned snapshot) must NEVER delete committed createdSecrets
+        ManagedTargetStore publishFailingAttachStore = new ManagedTargetStore() {
+            private boolean committedWrite;
+            @Override public boolean isInitialized() { return store.isInitialized(); }
+            @Override public ManagedTargetSnapshot loadAll() {
+                ManagedTargetSnapshot snap = store.loadAll();
+                if (!committedWrite) {
+                    return snap;
+                }
+                return new ManagedTargetSnapshot(
+                    snap.version(),
+                    snap.updatedAt(),
+                    snap.profiles().stream().filter(p -> !p.alias().equals(new ProfileAlias("pubfail_ro"))).toList(),
+                    snap.targets()
+                );
+            }
+            @Override public void initializeSeed(ManagedTargetSnapshot initial) { store.initializeSeed(initial); }
+            @Override public boolean advanceVersion(long expectedVersion, Instant at) { return store.advanceVersion(expectedVersion, at); }
+            @Override public void upsertProfile(ManagedProfileRecord profile) { store.upsertProfile(profile); }
+            @Override public void upsertTarget(ManagedTargetRecord target) {
+                store.upsertTarget(target);
+                committedWrite = true;
+            }
+            @Override public void deleteTarget(TargetId id) { store.deleteTarget(id); }
+            @Override public void deleteProfile(ProfileAlias alias) { store.deleteProfile(alias); }
+        };
+        TargetManagementService publishFailAttachSvc = new TargetManagementService(
+            new LiveTargetRegistry(seed, new Sha256Digester()),
+            publishFailingAttachStore,
+            secrets,
+            _ -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0),
+            _ -> {},
+            _ -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
+            audits::add,
+            new InMemoryTxManager(store),
+            new Sha256Digester(),
+            Clock.fixed(NOW, ZoneOffset.UTC),
+            seed
+        );
+        publishFailAttachSvc.run();
+        assertThatThrownBy(() -> publishFailAttachSvc.attach(
+            directAttach(6L, "pubfail", "pubfail.internal", null, SecretValue.of("pw-publish-attach")), "owner"))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("unknown SSH profile");
+        assertThat(secrets.stored.values()).contains("pubfail_ro:PASSWORD", "pubfail_rw:PASSWORD");
+        java.util.Set<String> pubFailAttachIds = secrets.stored.entrySet().stream()
+            .filter(e -> e.getValue().startsWith("pubfail_"))
+            .map(Map.Entry::getKey)
+            .collect(java.util.stream.Collectors.toSet());
+        assertThat(pubFailAttachIds).hasSize(2);
+
+        // 7. Post-commit registry.publish failure on update must NEVER delete newly committed createdSecrets
+        ManagedTargetStore publishFailingUpdateStore = new ManagedTargetStore() {
+            private boolean committedUpdate;
+            @Override public boolean isInitialized() { return store.isInitialized(); }
+            @Override public ManagedTargetSnapshot loadAll() {
+                ManagedTargetSnapshot snap = store.loadAll();
+                if (!committedUpdate) {
+                    return snap;
+                }
+                return new ManagedTargetSnapshot(
+                    snap.version(),
+                    snap.updatedAt(),
+                    snap.profiles().stream().filter(p -> !p.alias().equals(new ProfileAlias("pubfail_rw"))).toList(),
+                    snap.targets()
+                );
+            }
+            @Override public void initializeSeed(ManagedTargetSnapshot initial) { store.initializeSeed(initial); }
+            @Override public boolean advanceVersion(long expectedVersion, Instant at) { return store.advanceVersion(expectedVersion, at); }
+            @Override public void upsertProfile(ManagedProfileRecord profile) { store.upsertProfile(profile); }
+            @Override public void upsertTarget(ManagedTargetRecord target) {
+                store.upsertTarget(target);
+                committedUpdate = true;
+            }
+            @Override public void deleteTarget(TargetId id) { store.deleteTarget(id); }
+            @Override public void deleteProfile(ProfileAlias alias) { store.deleteProfile(alias); }
+        };
+        TargetManagementService publishFailUpdateSvc = new TargetManagementService(
+            new LiveTargetRegistry(seed, new Sha256Digester()),
+            publishFailingUpdateStore,
+            secrets,
+            _ -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0),
+            _ -> {},
+            _ -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
+            audits::add,
+            new InMemoryTxManager(store),
+            new Sha256Digester(),
+            Clock.fixed(NOW, ZoneOffset.UTC),
+            seed
+        );
+        publishFailUpdateSvc.run();
+        assertThatThrownBy(() -> publishFailUpdateSvc.update(new TargetId("pubfail"), new TargetManagementPort.UpdateTargetCommand(
+            7L, "Pub Fail Updated", TargetOs.LINUX, true, ProfileMode.DIRECT,
+            "pubfail.internal", 22, "ops", PIN, null, AuthMethod.PASSWORD,
+            null, "/srv", false, null, false,
+            SecretUpdateAction.KEEP, null,
+            SecretUpdateAction.REPLACE, SecretValue.of("pw-publish-update"),
+            SecretUpdateAction.KEEP, null,
+            null, null, "/srv", "/usr/bin/python3", null, null, 12, 4
+        ), "owner"))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("unknown SSH profile");
+        java.util.Set<String> pubFailAfterUpdateIds = secrets.stored.entrySet().stream()
+            .filter(e -> e.getValue().startsWith("pubfail_"))
+            .map(Map.Entry::getKey)
+            .collect(java.util.stream.Collectors.toSet());
+        assertThat(pubFailAfterUpdateIds).hasSize(4);
+        assertThat(pubFailAfterUpdateIds).containsAll(pubFailAttachIds);
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0495")
+    @Test
+    @DisplayName("ProfileMode and SecretUpdateAction canonical wire formatting and fromWire parsing handle valid, alias, case, whitespace, and invalid values")
+    void profileModeAndSecretUpdateActionWireRoundTrip() {
+        assertThat(ProfileMode.DIRECT.wire()).isEqualTo("direct");
+        assertThat(ProfileMode.EXISTING_PROFILES.wire()).isEqualTo("existing");
+        assertThat(ProfileMode.fromWire("direct")).contains(ProfileMode.DIRECT);
+        assertThat(ProfileMode.fromWire("  DIRECT  ")).contains(ProfileMode.DIRECT);
+        assertThat(ProfileMode.fromWire("existing")).contains(ProfileMode.EXISTING_PROFILES);
+        assertThat(ProfileMode.fromWire(" EXISTING_PROFILES ")).contains(ProfileMode.EXISTING_PROFILES);
+        assertThat(ProfileMode.fromWire(null)).isEmpty();
+        assertThat(ProfileMode.fromWire("")).isEmpty();
+        assertThat(ProfileMode.fromWire("   ")).isEmpty();
+        assertThat(ProfileMode.fromWire("unknown")).isEmpty();
+
+        assertThat(SecretUpdateAction.KEEP.wire()).isEqualTo("keep");
+        assertThat(SecretUpdateAction.REPLACE.wire()).isEqualTo("replace");
+        assertThat(SecretUpdateAction.CLEAR.wire()).isEqualTo("clear");
+        assertThat(SecretUpdateAction.fromWire("keep")).contains(SecretUpdateAction.KEEP);
+        assertThat(SecretUpdateAction.fromWire("  REPLACE\t")).contains(SecretUpdateAction.REPLACE);
+        assertThat(SecretUpdateAction.fromWire("ClEaR")).contains(SecretUpdateAction.CLEAR);
+        assertThat(SecretUpdateAction.fromWire(null)).isEmpty();
+        assertThat(SecretUpdateAction.fromWire("")).isEmpty();
+        assertThat(SecretUpdateAction.fromWire("   ")).isEmpty();
+        assertThat(SecretUpdateAction.fromWire("delete")).isEmpty();
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0496")
+    @Test
+    @DisplayName("TargetManagementService delegates hidden Unicode and control-character checks to Utf8Text across fields and correlation keys")
+    void targetManagementRejectsInvisibleFillersControlPaddingAndLoneSurrogates() {
+        ManagedProfileRecord jump = new ManagedProfileRecord(
+            new ProfileAlias("bastion"), null, TargetOrigin.BOOTSTRAP,
+            new ConnectionProfile("bastion.internal", 22, "jump", Setting.given(PIN), Setting.unset(),
+                AuthMethod.AGENT, Setting.unset(), Setting.unset(), AccessMode.READ_ONLY, TtyMode.NO_TTY),
+            false, Setting.unset(), null, null, null, NOW
+        );
+        ManagedTargetSnapshot seed = new ManagedTargetSnapshot(1L, NOW, List.of(jump), List.of());
+        LiveTargetRegistry registry = new LiveTargetRegistry(seed, new Sha256Digester());
+        InMemoryTargetStore store = new InMemoryTargetStore();
+        MemorySecretStore secretStore = new MemorySecretStore();
+        List<AuditEvent> audits = new ArrayList<>();
+        TargetManagementService svc = new TargetManagementService(
+            registry, store, secretStore,
+            _ -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0),
+            _ -> {},
+            _ -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
+            audits::add,
+            new InMemoryTxManager(store),
+            new Sha256Digester(),
+            Clock.fixed(NOW, ZoneOffset.UTC),
+            seed
+        );
+        svc.run();
+
+        for (String bad : List.of("/srv/" + (char) 0x3164 + "app", "/srv/\u034Fapp", "/srv/" + (char) 0xFFA0 + "app", "/srv/" + (char) 0x115F + "app", "/srv/\uD800app", "\0/srv/app\n")) {
+            TargetManagementPort.AttachTargetCommand badWorkdir = new TargetManagementPort.AttachTargetCommand(
+                1L, "node01", "Node 01", TargetOs.LINUX, true, ProfileMode.DIRECT,
+                "10.0.0.10", 22, "ops", PIN, null, AuthMethod.AGENT,
+                null, bad, false, null, false, null, null, null,
+                null, null, "/srv", null, null, null, 10, 4
+            );
+            assertThatThrownBy(() -> svc.attach(badWorkdir, "owner"))
+                .as("workdir %s", bad)
+                .isInstanceOf(TargetManagementException.class)
+                .extracting("error")
+                .isEqualTo(TargetManagementError.INVALID_CONFIG);
+
+            TargetManagementPort.AttachTargetCommand badKeyRef = new TargetManagementPort.AttachTargetCommand(
+                1L, "node01", "Node 01", TargetOs.LINUX, true, ProfileMode.DIRECT,
+                "10.0.0.10", 22, "ops", PIN, null, AuthMethod.KEY,
+                bad, "/srv", false, null, false, null, null, null,
+                null, null, "/srv", null, null, null, 10, 4
+            );
+            assertThatThrownBy(() -> svc.attach(badKeyRef, "owner"))
+                .as("keyRef %s", bad)
+                .isInstanceOf(TargetManagementException.class)
+                .extracting("error")
+                .isEqualTo(TargetManagementError.INVALID_CONFIG);
+        }
+
+        TargetManagementPort.AttachTargetCommand badControlId = new TargetManagementPort.AttachTargetCommand(
+            1L, "\0node01\n", "Node 01", TargetOs.LINUX, true, ProfileMode.DIRECT,
+            "10.0.0.10", 22, "ops", PIN, null, AuthMethod.AGENT,
+            null, "/srv", false, null, false, null, null, null,
+            null, null, "/srv", null, null, null, 10, 4
+        );
+        assertThatThrownBy(() -> svc.attach(badControlId, "owner"))
+            .isInstanceOf(TargetManagementException.class)
+            .extracting("error")
+            .isEqualTo(TargetManagementError.INVALID_CONFIG);
+
+        // Actor containing invisible filler or lone surrogate is dropped from audit correlationKey
+        svc.attach(directAttach("node02", "10.0.0.12", "bastion", SecretValue.of("pw-2")), "owner" + (char) 0x3164 + "spoof");
+        assertThat(audits.getLast().correlationKey()).isNull();
+        svc.testConnection(new TargetId("node02"), "owner\uD800spoof");
+        assertThat(audits.getLast().correlationKey()).isNull();
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0497")
+    @Test
+    @DisplayName("rejects non-canonical SHA256_PIN trailing bits and never reuses seeded vN credential revisions")
+    void rejectsNonCanonicalPinAndAdvancesPastSeededCredentialRevision() {
+        String alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        int lastIdx = alphabet.indexOf(PIN.charAt(PIN.length() - 1));
+        String nonCanonicalPin = PIN.substring(0, PIN.length() - 1) + alphabet.charAt(lastIdx ^ 1);
+
+        ManagedProfileRecord ro = new ManagedProfileRecord(
+            new ProfileAlias("seed_ro"), null, TargetOrigin.BOOTSTRAP,
+            new ConnectionProfile("seed.internal", 22, "ops", Setting.given(PIN), Setting.unset(),
+                AuthMethod.AGENT, Setting.unset(), Setting.unset(), AccessMode.READ_ONLY, TtyMode.NO_TTY),
+            false, Setting.unset(), null, null, null, NOW
+        );
+        ManagedProfileRecord rw = new ManagedProfileRecord(
+            new ProfileAlias("seed_rw"), null, TargetOrigin.BOOTSTRAP,
+            new ConnectionProfile("seed.internal", 22, "ops", Setting.given(PIN), Setting.unset(),
+                AuthMethod.AGENT, Setting.unset(), Setting.unset(), AccessMode.READ_WRITE, TtyMode.NO_TTY),
+            false, Setting.unset(), null, null, null, NOW
+        );
+        ManagedProfileRecord ro2 = new ManagedProfileRecord(
+            new ProfileAlias("seed_ro2"), null, TargetOrigin.BOOTSTRAP,
+            new ConnectionProfile("seed2.internal", 22, "ops", Setting.given(PIN), Setting.unset(),
+                AuthMethod.AGENT, Setting.unset(), Setting.unset(), AccessMode.READ_ONLY, TtyMode.NO_TTY),
+            false, Setting.unset(), null, null, null, NOW
+        );
+        ManagedProfileRecord rw2 = new ManagedProfileRecord(
+            new ProfileAlias("seed_rw2"), null, TargetOrigin.BOOTSTRAP,
+            new ConnectionProfile("seed2.internal", 22, "ops", Setting.given(PIN), Setting.unset(),
+                AuthMethod.AGENT, Setting.unset(), Setting.unset(), AccessMode.READ_WRITE, TtyMode.NO_TTY),
+            false, Setting.unset(), null, null, null, NOW
+        );
+        io.github.jaeseongs95.opermand.domain.target.Target seededTarget = new io.github.jaeseongs95.opermand.domain.target.Target(
+            new TargetId("seeded"),
+            io.github.jaeseongs95.opermand.domain.target.TargetDisplayName.of("Seeded"),
+            new ProfileAlias("seed_ro"), new ProfileAlias("seed_rw"), new ProfileAlias("v3"),
+            io.github.jaeseongs95.opermand.domain.target.Toggle.ON, TargetOs.LINUX,
+            io.github.jaeseongs95.opermand.domain.target.WindowsRuntime.none(),
+            Setting.unset(), new io.github.jaeseongs95.opermand.domain.target.CapacityOverride.Inherited(),
+            new io.github.jaeseongs95.opermand.domain.target.CapacityOverride.Inherited(),
+            new io.github.jaeseongs95.opermand.domain.target.DesktopSettings.NoDesktop(),
+            Setting.unset()
+        );
+        ManagedTargetSnapshot seed = new ManagedTargetSnapshot(
+            1L, NOW, List.of(ro, rw, ro2, rw2), List.of(new ManagedTargetRecord(seededTarget, TargetOrigin.BOOTSTRAP, NOW))
+        );
+        InMemoryTargetStore store = new InMemoryTargetStore();
+        TargetManagementService svc = new TargetManagementService(
+            new LiveTargetRegistry(seed, new Sha256Digester()), store, new MemorySecretStore(),
+            _ -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0), _ -> {},
+            _ -> new SshConnectionTester.ConnectionTestResult.Reachable(1L), _ -> {},
+            new InMemoryTxManager(store), new Sha256Digester(), Clock.fixed(NOW, ZoneOffset.UTC), seed
+        );
+        svc.run();
+
+        assertThatThrownBy(() -> svc.attach(new TargetManagementPort.AttachTargetCommand(
+            1L, "badpin", "Bad Pin", TargetOs.LINUX, true, ProfileMode.DIRECT,
+            "10.0.0.10", 22, "ops", nonCanonicalPin, null, AuthMethod.AGENT,
+            null, "/srv", false, null, false, null, null, null,
+            null, null, "/srv", null, null, null, 10, 4
+        ), "owner"))
+            .isInstanceOfSatisfying(TargetManagementException.class,
+                ex -> assertThat(ex.error()).isEqualTo(TargetManagementError.INVALID_CONFIG));
+
+        var first = svc.update(new TargetId("seeded"), new TargetManagementPort.UpdateTargetCommand(
+            1L, "Seeded", TargetOs.LINUX, true, ProfileMode.EXISTING_PROFILES,
+            null, 22, null, null, null, null, null, null, false, null, false,
+            null, null, null, null, null, null, "seed_ro2", "seed_rw2", null, null, null, null, null, null
+        ), "owner");
+        assertThat(first.target().credentialRevision()).isEqualTo("v4");
+
+        var second = svc.update(new TargetId("seeded"), new TargetManagementPort.UpdateTargetCommand(
+            2L, "Seeded", TargetOs.LINUX, true, ProfileMode.EXISTING_PROFILES,
+            null, 22, null, null, null, null, null, null, false, null, false,
+            null, null, null, null, null, null, "seed_ro", "seed_rw", null, null, null, null, null, null
+        ), "owner");
+        assertThat(second.target().credentialRevision()).isEqualTo("v5");
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0498")
+    @Test
+    @DisplayName("rejects control and hidden Unicode across every target string field before blank checks")
+    void rejectsHiddenUnicodeMatrixAcrossAllStringFields() {
+        ManagedProfileRecord ro = new ManagedProfileRecord(
+            new ProfileAlias("ex_ro"), null, TargetOrigin.BOOTSTRAP,
+            new ConnectionProfile("ex.internal", 22, "ops", Setting.given(PIN), Setting.unset(),
+                AuthMethod.AGENT, Setting.unset(), Setting.unset(), AccessMode.READ_ONLY, TtyMode.NO_TTY),
+            false, Setting.unset(), null, null, null, NOW
+        );
+        ManagedProfileRecord rw = new ManagedProfileRecord(
+            new ProfileAlias("ex_rw"), null, TargetOrigin.BOOTSTRAP,
+            new ConnectionProfile("ex.internal", 22, "ops", Setting.given(PIN), Setting.unset(),
+                AuthMethod.AGENT, Setting.unset(), Setting.unset(), AccessMode.READ_WRITE, TtyMode.NO_TTY),
+            false, Setting.unset(), null, null, null, NOW
+        );
+        ManagedTargetSnapshot seed = new ManagedTargetSnapshot(1L, NOW, List.of(ro, rw), List.of());
+        LiveTargetRegistry registry = new LiveTargetRegistry(seed, new Sha256Digester());
+        InMemoryTargetStore store = new InMemoryTargetStore();
+        TargetManagementService svc = new TargetManagementService(
+            registry, store, new MemorySecretStore(),
+            _ -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0),
+            _ -> {},
+            _ -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
+            _ -> {},
+            new InMemoryTxManager(store),
+            new Sha256Digester(),
+            Clock.fixed(NOW, ZoneOffset.UTC),
+            seed
+        );
+        svc.run();
+
+        List<String> hiddenValues = List.of("\n\r\t", "\u200B", "\u202E", "\uFEFF", Character.toString(0x3164), "\u034F", Character.toString(0xFFA0), "\uDB40\uDC20", "\uD800");
+        for (String bad : hiddenValues) {
+            assertInvalidFieldMessage(svc, "targetId", new TargetManagementPort.AttachTargetCommand(
+                1L, bad, "Node", TargetOs.LINUX, true, ProfileMode.DIRECT,
+                "10.0.0.10", 22, "ops", PIN, null, AuthMethod.AGENT,
+                null, "/srv", false, null, false, null, null, null,
+                null, null, "/srv", null, null, null, 10, 4
+            ));
+            assertInvalidFieldMessage(svc, "host", new TargetManagementPort.AttachTargetCommand(
+                1L, "node-host", "Node", TargetOs.LINUX, true, ProfileMode.DIRECT,
+                bad, 22, "ops", PIN, null, AuthMethod.AGENT,
+                null, "/srv", false, null, false, null, null, null,
+                null, null, "/srv", null, null, null, 10, 4
+            ));
+            assertInvalidFieldMessage(svc, "user", new TargetManagementPort.AttachTargetCommand(
+                1L, "node-user", "Node", TargetOs.LINUX, true, ProfileMode.DIRECT,
+                "10.0.0.10", 22, bad, PIN, null, AuthMethod.AGENT,
+                null, "/srv", false, null, false, null, null, null,
+                null, null, "/srv", null, null, null, 10, 4
+            ));
+            assertInvalidFieldMessage(svc, "trustedHostKey", new TargetManagementPort.AttachTargetCommand(
+                1L, "node-pin", "Node", TargetOs.LINUX, true, ProfileMode.DIRECT,
+                "10.0.0.10", 22, "ops", bad, null, AuthMethod.AGENT,
+                null, "/srv", false, null, false, null, null, null,
+                null, null, "/srv", null, null, null, 10, 4
+            ));
+            assertInvalidFieldMessage(svc, "keychainEntry", new TargetManagementPort.AttachTargetCommand(
+                1L, "node-kc", "Node", TargetOs.LINUX, true, ProfileMode.DIRECT,
+                "10.0.0.10", 22, "ops", PIN, null, AuthMethod.AGENT,
+                null, "/srv", false, bad, false, null, null, null,
+                null, null, "/srv", null, null, null, 10, 4
+            ));
+            assertInvalidFieldMessage(svc, "allowedRoot", new TargetManagementPort.AttachTargetCommand(
+                1L, "node-root", "Node", TargetOs.LINUX, true, ProfileMode.DIRECT,
+                "10.0.0.10", 22, "ops", PIN, null, AuthMethod.AGENT,
+                null, "/srv", false, null, false, null, null, null,
+                null, null, bad, null, null, null, 10, 4
+            ));
+            assertInvalidFieldMessage(svc, "windowsWorkdir", new TargetManagementPort.AttachTargetCommand(
+                1L, "node-wwd", "Node", TargetOs.WINDOWS, true, ProfileMode.DIRECT,
+                "10.0.0.10", 22, "ops", PIN, null, AuthMethod.AGENT,
+                null, null, false, null, false, null, null, null,
+                null, null, null, null, bad, null, 10, 4
+            ));
+            assertInvalidFieldMessage(svc, "windowsPython", new TargetManagementPort.AttachTargetCommand(
+                1L, "node-wpy", "Node", TargetOs.WINDOWS, true, ProfileMode.DIRECT,
+                "10.0.0.10", 22, "ops", PIN, null, AuthMethod.AGENT,
+                null, null, false, null, false, null, null, null,
+                null, null, null, null, null, bad, 10, 4
+            ));
+            assertInvalidFieldMessage(svc, "readProfile", new TargetManagementPort.AttachTargetCommand(
+                1L, "node-rp", "Node", TargetOs.LINUX, true, ProfileMode.EXISTING_PROFILES,
+                null, 22, null, null, null, null,
+                null, null, false, null, false, null, null, null,
+                bad, "ex_rw", null, null, null, null, 10, 4
+            ));
+            assertInvalidFieldMessage(svc, "writeProfile", new TargetManagementPort.AttachTargetCommand(
+                1L, "node-wp", "Node", TargetOs.LINUX, true, ProfileMode.EXISTING_PROFILES,
+                null, 22, null, null, null, null,
+                null, null, false, null, false, null, null, null,
+                "ex_ro", bad, null, null, null, null, 10, 4
+            ));
+        }
+    }
+
+    private static void assertInvalidFieldMessage(TargetManagementService svc, String field, TargetManagementPort.AttachTargetCommand cmd) {
+        assertThatThrownBy(() -> svc.attach(cmd, "owner"))
+            .as("field %s", field)
+            .isInstanceOfSatisfying(TargetManagementException.class, ex -> {
+                assertThat(ex.error()).isEqualTo(TargetManagementError.INVALID_CONFIG);
+                assertThat(ex.getMessage()).isEqualTo(field + " has invalid characters");
+            });
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-SEC-1013")
+    @Test
+    @DisplayName("attach and update preserve committed secrets on post-commit RuntimeException and clean up exactly once on pre-commit RuntimeException or Error")
+    void attachAndUpdatePreserveSecretsPostCommitAndCleanOncePreCommit() {
+        ManagedTargetSnapshot seed = new ManagedTargetSnapshot(1L, NOW, List.of(), List.of());
+        InMemoryTargetStore store = new InMemoryTargetStore();
+        AtomicInteger deleteCalls = new AtomicInteger();
+        AtomicBoolean failCleanup = new AtomicBoolean();
+        var trackingSecrets = new TargetSecretStore() {
+            final Map<String, String> stored = new HashMap<>();
+            final AtomicInteger seq = new AtomicInteger();
+
+            @Override
+            public String store(ProfileAlias alias, TargetSecretKind kind, SecretValue secret) {
+                String id = String.format("%048x", seq.incrementAndGet());
+                stored.put(id, alias.value() + ":" + kind.name());
+                return id;
+            }
+
+            @Override
+            public SecretResolution resolve(String secretId, ProfileAlias alias, TargetSecretKind kind) {
+                return stored.containsKey(secretId) ? new SecretResolution.Found(SecretValue.of("ok")) : new SecretResolution.Missing();
+            }
+
+            @Override
+            public void deleteIfExists(String secretId) {
+                deleteCalls.incrementAndGet();
+                stored.remove(secretId);
+                if (failCleanup.get()) {
+                    throw new IllegalStateException("cleanup boom");
+                }
+            }
+        };
+
+        final class TxStatus extends SimpleTransactionStatus {
+            final boolean readOnly;
+            TxStatus(boolean readOnly) {
+                this.readOnly = readOnly;
+            }
+        }
+
+        // 1. Post-commit RuntimeException on attach (afterCommit already fired) preserves committed secrets
+        AtomicBoolean failAttachAfterCommit = new AtomicBoolean();
+        PlatformTransactionManager afterCommitFailTx = new PlatformTransactionManager() {
+            private InMemoryTargetStore.Checkpoint cp;
+            @Override public @NonNull TransactionStatus getTransaction(TransactionDefinition def) {
+                boolean readOnly = def != null && def.isReadOnly();
+                if (!readOnly) {
+                    cp = store.checkpoint();
+                }
+                return new TxStatus(readOnly);
+            }
+            @Override public void commit(@NonNull TransactionStatus status) {
+                if (((TxStatus) status).readOnly) {
+                    return;
+                }
+                cp = null;
+                if (failAttachAfterCommit.get()) {
+                    org.springframework.transaction.support.TransactionSynchronizationManager.getSynchronizations()
+                        .forEach(org.springframework.transaction.support.TransactionSynchronization::afterCommit);
+                    throw new IllegalStateException("afterCommit failure");
+                }
+            }
+            @Override public void rollback(@NonNull TransactionStatus status) {
+                if (!((TxStatus) status).readOnly && cp != null) {
+                    store.restore(cp);
+                    cp = null;
+                }
+            }
+        };
+        TargetManagementService syncAttachSvc = new TargetManagementService(
+            new LiveTargetRegistry(seed, new Sha256Digester()), store, trackingSecrets,
+            _ -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0), _ -> { },
+            _ -> new SshConnectionTester.ConnectionTestResult.Reachable(1L), _ -> { },
+            afterCommitFailTx, new Sha256Digester(), Clock.fixed(NOW, ZoneOffset.UTC), seed
+        );
+        syncAttachSvc.run();
+        failAttachAfterCommit.set(true);
+        int beforeAttach = deleteCalls.get();
+        int storedBeforeAttach = trackingSecrets.stored.size();
+        org.springframework.transaction.support.TransactionSynchronizationManager.initSynchronization();
+        try {
+            assertThatThrownBy(() -> syncAttachSvc.attach(
+                directAttach(1L, "pcattach", "10.0.0.20", null, SecretValue.of("pw-keep")), "owner"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("afterCommit failure");
+        } finally {
+            org.springframework.transaction.support.TransactionSynchronizationManager.clearSynchronization();
+        }
+        assertThat(trackingSecrets.stored.size()).isEqualTo(storedBeforeAttach + 2);
+        assertThat(deleteCalls.get()).isEqualTo(beforeAttach);
+
+        // 2. Pre-commit RuntimeException on attach deletes the 2 created secrets exactly once (not twice)
+        InMemoryTargetStore preCommitStore = new InMemoryTargetStore();
+        AtomicBoolean failPreCommit = new AtomicBoolean();
+        AtomicBoolean throwError = new AtomicBoolean();
+        PlatformTransactionManager preCommitFailTx = new PlatformTransactionManager() {
+            private InMemoryTargetStore.Checkpoint cp;
+            @Override public @NonNull TransactionStatus getTransaction(TransactionDefinition def) {
+                boolean readOnly = def != null && def.isReadOnly();
+                if (!readOnly) {
+                    cp = preCommitStore.checkpoint();
+                }
+                return new TxStatus(readOnly);
+            }
+            @Override public void commit(@NonNull TransactionStatus status) {
+                if (((TxStatus) status).readOnly || !failPreCommit.get()) {
+                    return;
+                }
+                if (cp != null) {
+                    preCommitStore.restore(cp);
+                    cp = null;
+                }
+                if (throwError.get()) {
+                    throw new AssertionError("pre-commit fatal error");
+                }
+                throw new IllegalStateException("pre-commit runtime error");
+            }
+            @Override public void rollback(@NonNull TransactionStatus status) {
+                if (!((TxStatus) status).readOnly && cp != null) {
+                    preCommitStore.restore(cp);
+                    cp = null;
+                }
+            }
+        };
+        TargetManagementService preCommitSvc = new TargetManagementService(
+            new LiveTargetRegistry(seed, new Sha256Digester()), preCommitStore, trackingSecrets,
+            _ -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0), _ -> { },
+            _ -> new SshConnectionTester.ConnectionTestResult.Reachable(1L), _ -> { },
+            preCommitFailTx, new Sha256Digester(), Clock.fixed(NOW, ZoneOffset.UTC), seed
+        );
+        preCommitSvc.run();
+        failPreCommit.set(true);
+        int beforeRuntime = deleteCalls.get();
+        assertThatThrownBy(() -> preCommitSvc.attach(
+            directAttach(1L, "preex", "10.0.0.21", null, SecretValue.of("pw-clean")), "owner"))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("pre-commit runtime error");
+        assertThat(deleteCalls.get() - beforeRuntime).isEqualTo(2);
+
+        // 3. Pre-commit Error deletes the 2 created secrets exactly once and attaches cleanup failure as suppressed
+        throwError.set(true);
+        failCleanup.set(true);
+        int beforeError = deleteCalls.get();
+        assertThatThrownBy(() -> preCommitSvc.attach(
+            directAttach(1L, "preerr", "10.0.0.22", null, SecretValue.of("pw-clean-err")), "owner"))
+            .isInstanceOfSatisfying(AssertionError.class, err -> {
+                assertThat(err).hasMessageContaining("pre-commit fatal error");
+                assertThat(err.getSuppressed()).anyMatch(s -> s instanceof IllegalStateException && s.getMessage().contains("cleanup boom"));
+            });
+        assertThat(deleteCalls.get() - beforeError).isEqualTo(2);
+
+        // 4. Post-commit RuntimeException on update preserves newly created secrets
+        failCleanup.set(false);
+        InMemoryTargetStore updStore = new InMemoryTargetStore();
+        AtomicBoolean failUpdateAfterCommit = new AtomicBoolean();
+        PlatformTransactionManager updTx = new PlatformTransactionManager() {
+            private InMemoryTargetStore.Checkpoint cp;
+            @Override public @NonNull TransactionStatus getTransaction(TransactionDefinition def) {
+                boolean readOnly = def != null && def.isReadOnly();
+                if (!readOnly) {
+                    cp = updStore.checkpoint();
+                }
+                return new TxStatus(readOnly);
+            }
+            @Override public void commit(@NonNull TransactionStatus status) {
+                if (((TxStatus) status).readOnly) {
+                    return;
+                }
+                cp = null;
+                if (failUpdateAfterCommit.get()) {
+                    org.springframework.transaction.support.TransactionSynchronizationManager.getSynchronizations()
+                        .forEach(org.springframework.transaction.support.TransactionSynchronization::afterCommit);
+                    throw new IllegalStateException("update afterCommit failure");
+                }
+            }
+            @Override public void rollback(@NonNull TransactionStatus status) {
+                if (!((TxStatus) status).readOnly && cp != null) {
+                    updStore.restore(cp);
+                    cp = null;
+                }
+            }
+        };
+        TargetManagementService updSvc = new TargetManagementService(
+            new LiveTargetRegistry(seed, new Sha256Digester()), updStore, trackingSecrets,
+            _ -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0), _ -> { },
+            _ -> new SshConnectionTester.ConnectionTestResult.Reachable(1L), _ -> { },
+            updTx, new Sha256Digester(), Clock.fixed(NOW, ZoneOffset.UTC), seed
+        );
+        updSvc.run();
+        updSvc.attach(directAttach(1L, "pcupd", "10.0.0.23", null, SecretValue.of("pw-v1")), "owner");
+        failUpdateAfterCommit.set(true);
+        int beforeUpd = deleteCalls.get();
+        int storedBeforeUpd = trackingSecrets.stored.size();
+        org.springframework.transaction.support.TransactionSynchronizationManager.initSynchronization();
+        try {
+            assertThatThrownBy(() -> updSvc.update(new TargetId("pcupd"), new TargetManagementPort.UpdateTargetCommand(
+                2L, "PCUpd", TargetOs.LINUX, true, ProfileMode.DIRECT,
+                "10.0.0.23", 22, "ops", PIN, null, AuthMethod.PASSWORD,
+                null, "/srv", false, null, false,
+                SecretUpdateAction.REPLACE, SecretValue.of("pw-v2"), SecretUpdateAction.KEEP, null, SecretUpdateAction.KEEP, null,
+                null, null, "/srv", null, null, null, 10, 4
+            ), "owner"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("update afterCommit failure");
+        } finally {
+            org.springframework.transaction.support.TransactionSynchronizationManager.clearSynchronization();
+        }
+        assertThat(trackingSecrets.stored.size()).isEqualTo(storedBeforeUpd + 2);
+        assertThat(deleteCalls.get()).isEqualTo(beforeUpd);
+
+        // 5. Post-commit cleanup on detach propagates fatal Error rather than swallowing it
+        AtomicBoolean throwErrorOnDelete = new AtomicBoolean();
+        TargetSecretStore erroringDeleteSecrets = new TargetSecretStore() {
+            @Override public String store(ProfileAlias alias, TargetSecretKind kind, SecretValue secret) { return trackingSecrets.store(alias, kind, secret); }
+            @Override public SecretResolution resolve(String secretId, ProfileAlias alias, TargetSecretKind kind) { return trackingSecrets.resolve(secretId, alias, kind); }
+            @Override public void deleteIfExists(String secretId) {
+                if (throwErrorOnDelete.get()) {
+                    throw new AssertionError("fatal post-commit secret delete error");
+                }
+                trackingSecrets.deleteIfExists(secretId);
+            }
+        };
+        InMemoryTargetStore detStore = new InMemoryTargetStore();
+        TargetManagementService detSvc = new TargetManagementService(
+            new LiveTargetRegistry(seed, new Sha256Digester()), detStore, erroringDeleteSecrets,
+            _ -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0), _ -> { },
+            _ -> new SshConnectionTester.ConnectionTestResult.Reachable(1L), _ -> { },
+            new InMemoryTxManager(detStore), new Sha256Digester(), Clock.fixed(NOW, ZoneOffset.UTC), seed
+        );
+        detSvc.run();
+        detSvc.attach(directAttach(1L, "deterr", "10.0.0.24", null, SecretValue.of("pw-det")), "owner");
+        throwErrorOnDelete.set(true);
+        assertThatThrownBy(() -> detSvc.detach(new TargetId("deterr"), 2L, "owner"))
+            .isInstanceOf(AssertionError.class)
+            .hasMessageContaining("fatal post-commit secret delete error");
     }
 }

@@ -13,9 +13,9 @@ public enum EditableEnvKey {
 
     BRIDGE_DISPLAY_NAME("BRIDGE_DISPLAY_NAME", false, false),
     BRIDGE_TARGET_DISPLAY_NAME("BRIDGE_TARGET_DISPLAY_NAME", false, false),
-    BRIDGE_UI_ENABLED("BRIDGE_UI_ENABLED", false, true),
+    BRIDGE_UI_ENABLED("BRIDGE_UI_ENABLED", true, true),
     BRIDGE_UI_TOOL_PREFIX("BRIDGE_UI_TOOL_PREFIX", false, false),
-    BRIDGE_HOST_KEY_MODE("BRIDGE_HOST_KEY_MODE", false, false),
+    BRIDGE_HOST_KEY_MODE("BRIDGE_HOST_KEY_MODE", true, true),
     BRIDGE_STEP_UP_WINDOW_SECONDS("BRIDGE_STEP_UP_WINDOW_SECONDS", true, true),
     BRIDGE_ADMIN_SESSION_IDLE_SECONDS("BRIDGE_ADMIN_SESSION_IDLE_SECONDS", true, true),
     BRIDGE_ADMIN_SESSION_MAX_SECONDS("BRIDGE_ADMIN_SESSION_MAX_SECONDS", true, true),
@@ -31,7 +31,7 @@ public enum EditableEnvKey {
     BRIDGE_OAUTH_REFRESH_TOKEN_TTL_SECONDS("BRIDGE_OAUTH_REFRESH_TOKEN_TTL_SECONDS", true, true),
     BRIDGE_OAUTH_AUTH_CODE_TTL_SECONDS("BRIDGE_OAUTH_AUTH_CODE_TTL_SECONDS", true, true),
     BRIDGE_OAUTH_HANDOFF_TTL_SECONDS("BRIDGE_OAUTH_HANDOFF_TTL_SECONDS", true, true),
-    BRIDGE_OAUTH_DCR_ENABLED("BRIDGE_OAUTH_DCR_ENABLED", false, true),
+    BRIDGE_OAUTH_DCR_ENABLED("BRIDGE_OAUTH_DCR_ENABLED", true, true),
     BRIDGE_OAUTH_DCR_MAX_CLIENTS("BRIDGE_OAUTH_DCR_MAX_CLIENTS", true, true),
     BRIDGE_OAUTH_PRUNE_RETENTION_SECONDS("BRIDGE_OAUTH_PRUNE_RETENTION_SECONDS", true, true),
     BRIDGE_OAUTH_DCR_REDIRECT_HOSTS("BRIDGE_OAUTH_DCR_REDIRECT_HOSTS", false, false);
@@ -70,12 +70,12 @@ public enum EditableEnvKey {
         return key;
     }
 
-    /** True for optional numeric keys where submitting {@code ""} removes the override rather than writing {@code KEY=}. */
+    /** True for optional numeric, boolean, or enum keys where submitting {@code ""} removes the override rather than writing {@code KEY=}. */
     public boolean removeOnEmpty() {
         return removeOnEmpty;
     }
 
-    /** True for numeric and boolean keys whose empty string value would fail Spring primitive binding on restart. */
+    /** True for numeric, boolean, and enum keys whose empty string value would fail Spring binding on restart. */
     public boolean scalarValue() {
         return scalarValue;
     }

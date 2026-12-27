@@ -17,9 +17,13 @@ import java.util.Set;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class MigrateSourceUnitTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3592")
     @Test
     @DisplayName("LegacyDirectory rejects non-directories and classifies all known and unrecognized directory entries")
     void legacyDirectoryInventoryAndValidation(@TempDir Path tempDir) throws Exception {
@@ -61,6 +65,7 @@ class MigrateSourceUnitTest {
             .satisfies(ex -> assertThat(((SourceUnusableException) ex).problem()).isEqualTo(Problem.UNREADABLE));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3593")
     @Test
     @DisplayName("LegacyDirectory refuses linked source directories and linked ancestors (NTFS junction on Windows, symlink on POSIX)")
     void legacyDirectoryRefusesLinkedDirectories(@TempDir Path tempDir) throws Exception {
@@ -80,19 +85,28 @@ class MigrateSourceUnitTest {
         return io.github.jaeseongs95.opermand.migrate.TestMigrateFsLinks.createDirectoryLink(link, target);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3594")
     @Test
     @DisplayName("SqliteFile rejects non-regular files, sidecar journals, unreadable databases, and missing schemas")
     void sqliteFileSafetyAndSchemaChecks(@TempDir Path tempDir) throws Exception {
         Path dir = tempDir.resolve("folder.sqlite");
         Files.createDirectories(dir);
-        assertThatThrownBy(() -> SqliteFile.openReadOnly(dir))
+        assertThatThrownBy(() -> {
+            try (SqliteFile opened = SqliteFile.openReadOnly(dir)) {
+                org.assertj.core.api.Assertions.fail("Expected openReadOnly to reject directory %s, got %s", dir, opened.name());
+            }
+        })
             .isInstanceOf(SourceUnusableException.class)
             .satisfies(ex -> assertThat(((SourceUnusableException) ex).problem()).isEqualTo(Problem.UNSAFE_FILE));
 
         Path walDb = tempDir.resolve("with-wal.sqlite");
         Files.writeString(walDb, "", StandardCharsets.UTF_8);
         Files.writeString(tempDir.resolve("with-wal.sqlite-wal"), "pending", StandardCharsets.UTF_8);
-        assertThatThrownBy(() -> SqliteFile.openReadOnly(walDb))
+        assertThatThrownBy(() -> {
+            try (SqliteFile opened = SqliteFile.openReadOnly(walDb)) {
+                org.assertj.core.api.Assertions.fail("Expected openReadOnly to reject non-quiescent database %s, got %s", walDb, opened.name());
+            }
+        })
             .isInstanceOf(SourceUnusableException.class)
             .satisfies(ex -> assertThat(((SourceUnusableException) ex).problem()).isEqualTo(Problem.NOT_QUIESCENT));
 
@@ -120,6 +134,7 @@ class MigrateSourceUnitTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3595")
     @Test
     @DisplayName("LegacyRow, OperationsTableSource, and RequestJournalSource handle empty ids, null bodies, schema versions, and missing request_key")
     void sourcesAndLegacyRowBoundaries(@TempDir Path tempDir) throws Exception {
@@ -153,7 +168,7 @@ class MigrateSourceUnitTest {
             st.execute("CREATE TABLE operations (id TEXT, request_key TEXT, body BLOB)");
             st.execute("INSERT INTO operation_schema VALUES (2)");
         }
-        assertThatThrownBy(() -> new OperationsTableSource(opsDb).forEachRow(r -> { }))
+        assertThatThrownBy(() -> new OperationsTableSource(opsDb).forEachRow(_ -> { }))
             .isInstanceOf(SourceUnusableException.class)
             .satisfies(ex -> assertThat(((SourceUnusableException) ex).problem()).isEqualTo(Problem.UNSUPPORTED_SCHEMA));
 
@@ -164,8 +179,137 @@ class MigrateSourceUnitTest {
             st.execute("CREATE TABLE operation_schema (version INTEGER)");
             st.execute("CREATE TABLE operations (id TEXT, request_key TEXT, body BLOB)");
         }
-        assertThatThrownBy(() -> new OperationsTableSource(emptySchemaDb).forEachRow(r -> { }))
+        assertThatThrownBy(() -> new OperationsTableSource(emptySchemaDb).forEachRow(_ -> { }))
             .isInstanceOf(SourceUnusableException.class)
             .satisfies(ex -> assertThat(((SourceUnusableException) ex).problem()).isEqualTo(Problem.UNSUPPORTED_SCHEMA));
+
+        // LegacyDirectory.fingerprints rejects non-regular directory entries masquerading as a journal file
+        Path badDir = Files.createDirectories(tempDir.resolve("bad-journal-dir"));
+        Files.createDirectory(badDir.resolve("operations.sqlite"));
+        LegacyDirectory legacyDir = new LegacyDirectory(badDir);
+        assertThatThrownBy(legacyDir::fingerprints)
+            .isInstanceOf(SourceUnusableException.class)
+            .satisfies(ex -> assertThat(((SourceUnusableException) ex).problem()).isEqualTo(Problem.UNREADABLE));
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3596")
+    @Test
+    @org.junit.jupiter.api.Tag("fs-links")
+    @DisplayName("LegacyDirectory.fingerprints refuses symbolic-link journal files before hashing")
+    void legacyDirectoryFingerprintsRefusesSymlinkedJournalFile(@TempDir Path tempDir) throws Exception {
+        Path externalSecret = Files.writeString(tempDir.resolve("outside.sqlite"), "external-bytes");
+        Path legacyDirPath = Files.createDirectories(tempDir.resolve("linked-journal-dir"));
+        Files.createSymbolicLink(legacyDirPath.resolve("operations.sqlite"), externalSecret);
+
+        LegacyDirectory legacyDir = new LegacyDirectory(legacyDirPath);
+        assertThatThrownBy(legacyDir::fingerprints)
+            .isInstanceOf(SourceUnusableException.class)
+            .satisfies(ex -> assertThat(((SourceUnusableException) ex).problem()).isEqualTo(Problem.UNREADABLE));
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3597")
+    @Test
+    @DisplayName("SqliteFile resolves normalized filename and rejects regular or linked sidecars when opened via a dot path")
+    void sqliteFileResolvesNormalizedFilenameAndRejectsSidecarsViaDotPath(@TempDir Path tempDir) throws Exception {
+        Path dbPath = tempDir.resolve("dot-check.sqlite");
+        try (Connection c = DriverManager.getConnection("jdbc:sqlite:" + dbPath.toAbsolutePath().toString().replace('\\', '/'));
+             Statement st = c.createStatement()) {
+            st.execute("CREATE TABLE items (id TEXT)");
+        }
+        Path dotPath = dbPath.resolve(".");
+        try (SqliteFile sf = SqliteFile.openReadOnly(dotPath)) {
+            assertThat(sf.name()).isEqualTo("dot-check.sqlite");
+            assertThat(sf.columnsOf("items")).contains("id");
+        }
+
+        for (String suffix : List.of("-wal", "-journal", "-shm")) {
+            Path sidecar = tempDir.resolve("dot-check.sqlite" + suffix);
+            Files.writeString(sidecar, "pending", StandardCharsets.UTF_8);
+            try {
+                assertThatThrownBy(() -> {
+                    try (SqliteFile opened = SqliteFile.openReadOnly(dotPath)) {
+                        org.assertj.core.api.Assertions.fail("Expected openReadOnly to reject non-quiescent database %s, got %s", dotPath, opened.name());
+                    }
+                })
+                    .isInstanceOf(SourceUnusableException.class)
+                    .satisfies(ex -> {
+                        SourceUnusableException sue = (SourceUnusableException) ex;
+                        assertThat(sue.problem()).isEqualTo(Problem.NOT_QUIESCENT);
+                        assertThat(sue.getMessage()).contains("dot-check.sqlite").contains(suffix);
+                    });
+            } finally {
+                Files.deleteIfExists(sidecar);
+            }
+        }
+
+        Path externalDir = Files.createDirectories(tempDir.resolve("external-sidecar"));
+        Path linkedSidecar = createDirectoryLink(tempDir.resolve("dot-check.sqlite-wal"), externalDir);
+        try {
+            assertThatThrownBy(() -> {
+                try (SqliteFile opened = SqliteFile.openReadOnly(dotPath)) {
+                    org.assertj.core.api.Assertions.fail("Expected openReadOnly to reject linked sidecar %s, got %s", dotPath, opened.name());
+                }
+            })
+                .isInstanceOf(SourceUnusableException.class)
+                .satisfies(ex -> assertThat(((SourceUnusableException) ex).problem()).isEqualTo(Problem.NOT_QUIESCENT));
+        } finally {
+            Files.deleteIfExists(linkedSidecar);
+        }
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3598")
+    @Test
+    @org.junit.jupiter.api.Tag("fs-links")
+    @DisplayName("SqliteFile rejects symlinked and dangling symlinked sidecars when opened via a dot path")
+    void sqliteFileRejectsSymlinkedAndDanglingSidecarsViaDotPath(@TempDir Path tempDir) throws Exception {
+        Path dbPath = tempDir.resolve("dot-symlink.sqlite");
+        try (Connection c = DriverManager.getConnection("jdbc:sqlite:" + dbPath.toAbsolutePath().toString().replace('\\', '/'));
+             Statement st = c.createStatement()) {
+            st.execute("CREATE TABLE items (id TEXT)");
+        }
+        Path dotPath = dbPath.resolve(".");
+
+        Path externalTarget = Files.writeString(tempDir.resolve("outside-sidecar"), "data", StandardCharsets.UTF_8);
+        Path symlinkWal = Files.createSymbolicLink(tempDir.resolve("dot-symlink.sqlite-wal"), externalTarget);
+        try {
+            assertThatThrownBy(() -> {
+                try (SqliteFile opened = SqliteFile.openReadOnly(dotPath)) {
+                    org.assertj.core.api.Assertions.fail("Expected openReadOnly to reject symlinked WAL sidecar %s, got %s", dotPath, opened.name());
+                }
+            })
+                .isInstanceOf(SourceUnusableException.class)
+                .satisfies(ex -> assertThat(((SourceUnusableException) ex).problem()).isEqualTo(Problem.NOT_QUIESCENT));
+        } finally {
+            Files.deleteIfExists(symlinkWal);
+        }
+
+        Path danglingJournal = Files.createSymbolicLink(tempDir.resolve("dot-symlink.sqlite-journal"), tempDir.resolve("missing-target"));
+        try {
+            assertThatThrownBy(() -> {
+                try (SqliteFile opened = SqliteFile.openReadOnly(dotPath)) {
+                    org.assertj.core.api.Assertions.fail("Expected openReadOnly to reject dangling journal symlink %s, got %s", dotPath, opened.name());
+                }
+            })
+                .isInstanceOf(SourceUnusableException.class)
+                .satisfies(ex -> assertThat(((SourceUnusableException) ex).problem()).isEqualTo(Problem.NOT_QUIESCENT));
+        } finally {
+            Files.deleteIfExists(danglingJournal);
+        }
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3599")
+    @Test
+    @DisplayName("SqliteFile opens databases whose path contains percent and fragment characters via URI encoding")
+    void sqliteFileOpensPathsWithUriSpecialCharacters(@TempDir Path tempDir) throws Exception {
+        Path specialDir = Files.createDirectories(tempDir.resolve("dir%25#frag"));
+        Path dbPath = specialDir.resolve("legacy#1%20.sqlite");
+        try (Connection c = DriverManager.getConnection("jdbc:sqlite:" + dbPath.toUri().toASCIIString());
+             Statement st = c.createStatement()) {
+            st.execute("CREATE TABLE items (id TEXT)");
+        }
+        try (SqliteFile sf = SqliteFile.openReadOnly(dbPath)) {
+            assertThat(sf.name()).isEqualTo("legacy#1%20.sqlite");
+            assertThat(sf.columnsOf("items")).contains("id");
+        }
     }
 }

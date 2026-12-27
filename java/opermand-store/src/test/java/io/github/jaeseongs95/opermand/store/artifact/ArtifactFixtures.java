@@ -53,7 +53,7 @@ final class ArtifactFixtures {
         return upload(size, new PosixRemotePath("/tmp/upload.bin"), new TargetId("alpha"));
     }
 
-    /** An upload bound to {@code path} on {@code target}, expiring after the 10 minute staging time. */
+    /** An upload bound to {@code path} on {@code target}, expiring after the 10-minute staging time. */
     ArtifactSpec upload(long size, RemotePath path, TargetId target) {
         return new ArtifactSpec(ArtifactDirection.UPLOAD, new FileName("한글.bin"), size, new ArtifactOrigin.Transfer(),
             new ArtifactDestination.Assigned(path, target, revision, BindingKind.BOUND), OverwriteMode.REPLACE, Elevation.NONE, UploadProtocol.MCP_JSON_V1,
@@ -84,8 +84,8 @@ final class ArtifactFixtures {
 
     /** The id of a successful reservation; any refusal fails the test. */
     ArtifactId reservedId(ArtifactReservation reservation) {
-        if (reservation instanceof ArtifactReservation.Reserved reserved) {
-            return reserved.id();
+        if (reservation instanceof ArtifactReservation.Reserved(ArtifactId id)) {
+            return id;
         }
         throw new AssertionError("The reservation was refused: " + reservation);
     }

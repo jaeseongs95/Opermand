@@ -1,11 +1,12 @@
 import { API_ERROR_CODE, RELEASE_CHECK_STATUS, apiRequest, getSessionSeq, probeSession, signOut } from './assets/api.js';
-import { ADMIN_AUTH_MODE, clearToasts, createLoadingState, el, makeReloadButton, runLocked, showToast } from './assets/dom.js';
+import { isSafeHttpOrRelativeUrl, ADMIN_AUTH_MODE, ALERT_TONE, clearToasts, createLoadingState, el, makeReloadButton, runLocked, showToast } from './assets/dom.js';
 import {
   UI_LOCALE,
   UI_THEME,
   detectBrowserLang,
   getLang,
   getLangPreference,
+  getThemePreference,
   setLangPreference,
   t,
 } from './assets/i18n.js';
@@ -74,6 +75,15 @@ function syncLangSelect(selectEl) {
   selectEl.setAttribute('aria-label', t('languageLabel', {}, activeLang));
 }
 
+/**
+ * @param {{
+ *   __error?: boolean,
+ *   updateAvailable?: boolean,
+ *   latestVersion?: string,
+ *   currentVersion?: string,
+ *   status?: string,
+ * } | null} ver
+ */
 function renderVersionBadge(ver) {
   const updatesLink = document.querySelector('.sidebar nav a[data-nav-path="/updates"]');
   if (!currentSession?.authenticated || !ver) {
@@ -248,7 +258,7 @@ function applyChromeTranslations() {
 }
 
 function applyPreferences() {
-  const theme = localStorage.getItem('opermand.theme') || UI_THEME.SYSTEM;
+  const theme = getThemePreference();
   if (theme === UI_THEME.LIGHT || theme === UI_THEME.DARK) {
     document.documentElement.dataset.theme = theme;
   } else {
@@ -263,6 +273,9 @@ function localizedAuthMode(mode, lang = getLang()) {
   return mode || '';
 }
 
+/**
+ * @param {any} session
+ */
 function updateChrome(session) {
   currentSession = session;
   if (session?.mode) {
@@ -270,7 +283,7 @@ function updateChrome(session) {
   }
   brandName.textContent = session?.bridgeDisplayName || 'Opermand';
   brandTarget.textContent = session?.targetDisplayName || '';
-  if (session?.sourceUrl) {
+  if (session?.sourceUrl && isSafeHttpOrRelativeUrl(session.sourceUrl)) {
     sourceOfferLink.href = session.sourceUrl;
   }
   const authed = Boolean(session?.authenticated);
@@ -308,21 +321,31 @@ async function refreshReconciliationBanner(isStale = () => false, signal = undef
     renderReconciliationBanner(rec);
   } catch (err) {
     if (err?.name === 'AbortError' || isStale() || seq !== recBannerSeq) return;
+    console.warn?.('Failed to refresh reconciliation banner:', err);
     lastReconciliationData = null;
     reconciliationBanner.hidden = true;
     updateUnknownBadge(null);
   }
 }
 
+let versionSeq = 0;
+
 async function refreshVersion(force = false) {
+  const seq = ++versionSeq;
   if (!currentSession?.authenticated) {
     return;
   }
   try {
     const ver = await apiRequest(`/api/version${force ? '?refresh=1' : ''}`);
+    if (seq !== versionSeq || !currentSession?.authenticated) {
+      return;
+    }
     lastVersionData = ver;
     renderVersionBadge(ver);
   } catch {
+    if (seq !== versionSeq || !currentSession?.authenticated) {
+      return;
+    }
     lastVersionData = { __error: true };
     renderVersionBadge(lastVersionData);
   }
@@ -383,6 +406,7 @@ async function renderCurrentRoute({ moveFocus = false } = {}) {
       hasError: search.has('error'),
       onAuthenticated: async () => {
         const authSeq = getSessionSeq();
+        /** @type {any} */
         const refreshed = await probeSession({ force: true });
         if (isStale() || authSeq !== getSessionSeq()) {
           return;
@@ -514,71 +538,8 @@ function navigate(path, { moveFocus = true } = {}) {
   void renderCurrentRoute({ moveFocus });
 }
 
-document.addEventListener('click', ev => {
-  const anchor = ev.target?.closest?.('a[data-nav-path]');
-  if (!anchor || ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) {
-    return;
-  }
-  ev.preventDefault();
-  navigate(anchor.getAttribute('data-nav-path'), { moveFocus: true });
-});
-
-globalThis.addEventListener('popstate', () => {
-  void renderCurrentRoute({ moveFocus: true });
-});
-
-globalThis.addEventListener('languagechange', () => {
-  if (topbarLang?.disabled) {
-    return;
-  }
-  if (getLangPreference() === UI_LOCALE.AUTO) {
-    void renderCurrentRoute({ moveFocus: false });
-  }
-});
-
 let lastHiddenAt = 0;
-globalThis.addEventListener('pageshow', ev => {
-  if (ev.persisted) {
-    lastHiddenAt = 0;
-    void bootstrap();
-  }
-});
-document.addEventListener('visibilitychange', () => {
-  if (document.hidden) {
-    lastHiddenAt = Date.now();
-    return;
-  }
-  if (!currentSession?.authenticated || !lastHiddenAt || Date.now() - lastHiddenAt < 30000) {
-    return;
-  }
-  lastHiddenAt = 0;
-  const seq = getSessionSeq();
-  void probeSession()
-    .then(refreshed => {
-      if (seq !== getSessionSeq()) {
-        return;
-      }
-      const wasAuthed = Boolean(currentSession?.authenticated);
-      updateChrome(refreshed);
-      if (wasAuthed && !refreshed?.authenticated) {
-        void renderCurrentRoute({ moveFocus: false });
-      }
-    })
-    .catch(err => {
-      console.warn('Session refresh probe failed:', err);
-    });
-});
-
-if (topbarLang) {
-  topbarLang.addEventListener('change', () => {
-    if (topbarLang.disabled) {
-      return;
-    }
-    clearToasts();
-    setLangPreference(topbarLang.value);
-    void renderCurrentRoute({ moveFocus: false });
-  });
-}
+let listenersAbortController = null;
 
 async function handleSignOut(triggerBtn) {
   await runLocked(triggerBtn, async () => {
@@ -586,7 +547,7 @@ async function handleSignOut(triggerBtn) {
     try {
       await signOut();
     } catch (err) {
-      showToast(err?.message || t('signOutFailed'), 'error', 4500);
+      showToast(err?.message || t('signOutFailed'), ALERT_TONE.ERROR, 4500);
       return;
     }
     const postOutSeq = getSessionSeq();
@@ -594,13 +555,90 @@ async function handleSignOut(triggerBtn) {
     if (postOutSeq !== getSessionSeq()) {
       return;
     }
+    if (refreshed?.authenticated) {
+      updateChrome(refreshed);
+      showToast(t('signOutFailed'), ALERT_TONE.ERROR, 4500);
+      return;
+    }
     updateChrome(refreshed);
     navigate('/signed-out', { moveFocus: true });
   });
 }
 
-logoutBtn?.addEventListener('click', () => void handleSignOut(logoutBtn));
-logoutBtnMobile?.addEventListener('click', () => void handleSignOut(logoutBtnMobile));
+function bindAppListeners() {
+  dispose();
+  listenersAbortController = new AbortController();
+  const { signal } = listenersAbortController;
+
+  document.addEventListener('click', ev => {
+    const anchor = ev.target?.closest?.('a[data-nav-path]');
+    if (!anchor || ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) {
+      return;
+    }
+    ev.preventDefault();
+    navigate(anchor.getAttribute('data-nav-path'), { moveFocus: true });
+  }, { signal });
+
+  globalThis.addEventListener('popstate', () => {
+    void renderCurrentRoute({ moveFocus: true });
+  }, { signal });
+
+  globalThis.addEventListener('languagechange', () => {
+    if (topbarLang?.disabled) {
+      return;
+    }
+    if (getLangPreference() === UI_LOCALE.AUTO) {
+      void renderCurrentRoute({ moveFocus: false });
+    }
+  }, { signal });
+
+  globalThis.addEventListener('pageshow', ev => {
+    if (ev.persisted) {
+      lastHiddenAt = 0;
+      void bootstrap();
+    }
+  }, { signal });
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      lastHiddenAt = Date.now();
+      return;
+    }
+    if (!currentSession?.authenticated || !lastHiddenAt || Date.now() - lastHiddenAt < 30000) {
+      return;
+    }
+    lastHiddenAt = 0;
+    const seq = getSessionSeq();
+    void probeSession()
+      .then(refreshed => {
+        if (seq !== getSessionSeq()) {
+          return;
+        }
+        const wasAuthed = Boolean(currentSession?.authenticated);
+        updateChrome(refreshed);
+        if (wasAuthed && !refreshed?.authenticated) {
+          void renderCurrentRoute({ moveFocus: false });
+        }
+      })
+      .catch(err => {
+        console.warn('Session refresh probe failed:', err);
+      });
+  }, { signal });
+
+  if (topbarLang) {
+    topbarLang.addEventListener('change', () => {
+      if (topbarLang.disabled) {
+        return;
+      }
+      clearToasts();
+      setLangPreference(topbarLang.value);
+      void renderCurrentRoute({ moveFocus: false });
+    }, { signal });
+  }
+
+  logoutBtn?.addEventListener('click', () => void handleSignOut(logoutBtn), { signal });
+  logoutBtnMobile?.addEventListener('click', () => void handleSignOut(logoutBtnMobile), { signal });
+}
 
 function renderReloadRequiredView(root) {
   root.replaceChildren(
@@ -652,4 +690,18 @@ async function bootstrap() {
   await renderCurrentRoute({ moveFocus: false });
 }
 
-void bootstrap();
+export function dispose() {
+  routeAbortController?.abort();
+  routeAbortController = null;
+  listenersAbortController?.abort();
+  listenersAbortController = null;
+}
+
+export async function bootApp() {
+  bindAppListeners();
+  await bootstrap();
+}
+
+if (!globalThis.__OPERMAND_MANUAL_BOOT__) {
+  void bootApp();
+}

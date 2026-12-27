@@ -38,7 +38,10 @@ import io.github.jaeseongs95.opermand.domain.target.ProfileAlias;
 import io.github.jaeseongs95.opermand.domain.target.TargetRevision;
 import io.github.jaeseongs95.opermand.domain.text.CommandText;
 import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class OperationExpiryTest {
 
     private static final Instant NOW = Instant.parse("2026-11-17T00:05:00Z");
@@ -46,6 +49,7 @@ class OperationExpiryTest {
     private static final Sha256Digester DIGESTER = new Sha256Digester();
     private static final OperationId OP_ID = new OperationId("c".repeat(48));
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4050")
     @Test
     @DisplayName("expireIfDue returns false when missing, not pre-dispatch, before deadline, or version-conflicted, and rethrows other refusals")
     void expireIfDueCoversAllGuardAndConflictBranches() {
@@ -59,11 +63,12 @@ class OperationExpiryTest {
         when(journal.find(OP_ID)).thenReturn(Optional.empty());
         assertThat(expiry.expireIfDue(OP_ID)).isFalse();
 
+        CommandInput idCommand = new CommandInput(new CommandText("id"), new Utf8Text(""), new Utf8Text(""));
+
         // 2. Pre-dispatch but deadline not reached
         NewOperation futureSpec = NewOperation.of(DIGESTER, new RequestKey("exp-future-key-12345"), new OwnerId("owner"),
             new TargetId("linux-1"), new TargetRevision(DIGESTER.digestUtf8("rev")), new ProfileAlias("rw"),
-            new CommandInput(new CommandText("id"), new Utf8Text(""), new Utf8Text("")),
-            new ConflictKey.None(), new Deadline.At(NOW.plusSeconds(60)));
+            idCommand, new ConflictKey.None(), new Deadline.At(NOW.plusSeconds(60)));
         Operation notDue = Operation.admit(futureSpec, OP_ID, NOW, Admission.of(DecisionReason.NO_MATCHING_RULE, futureSpec.kind(), 0L));
         when(journal.find(OP_ID)).thenReturn(Optional.of(notDue));
         assertThat(expiry.expireIfDue(OP_ID)).isFalse();
@@ -71,8 +76,7 @@ class OperationExpiryTest {
         // 3. Past deadline, but already STARTING (not pre-dispatch)
         NewOperation dueSpec = NewOperation.of(DIGESTER, new RequestKey("exp-due-key-12345678"), new OwnerId("owner"),
             new TargetId("linux-1"), new TargetRevision(DIGESTER.digestUtf8("rev")), new ProfileAlias("rw"),
-            new CommandInput(new CommandText("id"), new Utf8Text(""), new Utf8Text("")),
-            new ConflictKey.None(), new Deadline.At(NOW.minusSeconds(10)));
+            idCommand, new ConflictKey.None(), new Deadline.At(NOW.minusSeconds(10)));
         Operation duePending = Operation.admit(dueSpec, OP_ID, NOW.minusSeconds(30), Admission.of(DecisionReason.NO_MATCHING_RULE, dueSpec.kind(), 0L));
         Operation starting = duePending.enqueue(new StartAuthority.Owner(), NOW.minusSeconds(20)).claim(NOW.minusSeconds(15));
         when(journal.find(OP_ID)).thenReturn(Optional.of(starting));

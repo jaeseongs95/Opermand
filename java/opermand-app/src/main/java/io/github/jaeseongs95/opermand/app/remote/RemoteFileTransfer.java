@@ -13,7 +13,7 @@ public interface RemoteFileTransfer {
     /** Reads the file of the request into {@code sink}. It changes nothing on the target. */
     DownloadResult download(DownloadRequest request, PayloadSink sink, ExecutionControl control);
 
-    /** Sets the permission bits; a target that cannot answers {@link PermissionResult.Unsupported} without calling SFTP. */
+    /** Sets the permission bits; a target that cannot set them answers {@link PermissionResult.Unsupported} without calling SFTP. */
     PermissionResult applyPermissions(PermissionRequest request, ExecutionControl control);
 
     /** Runs the probe of the plan and says whether elevated file work is allowed. */

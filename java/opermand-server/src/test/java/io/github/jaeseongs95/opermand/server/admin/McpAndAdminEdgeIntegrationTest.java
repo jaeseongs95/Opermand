@@ -14,6 +14,7 @@ import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 import io.modelcontextprotocol.json.McpJsonMapper;
 import io.modelcontextprotocol.json.jackson3.JacksonMcpJsonMapper;
@@ -120,6 +121,8 @@ import io.github.jaeseongs95.opermand.web.mcp.UiToolDefinitions;
 import io.github.jaeseongs95.opermand.web.presentation.OperationViewPresenter;
 import io.github.jaeseongs95.opermand.web.security.AdminPrincipal;
 import io.github.jaeseongs95.opermand.web.security.BearerTokenAuthenticationProvider;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * Comprehensive integration test covering all 9 MCP Apps {@code show-*} / {@code ui-*} tools,
@@ -127,6 +130,7 @@ import io.github.jaeseongs95.opermand.web.security.BearerTokenAuthenticationProv
  * {@code desktop-status/observe/input/close}, Admin outputs/source/history/capacity/policy edge cases,
  * {@link DirectTransferService} conflict/replay paths, and {@link OperationViewPresenter} outcome variants.
  */
+@VeridgerKind("INT")
 class McpAndAdminEdgeIntegrationTest {
 
     private static final String MCP_TOKEN = "mcp-cov-token-1234567890";
@@ -145,9 +149,10 @@ class McpAndAdminEdgeIntegrationTest {
     private record Reply(int status, String body) {
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1011")
     @Test
     @DisplayName("Exercises all 9 MCP UI tools, source/download/output/desktop MCP tools, Admin edge routes, DirectTransferService, and OperationViewPresenter")
-    void exercisesFullMcpAndAdminEdgeSurface(@TempDir Path root) throws Exception {
+    void exercisesFullMcpAndAdminEdgeSurface(@TempDir Path root) throws java.io.IOException {
         Path dataDir = root.resolve("data");
         Path profiles = Files.writeString(root.resolve("profiles.toml"), """
             [[profiles]]
@@ -230,6 +235,19 @@ class McpAndAdminEdgeIntegrationTest {
 
             String mcpSessionId = initMcp(mcpHttp);
 
+            // Reject duplicate JSON-RPC keys on POST /mcp (strict duplicate detection on mcpServerJsonMapper).
+            Reply dupKeyReply = mcpHttp.post().uri("/mcp")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + MCP_TOKEN)
+                .header("Mcp-Session-Id", mcpSessionId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .accept(MediaType.APPLICATION_JSON, MediaType.TEXT_EVENT_STREAM)
+                .body("{\"jsonrpc\":\"2.0\",\"id\":1,\"id\":2,\"method\":\"tools/list\",\"params\":{}}")
+                .exchange((_, res) -> new Reply(res.getStatusCode().value(), new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)), true);
+            assertThat(dupKeyReply.status() >= 400 || dupKeyReply.body().contains("\"error\""))
+                .as("duplicate JSON-RPC key must be rejected, got status=%d body=%s", dupKeyReply.status(), dupKeyReply.body())
+                .isTrue();
+            assertThat(dupKeyReply.body()).doesNotContain("\"tools\"");
+
             // ---- 1. MCP submit(source) + Admin GET /api/{id}/source ----
             JsonNode srcSub = mcpCall(mcpHttp, mcpSessionId, "submit", Map.of(
                 "kind", "source",
@@ -272,8 +290,7 @@ class McpAndAdminEdgeIntegrationTest {
 
             // ---- 3. Seed completed command + READY OutputManifest -> MCP observe(includeOutput=true) + ui-read-command-output + Admin GET /api/outputs/{id} ----
             Operation cmdWithOut = seedCompletedCommandWithOutput(
-                intake, journal, claimStore, limits, outputManifests, outputPayloads, digester, clock, writeTx, resolved,
-                "cmd-with-output-0001", "hello output line 1\nline 2\n"
+                intake, journal, claimStore, limits, outputManifests, outputPayloads, digester, clock, writeTx, resolved
             );
             JsonNode obsOut = mcpCall(mcpHttp, mcpSessionId, "observe", Map.of(
                 "id", cmdWithOut.id().value(),
@@ -429,8 +446,10 @@ class McpAndAdminEdgeIntegrationTest {
             assertThatThrownBy(() -> directTransfer.finishUpload(art1.id(), new OwnerId("owner")))
                 .isInstanceOf(RequestRefusedException.class)
                 .extracting(e -> ((RequestRefusedException) e).code()).isEqualTo(ArtifactErrorCode.ARTIFACT_INCOMPLETE);
-            directTransfer.appendChunk(art1.id(), 0, dBytes, dSha, UploadProtocol.MCP_JSON_V1);
-            directTransfer.appendChunk(art1.id(), 0, dBytes, dSha, UploadProtocol.MCP_JSON_V1);
+            var firstChunk = directTransfer.appendChunk(art1.id(), 0, dBytes, dSha, UploadProtocol.MCP_JSON_V1);
+            var secondChunk = directTransfer.appendChunk(art1.id(), 0, dBytes, dSha, UploadProtocol.MCP_JSON_V1);
+            assertThat(firstChunk.id()).isEqualTo(art1.id());
+            assertThat(secondChunk.id()).isEqualTo(art1.id());
             assertThatThrownBy(() -> directTransfer.appendChunk(art1.id(), 0, "different-bytes!!".getBytes(StandardCharsets.UTF_8), null, UploadProtocol.MCP_JSON_V1))
                 .isInstanceOf(RequestRefusedException.class)
                 .extracting(e -> ((RequestRefusedException) e).code()).isEqualTo(ArtifactErrorCode.ARTIFACT_CHUNK_CONFLICT);
@@ -446,7 +465,8 @@ class McpAndAdminEdgeIntegrationTest {
                 new CommandInput(new CommandText("ls"), new Utf8Text(""), new Utf8Text("")),
                 new ConflictKey.None(), new Deadline.At(now.plusSeconds(60))
             ));
-            Operation running = baseCmd.enqueue(new StartAuthority.Owner(), now).claim(now).markRunning(now);
+            Instant at = baseCmd.createdAt();
+            Operation running = baseCmd.enqueue(new StartAuthority.Owner(), at).claim(at).markRunning(at);
             ExecutionOutcome richOutcome = new ExecutionOutcome(
                 ExecutionReason.DEADLINE,
                 RemoteState.EXITED,
@@ -464,11 +484,11 @@ class McpAndAdminEdgeIntegrationTest {
                 List.of("timed out"),
                 new CompletionEvidence.NoEvidence()
             );
-            Operation settledRich = running.settle(richOutcome, now);
+            Operation settledRich = running.settle(richOutcome, at);
             assertThat(presenter.presentAdminOperationView(settledRich, false, null).execution()).isNotNull();
             assertThat(presenter.presentAdminOperationView(settledRich, false, null).execution().signal()).isEqualTo("TERM");
 
-            Operation refusedOp = baseCmd.refuseBeforeDispatch(DispatchFailure.refused(DispatchReason.POLICY_DENIED, DispatchStage.POLICY_GUARD), now);
+            Operation refusedOp = baseCmd.refuseBeforeDispatch(DispatchFailure.refused(DispatchReason.POLICY_DENIED, DispatchStage.POLICY_GUARD), at);
             assertThat(presenter.presentOperation(refusedOp, false, null).diagnostic().policyReason()).isEqualTo("POLICY_DENIED");
 
             // ---- 10. Extended PublicToolDefinitions, UiToolDefinitions, AdminSystemController, FileTransferAdminController, HistoryAdminController edge coverage ----
@@ -489,7 +509,7 @@ class McpAndAdminEdgeIntegrationTest {
         Digester digester,
         Operation cmdWithOut,
         Operation completedDl
-    ) throws Exception {
+    ) throws java.io.IOException {
         OwnerId ownerA = new OwnerId("owner");
         OwnerId ownerB = new OwnerId("other-owner");
         byte[] payload = "direct-edge-payload-1234".getBytes(StandardCharsets.UTF_8);
@@ -592,10 +612,16 @@ class McpAndAdminEdgeIntegrationTest {
         var tailPage = directTransfer.readDownloadPage(completedDl.id(), partialPage.nextOffset(), 1024);
         assertThat(tailPage.eof()).isTrue();
 
-        assertThatThrownBy(() -> directTransfer.requireVerifiedDownload(completedDl.id(), ownerB))
-            .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(RequestErrorCode.OPERATION_NOT_FOUND));
-        assertThatThrownBy(() -> directTransfer.requireVerifiedDownload(cmdWithOut.id(), ownerA))
-            .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(ArtifactErrorCode.ARTIFACT_NOT_READY));
+        assertThatThrownBy(() -> {
+            try (DirectTransferService.VerifiedDownload unexpected = directTransfer.requireVerifiedDownload(completedDl.id(), ownerB)) {
+                assertThat(unexpected).isNull();
+            }
+        }).isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(RequestErrorCode.OPERATION_NOT_FOUND));
+        assertThatThrownBy(() -> {
+            try (DirectTransferService.VerifiedDownload unexpected = directTransfer.requireVerifiedDownload(cmdWithOut.id(), ownerA)) {
+                assertThat(unexpected).isNull();
+            }
+        }).isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(ArtifactErrorCode.ARTIFACT_NOT_READY));
         try (DirectTransferService.VerifiedDownload verified = directTransfer.requireVerifiedDownload(completedDl.id(), ownerA)) {
             assertThat(verified.artifact().spec().fileName().value()).isEqualTo("mcp-dl.txt");
         }
@@ -623,7 +649,16 @@ class McpAndAdminEdgeIntegrationTest {
         Digester digester,
         String existingTransferId
     ) {
-        // submit validation & idempotent replay / conflict / default-target resolution
+        TestingAuthenticationToken mcpAuth = new TestingAuthenticationToken(
+            new io.github.jaeseongs95.opermand.domain.id.OwnerId("owner"), null, io.github.jaeseongs95.opermand.web.security.McpSecurityConfiguration.ROLE_MCP
+        );
+        mcpAuth.setAuthenticated(true);
+        SecurityContext mcpCtx = SecurityContextHolder.createEmptyContext();
+        mcpCtx.setAuthentication(mcpAuth);
+        SecurityContext prevCtx = SecurityContextHolder.getContext();
+        SecurityContextHolder.setContext(mcpCtx);
+        try {
+            // submit validation & idempotent replay / conflict / default-target resolution
         assertThat(invokeTool(pubSpecs, "submit", Map.of(
             "kind", "bogus", "operationKey", "pub-err-kind-00001", "expectedTargetRevision", revHex
         )).path("error").path("code").asString()).isEqualTo("INVALID_OPERATION_INPUT");
@@ -771,6 +806,9 @@ class McpAndAdminEdgeIntegrationTest {
             "sessionId", closedSessionId, "epoch", closedEpoch, "requestKey", "desk-stale-req-1",
             "frameId", "f1", "geometryRevision", 1, "sequence", 1, "actions", List.of(Map.of("type", "text", "text", "a"))
         )).path("error").path("code").asString()).isEqualTo("DESKTOP_STALE_LEASE");
+        } finally {
+            SecurityContextHolder.setContext(prevCtx);
+        }
     }
 
     private static void verifyUiToolEdgePaths(
@@ -936,15 +974,20 @@ class McpAndAdminEdgeIntegrationTest {
         assertThat(adminPost(adminHttp, "/api/command-policy/review", ownerAuth,
             "{\"expectedRevision\":0,\"policy\":{\"targets\":[{\"targetId\":\"default\",\"targetConnection\":\"" + connHex + "\",\"profile\":\"alpha_rw\",\"os\":\"linux\",\"commands\":[\"ls\"],\"deniedCommands\":[\"rm\"],\"automaticUploads\":true,\"automaticDownloads\":false,\"automaticSudo\":false,\"testServer\":false,\"sourceExecutionContract\":\"python-source-v1\"}]}}")
             .status()).isEqualTo(200);
-        assertThat(adminPost(adminHttp, "/api/command-policy/review", ownerAuth,
-            "{\"expectedRevision\":0,\"policy\":{\"targets\":[{\"targetId\":\"default\",\"targetConnection\":\"" + connHex + "\",\"profile\":\"alpha_rw\",\"os\":\"windows\",\"commands\":[\"dir\"],\"sourceExecutionContract\":\"none\"}]}}")
-            .status()).isIn(200, 400);
+        Reply bareWindowsCmd = adminPost(adminHttp, "/api/command-policy/review", ownerAuth,
+            "{\"expectedRevision\":0,\"policy\":{\"targets\":[{\"targetId\":\"default\",\"targetConnection\":\"" + connHex + "\",\"profile\":\"alpha_rw\",\"os\":\"windows\",\"commands\":[\"dir\"],\"sourceExecutionContract\":\"none\"}]}}");
+        assertThat(bareWindowsCmd.status()).isEqualTo(400);
+        assertThat(bareWindowsCmd.body()).contains("INVALID_OPERATION_INPUT");
+        Reply validWindowsCmd = adminPost(adminHttp, "/api/command-policy/review", ownerAuth,
+            "{\"expectedRevision\":0,\"policy\":{\"targets\":[{\"targetId\":\"default\",\"targetConnection\":\"" + connHex + "\",\"profile\":\"alpha_rw\",\"os\":\"windows\",\"commands\":[\"cmd.exe\"],\"sourceExecutionContract\":\"none\"}]}}");
+        assertThat(validWindowsCmd.status()).isEqualTo(200);
+        assertThat(validWindowsCmd.body()).contains("\"reviewToken\"", "\"cmd.exe\"", "\"os\":\"windows\"");
 
         // Maintenance release invalid X-Maintenance-Compare-Required header -> 400
         Reply badCompare = adminHttp.post().uri("/api/maintenance/release")
             .header(HttpHeaders.AUTHORIZATION, ownerAuth)
             .header("X-Maintenance-Compare-Required", "2")
-            .exchange((req, res) -> new Reply(res.getStatusCode().value(), new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)), true);
+            .exchange((_, res) -> new Reply(res.getStatusCode().value(), new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)), true);
         assertThat(badCompare.status()).isEqualTo(400);
 
         // History edge filters: invalid target, overlong q, negative/non-numeric from, future from, past to, valid cursor, state, q match variants
@@ -1034,18 +1077,17 @@ class McpAndAdminEdgeIntegrationTest {
         Digester digester,
         Clock clock,
         TransactionTemplate writeTx,
-        ResolvedTarget resolved,
-        String key,
-        String outputText
+        ResolvedTarget resolved
     ) {
+        String outputText = "hello output line 1\nline 2\n";
         Operation op = intake.submit(NewOperation.of(
-            digester, new RequestKey(key), new OwnerId("owner"),
+            digester, new RequestKey("cmd-with-output-0001"), new OwnerId("owner"),
             resolved.target().id(), resolved.revision(), resolved.target().writeProfile(),
             new CommandInput(new CommandText("echo out"), new Utf8Text(""), new Utf8Text("")),
             new ConflictKey.None(), new Deadline.None()
         ));
         Instant now = clock.instant();
-        Operation settled = writeTx.execute(tx -> {
+        Operation settled = writeTx.execute(_ -> {
             Operation s1 = journal.save(op.enqueue(new StartAuthority.Owner(), now), op.version());
             Operation s2 = ((ClaimResult.Claimed) claimStore.claim(s1.id(), s1.version(), limits, now)).operation();
             Operation s3 = journal.save(s2.markRunning(now), s2.version());
@@ -1054,11 +1096,11 @@ class McpAndAdminEdgeIntegrationTest {
         byte[] textBytes = outputText.getBytes(StandardCharsets.UTF_8);
         byte[] jsonBytes = ("{\"text\":\"" + outputText.replace("\n", "\\n") + "\"}").getBytes(StandardCharsets.UTF_8);
         OutputBinding binding = new OutputBinding(settled.id(), new OutputTarget.Bound(resolved.target().id(), resolved.revision()));
-        OutputReservation.Reserved res = (OutputReservation.Reserved) writeTx.execute(tx ->
+        OutputReservation.Reserved res = (OutputReservation.Reserved) writeTx.execute(_ ->
             manifests.reserve(binding, textBytes.length + jsonBytes.length, now, payloads.usable())
         );
         OutputFormats formats = payloads.finish(res.id(), jsonBytes, textBytes);
-        writeTx.executeWithoutResult(tx -> manifests.markReady(res.id(), formats, textBytes.length + jsonBytes.length));
+        writeTx.executeWithoutResult(_ -> manifests.markReady(res.id(), formats, textBytes.length + jsonBytes.length));
         return settled;
     }
 
@@ -1097,7 +1139,7 @@ class McpAndAdminEdgeIntegrationTest {
         );
         record Seeded(Operation operation, ArtifactReservation.Reserved reserved) {
         }
-        Seeded seeded = writeTx.execute(tx -> {
+        Seeded seeded = writeTx.execute(_ -> {
             Operation s1 = journal.save(op.enqueue(new StartAuthority.Owner(), now), op.version());
             Operation s2 = ((ClaimResult.Claimed) claimStore.claim(s1.id(), s1.version(), limits, now)).operation();
             Operation s3 = journal.save(s2.markRunning(now), s2.version());
@@ -1106,7 +1148,7 @@ class McpAndAdminEdgeIntegrationTest {
             return new Seeded(settled, res);
         });
         payloadStore.append(seeded.reserved().id(), 0L, bytes);
-        writeTx.executeWithoutResult(tx -> {
+        writeTx.executeWithoutResult(_ -> {
             registry.append(seeded.reserved().id(), 0, new ChunkDigest(bytes.length, sha256));
             registry.completeDownload(seeded.reserved().id(), sha256);
             registry.attachDownload(seeded.reserved().id(), seeded.operation().id());
@@ -1119,19 +1161,22 @@ class McpAndAdminEdgeIntegrationTest {
             "jsonrpc", "2.0", "id", 1, "method", "initialize",
             "params", Map.of("protocolVersion", "2025-06-18", "capabilities", Map.of(), "clientInfo", Map.of("name", "cov", "version", "1"))
         );
-        String sessionId = mcpHttp.post().uri("/mcp")
-            .header(HttpHeaders.AUTHORIZATION, "Bearer " + MCP_TOKEN)
-            .contentType(MediaType.APPLICATION_JSON)
-            .accept(MediaType.APPLICATION_JSON, MediaType.TEXT_EVENT_STREAM)
-            .body(JSON.writeValueAsString(body))
-            .exchange((req, res) -> res.getHeaders().getFirst("Mcp-Session-Id"), true);
+        String sessionId = Objects.requireNonNull(
+            mcpHttp.post().uri("/mcp")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + MCP_TOKEN)
+                .contentType(MediaType.APPLICATION_JSON)
+                .accept(MediaType.APPLICATION_JSON, MediaType.TEXT_EVENT_STREAM)
+                .body(JSON.writeValueAsString(body))
+                .exchange((_, res) -> res.getHeaders().getFirst("Mcp-Session-Id"), true),
+            "Mcp-Session-Id"
+        );
         mcpHttp.post().uri("/mcp")
             .header(HttpHeaders.AUTHORIZATION, "Bearer " + MCP_TOKEN)
             .header("Mcp-Session-Id", sessionId)
             .contentType(MediaType.APPLICATION_JSON)
             .accept(MediaType.APPLICATION_JSON, MediaType.TEXT_EVENT_STREAM)
             .body("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}")
-            .exchange((req, res) -> res.getStatusCode().value(), true);
+            .exchange((_, res) -> res.getStatusCode().value(), true);
         return sessionId;
     }
 
@@ -1156,7 +1201,7 @@ class McpAndAdminEdgeIntegrationTest {
             .contentType(MediaType.APPLICATION_JSON)
             .accept(MediaType.APPLICATION_JSON, MediaType.TEXT_EVENT_STREAM)
             .body(JSON.writeValueAsString(body))
-            .exchange((req, res) -> new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8), true);
+            .exchange((_, res) -> new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8), true);
         String payload = raw;
         for (String line : raw.split("\n")) {
             if (line.startsWith("data:")) {
@@ -1170,7 +1215,7 @@ class McpAndAdminEdgeIntegrationTest {
     private static Reply adminGet(RestClient client, String path, String auth) {
         return client.get().uri(path)
             .header(HttpHeaders.AUTHORIZATION, auth)
-            .exchange((req, res) -> new Reply(res.getStatusCode().value(), new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)), true);
+            .exchange((_, res) -> new Reply(res.getStatusCode().value(), new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)), true);
     }
 
     private static Reply adminPost(RestClient client, String path, String auth, String body) {
@@ -1178,9 +1223,10 @@ class McpAndAdminEdgeIntegrationTest {
             .header(HttpHeaders.AUTHORIZATION, auth)
             .contentType(MediaType.APPLICATION_JSON)
             .body(body)
-            .exchange((req, res) -> new Reply(res.getStatusCode().value(), new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)), true);
+            .exchange((_, res) -> new Reply(res.getStatusCode().value(), new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)), true);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1012")
     @Test
     @DisplayName("Fails closed when BRIDGE_UI_ENABLED=false, maintenance is active, or non-owner MCP requests owner-scoped resources")
     void blocksUiTicketsAndInteractiveToolsWhenUiDisabledOrInMaintenance(@TempDir Path root) throws Exception {
@@ -1347,7 +1393,7 @@ class McpAndAdminEdgeIntegrationTest {
             byte[] dlBytes = "admin-private-download".getBytes(StandardCharsets.UTF_8);
             Operation adminOwnedDl = seedCompletedDownloadWithOwner(
                 intake, journal, claimStore, limits, artifactRegistry, artifactPayloads, digester, clock, writeTx,
-                directTransfer, resolved, new OwnerId("admin:owner"), "dl-w6-admin-key-0001", dlBytes
+                directTransfer, resolved, new OwnerId("admin:owner"), dlBytes
             );
             JsonNode readOtherDl = mcpCallRaw(mcpHttp, mcpSessionId, "artifact-read", Map.of(
                 "id", adminOwnedDl.id().value(), "offsetBytes", 0, "maxBytes", 1024
@@ -1415,7 +1461,6 @@ class McpAndAdminEdgeIntegrationTest {
         DirectTransferService directTransfer,
         ResolvedTarget resolved,
         OwnerId owner,
-        String requestKey,
         byte[] bytes
     ) {
         RemotePath remotePath = directTransfer.parseRemotePath(resolved, "/tmp/admin-dl-secret.bin");
@@ -1427,7 +1472,7 @@ class McpAndAdminEdgeIntegrationTest {
             new Utf8Text("")
         );
         Operation op = intake.submit(NewOperation.of(
-            digester, new RequestKey(requestKey), owner, resolved.target().id(), resolved.revision(),
+            digester, new RequestKey("dl-w6-admin-key-0001"), owner, resolved.target().id(), resolved.revision(),
             resolved.target().writeProfile(), input, new ConflictKey.None(), new Deadline.None()
         ));
         Digest sha256 = digester.digest(bytes);
@@ -1440,7 +1485,7 @@ class McpAndAdminEdgeIntegrationTest {
             OverwriteMode.REPLACE, Elevation.NONE, UploadProtocol.UNSPECIFIED,
             ArtifactRetention.RELEASABLE, StagingTimes.defaults().download()
         );
-        ArtifactReservation.Reserved res = writeTx.execute(tx -> {
+        ArtifactReservation.Reserved res = writeTx.execute(_ -> {
             Operation s1 = journal.save(op.enqueue(new StartAuthority.Owner(), now), op.version());
             Operation s2 = ((ClaimResult.Claimed) claimStore.claim(s1.id(), s1.version(), limits, now)).operation();
             Operation s3 = journal.save(s2.markRunning(now), s2.version());
@@ -1448,7 +1493,7 @@ class McpAndAdminEdgeIntegrationTest {
             return (ArtifactReservation.Reserved) registry.reserve(artSpec, now, DiskCheck.measure(payloadStore::usable));
         });
         payloadStore.append(res.id(), 0L, bytes);
-        writeTx.executeWithoutResult(tx -> {
+        writeTx.executeWithoutResult(_ -> {
             registry.append(res.id(), 0, new ChunkDigest(bytes.length, sha256));
             registry.completeDownload(res.id(), sha256);
             registry.attachDownload(res.id(), op.id());

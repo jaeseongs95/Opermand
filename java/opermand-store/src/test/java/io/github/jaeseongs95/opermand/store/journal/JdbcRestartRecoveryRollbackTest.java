@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.List;
+import java.util.Objects;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
@@ -18,10 +19,14 @@ import io.github.jaeseongs95.opermand.domain.error.OperationErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
 import io.github.jaeseongs95.opermand.domain.operation.ConflictKey;
 import io.github.jaeseongs95.opermand.domain.operation.Operation;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /** the recovery is one caller-owned transaction (Principles 4.4). This class runs without the slice's own transaction, so that the rollback of the recovery's transaction is the one tested. */
+@VeridgerKind("INT")
 @JournalTest
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
+@org.junit.jupiter.api.parallel.ResourceLock("store-db")
 class JdbcRestartRecoveryRollbackTest {
 
     private final JdbcOperationJournal journal;
@@ -44,16 +49,17 @@ class JdbcRestartRecoveryRollbackTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0697")
     @Test
     @DisplayName("when one stored operation cannot be recovered, none is: the journal is as it was before the recovery")
     void aFailureRollsBackEveryChange() {
         // Two operations that wait for the owner: the recovery expires both (a queued operation would be left alone and could not show a rollback).
-        Operation first = tx.execute(status -> fx.pending(journal, fx.command("first", "alpha", "echo 1", new ConflictKey.None())));
-        Operation second = tx.execute(status -> fx.pending(journal, fx.command("second", "alpha", "echo 2", new ConflictKey.None())));
+        Operation first = tx.execute(_ -> fx.pending(journal, fx.command("first", "alpha", "echo 1", new ConflictKey.None())));
+        Operation second = tx.execute(_ -> fx.pending(journal, fx.command("second", "alpha", "echo 2", new ConflictKey.None())));
         jdbc.update("DELETE FROM operation_command WHERE operation_id = ?", second.id().value());
-        long events = jdbc.queryForObject("SELECT COUNT(*) FROM operation_event", Long.class);
+        long events = Objects.requireNonNull(jdbc.queryForObject("SELECT COUNT(*) FROM operation_event", Long.class));
 
-        assertThatThrownBy(() -> tx.executeWithoutResult(status -> recovery.recoverAfterRestart(JournalFixture.NOW.plusSeconds(60))))
+        assertThatThrownBy(() -> tx.executeWithoutResult(_ -> recovery.recoverAfterRestart(JournalFixture.NOW.plusSeconds(60))))
             .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(OperationErrorCode.INVALID_OPERATION_RECORD));
 
         assertThat(jdbc.queryForList("SELECT state FROM operation", String.class)).containsExactly("PENDING", "PENDING");

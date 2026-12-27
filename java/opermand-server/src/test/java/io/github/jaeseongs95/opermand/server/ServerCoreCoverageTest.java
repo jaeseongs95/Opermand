@@ -59,6 +59,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import org.jspecify.annotations.NonNull;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -67,14 +68,19 @@ import org.springframework.beans.factory.support.BeanDefinitionRegistry;
 import org.springframework.context.annotation.ConditionContext;
 import org.springframework.core.env.Environment;
 import org.springframework.core.io.ResourceLoader;
+import org.springframework.core.type.AnnotationMetadata;
 import org.springframework.mock.env.MockEnvironment;
 import org.springframework.security.oauth2.client.registration.ClientRegistration;
 import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
+@VeridgerKind("INT")
 class ServerCoreCoverageTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1000")
     @Test
     @DisplayName("DesktopWebBridgeConfiguration adapts DesktopAdminHandler outcomes into DesktopActionView")
     void desktopWebBridgeAdaptsOutcome(@TempDir Path tempDir) {
@@ -99,54 +105,7 @@ class ServerCoreCoverageTest {
         ResolvedTarget resolved = ResolvedTarget.of(target, read, write, digester);
         TargetSource targetSource = id -> id.equals(resolved.target().id()) ? new TargetLookup.Found(resolved) : new TargetLookup.NotRegistered(id);
 
-        Map<String, DesktopLeaseRecord> leases = new ConcurrentHashMap<>();
-        DesktopLeaseStore leaseStore = new DesktopLeaseStore() {
-            @Override
-            public Optional<DesktopLeaseRecord> findByOperationKey(RequestKey operationKey) {
-                return leases.values().stream().filter(r -> r.operationKey().equals(operationKey)).findFirst();
-            }
-
-            @Override
-            public Optional<DesktopLeaseRecord> findBySessionId(String sessionId) {
-                return Optional.ofNullable(leases.get(sessionId));
-            }
-
-            @Override
-            public void insert(DesktopLeaseRecord record) {
-                leases.put(record.sessionId(), record);
-            }
-
-            @Override
-            public boolean closeIfOpen(String sessionId, long expectedVersion, Instant closedAt) {
-                DesktopLeaseRecord cur = leases.get(sessionId);
-                if (cur == null || cur.state() != DesktopLeaseState.OPEN || cur.version() != expectedVersion) {
-                    return false;
-                }
-                leases.put(sessionId, new DesktopLeaseRecord(cur.sessionId(), cur.operationKey(), cur.inputDigest(), cur.targetId(),
-                    cur.targetRevision(), cur.backend(), cur.epoch(), DesktopLeaseState.CLOSED, cur.openedAt(), cur.expiresAt(), closedAt, cur.version() + 1L));
-                return true;
-            }
-
-            @Override
-            public boolean expireIfOpen(String sessionId, long expectedVersion, Instant expiredAt) {
-                return false;
-            }
-
-            @Override
-            public int expireAllOpen(Instant expiredAt) {
-                return 0;
-            }
-
-            @Override
-            public List<DesktopLeaseRecord> listOpen() {
-                return List.of();
-            }
-
-            @Override
-            public long countOpen() {
-                return 0;
-            }
-        };
+        DesktopLeaseStore leaseStore = inMemoryLeaseStore();
 
         RfbClientPort fakeRfb = new RfbClientPort() {
             private boolean closed;
@@ -189,7 +148,7 @@ class ServerCoreCoverageTest {
         DesktopSessionCoordinator coordinator = new DesktopSessionCoordinator(
             new DesktopLeaseService(leaseStore, digester, clock),
             targetSource,
-            (req, ctrl) -> new ForwardOpenResult.Opened(new ForwardHandle() {
+            (_, _) -> new ForwardOpenResult.Opened(new ForwardHandle() {
                 @Override
                 public int localPort() {
                     return 45901;
@@ -200,9 +159,9 @@ class ServerCoreCoverageTest {
                     return CleanupState.COMPLETE;
                 }
             }),
-            (h, p, o, c) -> fakeRfb,
+            (_, _, _, _) -> fakeRfb,
             new OwnedForwardRegistry(classifier, clock),
-            new X11PreflightCheck(tempDir, classifier, path -> new X11PreflightCheck.ModeResult.PosixMode(01777)),
+            new X11PreflightCheck(tempDir, classifier, _ -> new X11PreflightCheck.ModeResult.PosixMode(0x3FF)),
             classifier, digester, clock, settings
         );
 
@@ -218,12 +177,14 @@ class ServerCoreCoverageTest {
         coordinator.closeAll();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1001")
     @Test
     @DisplayName("AdminWebConfiguration evaluates OidcModeCondition and builds OIDC ClientRegistrationRepository with and without secret")
     void adminWebOidcConditionAndRegistration() throws Exception {
         AdminWebConfiguration.OidcModeCondition condition = new AdminWebConfiguration.OidcModeCondition();
-        assertThat(condition.matches(conditionContext(new MockEnvironment().withProperty("bridge.admin.auth.mode", "token")), null)).isFalse();
-        assertThat(condition.matches(conditionContext(new MockEnvironment().withProperty("bridge.admin.auth.mode", "oidc")), null)).isTrue();
+        AnnotationMetadata metadata = AnnotationMetadata.introspect(AdminWebConfiguration.class);
+        assertThat(condition.matches(conditionContext(new MockEnvironment().withProperty("bridge.admin.auth.mode", "token")), metadata)).isFalse();
+        assertThat(condition.matches(conditionContext(new MockEnvironment().withProperty("bridge.admin.auth.mode", "oidc")), metadata)).isTrue();
 
         HttpServer oidcServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         try {
@@ -298,6 +259,7 @@ class ServerCoreCoverageTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1002")
     @Test
     @DisplayName("PortalServerApplication resolves startup failure exit codes and cleans up contexts on startup failure")
     void portalServerStartupFailureHandling(@TempDir Path tempDir) throws Exception {
@@ -309,8 +271,11 @@ class ServerCoreCoverageTest {
         assertThat(app.resolveStartupFailureExitCode(tempDir, boom))
             .isEqualTo(ExitCodeRestartRequester.CONFIG_ERROR_EXIT_STATUS);
 
-        assertThatThrownBy(() -> app.launch(new String[] {"--bridge.admin.auth.mode=invalid-mode"}))
-            .isInstanceOf(RuntimeException.class);
+        assertThatThrownBy(() -> {
+            try (PortalServerApplication.RunningPortal unexpected = app.launch(new String[] {"--bridge.admin.auth.mode=invalid-mode"})) {
+                org.assertj.core.api.Assertions.fail("Expected startup to fail, but started on ports " + unexpected.mcpPort() + "/" + unexpected.adminPort());
+            }
+        }).isInstanceOf(RuntimeException.class);
 
         // Parent starts, MCP child starts, Admin child fails -> finally block closes mcp and parent cleanly
         Path sshConfig = tempDir.resolve("ssh.toml");
@@ -333,14 +298,18 @@ class ServerCoreCoverageTest {
             "bridge.admin.token", "admin-secret-token-01234567",
             "spring.datasource.url", "jdbc:h2:mem:portal_cleanup_test;DB_CLOSE_DELAY=-1"
         );
-        assertThatThrownBy(() -> app.start(
-            null,
-            validParentProps,
-            Map.of(McpWebConfiguration.PORT_OVERRIDE_PROPERTY, 0),
-            Map.of(AdminWebConfiguration.PORT_OVERRIDE_PROPERTY, "not-a-number"),
-            null,
-            null
-        )).isInstanceOf(RuntimeException.class);
+        assertThatThrownBy(() -> {
+            try (PortalServerApplication.RunningPortal unexpected = app.start(
+                null,
+                validParentProps,
+                Map.of(McpWebConfiguration.PORT_OVERRIDE_PROPERTY, 0),
+                Map.of(AdminWebConfiguration.PORT_OVERRIDE_PROPERTY, "not-a-number"),
+                null,
+                null
+            )) {
+                org.assertj.core.api.Assertions.fail("Expected startup to fail, but started on ports " + unexpected.mcpPort() + "/" + unexpected.adminPort());
+            }
+        }).isInstanceOf(RuntimeException.class);
 
         // Start cleanly with null extra sources and close twice to verify idempotent RunningPortal.close()
         PortalServerApplication.RunningPortal running = app.start(
@@ -363,8 +332,11 @@ class ServerCoreCoverageTest {
         running.close();
 
         // Null parent properties fails cleanly
-        assertThatThrownBy(() -> app.start(null, null, null, null, null, null))
-            .isInstanceOf(RuntimeException.class);
+        assertThatThrownBy(() -> {
+            try (PortalServerApplication.RunningPortal unexpected = app.start(null, null, null, null, null, null)) {
+                org.assertj.core.api.Assertions.fail("Expected startup to fail, but started on ports " + unexpected.mcpPort() + "/" + unexpected.adminPort());
+            }
+        }).isInstanceOf(RuntimeException.class);
 
         // WebServerFactoryCustomizers use configured BridgeProperties port when override property is absent
         io.github.jaeseongs95.opermand.server.config.BridgeProperties props =
@@ -383,6 +355,7 @@ class ServerCoreCoverageTest {
         assertThat(adminFactory.getPort()).isEqualTo(39202);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1003")
     @Test
     @DisplayName("PortalServerApplication resolves failure dataDir across environment variants, strips service flags, resolves version, and launches with null overrides")
     void portalServerCliHelpersFailureDataDirAndLaunch(@TempDir Path tempDir) throws Exception {
@@ -397,8 +370,8 @@ class ServerCoreCoverageTest {
         )).containsExactly("--bridge.data.dir=/x");
 
         // 2. Version fallback and trimming
-        assertThat(PortalServerApplication.resolveVersion(null)).isEqualTo("4.5.3");
-        assertThat(PortalServerApplication.resolveVersion("   ")).isEqualTo("4.5.3");
+        assertThat(PortalServerApplication.resolveVersion(null)).isEqualTo("4.5.4");
+        assertThat(PortalServerApplication.resolveVersion("   ")).isEqualTo("4.5.4");
         assertThat(PortalServerApplication.resolveVersion(" 5.2.0 ")).isEqualTo("5.2.0");
 
         // 3. resolveFailureDataDir: default 1-arg overload, null baseEnvironment, non-ConfigurableEnvironment,
@@ -421,9 +394,15 @@ class ServerCoreCoverageTest {
         Environment plainEnv = (Environment) java.lang.reflect.Proxy.newProxyInstance(
             Environment.class.getClassLoader(),
             new Class<?>[] {Environment.class},
-            (proxy, method, args) -> "getProperty".equals(method.getName()) && args != null && args.length == 1
-                ? plainProps.get(args[0])
-                : null
+            (proxy, method, args) -> switch (method.getName()) {
+                case "getProperty" -> args != null && args.length == 1 && args[0] instanceof String key
+                    ? plainProps.get(key)
+                    : null;
+                case "equals" -> args != null && args.length == 1 && proxy == args[0];
+                case "hashCode" -> System.identityHashCode(proxy);
+                case "toString" -> "PlainTestEnvironment";
+                default -> null;
+            }
         );
         assertThat(PortalServerApplication.resolveFailureDataDir(new String[0], plainEnv))
             .isEqualTo(fallbackDataDir);
@@ -436,7 +415,12 @@ class ServerCoreCoverageTest {
             "\\\\.\\pipe\\opermand",
             "\\\\?\\UNC\\127.0.0.1\\share\\opermand",
             "C:relative\\opermand",
-            "C:\\temp\\CON"
+            "C:\\temp\\CON",
+            "C:\\data\\\0bad",
+            "C:\\bad<dir",
+            "C:\\bad\u007Fdir",
+            "C:\\bad:colon",
+            "\0"
         )) {
             MockEnvironment unsafeEnv = new MockEnvironment().withProperty("BRIDGE_DATA_DIR", unsafeDataDir);
             assertThat(PortalServerApplication.resolveFailureDataDir(new String[0], unsafeEnv))
@@ -492,11 +476,114 @@ class ServerCoreCoverageTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1004")
+    @Test
+    @DisplayName("PortalServerApplication.closeQuietly handles null/inactive contexts, closes active contexts, and suppresses close failures onto primaryFailure")
+    void closeQuietlyHandlesNullInactiveActiveAndFailingContexts() {
+        RuntimeException primary = new IllegalStateException("startup failed");
+
+        // Null and inactive contexts are safe no-ops
+        PortalServerApplication.closeQuietly(null, primary);
+        org.springframework.context.support.GenericApplicationContext inactive =
+            new org.springframework.context.support.GenericApplicationContext();
+        PortalServerApplication.closeQuietly(inactive, primary);
+        assertThat(primary.getSuppressed()).isEmpty();
+
+        // Active context is closed cleanly
+        org.springframework.context.support.GenericApplicationContext active =
+            new org.springframework.context.support.GenericApplicationContext();
+        active.refresh();
+        PortalServerApplication.closeQuietly(active, primary);
+        assertThat(active.isActive()).isFalse();
+        assertThat(primary.getSuppressed()).isEmpty();
+
+        // RuntimeException during close is attached as suppressed when primaryFailure is non-null
+        IllegalStateException closeRuntime = new IllegalStateException("close runtime boom");
+        org.springframework.context.support.GenericApplicationContext failingRuntime =
+            new org.springframework.context.support.GenericApplicationContext() {
+                @Override
+                public void close() {
+                    throw closeRuntime;
+                }
+            };
+        failingRuntime.refresh();
+        PortalServerApplication.closeQuietly(failingRuntime, primary);
+        assertThat(primary.getSuppressed()).containsExactly(closeRuntime);
+
+        // RuntimeException with null primaryFailure is swallowed cleanly without throwing
+        PortalServerApplication.closeQuietly(failingRuntime, null);
+
+        // Error during close is attached as suppressed onto primaryFailure
+        AssertionError closeError = new AssertionError("close error boom");
+        org.springframework.context.support.GenericApplicationContext failingError =
+            new org.springframework.context.support.GenericApplicationContext() {
+                @Override
+                public void close() {
+                    throw closeError;
+                }
+            };
+        failingError.refresh();
+        RuntimeException primaryForError = new IllegalStateException("startup failed 2");
+        PortalServerApplication.closeQuietly(failingError, primaryForError);
+        assertThat(primaryForError.getSuppressed()).containsExactly(closeError);
+    }
+
+    private static DesktopLeaseStore inMemoryLeaseStore() {
+        Map<String, DesktopLeaseRecord> leases = new ConcurrentHashMap<>();
+        return new DesktopLeaseStore() {
+            @Override
+            public Optional<DesktopLeaseRecord> findByOperationKey(RequestKey operationKey) {
+                return leases.values().stream().filter(r -> r.operationKey().equals(operationKey)).findFirst();
+            }
+
+            @Override
+            public Optional<DesktopLeaseRecord> findBySessionId(String sessionId) {
+                return Optional.ofNullable(leases.get(sessionId));
+            }
+
+            @Override
+            public void insert(DesktopLeaseRecord record) {
+                leases.put(record.sessionId(), record);
+            }
+
+            @Override
+            public boolean closeIfOpen(String sessionId, long expectedVersion, Instant closedAt) {
+                DesktopLeaseRecord cur = leases.get(sessionId);
+                if (cur == null || cur.state() != DesktopLeaseState.OPEN || cur.version() != expectedVersion) {
+                    return false;
+                }
+                leases.put(sessionId, new DesktopLeaseRecord(cur.sessionId(), cur.operationKey(), cur.inputDigest(), cur.targetId(),
+                    cur.targetRevision(), cur.backend(), cur.epoch(), DesktopLeaseState.CLOSED, cur.openedAt(), cur.expiresAt(), closedAt, cur.version() + 1L));
+                return true;
+            }
+
+            @Override
+            public boolean expireIfOpen(String sessionId, long expectedVersion, Instant expiredAt) {
+                return false;
+            }
+
+            @Override
+            public int expireAllOpen(Instant expiredAt) {
+                return 0;
+            }
+
+            @Override
+            public List<DesktopLeaseRecord> listOpen() {
+                return List.of();
+            }
+
+            @Override
+            public long countOpen() {
+                return 0;
+            }
+        };
+    }
+
     private static ConditionContext conditionContext(Environment env) {
         return new ConditionContext() {
             @Override
-            public BeanDefinitionRegistry getRegistry() {
-                return null;
+            public @NonNull BeanDefinitionRegistry getRegistry() {
+                throw new AssertionError("unused in test");
             }
 
             @Override
@@ -505,13 +592,13 @@ class ServerCoreCoverageTest {
             }
 
             @Override
-            public Environment getEnvironment() {
+            public @NonNull Environment getEnvironment() {
                 return env;
             }
 
             @Override
-            public ResourceLoader getResourceLoader() {
-                return null;
+            public @NonNull ResourceLoader getResourceLoader() {
+                throw new AssertionError("unused in test");
             }
 
             @Override

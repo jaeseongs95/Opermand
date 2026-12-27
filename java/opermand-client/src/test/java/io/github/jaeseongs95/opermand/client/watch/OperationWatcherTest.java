@@ -16,6 +16,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -27,13 +28,17 @@ import tools.jackson.databind.json.JsonMapper;
 
 import io.github.jaeseongs95.opermand.client.inbox.CompletionInbox;
 import io.github.jaeseongs95.opermand.client.inbox.CompletionNotice;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
+@VeridgerKind("INT")
 class OperationWatcherTest {
 
     private static final JsonMapper JSON = new JsonMapper();
     private static final String OP_ID = "a".repeat(48);
     private static final String OP_KEY = "op-watch-test-0001";
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0503")
     @Test
     @DisplayName("HttpOperationObserver parses Contract 3.0 observeById and observeByKey responses and classifies HTTP errors")
     void httpObserverParsesResponsesAndErrors() throws Exception {
@@ -53,12 +58,9 @@ class OperationWatcherTest {
             exchange.close();
         });
         server.start();
-        try {
+        try (HttpClient httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build()) {
             URI origin = URI.create("http://127.0.0.1:" + server.getAddress().getPort());
-            HttpOperationObserver observer = new HttpOperationObserver(
-                HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build(),
-                JSON
-            );
+            HttpOperationObserver observer = new HttpOperationObserver(httpClient, JSON);
 
             responseStatus.set(200);
             responseBody.set("""
@@ -141,6 +143,7 @@ class OperationWatcherTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0504")
     @Test
     @DisplayName("OperationWatcher polls pending -> running -> completed, retries transient errors with backoff, and records CompletionNotice")
     void watcherTracksLifecycleAndRetries(@TempDir Path tempDir) {
@@ -172,7 +175,7 @@ class OperationWatcherTest {
         OperationWatcher watcher = new OperationWatcher(stub, clock, ms -> {
             sleeps.add(ms);
             clock.advanceMillis(ms);
-        });
+        }, () -> TimeUnit.MILLISECONDS.toNanos(clock.millis()));
 
         OperationWatcher.WatchOutcome outcome = watcher.watchUntilTerminal(
             new OperationWatcher.WatchRequest(
@@ -200,10 +203,11 @@ class OperationWatcherTest {
 
         List<CompletionNotice> pending = inbox.listPending("claude-code", "sess-1");
         assertThat(pending).hasSize(1);
-        assertThat(pending.get(0).receipt()).isEqualTo("rcpt-1");
-        assertThat(pending.get(0).outcome()).isEqualTo("COMPLETED");
+        assertThat(pending.getFirst().receipt()).isEqualTo("rcpt-1");
+        assertThat(pending.getFirst().outcome()).isEqualTo("COMPLETED");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0505")
     @Test
     @DisplayName("OperationWatcher records failed/denied operations, stops on permanent errors, and stops cleanly on timeout")
     void watcherHandlesFailurePermanentErrorAndTimeout(@TempDir Path tempDir) {
@@ -222,7 +226,7 @@ class OperationWatcherTest {
                 return observeById(origin, auth, OP_ID, waitMs);
             }
         };
-        OperationWatcher.WatchOutcome denied = new OperationWatcher(deniedObserver, clock, clock::advanceMillis)
+        OperationWatcher.WatchOutcome denied = new OperationWatcher(deniedObserver, clock, clock::advanceMillis, () -> TimeUnit.MILLISECONDS.toNanos(clock.millis()))
             .watchUntilTerminal(
                 new OperationWatcher.WatchRequest(
                     URI.create("https://approve.example.test"), "Bearer tok", "codex", "s-deny",
@@ -246,7 +250,7 @@ class OperationWatcherTest {
                 throw new OperationObserveException(401, "UNAUTHENTICATED", false, "bad token");
             }
         };
-        OperationWatcher.WatchOutcome unauth = new OperationWatcher(unauthObserver, clock, clock::advanceMillis)
+        OperationWatcher.WatchOutcome unauth = new OperationWatcher(unauthObserver, clock, clock::advanceMillis, () -> TimeUnit.MILLISECONDS.toNanos(clock.millis()))
             .watchUntilTerminal(
                 new OperationWatcher.WatchRequest(
                     URI.create("https://approve.example.test"), "Bearer tok", "codex", "s-unauth",
@@ -271,7 +275,7 @@ class OperationWatcherTest {
                 return observeById(origin, auth, OP_ID, waitMs);
             }
         };
-        OperationWatcher.WatchOutcome timedOut = new OperationWatcher(alwaysPending, clock, clock::advanceMillis)
+        OperationWatcher.WatchOutcome timedOut = new OperationWatcher(alwaysPending, clock, clock::advanceMillis, () -> TimeUnit.MILLISECONDS.toNanos(clock.millis()))
             .watchUntilTerminal(
                 new OperationWatcher.WatchRequest(
                     URI.create("https://approve.example.test"), "Bearer tok", "antigravity", "s-timeout",
@@ -284,6 +288,7 @@ class OperationWatcherTest {
         assertThat(timedOut.lastState()).isEqualTo("pending");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0506")
     @Test
     @DisplayName("OperationWatcher validates WatchRequest bounds, runs post-deadline final probe, preserves interrupt flag, and computes notice fallbacks")
     void watcherHandlesPostDeadlineProbeInterruptsAndFallbacks(@TempDir Path tempDir) {
@@ -324,27 +329,40 @@ class OperationWatcherTest {
         assertThat(failedCompleted.notice().operationKey()).isEqualTo(OP_KEY);
         assertThat(failedCompleted.notice().target()).isEqualTo("fallback-tgt");
 
-        // 3. Post-deadline probe after retryable error jumps clock past deadline -> single final probe -> TIMEOUT
+        // 3a. Clock advancing past deadline inside a "running" probe returns TIMEOUT immediately (1 probe)
         AtomicInteger probeCalls = new AtomicInteger();
-        OperationObserver postDeadlineStillPending = new OperationObserver() {
-            @Override
-            public ObservedOperation observeById(URI o, String a, String id, long waitMs) {
-                int c = probeCalls.incrementAndGet();
-                if (c == 1) {
-                    clock.advanceMillis(2_000L);
-                    return new ObservedOperation("", null, null, "running", null, null, null, true);
-                }
-                return new ObservedOperation(id, null, null, "running", null, null, null, true);
-            }
-            @Override public ObservedOperation observeByKey(URI o, String a, String k, long w) { return observeById(o, a, OP_ID, w); }
-        };
-        OperationWatcher.WatchOutcome afterJump = new OperationWatcher(postDeadlineStillPending, clock, clock::advanceMillis)
+        OperationObserver postDeadlineStillPending = createPostDeadlineStillPendingObserver(clock, probeCalls);
+        OperationWatcher.WatchOutcome afterJump = new OperationWatcher(postDeadlineStillPending, clock, clock::advanceMillis, () -> TimeUnit.MILLISECONDS.toNanos(clock.millis()))
             .watchUntilTerminal(
                 new OperationWatcher.WatchRequest(origin, "Bearer tok", "codex", "s-jump", OP_ID, null, null, null, null, 200L, 500L),
                 inbox
             );
         assertThat(afterJump.reachedTerminal()).isFalse();
         assertThat(afterJump.stopReason()).isEqualTo("TIMEOUT");
+        assertThat(probeCalls.get()).isEqualTo(1);
+
+        // 3b. Clock jumping past deadline during sleep (simulating PC sleep) performs one final post-deadline probe (2 probes)
+        AtomicInteger sleepProbeCalls = new AtomicInteger();
+        OperationObserver stillRunningObserver = new OperationObserver() {
+            @Override
+            public ObservedOperation observeById(URI o, String a, String id, long waitMs) {
+                sleepProbeCalls.incrementAndGet();
+                return new ObservedOperation(id, null, null, "running", null, null, null, true);
+            }
+            @Override public ObservedOperation observeByKey(URI o, String a, String k, long w) { return observeById(o, a, OP_ID, w); }
+        };
+        OperationWatcher.WatchOutcome afterSleepJump = new OperationWatcher(
+            stillRunningObserver,
+            clock,
+            _ -> clock.advanceMillis(2_000L),
+            () -> TimeUnit.MILLISECONDS.toNanos(clock.millis())
+        ).watchUntilTerminal(
+            new OperationWatcher.WatchRequest(origin, "Bearer tok", "codex", "s-sleep-jump", OP_ID, null, null, null, null, 200L, 500L),
+            inbox
+        );
+        assertThat(afterSleepJump.reachedTerminal()).isFalse();
+        assertThat(afterSleepJump.stopReason()).isEqualTo("TIMEOUT");
+        assertThat(sleepProbeCalls.get()).isEqualTo(2);
 
         // 4. Retryable error at/past deadline returns TIMEOUT without sleeping
         OperationObserver retryAtDeadline = new OperationObserver() {
@@ -355,23 +373,23 @@ class OperationWatcherTest {
             }
             @Override public ObservedOperation observeByKey(URI o, String a, String k, long w) { return observeById(o, a, OP_ID, w); }
         };
-        OperationWatcher.WatchOutcome retryTimeout = new OperationWatcher(retryAtDeadline, clock, ms -> {
+        OperationWatcher.WatchOutcome retryTimeout = new OperationWatcher(retryAtDeadline, clock, _ -> {
             throw new AssertionError("Should not sleep once deadline reached");
-        }).watchUntilTerminal(
+        }, () -> TimeUnit.MILLISECONDS.toNanos(clock.millis())).watchUntilTerminal(
             new OperationWatcher.WatchRequest(origin, "Bearer tok", "codex", "s-rto", OP_ID, null, null, null, null, 200L, 200L),
             inbox
         );
         assertThat(retryTimeout.stopReason()).isEqualTo("TIMEOUT");
 
         // 5. InterruptedException during retry backoff sleep and during poll interval sleep both restore interrupt flag & return INTERRUPTED
-        OperationWatcher.Sleeper interruptingSleeper = ms -> { throw new InterruptedException("stop"); };
+        OperationWatcher.Sleeper interruptingSleeper = _ -> { throw new InterruptedException("stop"); };
         OperationObserver transientErr = new OperationObserver() {
             @Override public ObservedOperation observeById(URI o, String a, String id, long w) {
                 throw new OperationObserveException(503, "HTTP_503", true, "busy");
             }
             @Override public ObservedOperation observeByKey(URI o, String a, String k, long w) { return observeById(o, a, OP_ID, w); }
         };
-        OperationWatcher.WatchOutcome intOnBackoff = new OperationWatcher(transientErr, clock, interruptingSleeper)
+        OperationWatcher.WatchOutcome intOnBackoff = new OperationWatcher(transientErr, clock, interruptingSleeper, () -> TimeUnit.MILLISECONDS.toNanos(clock.millis()))
             .watchUntilTerminal(
                 new OperationWatcher.WatchRequest(origin, "Bearer tok", "codex", "s-ib", OP_ID, null, null, null, null, 200L, 5_000L),
                 inbox
@@ -385,7 +403,7 @@ class OperationWatcherTest {
             }
             @Override public ObservedOperation observeByKey(URI o, String a, String k, long w) { return observeById(o, a, OP_ID, w); }
         };
-        OperationWatcher.WatchOutcome intOnPause = new OperationWatcher(fastPending, clock, interruptingSleeper)
+        OperationWatcher.WatchOutcome intOnPause = new OperationWatcher(fastPending, clock, interruptingSleeper, () -> TimeUnit.MILLISECONDS.toNanos(clock.millis()))
             .watchUntilTerminal(
                 new OperationWatcher.WatchRequest(origin, "Bearer tok", "codex", "s-ip", OP_ID, null, null, null, null, 200L, 5_000L),
                 inbox
@@ -402,13 +420,158 @@ class OperationWatcherTest {
             }
             @Override public ObservedOperation observeByKey(URI o, String a, String k, long w) { return observeById(o, a, OP_ID, w); }
         };
-        OperationWatcher.WatchOutcome postProbeDone = new OperationWatcher(twoProbes, clock, ms -> clock.advanceMillis(10_000L))
+        OperationWatcher.WatchOutcome postProbeDone = new OperationWatcher(twoProbes, clock, _ -> clock.advanceMillis(10_000L), () -> TimeUnit.MILLISECONDS.toNanos(clock.millis()))
             .watchUntilTerminal(
                 new OperationWatcher.WatchRequest(origin, "Bearer tok", "codex", "s-pp", OP_ID, null, null, null, null, 100L, 1_000L),
                 inbox
             );
         assertThat(postProbeDone.stopReason()).isEqualTo("TIMEOUT");
         assertThat(preDeadlineProbes.get()).isEqualTo(2);
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-INT-0507")
+    @Test
+    @DisplayName("OperationWatcher clamps maxWaitMs addition and subtraction without overflowing into immediate TIMEOUT")
+    void watcherClampsMaxWaitOverflowSafely(@TempDir Path tempDir) {
+        for (Instant start : List.of(Instant.parse("2026-12-03T10:00:00Z"), Instant.ofEpochMilli(-1_000L))) {
+            MutableClock clock = new MutableClock(start);
+            CompletionInbox inbox = new CompletionInbox(tempDir.resolve("ovf-" + Math.abs(start.toEpochMilli()) + ".jsonl"), JSON, clock);
+            AtomicInteger calls = new AtomicInteger();
+            OperationWatcher watcher = createTwoStepWatcher(clock, calls);
+            long[] maxWaits = start.toEpochMilli() >= 0L
+                ? new long[]{Long.MAX_VALUE, Long.MAX_VALUE - start.toEpochMilli(), Long.MAX_VALUE - start.toEpochMilli() + 1L}
+                : new long[]{Long.MAX_VALUE};
+            for (int i = 0; i < maxWaits.length; i++) {
+                calls.set(0);
+                OperationWatcher.WatchOutcome outcome = watcher.watchUntilTerminal(
+                    new OperationWatcher.WatchRequest(
+                        URI.create("https://approve.example.test"), "Bearer tok", "codex", "s-ovf-" + i,
+                        OP_ID, null, null, null, null, 1_000L, maxWaits[i]
+                    ),
+                    inbox
+                );
+                assertThat(outcome.reachedTerminal()).as("start=%s maxWait=%d", start, maxWaits[i]).isTrue();
+                assertThat(outcome.stopReason()).isEqualTo("TERMINAL");
+                assertThat(calls.get()).isEqualTo(2);
+            }
+        }
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-INT-0508")
+    @Test
+    @DisplayName("OperationWatcher monotonic nanoClock deadline resists backward wall-clock jumps")
+    void watcherMonotonicNanoClockResistsWallClockJumpBackwards(@TempDir Path tempDir) {
+        MutableClock wallClock = new MutableClock(Instant.parse("2026-12-03T10:00:00Z"));
+        java.util.concurrent.atomic.AtomicLong monoNanos = new java.util.concurrent.atomic.AtomicLong(1_000_000_000L);
+        CompletionInbox inbox = new CompletionInbox(tempDir.resolve("mono-watch.jsonl"), JSON, wallClock);
+        AtomicInteger calls = new AtomicInteger();
+        OperationWatcher watcher = createJumpBackWatcher(wallClock, monoNanos, calls);
+        OperationWatcher.WatchOutcome outcome = watcher.watchUntilTerminal(
+            new OperationWatcher.WatchRequest(
+                URI.create("https://approve.example.test"), "Bearer tok", "codex", "s-mono",
+                OP_ID, null, null, null, null, 200L, 500L
+            ),
+            inbox
+        );
+        assertThat(outcome.reachedTerminal()).isFalse();
+        assertThat(outcome.stopReason()).isEqualTo("TIMEOUT");
+        assertThat(calls.get()).isEqualTo(2);
+
+        // 3-arg constructor must also use monotonic System.nanoTime() rather than wallClock::millis
+        // (both backward and forward wall-clock jumps must not affect the monotonic deadline).
+        MutableClock threeArgWallClock = new MutableClock(Instant.parse("2026-12-03T10:00:00Z"));
+        AtomicInteger threeArgCalls = new AtomicInteger();
+        OperationObserver threeArgObserver = new OperationObserver() {
+            @Override
+            public ObservedOperation observeById(URI o, String a, String id, long w) {
+                threeArgWallClock.advanceMillis(3_600_000L);
+                if (threeArgCalls.incrementAndGet() >= 2) {
+                    return new ObservedOperation(id, OP_KEY, "default", "completed", false, null, 0, false);
+                }
+                return new ObservedOperation(id, OP_KEY, "default", "pending", null, null, null, false);
+            }
+
+            @Override
+            public ObservedOperation observeByKey(URI o, String a, String k, long w) {
+                return observeById(o, a, OP_ID, w);
+            }
+        };
+        OperationWatcher.WatchOutcome threeArgOutcome = new OperationWatcher(threeArgObserver, threeArgWallClock, _ -> {})
+            .watchUntilTerminal(
+                new OperationWatcher.WatchRequest(
+                    URI.create("https://approve.example.test"), "Bearer tok", "codex", "s-mono-3arg",
+                    OP_ID, null, null, null, null, 200L, 1_000L
+                ),
+                inbox
+            );
+        assertThat(threeArgOutcome.reachedTerminal()).isTrue();
+        assertThat(threeArgOutcome.stopReason()).isEqualTo("TERMINAL");
+        assertThat(threeArgCalls.get()).isEqualTo(2);
+    }
+
+    private static OperationObserver createPostDeadlineStillPendingObserver(MutableClock clock, AtomicInteger probeCalls) {
+        return new OperationObserver() {
+            @Override
+            public ObservedOperation observeById(URI o, String a, String id, long waitMs) {
+                int c = probeCalls.incrementAndGet();
+                if (c == 1) {
+                    clock.advanceMillis(2_000L);
+                    return new ObservedOperation("", null, null, "running", null, null, null, true);
+                }
+                return new ObservedOperation(id, null, null, "running", null, null, null, true);
+            }
+
+            @Override
+            public ObservedOperation observeByKey(URI o, String a, String k, long w) {
+                return observeById(o, a, OP_ID, w);
+            }
+        };
+    }
+
+    private static OperationWatcher createTwoStepWatcher(MutableClock clock, AtomicInteger calls) {
+        OperationObserver twoStep = new OperationObserver() {
+            @Override
+            public ObservedOperation observeById(URI o, String a, String id, long waitMs) {
+                int n = calls.incrementAndGet();
+                if (n == 1) {
+                    return new ObservedOperation(id, OP_KEY, "default", "running", null, null, null, true);
+                }
+                return new ObservedOperation(id, OP_KEY, "default", "completed", false, null, 0, false);
+            }
+
+            @Override
+            public ObservedOperation observeByKey(URI o, String a, String k, long w) {
+                return observeById(o, a, OP_ID, w);
+            }
+        };
+        return new OperationWatcher(twoStep, clock, clock::advanceMillis, () -> TimeUnit.MILLISECONDS.toNanos(clock.millis()));
+    }
+
+    private static OperationWatcher createJumpBackWatcher(
+        MutableClock wallClock,
+        java.util.concurrent.atomic.AtomicLong monoNanos,
+        AtomicInteger calls
+    ) {
+        OperationObserver jumpBackObserver = new OperationObserver() {
+            @Override
+            public ObservedOperation observeById(URI o, String a, String id, long w) {
+                calls.incrementAndGet();
+                wallClock.advanceMillis(-3_600_000L);
+                monoNanos.addAndGet(300_000_000L);
+                return new ObservedOperation(id, OP_KEY, "default", "pending", null, null, null, true);
+            }
+
+            @Override
+            public ObservedOperation observeByKey(URI o, String a, String k, long w) {
+                return observeById(o, a, OP_ID, w);
+            }
+        };
+        return new OperationWatcher(
+            jumpBackObserver,
+            wallClock,
+            ms -> monoNanos.addAndGet(java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(ms)),
+            monoNanos::get
+        );
     }
 
     private static final class MutableClock extends Clock {

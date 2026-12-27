@@ -54,12 +54,15 @@ import io.github.jaeseongs95.opermand.domain.target.TtyMode;
 import io.github.jaeseongs95.opermand.domain.target.WindowsRuntime;
 import io.github.jaeseongs95.opermand.domain.text.CommandText;
 import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
- * The history use case on a plain list of operations in the order the query gives them (S3-UC-02 neighbours): pages of 20 that are
+ * The history use case on a plain list of operations in the order the query gives them (S3-UC-02 neighbors): pages of 20 that are
  * walked without a gap or a repeat, targets that are not registered are not listed, the status of the target is told, an installation is listed only while it is bound to
  * the target as it is, and a page that is too large ends early with a cursor that continues after its last entry.
  */
+@VeridgerKind("UNIT")
 class HistoryServiceTest {
 
     private static final Instant T0 = Instant.parse("2026-11-12T00:00:00Z");
@@ -69,12 +72,13 @@ class HistoryServiceTest {
 
     private final Targets targets = new Targets();
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4036")
     @Test
     @DisplayName("41 operations are walked in pages of 20, 20 and 1, newest first, each once, and the last page has no cursor")
     void pagesAreWalkedWithoutAGapOrARepeat() {
         List<Operation> history = new ArrayList<>();
         for (int i = 41; i >= 1; i--) {
-            history.add(command(i, KNOWN, targets.current().revision(), WRITE, "echo " + i));
+            history.add(command(i, KNOWN, targets.current().revision(), "echo " + i));
         }
         HistoryService service = new HistoryService(new ListQuery(history), targets);
 
@@ -92,13 +96,14 @@ class HistoryServiceTest {
         assertThat(seen).containsExactlyElementsOf(history.stream().map(Operation::id).toList());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4037")
     @Test
     @DisplayName("a page that is too large ends early with a cursor that continues after its last entry, and walking all pages visits 20 large entries once each")
     void aLargePageEndsEarlyAndContinuesExactly() {
         String large = "가".repeat(9000);
         List<Operation> history = new ArrayList<>();
         for (int i = 20; i >= 1; i--) {
-            history.add(command(i, KNOWN, targets.current().revision(), WRITE, large));
+            history.add(command(i, KNOWN, targets.current().revision(), large));
         }
         HistoryService service = new HistoryService(new ListQuery(history), targets);
 
@@ -118,10 +123,11 @@ class HistoryServiceTest {
         assertThat(seen).containsExactlyElementsOf(history.stream().map(Operation::id).toList());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4038")
     @Test
     @DisplayName("an entry that is larger than the response limit by itself is HISTORY_ENTRY_TOO_LARGE, in a page and when read alone")
     void anEntryThatAloneIsTooLargeIsRefused() {
-        Operation big = settledWithTexts(1, "x".repeat(300_000));
+        Operation big = settledWithTexts("x".repeat(300_000));
         HistoryService service = new HistoryService(new ListQuery(List.of(big)), targets);
 
         assertThatThrownBy(() -> service.page(new HistoryFilter(Set.of(), new TargetFilter.AnyTarget()), new HistoryCursor.FirstPage()))
@@ -130,12 +136,13 @@ class HistoryServiceTest {
             e -> assertThat(e.code()).isEqualTo(HistoryErrorCode.HISTORY_ENTRY_TOO_LARGE));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4039")
     @Test
     @DisplayName("an operation of a target that is no longer registered is not listed; the others tell whether their target is as it ran, changed, or switched off")
     void theTargetStatusIsToldAndUnregisteredTargetsAreLeftOut() {
-        Operation active = command(3, KNOWN, targets.current().revision(), WRITE, "echo active");
-        Operation changed = command(2, KNOWN, TargetRevision.of("b".repeat(64)), WRITE, "echo changed");
-        Operation ghost = command(1, new TargetId("ghost-1"), TargetRevision.of("c".repeat(64)), WRITE, "echo ghost");
+        Operation active = command(3, KNOWN, targets.current().revision(), "echo active");
+        Operation changed = command(2, KNOWN, TargetRevision.of("b".repeat(64)), "echo changed");
+        Operation ghost = command(1, new TargetId("ghost-1"), TargetRevision.of("c".repeat(64)), "echo ghost");
         HistoryService service = new HistoryService(new ListQuery(List.of(active, changed, ghost)), targets);
 
         HistoryResult page = service.page(new HistoryFilter(Set.of(), new TargetFilter.AnyTarget()), new HistoryCursor.FirstPage());
@@ -146,9 +153,10 @@ class HistoryServiceTest {
         assertThat(service.page(new HistoryFilter(Set.of(), new TargetFilter.AnyTarget()), new HistoryCursor.FirstPage()).entries())
             .extracting(HistoryEntry::targetStatus).containsOnly(TargetStatus.DISABLED);
         assertThatThrownBy(() -> service.entry(ghost.id())).isInstanceOfSatisfying(RequestRefusedException.class,
-            e -> assertThat(e.code().name()).isEqualTo("OPERATION_NOT_FOUND"));
+            e -> assertThat(e.code()).isEqualTo(io.github.jaeseongs95.opermand.domain.error.RequestErrorCode.OPERATION_NOT_FOUND));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4040")
     @Test
     @DisplayName("more than 10,000 rows that are not listed before a listed one never end the history; the cursor goes on after the last row read, and the walk reaches the old entry")
     void aLongRunOfUnlistedRowsIsNotTheEndOfTheHistory() {
@@ -156,9 +164,9 @@ class HistoryServiceTest {
         List<Operation> history = new ArrayList<>();
         int unlisted = 10_500;
         for (int i = unlisted + 1; i >= 2; i--) {
-            history.add(command(i, gone, targets.current().revision(), WRITE, "echo " + i));
+            history.add(command(i, gone, targets.current().revision(), "echo " + i));
         }
-        Operation old = command(1, KNOWN, targets.current().revision(), WRITE, "echo old");
+        Operation old = command(1, KNOWN, targets.current().revision(), "echo old");
         history.add(old);
         HistoryService service = new HistoryService(new ListQuery(history), targets);
         HistoryFilter filter = new HistoryFilter(Set.of(), new TargetFilter.AnyTarget());
@@ -177,6 +185,7 @@ class HistoryServiceTest {
         assertThat(page.next()).isInstanceOf(HistoryCursor.End.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4041")
     @Test
     @DisplayName("reports TargetStatus.ACTIVE for read-only operations recorded under readProfile")
     void readOnlyOperationsWithReadProfileStayActive() {
@@ -190,8 +199,8 @@ class HistoryServiceTest {
 
     // ---- helpers ----
 
-    private Operation command(int number, TargetId target, TargetRevision revision, ProfileAlias profile, String text) {
-        return accept(number, target, revision, profile, new CommandInput(new CommandText(text), new Utf8Text("caller"), new Utf8Text("display")));
+    private Operation command(int number, TargetId target, TargetRevision revision, String text) {
+        return accept(number, target, revision, WRITE, new CommandInput(new CommandText(text), new Utf8Text("caller"), new Utf8Text("display")));
     }
 
     private Operation accept(int number, TargetId target, TargetRevision revision, ProfileAlias profile, OperationInput input) {
@@ -201,8 +210,8 @@ class HistoryServiceTest {
     }
 
     /** An operation that ran and ended with a result whose texts are as large as the test says. */
-    private Operation settledWithTexts(int number, String text) {
-        Operation accepted = command(number, KNOWN, targets.current().revision(), WRITE, "echo big");
+    private Operation settledWithTexts(String text) {
+        Operation accepted = command(1, KNOWN, targets.current().revision(), "echo big");
         Operation queued = accepted.enqueue(new StartAuthority.Owner(), T0.plusSeconds(101));
         Operation running = queued.claim(T0.plusSeconds(102)).markRunning(T0.plusSeconds(103));
         return running.settle(ExecutionOutcome.exited(0, List.of(text)), T0.plusSeconds(104));
@@ -243,13 +252,7 @@ class HistoryServiceTest {
     }
 
     /** A history as the query would read it: operations newest first, keyset paging after the position of a cursor. */
-    private static final class ListQuery implements HistoryQuery {
-
-        private final List<Operation> operations;
-
-        ListQuery(List<Operation> operations) {
-            this.operations = operations;
-        }
+    private record ListQuery(List<Operation> operations) implements HistoryQuery {
 
         @Override
         public HistoryPage page(HistoryFilter filter, HistoryCursor after, int pageSize) {
@@ -262,7 +265,7 @@ class HistoryServiceTest {
             }
             int to = Math.min(operations.size(), from + pageSize);
             List<Operation> slice = operations.subList(from, to);
-            HistoryCursor next = to < operations.size() ? new HistoryCursor.After(slice.get(slice.size() - 1).createdAt(), slice.get(slice.size() - 1).id())
+            HistoryCursor next = to < operations.size() ? new HistoryCursor.After(slice.getLast().createdAt(), slice.getLast().id())
                 : new HistoryCursor.End();
             return new HistoryPage(slice, next);
         }

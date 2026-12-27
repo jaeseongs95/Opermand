@@ -21,19 +21,17 @@ import io.github.jaeseongs95.opermand.domain.operation.ExecutionReason;
 import io.github.jaeseongs95.opermand.domain.operation.ExitStatus;
 import io.github.jaeseongs95.opermand.domain.target.TargetLookup;
 import java.util.Objects;
-import org.springframework.stereotype.Component;
 
 /**
  * Asks a target whether elevated file work is allowed (stage 3 design 6.1, decision Q8): it runs the fixed probe of the plan with the {@link RemoteExecutor} and reads
  * the exit code. A POSIX target's probe is {@code sudo -n} with a command that only succeeds when no password is needed; a Windows target's is a read-only query that
  * ends with 0 when the connection is the administrator's. The exit code is the whole answer: 0 grants, anything else denies, and a probe that did not end with an exit
- * code (the connection failed, the time ran out, the owner cancelled) is {@code Unavailable} with the reason, because "could not be asked" is not "no".
+ * code (the connection failed, the time ran out, the owner canceled) is {@code Unavailable} with the reason, because "could not be asked" is not "no".
  *
  * <p>The probe is an external program on the target and not on this server, which is why Java cannot replace it: the target has no JVM (docs/external-programs). It
  * holds no user input. A plan without elevation is answered without a connection: {@code NotApplicable} with the operating system of the target, which the target source
  * knows.
  */
-@Component
 public class ElevationProbe {
 
     private final RemoteExecutor executor;
@@ -59,7 +57,7 @@ public class ElevationProbe {
         Objects.requireNonNull(request, "request");
         Objects.requireNonNull(control, "control");
         return switch (request.plan()) {
-            case ElevationPlan.NotSupported notSupported -> notApplicable(request);
+            case ElevationPlan.NotSupported _ -> notApplicable(request);
             case ElevationPlan.SudoNonInteractive sudo -> run(request, sudo.probe(), control);
             case ElevationPlan.WindowsAdministratorCheck administrator -> run(request, administrator.probe(), control);
         };
@@ -68,15 +66,14 @@ public class ElevationProbe {
     private ElevationResult notApplicable(ElevationRequest request) {
         return switch (targets.lookup(request.target().id())) {
             case TargetLookup.Found found -> new ElevationResult.NotApplicable(found.target().target().os());
-            case TargetLookup.NotRegistered notRegistered -> new ElevationResult.Unavailable(TransferFailureCause.CONNECT_FAILED);
-            case TargetLookup.Disabled disabled -> new ElevationResult.Unavailable(TransferFailureCause.CONNECT_FAILED);
+            case TargetLookup.NotRegistered _, TargetLookup.Disabled _ -> new ElevationResult.Unavailable(TransferFailureCause.CONNECT_FAILED);
         };
     }
 
     private ElevationResult run(ElevationRequest request, FixedRemoteCommand probe, ExecutionControl control) {
         PreparedCommand command = new PreparedCommand(probe.commandLine(), StdinBytes.none(), CommandKind.COMMAND);
         // The reply to the request is not awaited: a probe that fails is "could not be asked" either way, and a server that does not answer must not make it wait.
-        ExecutionReport report = executor.run(new RemoteExecution(request.target(), command, request.limits(), ExecReply.NOT_AWAITED), frame -> new SinkResult.Accepted(),
+        ExecutionReport report = executor.run(new RemoteExecution(request.target(), command, request.limits(), ExecReply.NOT_AWAITED), _ -> new SinkResult.Accepted(),
             control);
         ExecutionOutcome outcome = report.outcome();
         if (outcome.reason() == ExecutionReason.EXIT && outcome.failure().code() != ExecutionErrorCode.SSH_CONNECT_FAILED) {
@@ -92,7 +89,7 @@ public class ElevationProbe {
      * @param outcome what the executor reported
      * @return the cause; a lost connection when the outcome has no better reason
      */
-    TransferFailureCause causeOf(ExecutionOutcome outcome) {
+    public static TransferFailureCause causeOf(ExecutionOutcome outcome) {
         if (outcome.failure().code() == ExecutionErrorCode.SSH_CONNECT_FAILED) {
             return TransferFailureCause.CONNECT_FAILED;
         }
@@ -108,8 +105,7 @@ public class ElevationProbe {
     private ElevationResult answerOfExit(ExitStatus exit) {
         return switch (exit) {
             case ExitStatus.Exited exited -> exited.code() == 0 ? new ElevationResult.Granted() : new ElevationResult.Denied();
-            case ExitStatus.Signaled signaled -> new ElevationResult.Unavailable(TransferFailureCause.TRANSPORT_LOST);
-            case ExitStatus.NoExit noExit -> new ElevationResult.Unavailable(TransferFailureCause.TRANSPORT_LOST);
+            case ExitStatus.Signaled _, ExitStatus.NoExit _ -> new ElevationResult.Unavailable(TransferFailureCause.TRANSPORT_LOST);
         };
     }
 }

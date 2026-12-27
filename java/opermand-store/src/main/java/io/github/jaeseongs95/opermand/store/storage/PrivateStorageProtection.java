@@ -5,12 +5,12 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.app.storage.PrivateStorages;
 import io.github.jaeseongs95.opermand.app.storage.ProtectionCheck;
 import io.github.jaeseongs95.opermand.app.storage.StorageArea;
 import io.github.jaeseongs95.opermand.app.storage.StorageProtection;
+import io.github.jaeseongs95.opermand.app.storage.UnsafeStorageException;
 import io.github.jaeseongs95.opermand.store.StorageRoots;
 
 /**
@@ -19,7 +19,6 @@ import io.github.jaeseongs95.opermand.store.StorageRoots;
  * owner segment-by-segment after pre-validating every area so a linked {@code BRIDGE_DATA_DIR} is rejected with zero side effects.
  * Existing real directories are accepted as they are. Nothing is thrown: a guard that fails returns {@link ProtectionCheck.Unprotected}.
  */
-@Component
 public class PrivateStorageProtection implements StorageProtection {
 
     private final StorageRoots roots;
@@ -37,14 +36,14 @@ public class PrivateStorageProtection implements StorageProtection {
         for (StorageArea area : StorageArea.values()) {
             try {
                 PrivateFileVault.requireNoLinkOrReparseInChain(folderOf(area));
-            } catch (IOException | RuntimeException e) {
+            } catch (IOException | UnsafeStorageException e) {
                 return new ProtectionCheck.Unprotected(area, e);
             }
         }
         for (StorageArea area : StorageArea.values()) {
             try {
                 requireUsable(folderOf(area));
-            } catch (IOException | RuntimeException e) {
+            } catch (IOException | UnsafeStorageException e) {
                 return new ProtectionCheck.Unprotected(area, e);
             }
         }
@@ -61,12 +60,12 @@ public class PrivateStorageProtection implements StorageProtection {
     }
 
     private void requireUsable(Path folder) throws IOException {
-        PrivateFileVault.requireNoLinkOrReparseInChain(folder);
-        if (Files.exists(folder, LinkOption.NOFOLLOW_LINKS)) {
-            storages.requireFolder(folder);
-            vault.requireDirectoryNonLink(folder);
+        Path safeFolder = PrivateFileVault.validateNoLinkOrReparseInChain(folder);
+        if (Files.exists(safeFolder, LinkOption.NOFOLLOW_LINKS)) {
+            storages.requireFolder(safeFolder);
+            vault.requireDirectoryNonLink(safeFolder);
             return;
         }
-        vault.ensureDirectory(folder);
+        vault.ensureDirectory(safeFolder);
     }
 }

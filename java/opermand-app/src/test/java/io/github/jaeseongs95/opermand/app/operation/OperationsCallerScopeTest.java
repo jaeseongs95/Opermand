@@ -103,7 +103,10 @@ import io.github.jaeseongs95.opermand.domain.target.WindowsRuntime;
 import io.github.jaeseongs95.opermand.domain.text.CommandText;
 import io.github.jaeseongs95.opermand.domain.text.SourceText;
 import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
+@VeridgerKind("SEC")
 class OperationsCallerScopeTest {
 
     private static final Digester DIGESTER = new Sha256Digester();
@@ -255,6 +258,7 @@ class OperationsCallerScopeTest {
         };
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0466")
     @Test
     @DisplayName("intake tags createdBy and rate-limits bursts; OperationsService enforces caller scoping; ReadCommandService blocks sensitive files")
     void enforcesCallerScopeRateLimitAndSensitiveReadGuard() throws Exception {
@@ -262,23 +266,7 @@ class OperationsCallerScopeTest {
         TargetSource targetSource = new ResolvedTargets(List.of(resolved))::lookup;
         CurrentTargets currentTargets = new CurrentTargets(targetSource);
         TargetPlatformRegistry platforms = new TargetPlatformRegistry(List.of(platform(TargetOs.LINUX), platform(TargetOs.WINDOWS)));
-        CommandPolicyStore policyStore = new CommandPolicyStore() {
-            @Override
-            public PolicySnapshot current() {
-                return new PolicySnapshot(0L, CommandPolicyDocument.empty());
-            }
-
-            @Override
-            public TargetPolicy targetPolicy(TargetId targetId) {
-                return TargetPolicy.none();
-            }
-
-            @Override
-            public PolicySnapshot replace(CommandPolicyDocument next, long expectedRevision) {
-                return new PolicySnapshot(expectedRevision + 1, next);
-            }
-        };
-        ApprovalJudge judge = new ApprovalJudge(policyStore, platforms, new RuleApprovalPolicy());
+        ApprovalJudge judge = judge(platforms);
         InMemoryJournal journal = new InMemoryJournal();
         OperationQueueView queueView = new OperationQueueView() {
             @Override
@@ -301,9 +289,10 @@ class OperationsCallerScopeTest {
         AuditGate auditGate = new AuditGate(auditLog);
         OutcomeAudit outcomeAudit = new OutcomeAudit(auditGate, journal, CLOCK);
         SimpleAsyncTaskScheduler scheduler = new SimpleAsyncTaskScheduler();
-        OperationWrites writes = new OperationWrites(
+        try {
+            OperationWrites writes = new OperationWrites(
             journal,
-            new OperationEvents(ev -> { }),
+            new OperationEvents(_ -> { }),
             new TerminalNotifier(null) {
                 @Override
                 public void ended(Operation op) {
@@ -379,6 +368,29 @@ class OperationsCallerScopeTest {
             assertThatThrownBy(() -> reads.run(request))
                 .as(blocked)
                 .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(RequestErrorCode.READ_COMMAND_REQUIRES_APPROVAL));
+            }
+        } finally {
+            scheduler.close();
         }
+    }
+
+    private static ApprovalJudge judge(TargetPlatformRegistry platforms) {
+        CommandPolicyStore policyStore = new CommandPolicyStore() {
+            @Override
+            public PolicySnapshot current() {
+                return new PolicySnapshot(0L, CommandPolicyDocument.empty());
+            }
+
+            @Override
+            public TargetPolicy targetPolicy(TargetId targetId) {
+                return TargetPolicy.none();
+            }
+
+            @Override
+            public PolicySnapshot replace(CommandPolicyDocument next, long expectedRevision) {
+                return new PolicySnapshot(expectedRevision + 1, next);
+            }
+        };
+        return new ApprovalJudge(policyStore, platforms, new RuleApprovalPolicy());
     }
 }

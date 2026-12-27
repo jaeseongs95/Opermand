@@ -9,16 +9,20 @@ import java.util.Locale;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * Verifies on the assembly that Flyway is not on the classpath of the product (runtime and tests), and that the product has no Flyway configuration
  * ({@code spring.flyway.locations} in {@code application.properties}).
  */
+@VeridgerKind("UNIT")
 class NoFlywayOnTheClassPathTest {
 
     private static final List<String> FLYWAY_CLASSES = List.of("org.flywaydb.core.Flyway", "org.flywaydb.database.postgresql.PostgreSQLDatabaseType",
         "org.springframework.boot.flyway.autoconfigure.FlywayAutoConfiguration", "org.springframework.boot.flyway.autoconfigure.FlywayMigrationInitializer");
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4266")
     @Test
     @DisplayName("No Flyway class can be loaded on the classpath of the assembly, and no classpath entry contains flyway")
     void noFlywayClass() throws IOException {
@@ -29,7 +33,12 @@ class NoFlywayOnTheClassPathTest {
         assertThat(System.getProperty("java.class.path", "").toLowerCase(Locale.ROOT)).as("class path entries").doesNotContain("flyway");
         for (java.net.URL url : java.util.Collections.list(getClass().getClassLoader().getResources("application.properties"))) {
             try (var in = url.openStream()) {
-                assertThat(new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8).toLowerCase(Locale.ROOT)).as(url.toString()).doesNotContain("flyway");
+                String text = java.nio.charset.StandardCharsets.UTF_8.newDecoder()
+                    .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+                    .decode(java.nio.ByteBuffer.wrap(in.readAllBytes()))
+                    .toString();
+                assertThat(text.toLowerCase(Locale.ROOT)).as(url.toString()).doesNotContain("flyway");
             }
         }
     }

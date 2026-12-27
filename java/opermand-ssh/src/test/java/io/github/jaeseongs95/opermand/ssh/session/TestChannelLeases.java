@@ -22,7 +22,7 @@ public final class TestChannelLeases {
             public void stop() {
             }
         };
-        PooledSession pooled = new PooledSession(session, dummyClient, tty, permits, rejectionLimit, clock, p -> unfitCount.incrementAndGet());
+        PooledSession pooled = new PooledSession(session, dummyClient, tty, permits, rejectionLimit, clock, _ -> unfitCount.incrementAndGet());
         pooled.tryAcquirePermit();
         return new Handle(new ChannelLease(pooled), pooled, unfitCount);
     }

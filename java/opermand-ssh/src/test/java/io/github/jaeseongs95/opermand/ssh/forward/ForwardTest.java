@@ -2,6 +2,7 @@ package io.github.jaeseongs95.opermand.ssh.forward;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.fail;
 
 import io.github.jaeseongs95.opermand.app.remote.CancelSource;
 import io.github.jaeseongs95.opermand.app.remote.ExecutionControl;
@@ -38,6 +39,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.springframework.util.unit.DataSize;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * The local forward of the SSH adapter (stage 3 design 2.2) with the cases of 2.x it replaces: the real
@@ -47,6 +50,7 @@ import org.springframework.util.unit.DataSize;
  * test lets go, and the test acts only after the server has recorded the request ({@code channelOpenRequests}), so the open is known to be pending when the test cancels it,
  * lets its time pass or cuts the session. Every wait is an event wait.
  */
+@VeridgerKind("INT")
 @Timeout(120)
 class ForwardTest {
 
@@ -134,7 +138,7 @@ class ForwardTest {
      */
     private static CompletableFuture<Void> closedAndPermitBack(CompletableFuture<Channel> created) throws Exception {
         CompletableFuture<Void> closed = new CompletableFuture<>();
-        created.get(WAIT.toSeconds(), TimeUnit.SECONDS).addCloseFutureListener(future -> closed.complete(null));
+        created.get(WAIT.toSeconds(), TimeUnit.SECONDS).addCloseFutureListener(_ -> closed.complete(null));
         return closed;
     }
 
@@ -144,9 +148,12 @@ class ForwardTest {
         return socket;
     }
 
-    /** The threads of the adapter's task executor that are alive now (the fixture names them {@code adapter-test-<n>}; its scheduler has another prefix). */
-    private static List<Thread> executorThreads() {
-        return Thread.getAllStackTraces().keySet().stream().filter(thread -> thread.isAlive() && thread.getName().matches("adapter-test-\\d+")).toList();
+    /** The threads of this test's adapter task executor that are alive now (scoped by this fixture's unique prefix). */
+    private List<Thread> executorThreads() {
+        String prefix = adapter.threadNamePrefix();
+        return Thread.getAllStackTraces().keySet().stream()
+            .filter(thread -> thread.isAlive() && thread.getName().startsWith(prefix))
+            .toList();
     }
 
     /** Waits (an event wait: the end of the thread) for the threads and says whether every one of them ended. */
@@ -158,6 +165,7 @@ class ForwardTest {
         return ended;
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0814")
     @Test
     @DisplayName("a forward carries bytes both ways to the fixed target, only the first client gets it, and its release confirms the listener, the channel and the threads closed")
     void bytesBothWaysAndAConfirmedClose() throws Exception {
@@ -173,7 +181,11 @@ class ForwardTest {
             client.getOutputStream().flush();
             assertThat(client.getInputStream().readNBytes(bytes.length)).as("the echo of the target came back through the channel").isEqualTo(bytes);
             bridged = executorThreads();
-            assertThatThrownBy(() -> connectTo(port)).as("the listener took the first client and closed itself: no second client gets the forward")
+            assertThatThrownBy(() -> {
+                try (Socket s = connectTo(port)) {
+                    fail("expected ConnectException, got connected socket %s", s);
+                }
+            }).as("the listener took the first client and closed itself: no second client gets the forward")
                 .isInstanceOf(ConnectException.class);
         }
 
@@ -187,27 +199,40 @@ class ForwardTest {
         assertThat(bridged).as("the two pumps of the connection were running").hasSizeGreaterThanOrEqualTo(2);
         assertThat(allEnded(serving)).as("the accept task is gone").isTrue();
         assertThat(allEnded(bridged)).as("and the two pumps").isTrue();
-        assertThatThrownBy(() -> connectTo(port)).as("no listener").isInstanceOf(ConnectException.class);
-        assertThat(opened(open(target.port())).release()).as("the only permit went back with the release: the next forward opens at once").isEqualTo(CleanupState.COMPLETE);
+        assertThatThrownBy(() -> {
+            try (Socket s = connectTo(port)) {
+                fail("expected ConnectException, got connected socket %s", s);
+            }
+        }).as("no listener").isInstanceOf(ConnectException.class);
+        try (ForwardHandle next = opened(open(target.port()))) {
+            assertThat(next.release()).as("the only permit went back with the release: the next forward opens at once").isEqualTo(CleanupState.COMPLETE);
+        }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0815")
     @Test
     @DisplayName("a forward that nobody connected to is released too: listener closed, target connection ended, threads gone")
     void releaseWithoutAClient() throws Exception {
         startAll(8);
-        ForwardHandle handle = opened(open(target.port()));
-        int port = handle.localPort();
-        List<Thread> serving = executorThreads();
-        target.acceptedConnections().await(1, WAIT); // the channel was opened before the answer: the target has its connection already
+        try (ForwardHandle handle = opened(open(target.port()))) {
+            int port = handle.localPort();
+            List<Thread> serving = executorThreads();
+            target.acceptedConnections().await(1, WAIT); // the channel was opened before the answer: the target has its connection already
 
-        assertThat(handle.release()).isEqualTo(CleanupState.COMPLETE);
+            assertThat(handle.release()).isEqualTo(CleanupState.COMPLETE);
 
-        target.endedConnections().await(1, WAIT);
-        assertThat(allEnded(serving)).isTrue();
-        assertThatThrownBy(() -> connectTo(port)).isInstanceOf(ConnectException.class);
-        assertThat(server.openForwardChannelCount()).isZero();
+            target.endedConnections().await(1, WAIT);
+            assertThat(allEnded(serving)).isTrue();
+            assertThatThrownBy(() -> {
+                try (Socket s = connectTo(port)) {
+                    fail("expected ConnectException, got connected socket %s", s);
+                }
+            }).isInstanceOf(ConnectException.class);
+            assertThat(server.openForwardChannelCount()).isZero();
+        }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0816")
     @Test
     @DisplayName("a target that refuses the connection is Refused(CHANNEL_OPEN_FAILED) at the open, with no listener and no thread, the session is kept and the slot is back")
     void aTargetThatRefuses() throws Exception {
@@ -217,11 +242,13 @@ class ForwardTest {
         assertThat(refused).isEqualTo(new ForwardOpenResult.Refused(TransferFailureCause.CHANNEL_OPEN_FAILED));
         assertThat(allEnded(executorThreads())).isTrue();
         assertThat(server.activeSessionCount()).as("a refusing target does not cost the session").isEqualTo(1);
-        ForwardHandle next = opened(open(target.port()));
-        assertThat(server.acceptedConnections().size()).as("the next forward uses the same connection: nothing was reconnected").isEqualTo(1);
-        assertThat(next.release()).isEqualTo(CleanupState.COMPLETE);
+        try (ForwardHandle next = opened(open(target.port()))) {
+            assertThat(server.acceptedConnections().size()).as("the next forward uses the same connection: nothing was reconnected").isEqualTo(1);
+            assertThat(next.release()).isEqualTo(CleanupState.COMPLETE);
+        }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0817")
     @Test
     @DisplayName("the server not allowing forwards is a refused channel too, and no unknown profile or session is a connection failure")
     void forbiddenAndUnreachable() throws Exception {
@@ -236,6 +263,7 @@ class ForwardTest {
             .isEqualTo(new ForwardOpenResult.Refused(TransferFailureCause.CONNECT_FAILED));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0818")
     @Test
     @DisplayName("the time limit of the open: Refused(DEADLINE), not a lost transport; the session is kept, and the channel the server opens later is closed, then the slot is back")
     void theOpenTimesOut() throws Exception {
@@ -260,9 +288,12 @@ class ForwardTest {
         server.closedChannels().await(1, WAIT);
         assertThat(server.openForwardChannelCount()).as("the channel that opened late was closed, not left open on the server").isZero();
         assertThat(server.acceptedConnections().size()).as("the same session served everything").isEqualTo(1);
-        assertThat(opened(open(target.port())).release()).as("the permit of the abandoned channel went back with its close").isEqualTo(CleanupState.COMPLETE);
+        try (ForwardHandle next = opened(open(target.port()))) {
+            assertThat(next.release()).as("the permit of the abandoned channel went back with its close").isEqualTo(CleanupState.COMPLETE);
+        }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0819")
     @Test
     @DisplayName("the owner's cancel of a pending open: Refused(CANCELLED), not a lost transport; the session is kept, the late channel is closed and nothing stays open")
     void theOpenIsCancelled() throws Exception {
@@ -287,9 +318,12 @@ class ForwardTest {
         assertThat(server.openForwardChannelCount()).isZero();
         assertThat(server.acceptedConnections().size()).isEqualTo(1);
         assertThat(allEnded(executorThreads())).isTrue();
-        assertThat(opened(open(target.port())).release()).isEqualTo(CleanupState.COMPLETE);
+        try (ForwardHandle next = opened(open(target.port()))) {
+            assertThat(next.release()).isEqualTo(CleanupState.COMPLETE);
+        }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0820")
     @Test
     @DisplayName("a cancel before the open sends nothing and connects to nothing")
     void cancelledBeforeTheOpen() throws Exception {
@@ -301,6 +335,7 @@ class ForwardTest {
         assertThat(server.acceptedConnections().size()).as("not even a connection to the server was made").isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0821")
     @Test
     @DisplayName("a session lost while the open is pending is Unconfirmed(TransportLost): the one case that is a lost transport, and the next forward makes a new session")
     void theSessionIsLostDuringTheOpen() throws Exception {
@@ -319,23 +354,32 @@ class ForwardTest {
         assertThat(next.release()).isEqualTo(CleanupState.COMPLETE);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0822")
     @Test
     @DisplayName("a session that goes away first: the listener and the threads of the forward end by themselves, and the release that follows says COMPLETE")
     void theSessionGoesAwayFirst() throws Exception {
         startAll(1);
-        ForwardHandle handle = opened(open(target.port()));
-        int port = handle.localPort();
-        List<Thread> serving = executorThreads();
-        assertThat(serving).as("the accept task of the forward is running").isNotEmpty();
+        try (ForwardHandle handle = opened(open(target.port()))) {
+            int port = handle.localPort();
+            List<Thread> serving = executorThreads();
+            assertThat(serving).as("the accept task of the forward is running").isNotEmpty();
 
-        server.dropConnections();
+            server.dropConnections();
 
-        assertThat(allEnded(serving)).as("the forward released itself: its accept task ended without the owner").isTrue();
-        assertThatThrownBy(() -> connectTo(port)).as("no listener outlives the session").isInstanceOf(ConnectException.class);
-        assertThat(handle.release()).isEqualTo(CleanupState.COMPLETE);
-        assertThat(opened(open(target.port())).release()).as("the permit went back: a new session carries the next forward").isEqualTo(CleanupState.COMPLETE);
+            assertThat(allEnded(serving)).as("the forward released itself: its accept task ended without the owner").isTrue();
+            assertThatThrownBy(() -> {
+                try (Socket s = connectTo(port)) {
+                    fail("expected ConnectException, got connected socket %s", s);
+                }
+            }).as("no listener outlives the session").isInstanceOf(ConnectException.class);
+            assertThat(handle.release()).isEqualTo(CleanupState.COMPLETE);
+            try (ForwardHandle next = opened(open(target.port()))) {
+                assertThat(next.release()).as("the permit went back: a new session carries the next forward").isEqualTo(CleanupState.COMPLETE);
+            }
+        }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0823")
     @Test
     @DisplayName("a close that the server does not answer in time is INCOMPLETE, never COMPLETE: the owner learns that the channel is not confirmed closed")
     void aCloseThatIsNotConfirmed() throws Exception {
@@ -356,6 +400,7 @@ class ForwardTest {
         assertThat(server.openForwardChannelCount()).as("the server did close both channels once it read the closes").isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0824")
     @Test
     @DisplayName("a guard that refuses and a failing open give the slot back at once: the next forward opens with the only permit, and nothing was sent for the refused one")
     void theSlotIsReturnedOnEveryPath() throws Exception {
@@ -367,12 +412,16 @@ class ForwardTest {
         assertThatThrownBy(() -> open(target.port(), limits(30_000, 5_000), refusing)).isInstanceOf(IllegalStateException.class).hasMessage("the target changed");
 
         assertThat(server.channelOpenRequests().size()).as("the guard is asked before anything is sent").isZero();
-        ForwardHandle handle = opened(open(target.port()));
-        assertThat(handle.release()).isEqualTo(CleanupState.COMPLETE);
+        try (ForwardHandle handle = opened(open(target.port()))) {
+            assertThat(handle.release()).isEqualTo(CleanupState.COMPLETE);
+        }
         assertThat(open(EchoTarget.refusedPort())).isEqualTo(new ForwardOpenResult.Refused(TransferFailureCause.CHANNEL_OPEN_FAILED));
-        assertThat(opened(open(target.port())).release()).as("a refused open gave its permit back too").isEqualTo(CleanupState.COMPLETE);
+        try (ForwardHandle next = opened(open(target.port()))) {
+            assertThat(next.release()).as("a refused open gave its permit back too").isEqualTo(CleanupState.COMPLETE);
+        }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0825")
     @Test
     @DisplayName("LocalForward preserves TCP half-close: client shutdownOutput forwards EOF to the target while keeping the return direction open for the target's response")
     void halfClosePreservesReturnDirection() throws Exception {

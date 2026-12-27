@@ -10,10 +10,13 @@ import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
 
 import io.github.jaeseongs95.opermand.app.file.DirectTransferService;
 import io.github.jaeseongs95.opermand.app.operation.CurrentTargets;
+import io.github.jaeseongs95.opermand.domain.error.ArtifactErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
 import io.github.jaeseongs95.opermand.domain.id.TargetId;
 import io.github.jaeseongs95.opermand.domain.operation.UploadInput;
+import io.github.jaeseongs95.opermand.domain.path.PosixRemotePath;
+import io.github.jaeseongs95.opermand.domain.path.WindowsRemotePath;
 import io.github.jaeseongs95.opermand.domain.target.ResolvedTarget;
 import io.github.jaeseongs95.opermand.web.mcp.McpEnvelopeFormatter;
 import io.github.jaeseongs95.opermand.web.mcp.McpEnvelopeFormatter.UiResult;
@@ -65,17 +68,21 @@ public final class ShowFileTransferMcpTool implements McpTool {
     @Override
     public CallToolResult execute(CallToolRequest request) {
         return formatter.executeUi(() -> {
+            support.resolveCallerOwner();
             Map<String, Object> args = support.safeArgs(request);
             TransferDirection direction = TransferDirection.fromWireValue(
                 support.requireString(args, "direction", RequestErrorCode.INVALID_OPERATION_INPUT)
             ).orElseThrow(() -> new RequestRefusedException(RequestErrorCode.INVALID_OPERATION_INPUT));
-            String remotePath = support.requireString(args, "remotePath", RequestErrorCode.INVALID_OPERATION_INPUT);
-            boolean elevate = Boolean.TRUE.equals(args.get("elevate"));
-            boolean overwrite = Boolean.TRUE.equals(args.get("overwrite"));
-            String targetName = args.get("target") instanceof String s && !s.isBlank() ? s : null;
+            UiApprovalJobPresenter.TransferParams params = UiApprovalJobPresenter.readTransferParams(support, args);
+            String remotePath = params.remotePath();
+            boolean elevate = params.elevate();
+            boolean overwrite = params.overwrite();
+            String targetName = params.targetName();
             if (targetName != null) {
                 ResolvedTarget resolved = currentTargets.require(new TargetId(targetName));
                 directTransfers.parseRemotePath(resolved, remotePath);
+            } else {
+                validateRemotePathSyntax(remotePath);
             }
             boolean enabled = jobPresenter.isUiInteractiveEnabled();
             String subject = jobPresenter.transferSubject(direction, remotePath, elevate, overwrite, targetName);
@@ -99,5 +106,19 @@ public final class ShowFileTransferMcpTool implements McpTool {
             cardMeta.put("maxBytes", UploadInput.MAX_BYTES);
             return new UiResult(payload, Map.of("sshApproval", cardMeta));
         });
+    }
+
+    private static void validateRemotePathSyntax(String rawPath) {
+        try {
+            new PosixRemotePath(rawPath);
+            return;
+        } catch (IllegalArgumentException posixFailure) {
+            try {
+                new WindowsRemotePath(rawPath);
+            } catch (IllegalArgumentException windowsFailure) {
+                windowsFailure.addSuppressed(posixFailure);
+                throw new RequestRefusedException(ArtifactErrorCode.INVALID_REMOTE_PATH, windowsFailure);
+            }
+        }
     }
 }

@@ -9,7 +9,7 @@ import org.springframework.data.repository.CrudRepository;
 import org.springframework.data.repository.query.Param;
 
 /** Spring Data JDBC repository of the page digests of an output; the key is composite, so rows are read by output and removed by statement. */
-interface CommandOutputPageRowRepository extends CrudRepository<CommandOutputPageRow, String> {
+public interface CommandOutputPageRowRepository extends CrudRepository<CommandOutputPageRow, String> {
 
     List<CommandOutputPageRow> findByOutputIdOrderByFormatAscPageNoAsc(String outputId);
 
@@ -17,5 +17,5 @@ interface CommandOutputPageRowRepository extends CrudRepository<CommandOutputPag
 
     @Modifying
     @Query("DELETE FROM command_output_page WHERE output_id = :outputId")
-    int removeByOutputId(@Param("outputId") String outputId);
+    void removeByOutputId(@Param("outputId") String outputId);
 }

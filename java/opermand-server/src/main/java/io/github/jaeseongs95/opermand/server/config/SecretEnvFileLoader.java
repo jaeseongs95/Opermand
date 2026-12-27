@@ -2,12 +2,12 @@ package io.github.jaeseongs95.opermand.server.config;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 
+import org.jspecify.annotations.NonNull;
 import org.springframework.boot.EnvironmentPostProcessor;
 import org.springframework.boot.SpringApplication;
 import org.springframework.core.Ordered;
@@ -34,7 +34,12 @@ public class SecretEnvFileLoader implements EnvironmentPostProcessor, Ordered {
     }
 
     @Override
-    public void postProcessEnvironment(ConfigurableEnvironment environment, SpringApplication application) {
+    public void postProcessEnvironment(@NonNull ConfigurableEnvironment environment, @NonNull SpringApplication application) {
+        loadFromEnvironment(environment);
+    }
+
+    /** Loads {@code opermand.secret-env-file} entries into {@code environment} when the property is configured. */
+    public void loadFromEnvironment(ConfigurableEnvironment environment) {
         Objects.requireNonNull(environment, "environment");
         String configured = environment.getProperty(FILE_PROPERTY);
         if (configured == null || configured.isBlank()) {
@@ -60,16 +65,24 @@ public class SecretEnvFileLoader implements EnvironmentPostProcessor, Ordered {
         } catch (IOException | UnsafeStorageException ex) {
             throw new IllegalStateException("Secret environment file link chain is unsafe: " + file, ex);
         }
-        if (!java.nio.file.Files.exists(file, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
-            throw new IllegalStateException("Secret environment file does not exist or is not a regular file: " + file);
-        }
-        try {
-            PrivateFileVault.defaultVault().requireRegularNonLink(file);
+        Map<String, Object> entries;
+        try (var channel = java.nio.channels.FileChannel.open(
+            file, java.nio.file.StandardOpenOption.READ, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
             PrivateFileVault.defaultStorages().requireOwnerOnlyFile(file);
+            if (channel.size() > EnvironmentFileEditor.MAX_ENV_FILE_BYTES) {
+                throw new UnsafeStorageException(file.toString(), "secret environment file exceeds size limit");
+            }
+            byte[] bytes = java.nio.channels.Channels.newInputStream(channel).readNBytes(EnvironmentFileEditor.MAX_ENV_FILE_BYTES + 1);
+            if (bytes.length > EnvironmentFileEditor.MAX_ENV_FILE_BYTES) {
+                throw new UnsafeStorageException(file.toString(), "secret environment file exceeds size limit");
+            }
+            String text = EnvironmentFileEditor.decodeUtf8Strict(bytes);
+            entries = new LinkedHashMap<>(new SystemdEnvCodec().parse(text, true));
+        } catch (java.nio.file.NoSuchFileException ex) {
+            throw new IllegalStateException("Secret environment file does not exist or is not a regular file: " + file, ex);
         } catch (IOException | UnsafeStorageException ex) {
             throw new IllegalStateException("Secret environment file must be owner-only and non-symlink: " + file, ex);
         }
-        Map<String, Object> entries = parseFile(file);
         environment.getPropertySources().addLast(new SystemEnvironmentPropertySource(PROPERTY_SOURCE_NAME, entries));
     }
 
@@ -79,7 +92,7 @@ public class SecretEnvFileLoader implements EnvironmentPostProcessor, Ordered {
         try {
             PrivateFileVault.defaultVault().requireRegularNonLink(file);
             byte[] bytes = PrivateFileVault.defaultVault().readBoundedRegularFile(file, EnvironmentFileEditor.MAX_ENV_FILE_BYTES);
-            String text = new String(bytes, StandardCharsets.UTF_8);
+            String text = EnvironmentFileEditor.decodeUtf8Strict(bytes);
             return new LinkedHashMap<>(new SystemdEnvCodec().parse(text, true));
         } catch (IOException | UnsafeStorageException ex) {
             IOException io = ex instanceof IOException ioEx ? ioEx : new IOException(ex.getMessage(), ex);

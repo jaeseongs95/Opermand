@@ -36,6 +36,7 @@ import java.util.function.Function;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.core.task.TaskExecutor;
+import io.github.jaeseongs95.opermand.client.BearerTokens;
 import io.github.jaeseongs95.opermand.client.fs.SafeFilesystem;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
@@ -60,7 +61,6 @@ public final class DaemonIpcServer implements Closeable {
     private static final int MAX_CONCURRENT_IPC_CONNECTIONS = 64;
     private static final long ACCEPT_ERROR_BACKOFF_MS = 50L;
 
-    private final Path stateDir;
     private final Path endpointFile;
     private final Path unixSocketPath;
     private final JsonMapper jsonMapper;
@@ -96,9 +96,9 @@ public final class DaemonIpcServer implements Closeable {
         Function<JsonNode, Map<String, Object>> handler,
         long requestReadTimeoutMs
     ) {
-        this.stateDir = fs.ensureOwnerDirectory(Objects.requireNonNull(stateDir, "stateDir"));
-        this.endpointFile = this.stateDir.resolve("daemon.endpoint");
-        this.jsonMapper = Objects.requireNonNull(jsonMapper, "jsonMapper");
+        Path resolvedStateDir = fs.ensureOwnerDirectory(Objects.requireNonNull(stateDir, "stateDir"));
+        this.endpointFile = resolvedStateDir.resolve("daemon.endpoint");
+        this.jsonMapper = io.github.jaeseongs95.opermand.client.ClientHttpSupport.strictJsonMapper(Objects.requireNonNull(jsonMapper, "jsonMapper"));
         this.fs = Objects.requireNonNull(fs, "fs");
         this.executor = Objects.requireNonNull(executor, "executor");
         this.handler = Objects.requireNonNull(handler, "handler");
@@ -109,7 +109,7 @@ public final class DaemonIpcServer implements Closeable {
         this.nonce = HexFormat.of().formatHex(rawNonce);
         this.nonceBytes = this.nonce.getBytes(StandardCharsets.UTF_8);
 
-        BoundChannel bound = bindChannel(this.stateDir, fs);
+        BoundChannel bound = bindChannel(resolvedStateDir, this.fs);
         this.serverChannel = bound.channel();
         this.transport = bound.transport();
         this.unixSocketPath = bound.socketPath();
@@ -135,10 +135,6 @@ public final class DaemonIpcServer implements Closeable {
 
     public String transport() {
         return transport.wireValue();
-    }
-
-    public DaemonIpcTransport transportKind() {
-        return transport;
     }
 
     public Path endpointFile() {
@@ -222,7 +218,7 @@ public final class DaemonIpcServer implements Closeable {
     private void handleConnection(SocketChannel channel) {
         try (SocketChannel socket = channel) {
             byte[] payload = readFrame(socket, requestReadTimeoutMs);
-            JsonNode root = jsonMapper.readTree(new String(payload, StandardCharsets.UTF_8));
+            JsonNode root = jsonMapper.readTree(SafeFilesystem.decodeStrictUtf8(payload, "daemon IPC request"));
             String providedNonce = root.path("nonce").asString("");
             if (!MessageDigest.isEqual(providedNonce.getBytes(StandardCharsets.UTF_8), nonceBytes)) {
                 writeResponse(socket, Map.of("ok", false, "error", "UNAUTHORIZED"));
@@ -232,16 +228,17 @@ public final class DaemonIpcServer implements Closeable {
             try {
                 reply = handler.apply(root);
             } catch (IllegalArgumentException ex) {
-                String msg = ex.getMessage() != null ? ex.getMessage() : "Invalid request";
+                String sanitized = ex.getMessage() != null ? BearerTokens.sanitizeExceptionMessage(ex.getMessage()) : null;
+                String msg = (sanitized != null && !sanitized.isBlank()) ? sanitized : "Invalid request";
                 reply = Map.of("ok", false, "error", "INVALID_REQUEST", "message", msg);
             } catch (RuntimeException ex) {
                 LOG.warn("Daemon IPC request handler failed", ex);
                 reply = Map.of("ok", false, "error", "INTERNAL_ERROR");
             }
             writeResponse(socket, reply);
-        } catch (IOException | JacksonException ex) {
-            // Connection dropped, timed out, or malformed frame/JSON; close cleanly and free slot.
-            LOG.debug("Daemon IPC connection closed after I/O or JSON error", ex);
+        } catch (IOException | JacksonException | IllegalArgumentException ex) {
+            // Connection dropped, timed out, or malformed frame/UTF-8/JSON; close cleanly and free slot.
+            LOG.debug("Daemon IPC connection closed after I/O, encoding, or JSON error", ex);
         }
     }
 
@@ -318,13 +315,16 @@ public final class DaemonIpcServer implements Closeable {
         if (sock.toString().getBytes(StandardCharsets.UTF_8).length <= MAX_AF_UNIX_PATH_UTF8_BYTES) {
             ServerSocketChannel unix = null;
             try {
-                removeStaleUnixSocket(sock);
+                removeStaleUnixSocket(sock, fs);
                 unix = ServerSocketChannel.open(StandardProtocolFamily.UNIX);
                 unix.bind(UnixDomainSocketAddress.of(sock), 128);
                 return new BoundChannel(unix, DaemonIpcTransport.UNIX, sock, 0);
+            } catch (UnsafeSocketPathException ex) {
+                closeQuietly(unix);
+                throw ex;
             } catch (IOException | UnsupportedOperationException ex) {
                 closeQuietly(unix);
-                // Fall back to hardened ephemeral loopback below.
+                // Fall back to hardened ephemeral loopback only for genuine transport unavailability.
                 unixUnavailable(ex);
             }
         }
@@ -340,16 +340,25 @@ public final class DaemonIpcServer implements Closeable {
         }
     }
 
-    private static void removeStaleUnixSocket(Path sock) throws IOException {
-        try {
-            BasicFileAttributes attrs = Files.readAttributes(sock, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-            if (attrs.isSymbolicLink() || attrs.isDirectory()) {
-                throw new IOException("Refusing to replace symlink or directory at socket path: " + sock);
+    private static void removeStaleUnixSocket(Path sock, SafeFilesystem fs) {
+        Path parent = sock.getParent();
+        if (parent != null) {
+            try {
+                fs.rejectSymlinkChain(parent);
+                fs.rejectReparsePoint(parent, true);
+            } catch (IllegalArgumentException ex) {
+                throw new UnsafeSocketPathException("Refusing unsafe daemon IPC state directory", ex);
             }
+        }
+        try {
+            fs.rejectUnsafeSocketPath(sock, true);
+        } catch (IllegalArgumentException ex) {
+            throw new UnsafeSocketPathException("Refusing to replace symlink, junction, or directory at socket path: " + sock, ex);
+        }
+        try {
             Files.deleteIfExists(sock);
-        } catch (NoSuchFileException missing) {
-            // No stale socket present.
-            return;
+        } catch (IOException ex) {
+            throw new UnsafeSocketPathException("Failed removing stale daemon IPC socket safely", ex);
         }
     }
 
@@ -383,7 +392,7 @@ public final class DaemonIpcServer implements Closeable {
             first = ex;
         }
         try {
-            Files.deleteIfExists(endpointFile);
+            deleteRegularFileSafely(endpointFile);
         } catch (IOException ex) {
             if (first == null) {
                 first = ex;
@@ -393,7 +402,7 @@ public final class DaemonIpcServer implements Closeable {
         }
         if (unixSocketPath != null) {
             try {
-                Files.deleteIfExists(unixSocketPath);
+                deleteSocketFileSafely(unixSocketPath);
             } catch (IOException ex) {
                 if (first == null) {
                     first = ex;
@@ -404,6 +413,40 @@ public final class DaemonIpcServer implements Closeable {
         }
         if (first != null) {
             throw first;
+        }
+    }
+
+    private static void deleteRegularFileSafely(Path path) throws IOException {
+        try {
+            BasicFileAttributes attrs = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            if (attrs.isSymbolicLink() || attrs.isOther() || attrs.isDirectory()) {
+                throw new IOException("Refusing to delete symlink, reparse point, or directory: " + path);
+            }
+        } catch (NoSuchFileException missing) {
+            return;
+        }
+        Files.deleteIfExists(path);
+    }
+
+    private static void deleteSocketFileSafely(Path path) throws IOException {
+        try {
+            BasicFileAttributes attrs = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            if (attrs.isSymbolicLink() || attrs.isDirectory()) {
+                throw new IOException("Refusing to delete symlink, junction, or directory at socket path: " + path);
+            }
+        } catch (NoSuchFileException missing) {
+            return;
+        }
+        Files.deleteIfExists(path);
+    }
+
+    /** Thrown when the socket path or its parent directory fails safety checks; never triggers TCP fallback. */
+    static final class UnsafeSocketPathException extends SecurityException {
+        @java.io.Serial
+        private static final long serialVersionUID = 1L;
+
+        UnsafeSocketPathException(String message, Throwable cause) {
+            super(message, cause);
         }
     }
 

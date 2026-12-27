@@ -34,13 +34,13 @@ public class OutputAdminController {
     @GetMapping("/api/outputs/{id:[a-f0-9]{48}}")
     public AdminOutputPageResponse readOutput(@PathVariable("id") String id, HttpServletRequest request) {
         helper.validateAllowedSingleParams(request, Set.of("offset", "limit", "format"), ArtifactErrorCode.ARTIFACT_INVALID_RANGE.name());
-        long offset = parseLongParam(request.getParameter("offset"), 0L);
-        int limit = parseIntParam(request.getParameter("limit"), DEFAULT_LIMIT);
+        long offset = parseOffset(request.getParameter("offset"));
+        int limit = parseLimit(request.getParameter("limit"));
         String format = request.getParameter("format");
-        if (format != null && !"text".equals(format) && !"json".equals(format)) {
-            throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_INVALID_RANGE);
-        }
-        OutputFormat outputFormat = "json".equals(format) ? OutputFormat.JSON : OutputFormat.TEXT;
+        OutputFormat outputFormat = format == null
+            ? OutputFormat.TEXT
+            : OutputFormat.fromWire(format)
+                .orElseThrow(() -> new RequestRefusedException(ArtifactErrorCode.ARTIFACT_INVALID_RANGE));
         OutputPage page = presenter.readAdminOutputPage(new OperationId(id), offset, limit, outputFormat);
         return new AdminOutputPageResponse(
             id,
@@ -55,9 +55,9 @@ public class OutputAdminController {
         );
     }
 
-    private long parseLongParam(String raw, long defaultValue) {
+    private long parseOffset(String raw) {
         if (raw == null) {
-            return defaultValue;
+            return 0L;
         }
         try {
             long value = Long.parseLong(raw);
@@ -70,9 +70,9 @@ public class OutputAdminController {
         }
     }
 
-    private int parseIntParam(String raw, int defaultValue) {
+    private int parseLimit(String raw) {
         if (raw == null) {
-            return defaultValue;
+            return DEFAULT_LIMIT;
         }
         try {
             int value = Integer.parseInt(raw);

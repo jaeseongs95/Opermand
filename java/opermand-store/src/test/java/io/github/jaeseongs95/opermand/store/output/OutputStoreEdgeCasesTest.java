@@ -54,11 +54,14 @@ import io.github.jaeseongs95.opermand.store.attachment.AttachmentKeyring;
 import io.github.jaeseongs95.opermand.store.attachment.ChunkedAeadCodec;
 import io.github.jaeseongs95.opermand.store.attachment.CorruptedEncryptedPayloadException;
 import io.github.jaeseongs95.opermand.store.output.OutputFiles.PayloadKind;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * Behavioral and error-path tests for {@link OutputMapper}, {@link OutputLimits}, {@link OutputStartupCheck},
  * {@link OutputFiles}, and {@link FileOutputPayloadStore}.
  */
+@VeridgerKind("UNIT")
 class OutputStoreEdgeCasesTest {
 
     private static final Instant T0 = Instant.parse("2026-12-01T00:00:00Z");
@@ -67,6 +70,7 @@ class OutputStoreEdgeCasesTest {
     private static final String HEX = "0".repeat(64);
     private final Sha256Digester digester = new Sha256Digester();
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4150")
     @Test
     @DisplayName("OutputLimits validates positive ttl, positive counts/sizes, non-negative margin, budget floor, and overflow saturation")
     void outputLimitsValidatesAllBounds() {
@@ -81,6 +85,7 @@ class OutputStoreEdgeCasesTest {
         assertThat(saturating.diskRequiredBytes()).isEqualTo(Long.MAX_VALUE);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4151")
     @Test
     @DisplayName("OutputMapper handles NoStream reset, missing format renderings, half-bound targets, and missing stream columns")
     void outputMapperValidatesCorruptedRowsAndMissingFormats() {
@@ -121,6 +126,7 @@ class OutputStoreEdgeCasesTest {
         assertThatThrownBy(() -> mapper.toManifest(completeNoTrunc, List.of(), List.of())).isInstanceOf(IllegalStateException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4152")
     @Test
     @DisplayName("OutputStartupCheck logs and skips per-output failures across quarantine, measure, markUnavailable, and reap")
     void outputStartupCheckContinuesPastPerOutputRefusals() {
@@ -154,6 +160,7 @@ class OutputStoreEdgeCasesTest {
         Mockito.verify(manifests, Mockito.times(2)).reconcileBudget();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4153")
     @Test
     @DisplayName("OutputFiles translates storage and I/O failures into OUTPUT_CAPTURE_FAILED and supports syncDirectory")
     void outputFilesTranslatesStorageAndIoErrors(@TempDir Path dir) throws IOException {
@@ -163,10 +170,13 @@ class OutputStoreEdgeCasesTest {
         // syncDirectory on existing folder succeeds cleanly
         files.syncDirectory();
 
-        // Non-empty directory blocks delete and quarantine with IOException
+        // Non-empty directory blocks delete and quarantine with OUTPUT_CAPTURE_FAILED without moving the directory
         Path dirBlocker = Files.createDirectories(roots.outputs().resolve("blocker-dir"));
         Files.writeString(dirBlocker.resolve("nested"), "keep", StandardCharsets.UTF_8);
         assertOutputFailed(() -> files.delete(dirBlocker));
+        assertOutputFailed(() -> files.quarantine(dirBlocker));
+        assertThat(Files.isDirectory(dirBlocker)).isTrue();
+        assertThat(Files.exists(roots.outputs().resolve("quarantine").resolve("blocker-dir"))).isFalse();
 
         // Quarantine when quarantine path is a regular file triggers UnsafeStorageException
         Path targetFile = Files.writeString(roots.outputs().resolve("orphan00"), "data", StandardCharsets.UTF_8);
@@ -175,9 +185,9 @@ class OutputStoreEdgeCasesTest {
         Files.delete(quarantineFile);
 
         // Quarantine with a failing mover triggers IOException
-        OutputFiles failingMoverFiles = new OutputFiles(roots, TestStorage.rules(), (src, dst, opts) -> {
+        OutputFiles failingMoverFiles = new OutputFiles(roots, TestStorage.rules(), (_, _, _) -> {
             throw new IOException("move failed");
-        }, d -> { });
+        }, _ -> { });
         assertOutputFailed(() -> failingMoverFiles.quarantine(targetFile));
 
         // PrivateStorages throwing UnsafeStorageException or IOException
@@ -186,24 +196,37 @@ class OutputStoreEdgeCasesTest {
         OutputFiles unsafeFiles = new OutputFiles(new StorageRoots(dir.resolve("a1"), dir.resolve("o1")), unsafeStorages);
         assertOutputFailed(unsafeFiles::directory);
         assertOutputFailed(unsafeFiles::usableBytes);
-        assertOutputFailed(() -> unsafeFiles.openAppend(dir.resolve("o1").resolve("f")));
+        assertOutputFailed(() -> {
+            try (var opened = unsafeFiles.openAppend(dir.resolve("o1").resolve("f"))) {
+                throw new AssertionError("expected openAppend() to fail" + ", got " + opened);
+            }
+        });
 
         PrivateStorages ioStorages = Mockito.mock(PrivateStorages.class);
         Mockito.doThrow(new IOException("disk error")).when(ioStorages).createFolder(Mockito.any());
         OutputFiles ioFiles = new OutputFiles(new StorageRoots(dir.resolve("a2"), dir.resolve("o2")), ioStorages);
         assertOutputFailed(ioFiles::directory);
         assertOutputFailed(ioFiles::usableBytes);
-        assertOutputFailed(() -> ioFiles.openFresh(dir.resolve("o2").resolve("f")));
+        assertOutputFailed(() -> {
+            try (var opened = ioFiles.openFresh(dir.resolve("o2").resolve("f"))) {
+                throw new AssertionError("expected openFresh() to fail" + ", got " + opened);
+            }
+        });
 
         // openRead / sizeOf / storedIds IOException paths when PrivateStorages.requireRegularFile allows a non-existent path
         PrivateStorages permissive = Mockito.mock(PrivateStorages.class);
         Path nonExistent = dir.resolve("does-not-exist-file");
         OutputFiles permissiveFiles = new OutputFiles(new StorageRoots(dir.resolve("a3"), nonExistent), permissive);
-        assertOutputFailed(() -> permissiveFiles.openRead(nonExistent));
+        assertOutputFailed(() -> {
+            try (var opened = permissiveFiles.openRead(nonExistent)) {
+                throw new AssertionError("expected openRead() to fail" + ", got " + opened);
+            }
+        });
         assertOutputFailed(() -> permissiveFiles.sizeOf(nonExistent));
         assertOutputFailed(permissiveFiles::storedIds);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4154")
     @Test
     @DisplayName("FileOutputPayloadStore enforces limits, digest checks, already-finished refusals, corrupted envelopes, and best-effort spool cleanup")
     void fileOutputPayloadStoreHandlesCorruptionAndVerificationErrors(@TempDir Path dir) throws IOException {
@@ -218,7 +241,11 @@ class OutputStoreEdgeCasesTest {
         // 1. Corrupted spool causes append() and openStream() to fail closed
         Files.write(files.path(OUT_ID, PayloadKind.STREAM), new byte[] {1, 2, 3, 4});
         assertOutputFailed(() -> store.append(OUT_ID, new StreamFrame(StreamKind.STDOUT, new byte[] {5})));
-        assertOutputFailed(() -> store.openStream(OUT_ID));
+        assertOutputFailed(() -> {
+            try (var opened = store.openStream(OUT_ID)) {
+                throw new AssertionError("expected openStream() to fail" + ", got " + opened);
+            }
+        });
         Files.delete(files.path(OUT_ID, PayloadKind.STREAM));
 
         // 2. Finish succeeds even when spool cannot be removed (spool is a non-empty directory)
@@ -237,47 +264,55 @@ class OutputStoreEdgeCasesTest {
         // 4. openFormat rejects span exceeding maxOutputBytes, wrong page digest count, wrong page digest, and wrong whole-rendering sha256
         FormatSpan jsonSpan = formats.spans().get(OutputFormat.JSON);
         FormatSpan tooBigSpan = new FormatSpan(0L, limits.maxOutputBytes() + 1L, jsonSpan.sha256(), jsonSpan.pageDigests());
-        assertOutputFailed(() -> store.openFormat(OUT_ID, OutputFormat.JSON, tooBigSpan));
+        assertOutputFailed(() -> {
+            try (var opened = store.openFormat(OUT_ID, OutputFormat.JSON, tooBigSpan)) {
+                throw new AssertionError("expected openFormat() to fail" + ", got " + opened);
+            }
+        });
 
         FormatSpan wrongPageCount = new FormatSpan(jsonSpan.offsetBytes(), jsonSpan.sizeBytes(), jsonSpan.sha256(), List.of());
-        assertOutputFailed(() -> store.openFormat(OUT_ID, OutputFormat.JSON, wrongPageCount));
+        assertOutputFailed(() -> {
+            try (var opened = store.openFormat(OUT_ID, OutputFormat.JSON, wrongPageCount)) {
+                throw new AssertionError("expected openFormat() to fail" + ", got " + opened);
+            }
+        });
 
         Digest wrongDigest = digester.digest("wrong".getBytes(StandardCharsets.UTF_8));
         FormatSpan wrongPageDigest = new FormatSpan(jsonSpan.offsetBytes(), jsonSpan.sizeBytes(), jsonSpan.sha256(), List.of(wrongDigest));
-        assertOutputFailed(() -> store.openFormat(OUT_ID, OutputFormat.JSON, wrongPageDigest));
+        assertOutputFailed(() -> {
+            try (var opened = store.openFormat(OUT_ID, OutputFormat.JSON, wrongPageDigest)) {
+                throw new AssertionError("expected openFormat() to fail" + ", got " + opened);
+            }
+        });
 
         FormatSpan wrongTotalDigest = new FormatSpan(jsonSpan.offsetBytes(), jsonSpan.sizeBytes(), wrongDigest, jsonSpan.pageDigests());
-        assertOutputFailed(() -> store.openFormat(OUT_ID, OutputFormat.JSON, wrongTotalDigest));
+        assertOutputFailed(() -> {
+            try (var opened = store.openFormat(OUT_ID, OutputFormat.JSON, wrongTotalDigest)) {
+                throw new AssertionError("expected openFormat() to fail" + ", got " + opened);
+            }
+        });
 
         // 5. Corrupted .out file triggers damaged() in openFormat and preserves the corruption cause
         Files.write(files.path(OUT_ID, PayloadKind.OUT), new byte[] {9, 9, 9, 9});
-        assertThatThrownBy(() -> store.openFormat(OUT_ID, OutputFormat.JSON, jsonSpan))
+        assertThatThrownBy(() -> {
+            try (var opened = store.openFormat(OUT_ID, OutputFormat.JSON, jsonSpan)) {
+                throw new AssertionError("expected openFormat() to fail" + ", got " + opened);
+            }
+        })
             .isInstanceOfSatisfying(RequestRefusedException.class, e -> {
                 assertThat(e.code()).isEqualTo(ExecutionErrorCode.OUTPUT_CAPTURE_FAILED);
                 assertThat(e.getCause()).isInstanceOf(CorruptedEncryptedPayloadException.class);
             });
 
         // 6. Codec IOException in finish, openFormat, and retainedBytes translates to OUTPUT_CAPTURE_FAILED
-        ChunkedAeadCodec failingCodec = new ChunkedAeadCodec(keyring, new SecureRandom()) {
-            @Override
-            public void writeAll(FileChannel channel, Scope scope, String fileId, byte[] first, byte[] second) throws IOException {
-                throw new IOException("write boom");
-            }
-
-            @Override
-            public byte[] readRange(FileChannel channel, Scope scope, String fileId, long plainOffset, int plainLength) throws IOException {
-                throw new IOException("read boom");
-            }
-
-            @Override
-            public long plaintextLengthOrRawSize(Path file, Scope scope, String fileId) throws IOException {
-                throw new IOException("size boom");
-            }
-        };
-        FileOutputPayloadStore failingStore = new FileOutputPayloadStore(files, digester, limits, failingCodec);
+        FileOutputPayloadStore failingStore = createFailingCodecPayloadStore(files, limits, keyring);
         OutputId id2 = new OutputId("e".repeat(48));
         assertOutputFailed(() -> failingStore.finish(id2, json, text));
-        assertOutputFailed(() -> failingStore.openFormat(OUT_ID, OutputFormat.JSON, jsonSpan));
+        assertOutputFailed(() -> {
+            try (var opened = failingStore.openFormat(OUT_ID, OutputFormat.JSON, jsonSpan)) {
+                throw new AssertionError("expected openFormat() to fail" + ", got " + opened);
+            }
+        });
         assertOutputFailed(() -> failingStore.retainedBytes(OUT_ID));
 
         // 7. streamDigest rejects spool larger than maxOutputBytes and premature EOF
@@ -298,5 +333,25 @@ class OutputStoreEdgeCasesTest {
     private void assertOutputFailed(ThrowingCallable call) {
         assertThatThrownBy(call).isInstanceOfSatisfying(RequestRefusedException.class,
                 e -> assertThat(e.code()).isEqualTo(ExecutionErrorCode.OUTPUT_CAPTURE_FAILED));
+    }
+
+    private FileOutputPayloadStore createFailingCodecPayloadStore(OutputFiles files, OutputLimits limits, AttachmentKeyring keyring) {
+        ChunkedAeadCodec failingCodec = new ChunkedAeadCodec(keyring, new SecureRandom()) {
+            @Override
+            public void writeAll(FileChannel channel, Scope scope, String fileId, byte[] first, byte[] second) throws IOException {
+                throw new IOException("write boom");
+            }
+
+            @Override
+            public byte[] readRange(FileChannel channel, Scope scope, String fileId, long plainOffset, int plainLength) throws IOException {
+                throw new IOException("read boom");
+            }
+
+            @Override
+            public long plaintextLengthOrRawSize(Path file, Scope scope, String fileId) throws IOException {
+                throw new IOException("size boom");
+            }
+        };
+        return new FileOutputPayloadStore(files, digester, limits, failingCodec);
     }
 }

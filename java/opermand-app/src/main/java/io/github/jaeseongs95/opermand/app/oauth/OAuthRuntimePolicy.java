@@ -82,17 +82,17 @@ public record OAuthRuntimePolicy(
         Objects.requireNonNull(authCodeTtl, "authCodeTtl");
         Objects.requireNonNull(handoffTtl, "handoffTtl");
         Objects.requireNonNull(pruneRetention, "pruneRetention");
-        validateBounds("accessTokenTtl", accessTokenTtl.toSeconds(), MIN_ACCESS_TOKEN_TTL_SECONDS, MAX_ACCESS_TOKEN_TTL_SECONDS);
-        validateBounds("refreshTokenTtl", refreshTokenTtl.toSeconds(), MIN_REFRESH_TOKEN_TTL_SECONDS, MAX_REFRESH_TOKEN_TTL_SECONDS);
+        validateBounds("accessTokenTtl", accessTokenTtl, MIN_ACCESS_TOKEN_TTL_SECONDS, MAX_ACCESS_TOKEN_TTL_SECONDS);
+        validateBounds("refreshTokenTtl", refreshTokenTtl, MIN_REFRESH_TOKEN_TTL_SECONDS, MAX_REFRESH_TOKEN_TTL_SECONDS);
         if (accessTokenTtl.compareTo(refreshTokenTtl) > 0) {
             throw new IllegalArgumentException("BRIDGE_OAUTH_ACCESS_TOKEN_TTL_SECONDS must not exceed BRIDGE_OAUTH_REFRESH_TOKEN_TTL_SECONDS");
         }
-        validateBounds("authCodeTtl", authCodeTtl.toSeconds(), MIN_AUTH_CODE_TTL_SECONDS, MAX_AUTH_CODE_TTL_SECONDS);
-        validateBounds("handoffTtl", handoffTtl.toSeconds(), MIN_HANDOFF_TTL_SECONDS, MAX_HANDOFF_TTL_SECONDS);
+        validateBounds("authCodeTtl", authCodeTtl, MIN_AUTH_CODE_TTL_SECONDS, MAX_AUTH_CODE_TTL_SECONDS);
+        validateBounds("handoffTtl", handoffTtl, MIN_HANDOFF_TTL_SECONDS, MAX_HANDOFF_TTL_SECONDS);
         if (dcrMaxClients < MIN_DCR_MAX_CLIENTS || dcrMaxClients > MAX_DCR_MAX_CLIENTS) {
             throw new IllegalArgumentException("BRIDGE_OAUTH_DCR_MAX_CLIENTS must be between " + MIN_DCR_MAX_CLIENTS + " and " + MAX_DCR_MAX_CLIENTS);
         }
-        validateBounds("pruneRetention", pruneRetention.toSeconds(), MIN_PRUNE_RETENTION_SECONDS, MAX_PRUNE_RETENTION_SECONDS);
+        validateBounds("pruneRetention", pruneRetention, MIN_PRUNE_RETENTION_SECONDS, MAX_PRUNE_RETENTION_SECONDS);
         dcrRedirectHosts = normalizeHosts(dcrRedirectHosts);
     }
 
@@ -215,8 +215,8 @@ public record OAuthRuntimePolicy(
         );
     }
 
-    private static void validateBounds(String name, long value, long min, long max) {
-        if (value < min || value > max) {
+    private static void validateBounds(String name, Duration value, long min, long max) {
+        if (value.compareTo(Duration.ofSeconds(min)) < 0 || value.compareTo(Duration.ofSeconds(max)) > 0) {
             throw new IllegalArgumentException(name + " must be between " + min + " and " + max + " seconds");
         }
     }

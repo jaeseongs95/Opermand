@@ -71,7 +71,10 @@ import io.github.jaeseongs95.opermand.domain.target.TargetRevision;
 import io.github.jaeseongs95.opermand.domain.target.Toggle;
 import io.github.jaeseongs95.opermand.domain.target.TtyMode;
 import io.github.jaeseongs95.opermand.domain.target.WindowsRuntime;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class UploadServiceTest {
 
     private static final Instant NOW = Instant.parse("2026-11-17T00:00:00Z");
@@ -88,15 +91,13 @@ class UploadServiceTest {
     private static final ExecutionControl CONTROL = new ExecutionControl(new CancelSource(), () -> { });
 
     private ArtifactRegistry registry;
-    private ArtifactPayloadStore payloads;
-    private RemoteFileTransfer transfer;
     private UploadService service;
 
     @BeforeEach
     void setUp() {
         registry = mock(ArtifactRegistry.class);
-        payloads = mock(ArtifactPayloadStore.class);
-        transfer = mock(RemoteFileTransfer.class);
+        ArtifactPayloadStore payloads = mock(ArtifactPayloadStore.class);
+        RemoteFileTransfer transfer = mock(RemoteFileTransfer.class);
 
         TargetPlatform linux = mock(TargetPlatform.class);
         when(linux.os()).thenReturn(TargetOs.LINUX);
@@ -117,6 +118,7 @@ class UploadServiceTest {
         when(transfer.upload(any(), any(), any())).thenReturn(new UploadResult.Published(DIGEST, NOW, ReplaceMethod.POSIX_RENAME));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4035")
     @Test
     @DisplayName("upload enforces file-guard approval invariants across unassigned, unbound, bound, size, overwrite, elevation, path, target, and revision")
     void uploadEnforcesFileGuardApprovalMatrix() {
@@ -124,23 +126,21 @@ class UploadServiceTest {
         FileBinding unbound = new FileBinding.Unbound();
 
         // Unassigned artifact: allowed for Unbound input, refused for Bound input
-        ArtifactRecord unassigned = record(ArtifactState.READY, 7L, new ArtifactDestination.Unassigned(), OverwriteMode.REPLACE, Elevation.NONE);
+        ArtifactRecord unassigned = record(new ArtifactDestination.Unassigned());
         when(registry.find(ART_ID)).thenReturn(Optional.of(unassigned));
         ExecutionOutcome unassignedOk = service.upload(job(input(PATH, 7L, OverwriteMode.REPLACE, Elevation.NONE, unbound)), CONTROL);
         assertThat(unassignedOk.verdict()).isEqualTo(OperationState.COMPLETED);
         assertFileGuardRefusal(job(input(PATH, 7L, OverwriteMode.REPLACE, Elevation.NONE, bound)));
 
         // Assigned UNBOUND artifact: allowed for Unbound input, refused for Bound input
-        ArtifactRecord assignedUnbound = record(ArtifactState.READY, 7L,
-            new ArtifactDestination.Assigned(PATH, TARGET_ID, TARGET.revision(), BindingKind.UNBOUND), OverwriteMode.REPLACE, Elevation.NONE);
+        ArtifactRecord assignedUnbound = record(new ArtifactDestination.Assigned(PATH, TARGET_ID, TARGET.revision(), BindingKind.UNBOUND));
         when(registry.find(ART_ID)).thenReturn(Optional.of(assignedUnbound));
         assertThat(service.upload(job(input(PATH, 7L, OverwriteMode.REPLACE, Elevation.NONE, unbound)), CONTROL).verdict())
             .isEqualTo(OperationState.COMPLETED);
         assertFileGuardRefusal(job(input(PATH, 7L, OverwriteMode.REPLACE, Elevation.NONE, bound)));
 
         // Assigned BOUND artifact: refused for Unbound input, wrong path, wrong target, wrong revision, wrong size, wrong overwrite, wrong elevation
-        ArtifactRecord assignedBound = record(ArtifactState.READY, 7L,
-            new ArtifactDestination.Assigned(PATH, TARGET_ID, TARGET.revision(), BindingKind.BOUND), OverwriteMode.REPLACE, Elevation.NONE);
+        ArtifactRecord assignedBound = record(new ArtifactDestination.Assigned(PATH, TARGET_ID, TARGET.revision(), BindingKind.BOUND));
         when(registry.find(ART_ID)).thenReturn(Optional.of(assignedBound));
         assertFileGuardRefusal(job(input(PATH, 7L, OverwriteMode.REPLACE, Elevation.NONE, unbound)));
         assertFileGuardRefusal(job(input(OTHER_PATH, 7L, OverwriteMode.REPLACE, Elevation.NONE, bound)));
@@ -168,10 +168,10 @@ class UploadServiceTest {
         return new UploadInput(ART_ID, path, FILE_NAME, size, DIGEST, overwrite, elevation, binding, UploadProtocol.MCP_JSON_V1);
     }
 
-    private ArtifactRecord record(ArtifactState state, long size, ArtifactDestination dest, OverwriteMode overwrite, Elevation elevation) {
-        ArtifactSpec spec = new ArtifactSpec(ArtifactDirection.UPLOAD, FILE_NAME, size, new ArtifactOrigin.Transfer(), dest,
-            overwrite, elevation, UploadProtocol.MCP_JSON_V1, ArtifactRetention.RELEASABLE, Duration.ofMinutes(15));
-        return new ArtifactRecord(ART_ID, spec, state, size, 1, new ContentDigest.Sealed(DIGEST),
+    private ArtifactRecord record(ArtifactDestination dest) {
+        ArtifactSpec spec = new ArtifactSpec(ArtifactDirection.UPLOAD, FILE_NAME, 7L, new ArtifactOrigin.Transfer(), dest,
+            OverwriteMode.REPLACE, Elevation.NONE, UploadProtocol.MCP_JSON_V1, ArtifactRetention.RELEASABLE, Duration.ofMinutes(15));
+        return new ArtifactRecord(ART_ID, spec, ArtifactState.READY, 7L, 1, new ContentDigest.Sealed(DIGEST),
             new ArtifactSubmission.NotSubmitted(), new ArtifactProvenance.NoProvenance(), new ConsumeState.NotConsumed(), 1L, NOW, NOW.plusSeconds(600));
     }
 

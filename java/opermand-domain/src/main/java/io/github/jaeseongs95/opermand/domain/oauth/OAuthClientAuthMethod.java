@@ -26,7 +26,7 @@ public enum OAuthClientAuthMethod {
     public static OAuthClientAuthMethod fromWire(String value) {
         Objects.requireNonNull(value, "value");
         for (OAuthClientAuthMethod method : values()) {
-            if (method.wire.equals(value) || method.name().equals(value)) {
+            if (method.wire.equals(value)) {
                 return method;
             }
         }

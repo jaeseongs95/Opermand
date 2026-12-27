@@ -9,10 +9,6 @@ import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
 
 import io.github.jaeseongs95.opermand.app.file.DirectTransferService;
 import io.github.jaeseongs95.opermand.domain.contract.OperationData;
-import io.github.jaeseongs95.opermand.domain.error.RequestErrorCode;
-import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
-import io.github.jaeseongs95.opermand.domain.id.ArtifactId;
-import io.github.jaeseongs95.opermand.domain.id.OwnerId;
 import io.github.jaeseongs95.opermand.domain.operation.ApprovalMode;
 import io.github.jaeseongs95.opermand.domain.operation.Operation;
 import io.github.jaeseongs95.opermand.domain.operation.OperationInput;
@@ -64,15 +60,9 @@ public final class UiUploadFinishMcpTool implements McpTool {
     @Override
     public CallToolResult execute(CallToolRequest request) {
         return formatter.executeUi(() -> {
-            jobPresenter.requireUiInteractiveEnabled();
-            OwnerId callerOwner = support.resolveCallerOwner();
             Map<String, Object> args = support.safeArgs(request);
-            ArtifactId id = new ArtifactId(support.requireString(args, "id", RequestErrorCode.INVALID_OPERATION_INPUT));
-            String ticket = support.requireString(args, "ticket", RequestErrorCode.INVALID_OPERATION_INPUT);
-            if (!ticketSigner.verifyCardTicket(ticket, CardTicketScope.UPLOAD, id.value())) {
-                throw new RequestRefusedException(RequestErrorCode.REQUEST_REFUSED);
-            }
-            Operation op = directTransfers.finishUpload(id, callerOwner, true);
+            UiApprovalJobPresenter.VerifiedUploadTicket verified = UiApprovalJobPresenter.verifyUploadCall(jobPresenter, support, ticketSigner, args);
+            Operation op = directTransfers.finishUpload(verified.artifactId(), verified.callerOwner(), true);
             String opTicket = op.state() == OperationState.PENDING
                 ? ticketSigner.signCardTicket(CardTicketScope.APPROVAL_DECIDE, op.id().value(), UiApprovalJobPresenter.CARD_TICKET_TTL)
                 : null;

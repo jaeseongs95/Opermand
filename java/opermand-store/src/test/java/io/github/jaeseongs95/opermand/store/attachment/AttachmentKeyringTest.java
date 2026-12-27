@@ -18,11 +18,15 @@ import org.junit.jupiter.api.io.TempDir;
 
 import io.github.jaeseongs95.opermand.app.storage.PrivateStorages;
 import io.github.jaeseongs95.opermand.store.TestStorage;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
+@VeridgerKind("SEC")
 class AttachmentKeyringTest {
 
     private static final Clock CLOCK = Clock.fixed(Instant.parse("2026-12-01T00:00:00Z"), ZoneOffset.UTC);
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0508")
     @Test
     @DisplayName("findKey returns empty before keyring exists, reloads external rotations from disk, and keeps retired keys")
     void rotatesAndReloadsKeysFromDisk(@TempDir Path dir) {
@@ -49,6 +53,7 @@ class AttachmentKeyringTest {
         assertThat(writer.findKey(third.keyId())).isPresent();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0509")
     @Test
     @DisplayName("Parses comments/blank lines and rejects malformed headers, part counts, key lengths, active counts, and duplicate ids")
     void validatesKeyringFileFormatStrictly(@TempDir Path dir) throws IOException {
@@ -68,7 +73,8 @@ class AttachmentKeyringTest {
             "k-no-header ACTIVE 2026-12-01T00:00:00Z " + goodKeyB64 + "\n",
             "# PAT1-KEYRING v1\nk-ret RETIRED 2026-12-01T00:00:00Z " + goodKeyB64 + "\n",
             "# PAT1-KEYRING v1\nk-a ACTIVE 2026-12-01T00:00:00Z " + goodKeyB64 + "\nk-b ACTIVE 2026-12-01T00:00:00Z " + goodKeyB64 + "\n",
-            "# PAT1-KEYRING v1\nk-dup ACTIVE 2026-12-01T00:00:00Z " + goodKeyB64 + "\nk-dup RETIRED 2026-12-01T00:00:00Z " + goodKeyB64 + "\n"
+            "# PAT1-KEYRING v1\nk-dup ACTIVE 2026-12-01T00:00:00Z " + goodKeyB64 + "\nk-dup RETIRED 2026-12-01T00:00:00Z " + goodKeyB64 + "\n",
+            "# PAT1-KEYRING v1\nk|bad ACTIVE 2026-12-01T00:00:00Z " + goodKeyB64 + "\n"
         };
         for (int i = 0; i < badContents.length; i++) {
             Path bad = dir.resolve("bad-" + i + ".keys");
@@ -80,7 +86,10 @@ class AttachmentKeyringTest {
 
     private static void writePrivateString(PrivateStorages storages, Path path, String content) throws IOException {
         try (var ch = storages.open(path, java.util.Set.of(java.nio.file.StandardOpenOption.CREATE_NEW, java.nio.file.StandardOpenOption.WRITE))) {
-            ch.write(java.nio.ByteBuffer.wrap(content.getBytes(StandardCharsets.UTF_8)));
+            java.nio.ByteBuffer buf = java.nio.ByteBuffer.wrap(content.getBytes(StandardCharsets.UTF_8));
+            while (buf.hasRemaining()) {
+                assertThat(ch.write(buf)).isPositive();
+            }
         }
     }
 }

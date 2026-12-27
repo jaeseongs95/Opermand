@@ -8,9 +8,7 @@ import java.util.function.Supplier;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
-import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionOperations;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -54,14 +52,13 @@ import io.github.jaeseongs95.opermand.domain.target.ResolvedTarget;
  *
  * <ul>
  *   <li>{@link #submit}: an operation is accepted once per request key (the journal makes the key unique, so two callers with the same key and contract get the same
- *       operation and one admission). The owner's rule judges it at once ({@link ApprovalJudge}) and the first stored state is the judgement: queued, denied, or pending
+ *       operation and one admission). The owner's rule judges it at once ({@link ApprovalJudge}) and the first stored state is the judgment: queued, denied, or pending
  * . A queued operation needs room in the execution queue before anything is written; a full queue is a capacity error and nothing is stored.
  *   <li>{@link #approve}: the owner's button for a pending operation: the guards of the start, the room in the execution queue, then the audit that must be durable
  * <em>before</em> the operation is queued, then the queue.
  *   <li>{@link #deny}: the owner refuses a pending operation; the audit of the outcome follows the stored outcome.
  * </ul>
  */
-@Service
 public class OperationIntake {
 
     private static final Logger LOG = LoggerFactory.getLogger(OperationIntake.class);
@@ -85,7 +82,6 @@ public class OperationIntake {
     private final TransactionOperations readTx;
     private final TransactionOperations writeTx;
 
-    @Autowired
     public OperationIntake(OperationJournal journal, OperationQueueView queueView, MaintenanceView maintenance, CurrentTargets targets, ApprovalPolicy approvalPolicy,
                            ApprovalJudge judge, OperationIdGenerator ids, OperationScheduler scheduler, ConcurrencyLimitsSource limitsSource, AdmissionGate gate, AuditGate audit,
                            OutcomeAudit outcomes, OperationWrites writes, OperationAttachmentPreparer attachments, IntakeRateLimiter rateLimiter, Clock clock,
@@ -158,7 +154,7 @@ public class OperationIntake {
     /**
      * Accepts the operation, or returns the one the same request key and contract was accepted as earlier (idempotent, answered before any capacity is looked at). The
      * target must still be at the revision the request holds; maintenance and a full request store refuse before anything is written, each with its own code. The operation
-     * is judged by the owner's rule and stored once, in the state the judgement gives: {@code queued}, {@code denied} or {@code pending}.
+     * is judged by the owner's rule and stored once, in the state the judgment gives: {@code queued}, {@code denied} or {@code pending}.
      *
      * <p>The audit comes first: the id and the time are made here, the lines {@code submitted} and then {@code execution-queued}
      * or {@code denied} are written, and only then is the row stored, so a row that a dispatcher can claim never exists without its audit, and an audit that does not become
@@ -171,7 +167,7 @@ public class OperationIntake {
      * followed by {@code not-stored}, or only by a crash), the state in the journal is the state. Nothing cleans such ids or lines up at a restart.
      *
      * @throws RequestRefusedException {@code TARGET_UNAVAILABLE}, {@code TARGET_REVISION_CONFLICT}, {@code MAINTENANCE_ACTIVE}, {@code REQUEST_CAPACITY_EXCEEDED}, the code
-     *     of the queue limit that is reached (for a judgement that queues, when the queue is full), {@code OPERATION_KEY_CONFLICT} (the key was used with another contract),
+     *     of the queue limit that is reached (for a judgment that queues, when the queue is full), {@code OPERATION_KEY_CONFLICT} (the key was used with another contract),
      *     {@code OPERATION_VERSION_CONFLICT} (two operations took the same place in the queue; nothing was stored and nothing was attempted, the answer is retryable, and
      *     sending the same key again is safe because the key is idempotent)
      * @throws DispatchRefusedException the audit did not become durable ({@link DispatchStage#DECISION_AUDIT}); nothing is stored
@@ -191,7 +187,7 @@ public class OperationIntake {
 
     private Operation accept(NewOperation spec, Supplier<OperationId> newId) {
         ResolvedTarget target = targets.requireAt(spec.targetId(), spec.targetRevision());
-        Optional<Operation> known = Objects.requireNonNull(readTx.execute(status -> journal.fetchByRequestKey(spec.requestKey())), "known").get();
+        Optional<Operation> known = Objects.requireNonNull(readTx.execute(_ -> journal.fetchByRequestKey(spec.requestKey())), "known").get();
         if (known.isPresent()) {
             if (!known.orElseThrow().hasContract(spec.contractDigest())) {
                 throw new RequestRefusedException(RequestErrorCode.OPERATION_KEY_CONFLICT);
@@ -199,11 +195,11 @@ public class OperationIntake {
             return known.orElseThrow();
         }
         rateLimiter.acquire();
-        readTx.executeWithoutResult(status -> gate.require(approvalPolicy.admit(maintenance.state(), queueView.counts())));
+        readTx.executeWithoutResult(_ -> gate.require(approvalPolicy.admit(maintenance.state(), queueView.counts())));
         Admission admission = judge.judge(spec, target);
         Runnable room = admission instanceof Admission.Queue ? () -> requireRoomInQueue(spec.targetId()) : () -> { };
         if (admission instanceof Admission.Queue) {
-            readTx.executeWithoutResult(status -> room.run());
+            readTx.executeWithoutResult(_ -> room.run());
         }
         OperationId id = newId.get();
         Instant at = clock.instant();
@@ -217,11 +213,11 @@ public class OperationIntake {
         }
         JournalInsert inserted;
         try {
-            inserted = Objects.requireNonNull(writeTx.execute(status -> journal.acceptDeferred(spec, admission, id, at, prepared, room)), "insert").get();
+            inserted = Objects.requireNonNull(writeTx.execute(_ -> journal.acceptDeferred(spec, admission, id, at, prepared, room)), "insert").get();
         } catch (DuplicateKeyException e) {
             attachments.discard(prepared);
             // The write transaction rolled back cleanly (PostgreSQL-safe, no 25P02): check whether a peer won the request_key or ready_sequence in a fresh read-only transaction.
-            Optional<Operation> winner = Objects.requireNonNull(readTx.execute(status -> journal.fetchByRequestKey(spec.requestKey())), "winner").get();
+            Optional<Operation> winner = Objects.requireNonNull(readTx.execute(_ -> journal.fetchByRequestKey(spec.requestKey())), "winner").get();
             if (winner.isEmpty()) {
                 RequestRefusedException conflict = new RequestRefusedException(OperationErrorCode.OPERATION_VERSION_CONFLICT, true, ExecutionAttempt.NOT_ATTEMPTED, e);
                 endAuditLines(DispatchStage.DECISION_AUDIT, id, conflict);
@@ -234,7 +230,7 @@ public class OperationIntake {
                 throw keyConflict;
             }
             inserted = new JournalInsert.Existing(storedWinner);
-        } catch (RuntimeException e) {
+        } catch (RuntimeException | Error e) {
             attachments.discard(prepared);
             endAuditLines(DispatchStage.DECISION_AUDIT, id, e);
             throw e;
@@ -255,7 +251,7 @@ public class OperationIntake {
     }
 
     /**
-     * Writes {@code submitted} and then the line of the judgement. A {@code submitted} that fails leaves no line, so nothing needs an end. When a later line fails, the
+     * Writes {@code submitted} and then the line of the judgment. A {@code submitted} that fails leaves no line, so nothing needs an end. When a later line fails, the
      * {@code not-stored} line is tried once; if it fails too, that failure is added to the refusal as suppressed and the refusal of the first failure is the one thrown.
      */
     private void auditBeforeStoring(OperationId id, NewOperation spec, Admission admission) {
@@ -264,14 +260,14 @@ public class OperationIntake {
             switch (admission) {
                 case Admission.Queue queue ->
                     audit.appendBefore(DispatchStage.DECISION_AUDIT, new AuditEvent(AuditAction.EXECUTION_QUEUED, id, "authority " + queue.authority().mode().wire()));
-                case Admission.Deny deny -> audit.appendBefore(DispatchStage.DECISION_AUDIT, new AuditEvent(AuditAction.DENIED, id, ""));
-                case Admission.Review review -> {
+                case Admission.Deny _ -> audit.appendBefore(DispatchStage.DECISION_AUDIT, new AuditEvent(AuditAction.DENIED, id, ""));
+                case Admission.Review _ -> {
                     // Waits for the owner; nothing more to audit.
                 }
             }
         } catch (DispatchRefusedException refused) {
             try {
-                audit.appendBefore(DispatchStage.DECISION_AUDIT, new AuditEvent(AuditAction.NOT_STORED, id, "not stored: the audit of the judgement did not become durable"));
+                audit.appendBefore(DispatchStage.DECISION_AUDIT, new AuditEvent(AuditAction.NOT_STORED, id, "not stored: the audit of the judgment did not become durable"));
             } catch (DispatchRefusedException ending) {
                 refused.addSuppressed(ending);
             }
@@ -283,7 +279,7 @@ public class OperationIntake {
      * Tries once to end the audit lines of an operation whose write failed after its audit became durable, with a {@code not-stored} line that names the code of the failure. If
      * that line fails too, its failure is added to {@code cause} as suppressed and logged, and the caller throws {@code cause}. {@code stage} is the audit stage of the caller.
      */
-    private void endAuditLines(DispatchStage stage, OperationId id, RuntimeException cause) {
+    private void endAuditLines(DispatchStage stage, OperationId id, Throwable cause) {
         String why = cause instanceof RequestRefusedException refused ? refused.code().name() : cause.getClass().getSimpleName();
         try {
             audit.appendBefore(stage, new AuditEvent(AuditAction.NOT_STORED, id, "not stored: " + why));
@@ -304,8 +300,8 @@ public class OperationIntake {
      * durable stops the operation at {@link DispatchStage#START_AUDIT} and leaves it pending (2.x wrote {@code execution-queued} at that step).
      *
      * @throws RequestRefusedException {@code OPERATION_NOT_FOUND}, {@code TARGET_REVISION_CONFLICT}, the code of the queue limit that is reached (also when the room is
-     *     gone at the moment of the write), or {@code OPERATION_VERSION_CONFLICT} when another writer took the place in the queue (retryable and not attempted: the operation
-     *     stays pending, the owner may press the button again); a version conflict of the write itself (the operation was changed meanwhile, for example denied at the same
+     *     gone at the moment of the write operation), or {@code OPERATION_VERSION_CONFLICT} when another writer took the place in the queue (retryable and not attempted: the operation
+     *     stays pending, the owner may press the button again); a version conflict of the write operation itself (the operation was changed meanwhile, for example denied at the same
      *     time) keeps the default of the code: not retryable. After the audit of the queueing became durable a failed write ends its lines with {@code not-stored}.
      * @throws DispatchRefusedException a start guard refused, or the audit failed
      */
@@ -313,19 +309,19 @@ public class OperationIntake {
         StartAuthority authority = new StartAuthority.Owner();
         record ApproveSnapshot(Supplier<Optional<Operation>> fetchedOperation, MaintenanceState maintenance) {
         }
-        ApproveSnapshot snapshot = Objects.requireNonNull(readTx.execute(status -> new ApproveSnapshot(journal.fetch(id), maintenance.state())), "snapshot");
+        ApproveSnapshot snapshot = Objects.requireNonNull(readTx.execute(_ -> new ApproveSnapshot(journal.fetch(id), maintenance.state())), "snapshot");
         Operation operation = snapshot.fetchedOperation().get().orElseThrow(() -> new RequestRefusedException(RequestErrorCode.OPERATION_NOT_FOUND));
         ResolvedTarget target = targets.requireAt(operation.targetId(), operation.targetRevision());
         Instant now = clock.instant();
-        if (approvalPolicy.checkStart(operation, authority, snapshot.maintenance(), now) instanceof StartDecision.Refused refused) {
-            throw new DispatchRefusedException(refused.failure());
+        if (approvalPolicy.checkStart(operation, authority, snapshot.maintenance(), now) instanceof StartDecision.Refused(var failure)) {
+            throw new DispatchRefusedException(failure);
         }
         judge.checkBeforeOwnerApprove(operation, target);
-        readTx.executeWithoutResult(status -> requireRoomInQueue(operation.targetId()));
+        readTx.executeWithoutResult(_ -> requireRoomInQueue(operation.targetId()));
         audit.appendBefore(DispatchStage.START_AUDIT, new AuditEvent(AuditAction.EXECUTION_QUEUED, id, "authority " + authority.mode().wire()));
         Operation stored;
         try {
-            stored = Objects.requireNonNull(writeTx.execute(status -> journal.save(operation.enqueue(authority, now), operation.version(),
+            stored = Objects.requireNonNull(writeTx.execute(_ -> journal.save(operation.enqueue(authority, now), operation.version(),
                 () -> requireRoomInQueue(operation.targetId()))), "stored");
         } catch (RuntimeException e) {
             endAuditLines(DispatchStage.START_AUDIT, id, e);
@@ -335,9 +331,9 @@ public class OperationIntake {
         return stored;
     }
 
-    /** The owner refuses a pending operation; nothing ran. Any other state is refused at {@code REQUEST_STATE}: a queued operation is cancelled, not denied. */
+    /** The owner refuses a pending operation; nothing ran. Any other state is refused at {@code REQUEST_STATE}: a queued operation is canceled, not denied. */
     public Operation deny(OperationId id) {
-        Operation operation = Objects.requireNonNull(readTx.execute(status -> journal.fetch(id)), "fetched").get()
+        Operation operation = Objects.requireNonNull(readTx.execute(_ -> journal.fetch(id)), "fetched").get()
             .orElseThrow(() -> new RequestRefusedException(RequestErrorCode.OPERATION_NOT_FOUND));
         if (operation.state() != OperationState.PENDING) {
             throw new DispatchRefusedException(DispatchFailure.refused(DispatchReason.REQUEST_STATE, DispatchStage.REQUEST_STATE));

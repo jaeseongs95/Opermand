@@ -19,7 +19,7 @@ public record AdminOrigin(String value) {
     private static final String SCHEME = "https://";
     private static final int DEFAULT_PORT = 443;
     private static final int MAX_PORT = 65535;
-    private static final Pattern SHAPE = Pattern.compile("https://(?:\\[[0-9a-f:]+\\]|[a-z0-9._-]+)(?::[1-9][0-9]{0,4})?");
+    private static final Pattern SHAPE = Pattern.compile("https://(?:\\[[0-9a-f:]+]|[a-z0-9._-]+)(?::[1-9][0-9]{0,4})?");
 
     public AdminOrigin {
         Objects.requireNonNull(value, "value");

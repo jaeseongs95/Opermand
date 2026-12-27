@@ -5,7 +5,6 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -15,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
+import org.jspecify.annotations.NonNull;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.EnvironmentPostProcessor;
@@ -66,9 +66,9 @@ public class RuntimeEnvOverrideLoader implements EnvironmentPostProcessor, Order
     }
 
     @Override
-    public void postProcessEnvironment(ConfigurableEnvironment environment, SpringApplication application) {
+    public void postProcessEnvironment(@NonNull ConfigurableEnvironment environment, @NonNull SpringApplication application) {
         Objects.requireNonNull(environment, "environment");
-        if (!isEnabled(environment) || hasExplicitEnvFile(environment)) {
+        if (isDisabled(environment) || hasExplicitEnvFile(environment)) {
             return;
         }
         Path dataDir = resolveDataDir(environment);
@@ -98,13 +98,14 @@ public class RuntimeEnvOverrideLoader implements EnvironmentPostProcessor, Order
             throw new IllegalStateException("Runtime override file must be a regular non-symlink file: " + overrideFile, ex);
         }
         byte[] raw = readBoundedOwnerOnly(overrideFile);
-        Map<String, String> parsed = EnvironmentFileEditor.parseEnv(new String(raw, StandardCharsets.UTF_8));
+        Map<String, String> parsed = EnvironmentFileEditor.parseEnv(EnvironmentFileEditor.decodeUtf8Strict(raw));
         Map<String, Object> filtered = new LinkedHashMap<>();
         for (Map.Entry<String, String> entry : parsed.entrySet()) {
             if (!EnvironmentFileEditor.OVERRIDE_FILE_KEYS.contains(entry.getKey())) {
                 LOG.warn("Ignoring non-editable key '{}' in runtime override file '{}'", entry.getKey(), overrideFile.getFileName());
-            } else if (EnvironmentFileEditor.containsDisallowedPlaceholder(entry.getValue())) {
-                LOG.warn("Ignoring runtime override key '{}' containing disallowed placeholder syntax", entry.getKey());
+            } else if (EnvironmentFileEditor.containsDisallowedControlChar(entry.getValue())
+                || EnvironmentFileEditor.containsDisallowedPlaceholder(entry.getValue())) {
+                LOG.warn("Ignoring runtime override key '{}' containing disallowed characters or placeholder syntax", entry.getKey());
             } else if (EnvironmentFileEditor.SCALAR_OVERRIDE_KEYS.contains(entry.getKey()) && entry.getValue().trim().isEmpty()) {
                 LOG.warn("Ignoring empty value for scalar key '{}' in runtime override file '{}'", entry.getKey(), overrideFile.getFileName());
             } else {
@@ -156,12 +157,12 @@ public class RuntimeEnvOverrideLoader implements EnvironmentPostProcessor, Order
         }
     }
 
-    static boolean isEnabled(org.springframework.core.env.Environment environment) {
+    static boolean isDisabled(org.springframework.core.env.Environment environment) {
         String enabled = environment.getProperty("opermand.env.enabled");
         if (enabled == null || enabled.isBlank()) {
             enabled = environment.getProperty("OPERMAND_ENV_ENABLED");
         }
-        return enabled == null || !"false".equalsIgnoreCase(enabled.trim());
+        return enabled != null && "false".equalsIgnoreCase(enabled.trim());
     }
 
     static boolean hasExplicitEnvFile(org.springframework.core.env.Environment environment) {

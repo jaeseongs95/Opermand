@@ -7,6 +7,12 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.DisplayName;
@@ -32,7 +38,10 @@ import io.github.jaeseongs95.opermand.domain.operation.CleanupState;
 import io.github.jaeseongs95.opermand.domain.target.AccessMode;
 import io.github.jaeseongs95.opermand.domain.target.ProfileAlias;
 import io.github.jaeseongs95.opermand.domain.target.TargetRevision;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class OwnedForwardRegistryTest {
 
     private static final Instant T0 = Instant.parse("2026-11-30T10:00:00Z");
@@ -41,12 +50,13 @@ class OwnedForwardRegistryTest {
     private final DesktopFailureClassifier classifier = new DesktopFailureClassifier();
     private final Clock fixedClock = Clock.fixed(T0, ZoneOffset.UTC);
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3569")
     @Test
     @DisplayName("tracks owned forwards and confirms CLEAN teardown idempotently")
     void tracksAndConfirmsCleanTeardown() {
         OwnedForwardRegistry registry = new OwnedForwardRegistry(classifier, fixedClock);
         AtomicInteger releases = new AtomicInteger();
-        RemoteForwarder forwarder = (req, ctrl) -> new ForwardOpenResult.Opened(handle(41001, CleanupState.COMPLETE, releases));
+        RemoteForwarder forwarder = (_, _) -> new ForwardOpenResult.Opened(handle(41001, CleanupState.COMPLETE, releases));
 
         ForwardHandle opened = registry.openAndTrack("sess-1", forwarder, forwardRequest(), control(), T0.plusSeconds(60));
         assertThat(opened.localPort()).isEqualTo(41001);
@@ -70,6 +80,7 @@ class OwnedForwardRegistryTest {
         registry.forgetSession("missing");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3570")
     @Test
     @DisplayName("distinguishes PARTIAL and FAILED teardown when forward cleanup is unconfirmed")
     void reportsPartialAndFailedTeardown() {
@@ -106,6 +117,7 @@ class OwnedForwardRegistryTest {
         assertThat(releases.get()).isEqualTo(3);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3571")
     @Test
     @DisplayName("releases late or post-close forwards immediately without leaving orphans")
     void releasesLateAndPostCloseForwardsImmediately() {
@@ -113,22 +125,23 @@ class OwnedForwardRegistryTest {
         AtomicInteger lateReleases = new AtomicInteger();
 
         // Session is torn down while forwarder.open() is in flight
-        RemoteForwarder racingForwarder = (req, ctrl) -> {
+        RemoteForwarder racingForwarder = (_, _) -> {
             registry.teardownSession("sess-race", false);
             return new ForwardOpenResult.Opened(handle(41005, CleanupState.COMPLETE, lateReleases));
         };
 
-        assertThatThrownBy(() -> registry.openAndTrack("sess-race", racingForwarder, forwardRequest(), control(), T0.plusSeconds(60)))
-            .isInstanceOf(DesktopFailureException.class)
-            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_CLOSED));
+        assertOpenAndTrackFails(registry, "sess-race", racingForwarder, T0.plusSeconds(60), DesktopErrorCode.DESKTOP_CLOSED);
         assertThat(lateReleases.get()).isEqualTo(1);
         assertThat(registry.activeForwardCount("sess-race")).isZero();
 
         // Already closed session rejects new opens and register calls
-        assertThatThrownBy(() -> registry.openAndTrack("sess-race", (r, c) -> new ForwardOpenResult.Opened(handle(1, CleanupState.COMPLETE, lateReleases)),
-            forwardRequest(), control(), T0.plusSeconds(60)))
-            .isInstanceOf(DesktopFailureException.class)
-            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_CLOSED));
+        assertOpenAndTrackFails(
+            registry,
+            "sess-race",
+            (_, _) -> new ForwardOpenResult.Opened(handle(1, CleanupState.COMPLETE, lateReleases)),
+            T0.plusSeconds(60),
+            DesktopErrorCode.DESKTOP_CLOSED
+        );
 
         assertThatThrownBy(() -> registry.register("sess-race", handle(41006, CleanupState.COMPLETE, lateReleases)))
             .isInstanceOf(DesktopFailureException.class)
@@ -136,38 +149,30 @@ class OwnedForwardRegistryTest {
         assertThat(lateReleases.get()).isEqualTo(2);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3572")
     @Test
     @DisplayName("separates lease expiration (DESKTOP_EXPIRED) from forward start deadline (DESKTOP_START_TIMEOUT)")
     void separatesLeaseExpirationFromForwardStartDeadline() {
         OwnedForwardRegistry registry = new OwnedForwardRegistry(classifier, fixedClock);
-        RemoteForwarder deadlineForwarder = (req, ctrl) -> new ForwardOpenResult.Refused(TransferFailureCause.DEADLINE);
+        RemoteForwarder deadlineForwarder = (_, _) -> new ForwardOpenResult.Refused(TransferFailureCause.DEADLINE);
 
-        assertThatThrownBy(() -> registry.openAndTrack("sess-timeout", deadlineForwarder, forwardRequest(), control(), T0.plusSeconds(60)))
-            .isInstanceOf(DesktopFailureException.class)
-            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_START_TIMEOUT));
+        assertOpenAndTrackFails(registry, "sess-timeout", deadlineForwarder, T0.plusSeconds(60), DesktopErrorCode.DESKTOP_START_TIMEOUT);
 
-        assertThatThrownBy(() -> registry.openAndTrack("sess-expired", deadlineForwarder, forwardRequest(), control(), T0))
-            .isInstanceOf(DesktopFailureException.class)
-            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_EXPIRED));
+        assertOpenAndTrackFails(registry, "sess-expired", deadlineForwarder, T0, DesktopErrorCode.DESKTOP_EXPIRED);
 
-        RemoteForwarder refusedChannel = (req, ctrl) -> new ForwardOpenResult.Refused(TransferFailureCause.CHANNEL_OPEN_FAILED);
-        assertThatThrownBy(() -> registry.openAndTrack("sess-refused", refusedChannel, forwardRequest(), control(), T0.plusSeconds(60)))
-            .isInstanceOf(DesktopFailureException.class)
-            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_TUNNEL_UNAVAILABLE));
+        RemoteForwarder refusedChannel = (_, _) -> new ForwardOpenResult.Refused(TransferFailureCause.CHANNEL_OPEN_FAILED);
+        assertOpenAndTrackFails(registry, "sess-refused", refusedChannel, T0.plusSeconds(60), DesktopErrorCode.DESKTOP_TUNNEL_UNAVAILABLE);
 
-        RemoteForwarder cancelled = (req, ctrl) -> new ForwardOpenResult.Refused(TransferFailureCause.CANCELLED);
-        assertThatThrownBy(() -> registry.openAndTrack("sess-cancel", cancelled, forwardRequest(), control(), T0.plusSeconds(60)))
-            .isInstanceOf(DesktopFailureException.class)
-            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_CLOSED));
+        RemoteForwarder cancelled = (_, _) -> new ForwardOpenResult.Refused(TransferFailureCause.CANCELLED);
+        assertOpenAndTrackFails(registry, "sess-cancel", cancelled, T0.plusSeconds(60), DesktopErrorCode.DESKTOP_CLOSED);
 
-        RemoteForwarder unconfirmed = (req, ctrl) -> new ForwardOpenResult.Unconfirmed(new UnconfirmedCause.TransportLost());
-        assertThatThrownBy(() -> registry.openAndTrack("sess-unconfirmed", unconfirmed, forwardRequest(), control(), T0.plusSeconds(60)))
-            .isInstanceOf(DesktopFailureException.class)
-            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_TRANSPORT_FAILED));
+        RemoteForwarder unconfirmed = (_, _) -> new ForwardOpenResult.Unconfirmed(new UnconfirmedCause.TransportLost());
+        assertOpenAndTrackFails(registry, "sess-unconfirmed", unconfirmed, T0.plusSeconds(60), DesktopErrorCode.DESKTOP_TRANSPORT_FAILED);
 
-        assertThat(registry.teardownAll()).isNotEmpty();
+        assertThat(registry.teardownAll()).hasSize(4);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3573")
     @Test
     @DisplayName("handles mid-flight lease expiry, null cleanup state, throwing quiet release, and forgetSession on open sessions")
     void handlesMidFlightExpiryNullCleanupAndOpenForget() {
@@ -193,24 +198,20 @@ class OwnedForwardRegistryTest {
 
         // Lease expires while forwarder.open() returns Opened -> releases handle quietly and throws DESKTOP_EXPIRED
         Instant deadline = T0.plusSeconds(10);
-        RemoteForwarder expiringOpened = (req, ctrl) -> {
+        RemoteForwarder expiringOpened = (_, _) -> {
             now.set(T0.plusSeconds(20));
             return new ForwardOpenResult.Opened(handle(42001, CleanupState.COMPLETE, releases));
         };
-        assertThatThrownBy(() -> registry.openAndTrack("sess-exp-open", expiringOpened, forwardRequest(), control(), deadline))
-            .isInstanceOf(DesktopFailureException.class)
-            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_EXPIRED));
+        assertOpenAndTrackFails(registry, "sess-exp-open", expiringOpened, deadline, DesktopErrorCode.DESKTOP_EXPIRED);
         assertThat(releases.get()).isEqualTo(1);
 
         // Lease expires while forwarder.open() returns Refused -> maps refusal to DESKTOP_EXPIRED
         now.set(T0);
-        RemoteForwarder expiringRefused = (req, ctrl) -> {
+        RemoteForwarder expiringRefused = (_, _) -> {
             now.set(T0.plusSeconds(20));
             return new ForwardOpenResult.Refused(TransferFailureCause.DEADLINE);
         };
-        assertThatThrownBy(() -> registry.openAndTrack("sess-exp-refused", expiringRefused, forwardRequest(), control(), deadline))
-            .isInstanceOf(DesktopFailureException.class)
-            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_EXPIRED));
+        assertOpenAndTrackFails(registry, "sess-exp-refused", expiringRefused, deadline, DesktopErrorCode.DESKTOP_EXPIRED);
 
         // forgetSession on an open session does not remove active handles; null CleanupState maps to INCOMPLETE
         now.set(T0);
@@ -234,11 +235,14 @@ class OwnedForwardRegistryTest {
                 throw new IllegalStateException("close failed");
             }
         };
+        int releasesBeforeLate = releases.get();
         assertThatThrownBy(() -> registry.register("sess-null-state", throwingLate))
             .isInstanceOf(DesktopFailureException.class)
             .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_CLOSED));
+        assertThat(releases.get()).isEqualTo(releasesBeforeLate + 1);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3574")
     @Test
     @DisplayName("evicts oldest closed teardown receipts beyond retention bound while preserving newest closed tombstones")
     void evictsOldestClosedReceiptsBeyondRetentionLimitAndHandlesOpenForget() {
@@ -269,6 +273,180 @@ class OwnedForwardRegistryTest {
         registry.forgetSession(newest);
         registry.forgetSession(newest);
         assertThat(registry.teardownSession(newest, false).releaseSent()).isFalse();
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3575")
+    @Test
+    @DisplayName("concurrent teardownSession and teardownAll callers join in-flight forward release and receive the identical final receipt")
+    void concurrentTeardownJoinsInFlightReleaseAndNeverReturnsFalseClean() throws Exception {
+        OwnedForwardRegistry registry = new OwnedForwardRegistry(classifier, fixedClock);
+        CountDownLatch releaseStarted = new CountDownLatch(1);
+        CountDownLatch finishRelease = new CountDownLatch(1);
+        AtomicInteger releaseCalls = new AtomicInteger();
+
+        registry.register("sess-concurrent-fail", new ForwardHandle() {
+            @Override
+            public int localPort() {
+                return 43201;
+            }
+
+            @Override
+            public CleanupState release() {
+                releaseCalls.incrementAndGet();
+                releaseStarted.countDown();
+                try {
+                    assertThat(finishRelease.await(5, TimeUnit.SECONDS)).isTrue();
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(ex);
+                }
+                return CleanupState.INCOMPLETE;
+            }
+        });
+
+        try (ExecutorService pool = Executors.newFixedThreadPool(3)) {
+            Future<TeardownReceipt> first = pool.submit(() -> registry.teardownSession("sess-concurrent-fail", true));
+            assertThat(releaseStarted.await(5, TimeUnit.SECONDS)).isTrue();
+
+            // forgetSession while teardown is still in flight must NOT evict the session entry
+            registry.forgetSession("sess-concurrent-fail");
+
+            Future<TeardownReceipt> concurrentSession = pool.submit(() -> registry.teardownSession("sess-concurrent-fail", false));
+            Future<List<TeardownReceipt>> concurrentAll = pool.submit(registry::teardownAll);
+
+            assertThat(concurrentSession.isDone()).isFalse();
+            assertThat(concurrentAll.isDone()).isFalse();
+
+            finishRelease.countDown();
+
+            TeardownReceipt primary = first.get(5, TimeUnit.SECONDS);
+            TeardownReceipt joined = concurrentSession.get(5, TimeUnit.SECONDS);
+            List<TeardownReceipt> allReceipts = concurrentAll.get(5, TimeUnit.SECONDS);
+
+            assertThat(primary.status()).isEqualTo(TeardownStatus.FAILED);
+            assertThat(primary.releaseSent()).isTrue();
+            assertThat(primary.closedForwards()).isZero();
+            assertThat(primary.incompleteForwards()).isEqualTo(1);
+            assertThat(joined).isEqualTo(primary);
+            assertThat(allReceipts).containsExactly(primary);
+            assertThat(releaseCalls.get()).isEqualTo(1);
+        }
+
+        // Error thrown by a handle release propagates without hanging concurrent waiters
+        CountDownLatch errorStarted = new CountDownLatch(1);
+        CountDownLatch allowError = new CountDownLatch(1);
+        registry.register("sess-concurrent-error", new ForwardHandle() {
+            @Override
+            public int localPort() {
+                return 43202;
+            }
+
+            @Override
+            public CleanupState release() {
+                errorStarted.countDown();
+                try {
+                    assertThat(allowError.await(5, TimeUnit.SECONDS)).isTrue();
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(ex);
+                }
+                throw new AssertionError("simulated fatal handle release error");
+            }
+        });
+        try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
+            Future<TeardownReceipt> primaryError = pool.submit(() -> registry.teardownSession("sess-concurrent-error", false));
+            assertThat(errorStarted.await(5, TimeUnit.SECONDS)).isTrue();
+            Future<TeardownReceipt> joinedError = pool.submit(() -> registry.teardownSession("sess-concurrent-error", false));
+            allowError.countDown();
+
+            assertThatThrownBy(() -> primaryError.get(5, TimeUnit.SECONDS))
+                .hasCauseInstanceOf(AssertionError.class);
+            assertThatThrownBy(() -> joinedError.get(5, TimeUnit.SECONDS))
+                .hasRootCauseInstanceOf(AssertionError.class);
+        }
+
+        // Multi-handle teardown where first handle throws Error still releases remaining handles and retains closed receipt
+        AtomicInteger secondHandleReleases = new AtomicInteger();
+        registry.register("sess-multi-error", new ForwardHandle() {
+            @Override
+            public int localPort() {
+                return 43203;
+            }
+
+            @Override
+            public CleanupState release() {
+                throw new AssertionError("first handle fatal error");
+            }
+        });
+        registry.register("sess-multi-error", handle(43204, CleanupState.COMPLETE, secondHandleReleases));
+        assertThatThrownBy(() -> registry.teardownSession("sess-multi-error", true))
+            .isInstanceOf(AssertionError.class)
+            .hasMessageContaining("first handle fatal error");
+        assertThat(secondHandleReleases.get()).isEqualTo(1);
+        assertThat(registry.activeForwardCount("sess-multi-error")).isZero();
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4377")
+    @Test
+    @DisplayName("teardownAll isolates per-session Error/RuntimeException, tears down remaining sessions, and attaches suppressed failures")
+    void teardownAllIsolatesSessionErrorsAndSuppressesSecondaryFailures() {
+        OwnedForwardRegistry registry = new OwnedForwardRegistry(classifier, fixedClock);
+        AtomicInteger secondSessionReleases = new AtomicInteger();
+        registry.register("sess-all-1", new ForwardHandle() {
+            @Override
+            public int localPort() {
+                return 43301;
+            }
+
+            @Override
+            public CleanupState release() {
+                throw new AssertionError("first session fatal error");
+            }
+        });
+        registry.register("sess-all-2", new ForwardHandle() {
+            @Override
+            public int localPort() {
+                return 43302;
+            }
+
+            @Override
+            public CleanupState release() {
+                secondSessionReleases.incrementAndGet();
+                throw new AssertionError("second session fatal error");
+            }
+        });
+        AtomicInteger thirdSessionReleases = new AtomicInteger();
+        registry.register("sess-all-3", handle(43303, CleanupState.COMPLETE, thirdSessionReleases));
+
+        assertThatThrownBy(registry::teardownAll)
+            .isInstanceOf(AssertionError.class)
+            .satisfies(ex -> {
+                assertThat(ex.getSuppressed()).hasSize(1);
+                assertThat(ex.getSuppressed()[0]).isInstanceOf(AssertionError.class);
+                String combined = ex.getMessage() + "|" + ex.getSuppressed()[0].getMessage();
+                assertThat(combined).contains("first session fatal error").contains("second session fatal error");
+            });
+        assertThat(secondSessionReleases.get()).isEqualTo(1);
+        assertThat(thirdSessionReleases.get()).isEqualTo(1);
+        assertThat(registry.activeForwardCount("sess-all-1")).isZero();
+        assertThat(registry.activeForwardCount("sess-all-2")).isZero();
+        assertThat(registry.activeForwardCount("sess-all-3")).isZero();
+    }
+
+    private static void assertOpenAndTrackFails(
+        OwnedForwardRegistry registry,
+        String sessionId,
+        RemoteForwarder forwarder,
+        Instant deadline,
+        DesktopErrorCode expectedCode
+    ) {
+        assertThatThrownBy(() -> {
+            try (ForwardHandle handle = registry.openAndTrack(sessionId, forwarder, forwardRequest(), control(), deadline)) {
+                throw new AssertionError("Expected openAndTrack() to fail with " + expectedCode + ", got port " + handle.localPort());
+            }
+        })
+            .isInstanceOf(DesktopFailureException.class)
+            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(expectedCode));
     }
 
     private static ForwardRequest forwardRequest() {

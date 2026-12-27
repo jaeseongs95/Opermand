@@ -29,16 +29,20 @@ import com.zaxxer.hikari.HikariDataSource;
 
 import io.github.jaeseongs95.opermand.store.migration.MigrationException.Reason;
 import io.github.jaeseongs95.opermand.store.migration.MigrationRunner.Phase;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * Edge-case tests for {@link MigrationRunner}, {@link MigrationScript}, and {@link Migrations}:
  * SQL statement splitting, schema/table creation races, peer digest conflicts, compensating DDL cleanup errors,
  * and schema-qualified resume detection.
  */
+@VeridgerKind("MIG")
 class MigrationRunnerEdgeTest {
 
     private static final Clock CLOCK = Clock.fixed(Instant.parse("2026-12-01T00:00:00Z"), ZoneOffset.UTC);
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0227")
     @Test
     @DisplayName("splitStatements handles escaped quotes, comments at EOF, single hyphens/slashes, and empty statements")
     void splitStatementsCoversLexicalEdgeCases() {
@@ -60,6 +64,7 @@ class MigrationRunnerEdgeTest {
                 "SELECT 'open;quote");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0228")
     @Test
     @DisplayName("Wraps top-level connection SQLException as MIGRATION_FAILED and exposes Migrations.contract()")
     void wrapsConnectionSqlExceptionAndRunsContractPhase() throws SQLException {
@@ -76,15 +81,16 @@ class MigrationRunnerEdgeTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0229")
     @Test
     @DisplayName("Recovers when a peer creates the history schema/table concurrently and fails when the object still does not exist")
-    void handlesConcurrentCreateRaceInEnsureHistory() throws Exception {
+    void handlesConcurrentCreateRaceInEnsureHistory() {
         try (HikariDataSource real = freshH2()) {
             AtomicBoolean injectedSchemaRace = new AtomicBoolean(false);
             DataSource racingSchemaDs = interceptExecute(real, sql -> {
-                if (sql.startsWith("CREATE SCHEMA ") && injectedSchemaRace.compareAndSet(false, true)) {
+                if (sql.equals("CREATE SCHEMA " + Migrations.SCHEMA) && injectedSchemaRace.compareAndSet(false, true)) {
                     try (Connection peer = real.getConnection(); Statement s = peer.createStatement()) {
-                        s.execute(sql);
+                        s.execute("CREATE SCHEMA " + Migrations.SCHEMA);
                     }
                     throw new SQLException("Simulated concurrent schema creation");
                 }
@@ -95,7 +101,7 @@ class MigrationRunnerEdgeTest {
 
         try (HikariDataSource real = freshH2()) {
             DataSource failingCreateDs = interceptExecute(real, sql -> {
-                if (sql.startsWith("CREATE SCHEMA ")) {
+                if (sql.equals("CREATE SCHEMA " + Migrations.SCHEMA)) {
                     throw new SQLException("Permission denied creating schema");
                 }
             });
@@ -105,9 +111,10 @@ class MigrationRunnerEdgeTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0230")
     @Test
     @DisplayName("Resumes schema-qualified tables after a prior failure and captures compensating DDL and rollback failures as suppressed exceptions")
-    void resumesSchemaQualifiedTablesAndCapturesCompensationFailures() throws Exception {
+    void resumesSchemaQualifiedTablesAndCapturesCompensationFailures() {
         try (HikariDataSource real = freshH2()) {
             MigrationRunner runner = new MigrationRunner(CLOCK, real);
             // First attempt creates a table and an index, then fails on invalid SQL -> triggers compensation for index + table
@@ -137,6 +144,7 @@ class MigrationRunnerEdgeTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0231")
     @Test
     @DisplayName("Resumes existing indexes and duplicate seed inserts after a prior failure while failing on non-duplicate insert errors")
     void resumesExistingIndexesAndDuplicateSeedInsertsWhileFailingOnNonDuplicateInsertError() throws Exception {
@@ -183,12 +191,46 @@ class MigrationRunnerEdgeTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0232")
+    @Test
+    @DisplayName("Resumes already-applied ALTER TABLE ADD COLUMN and DROP CONSTRAINT statements after a prior non-transactional failure")
+    void resumesAlterTableAddColumnAndDropConstraintAfterPriorFailure() throws Exception {
+        try (HikariDataSource real = freshH2()) {
+            MigrationRunner runner = new MigrationRunner(CLOCK, real);
+            MigrationScript v1 = MigrationScript.of(1L, "V1__base.sql",
+                "CREATE TABLE alter_tbl (id INT PRIMARY KEY, code VARCHAR(16) NOT NULL, CONSTRAINT uq_alter_code UNIQUE (code));"
+                    .getBytes(StandardCharsets.UTF_8));
+            assertThat(runner.run(Phase.EXPAND, List.of(v1))).isEqualTo(1);
+
+            // Attempt 1 applies ALTER TABLE ADD COLUMN and DROP CONSTRAINT (both auto-committed in H2), then fails on broken SQL
+            MigrationScript v2Fail = MigrationScript.of(2L, "V2__alter_resume.sql",
+                ("ALTER TABLE alter_tbl ADD COLUMN extra_label VARCHAR(32);"
+                    + "ALTER TABLE alter_tbl DROP CONSTRAINT uq_alter_code;"
+                    + "BROKEN SQL SYNTAX;").getBytes(StandardCharsets.UTF_8));
+            assertThatThrownBy(() -> runner.run(Phase.EXPAND, List.of(v1, v2Fail)))
+                .isInstanceOfSatisfying(MigrationException.class, e -> assertThat(e.reason()).isEqualTo(Reason.MIGRATION_FAILED));
+
+            // Attempt 2 resumes idempotently: skips already-added column & already-dropped constraint, and adds the second column
+            MigrationScript v2Fixed = MigrationScript.of(2L, "V2__alter_resume.sql",
+                ("ALTER TABLE alter_tbl ADD COLUMN extra_label VARCHAR(32);"
+                    + "ALTER TABLE alter_tbl DROP CONSTRAINT uq_alter_code;"
+                    + "ALTER TABLE alter_tbl ADD COLUMN second_label VARCHAR(32);").getBytes(StandardCharsets.UTF_8));
+            assertThat(runner.run(Phase.EXPAND, List.of(v1, v2Fixed))).isEqualTo(1);
+
+            try (Connection c = real.getConnection(); Statement s = c.createStatement()) {
+                s.execute("INSERT INTO alter_tbl (id, code, extra_label, second_label) VALUES (1, 'dup', 'a', 'b')");
+                s.execute("INSERT INTO alter_tbl (id, code, extra_label, second_label) VALUES (2, 'dup', 'c', 'd')");
+            }
+        }
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0233")
     @Test
     @DisplayName("Transactional-DDL dialect skips non-transactional object tracking, resume skips, and compensating DROP statements")
-    void transactionalDdlDialectSkipsNonTransactionalTrackingAndCompensation() throws Exception {
+    void transactionalDdlDialectSkipsNonTransactionalTrackingAndCompensation() {
         try (HikariDataSource real = freshH2()) {
             List<String> executedSql = new ArrayList<>();
-            DataSource postgresEmulatedDs = asProductName(real, "PostgreSQL", executedSql::add);
+            DataSource postgresEmulatedDs = asPostgreSql(real, executedSql::add);
             MigrationRunner runner = new MigrationRunner(CLOCK, postgresEmulatedDs);
 
             MigrationScript v1 = MigrationScript.of(1L, "V1__pg_ok.sql",
@@ -205,9 +247,10 @@ class MigrationRunnerEdgeTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0234")
     @Test
     @DisplayName("Refuses with MIGRATION_CHANGED when a peer succeeds on the same version with a different script digest, and propagates non-duplicate record errors")
-    void refusesPeerDigestMismatchAndNonDuplicateRecordErrors() throws Exception {
+    void refusesPeerDigestMismatchAndNonDuplicateRecordErrors() {
         try (HikariDataSource real = freshH2()) {
             // Initialize history table with empty script list first
             new MigrationRunner(CLOCK, real).run(Phase.EXPAND, List.of());
@@ -241,6 +284,7 @@ class MigrationRunnerEdgeTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0235")
     @Test
     @DisplayName("MigrationScript equals, hashCode, and toString compare version, file, bytes, and digest")
     void migrationScriptValueSemantics() {
@@ -250,7 +294,8 @@ class MigrationRunnerEdgeTest {
 
         assertThat(a).isEqualTo(b).hasSameHashCodeAs(b);
         assertThat(a).isNotEqualTo(c);
-        assertThat(a.equals("other")).isFalse();
+        Object otherType = new Object();
+        assertThat(a.equals(otherType)).isFalse();
         assertThat(a.toString()).contains("V1__a.sql");
     }
 
@@ -272,7 +317,7 @@ class MigrationRunnerEdgeTest {
     }
 
     private DataSource interceptExecuteAndRollback(DataSource delegate, SqlHook beforeExecute, java.util.function.BooleanSupplier failRollback) {
-        return (DataSource) Proxy.newProxyInstance(DataSource.class.getClassLoader(), new Class<?>[] {DataSource.class}, (p, m, args) -> {
+        return (DataSource) Proxy.newProxyInstance(DataSource.class.getClassLoader(), new Class<?>[] {DataSource.class}, (_, m, args) -> {
             Object res = invoke(delegate, m, args);
             if ("getConnection".equals(m.getName()) && res instanceof Connection conn) {
                 return wrapConnection(conn, beforeExecute, null, failRollback);
@@ -282,7 +327,7 @@ class MigrationRunnerEdgeTest {
     }
 
     private DataSource interceptPrepare(DataSource delegate, SqlHook beforePrepare) {
-        return (DataSource) Proxy.newProxyInstance(DataSource.class.getClassLoader(), new Class<?>[] {DataSource.class}, (p, m, args) -> {
+        return (DataSource) Proxy.newProxyInstance(DataSource.class.getClassLoader(), new Class<?>[] {DataSource.class}, (_, m, args) -> {
             Object res = invoke(delegate, m, args);
             if ("getConnection".equals(m.getName()) && res instanceof Connection conn) {
                 return wrapConnection(conn, null, beforePrepare, () -> false);
@@ -291,22 +336,22 @@ class MigrationRunnerEdgeTest {
         });
     }
 
-    private DataSource asProductName(DataSource delegate, String productName, SqlHook onExecute) {
-        return (DataSource) Proxy.newProxyInstance(DataSource.class.getClassLoader(), new Class<?>[] {DataSource.class}, (p, m, args) -> {
+    private DataSource asPostgreSql(DataSource delegate, SqlHook onExecute) {
+        return (DataSource) Proxy.newProxyInstance(DataSource.class.getClassLoader(), new Class<?>[] {DataSource.class}, (_, m, args) -> {
             Object res = invoke(delegate, m, args);
             if ("getConnection".equals(m.getName()) && res instanceof Connection conn) {
-                return (Connection) Proxy.newProxyInstance(Connection.class.getClassLoader(), new Class<?>[] {Connection.class}, (cp, cm, cargs) -> {
+                return Proxy.newProxyInstance(Connection.class.getClassLoader(), new Class<?>[] {Connection.class}, (_, cm, cargs) -> {
                     Object cres = invoke(conn, cm, cargs);
                     if ("getMetaData".equals(cm.getName()) && cres instanceof DatabaseMetaData meta) {
-                        return Proxy.newProxyInstance(DatabaseMetaData.class.getClassLoader(), new Class<?>[] {DatabaseMetaData.class}, (mp, mm, margs) -> {
+                        return Proxy.newProxyInstance(DatabaseMetaData.class.getClassLoader(), new Class<?>[] {DatabaseMetaData.class}, (_, mm, margs) -> {
                             if ("getDatabaseProductName".equals(mm.getName())) {
-                                return productName;
+                                return "PostgreSQL";
                             }
                             return invoke(meta, mm, margs);
                         });
                     }
                     if ("createStatement".equals(cm.getName()) && cres instanceof Statement stmt) {
-                        return Proxy.newProxyInstance(Statement.class.getClassLoader(), new Class<?>[] {Statement.class}, (sp, sm, sargs) -> {
+                        return Proxy.newProxyInstance(Statement.class.getClassLoader(), new Class<?>[] {Statement.class}, (_, sm, sargs) -> {
                             if ("execute".equals(sm.getName()) && sargs != null && sargs.length >= 1 && sargs[0] instanceof String sql) {
                                 onExecute.before(sql);
                             }
@@ -321,7 +366,7 @@ class MigrationRunnerEdgeTest {
     }
 
     private Connection wrapConnection(Connection conn, SqlHook beforeExecute, SqlHook beforePrepare, java.util.function.BooleanSupplier failRollback) {
-        return (Connection) Proxy.newProxyInstance(Connection.class.getClassLoader(), new Class<?>[] {Connection.class}, (p, m, args) -> {
+        return (Connection) Proxy.newProxyInstance(Connection.class.getClassLoader(), new Class<?>[] {Connection.class}, (_, m, args) -> {
             if ("rollback".equals(m.getName()) && failRollback.getAsBoolean()) {
                 throw new SQLException("Simulated rollback failure");
             }
@@ -330,7 +375,7 @@ class MigrationRunnerEdgeTest {
             }
             Object res = invoke(conn, m, args);
             if ("createStatement".equals(m.getName()) && beforeExecute != null && res instanceof Statement stmt) {
-                return Proxy.newProxyInstance(Statement.class.getClassLoader(), new Class<?>[] {Statement.class}, (sp, sm, sargs) -> {
+                return Proxy.newProxyInstance(Statement.class.getClassLoader(), new Class<?>[] {Statement.class}, (_, sm, sargs) -> {
                     if ("execute".equals(sm.getName()) && sargs != null && sargs.length >= 1 && sargs[0] instanceof String sql) {
                         beforeExecute.before(sql);
                     }
@@ -347,5 +392,86 @@ class MigrationRunnerEdgeTest {
         } catch (java.lang.reflect.InvocationTargetException e) {
             throw e.getTargetException();
         }
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0256")
+    @Test
+    @DisplayName("H2 non-transactional DDL resume skips already-applied ALTER TABLE ADD CONSTRAINT statements")
+    void resumeSkipsAlreadyAppliedAddConstraintOnNonTransactionalDdl() throws Exception {
+        DataSource h2 = MigrationTestSupport.freshDatabase();
+        MigrationRunner runner = new MigrationRunner(MigrationTestSupport.CLOCK, h2);
+        MigrationScript v1 = MigrationScript.of(1, "V1__base.sql",
+            "CREATE TABLE t_resume (id VARCHAR(16) NOT NULL PRIMARY KEY, state VARCHAR(16) NOT NULL);\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        runner.run(Phase.EXPAND, List.of(v1));
+
+        // First attempt commits ADD CONSTRAINT on H2 (non-transactional DDL), then fails on the next statement.
+        java.util.concurrent.atomic.AtomicBoolean failedOnce = new java.util.concurrent.atomic.AtomicBoolean(false);
+        DataSource failingDs = (DataSource) Proxy.newProxyInstance(
+            DataSource.class.getClassLoader(),
+            new Class<?>[] {DataSource.class},
+            (_, m, args) -> {
+                Object res = invoke(h2, m, args);
+                if ("getConnection".equals(m.getName()) && res instanceof Connection conn) {
+                    return wrapConnection(conn, sql -> {
+                        if (sql.contains("INSERT INTO t_resume") && failedOnce.compareAndSet(false, true)) {
+                            throw new SQLException("Simulated crash after ADD CONSTRAINT");
+                        }
+                    }, null, () -> false);
+                }
+                return res;
+            }
+        );
+        MigrationScript v2 = MigrationScript.of(2, "V2__add_constraint.sql",
+            ("ALTER TABLE t_resume ADD CONSTRAINT ck_t_resume_state CHECK (state IN ('A', 'B'));\n"
+                + "INSERT INTO t_resume (id, state) VALUES ('r1', 'A');\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        assertThatThrownBy(() -> new MigrationRunner(MigrationTestSupport.CLOCK, failingDs).run(Phase.EXPAND, List.of(v1, v2)))
+            .isInstanceOf(MigrationException.class);
+        assertThat(failedOnce.get()).isTrue();
+
+        // Resuming must skip the already-committed ADD CONSTRAINT and converge cleanly.
+        runner.run(Phase.EXPAND, List.of(v1, v2));
+        org.springframework.jdbc.core.JdbcTemplate jdbc = new org.springframework.jdbc.core.JdbcTemplate(h2);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_resume WHERE id = 'r1'", Integer.class)).isEqualTo(1);
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0257")
+    @Test
+    @DisplayName("H2 non-transactional DDL resume skips already-applied DROP TABLE statements")
+    void resumeSkipsAlreadyAppliedDropTableOnNonTransactionalDdl() throws Exception {
+        DataSource h2 = MigrationTestSupport.freshDatabase();
+        MigrationRunner runner = new MigrationRunner(MigrationTestSupport.CLOCK, h2);
+        MigrationScript v1 = MigrationScript.of(1, "V1__base.sql",
+            ("CREATE TABLE t_legacy (id VARCHAR(16) NOT NULL PRIMARY KEY);\n"
+                + "CREATE TABLE t_keep (id VARCHAR(16) NOT NULL PRIMARY KEY);\n").getBytes(StandardCharsets.UTF_8));
+        runner.run(Phase.EXPAND, List.of(v1));
+
+        // First attempt drops t_legacy on H2 (non-tx DDL, committed immediately), then fails on the follow-up INSERT.
+        AtomicBoolean failedOnce = new AtomicBoolean(false);
+        DataSource failingDs = (DataSource) Proxy.newProxyInstance(
+            DataSource.class.getClassLoader(),
+            new Class<?>[] {DataSource.class},
+            (_, m, args) -> {
+                Object res = invoke(h2, m, args);
+                if ("getConnection".equals(m.getName()) && res instanceof Connection conn) {
+                    return wrapConnection(conn, sql -> {
+                        if (sql.contains("INSERT INTO t_keep") && failedOnce.compareAndSet(false, true)) {
+                            throw new SQLException("Simulated crash after DROP TABLE");
+                        }
+                    }, null, () -> false);
+                }
+                return res;
+            }
+        );
+        MigrationScript v2 = MigrationScript.of(2, "V2__drop_legacy.sql",
+            ("DROP TABLE t_legacy;\n"
+                + "INSERT INTO t_keep (id) VALUES ('ok');\n").getBytes(StandardCharsets.UTF_8));
+        assertThatThrownBy(() -> new MigrationRunner(MigrationTestSupport.CLOCK, failingDs).run(Phase.EXPAND, List.of(v1, v2)))
+            .isInstanceOf(MigrationException.class);
+        assertThat(failedOnce.get()).isTrue();
+
+        // Resuming must skip the already-dropped table and finish applying t_keep.
+        runner.run(Phase.EXPAND, List.of(v1, v2));
+        org.springframework.jdbc.core.JdbcTemplate jdbc = new org.springframework.jdbc.core.JdbcTemplate(h2);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_keep WHERE id = 'ok'", Integer.class)).isEqualTo(1);
     }
 }

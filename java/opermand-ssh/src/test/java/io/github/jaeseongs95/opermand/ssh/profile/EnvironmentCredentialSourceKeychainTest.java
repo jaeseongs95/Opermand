@@ -12,6 +12,8 @@ import java.util.Map;
 
 import jakarta.validation.Validation;
 import jakarta.validation.Validator;
+import jakarta.validation.ValidatorFactory;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -31,18 +33,28 @@ import io.github.jaeseongs95.opermand.app.storage.PrivateStorages;
 import io.github.jaeseongs95.opermand.domain.target.AuthMethod;
 import io.github.jaeseongs95.opermand.domain.target.ProfileAlias;
 import io.github.jaeseongs95.opermand.domain.target.Setting;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * Verifies EV-09 OS keychain credential resolution in {@link EnvironmentCredentialSource} when a
  * {@link KeychainCredentialProvider} is present.
  */
+@VeridgerKind("SEC")
 class EnvironmentCredentialSourceKeychainTest {
 
-    private static final Validator VALIDATOR = Validation.buildDefaultValidatorFactory().getValidator();
+    private static final ValidatorFactory VALIDATOR_FACTORY = Validation.buildDefaultValidatorFactory();
+    private static final Validator VALIDATOR = VALIDATOR_FACTORY.getValidator();
+
+    @AfterAll
+    static void closeValidatorFactory() {
+        VALIDATOR_FACTORY.close();
+    }
 
     @TempDir
     Path tempDir;
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0792")
     @Test
     @DisplayName("VR-396: keychainEntry with keyRef uses keychain secret as PEM private key without reading disk")
     void keychainEntryWithKeyRefUsesSecretAsPrivateKey() throws IOException {
@@ -69,6 +81,7 @@ class EnvironmentCredentialSourceKeychainTest {
         assertThat(new String(((Setting.Given<SecretValue>) key.passphrase()).value().reveal())).isEqualTo("pass123");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0793")
     @Test
     @DisplayName("VR-397: keychainEntry defaults empty service to 'ssh-mcp' and empty account to profile alias")
     void keychainEntryDefaultsServiceAndAccount() throws IOException {
@@ -86,25 +99,30 @@ class EnvironmentCredentialSourceKeychainTest {
         SshCredential.Password pw = (SshCredential.Password) ((CredentialLookup.Resolved) slash).credential();
         assertThat(new String(pw.password().reveal())).isEqualTo("kpw-secret");
         assertThat(acctOnly).isInstanceOf(CredentialLookup.Resolved.class);
+        SshCredential.Password acctPw = (SshCredential.Password) ((CredentialLookup.Resolved) acctOnly).credential();
+        assertThat(new String(acctPw.password().reveal())).isEqualTo("kpw-secret");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0794")
     @Test
     @DisplayName("NotFound from keychain yields CredentialLookup.Missing naming service/account; Unavailable yields Unsupported")
     void notFoundYieldsMissingAndUnavailableYieldsUnsupported() throws IOException {
-        KeychainCredentialProvider notFound = (s, a) -> new KeychainLookupResult.NotFound();
+        KeychainCredentialProvider notFound = (_, _) -> new KeychainLookupResult.NotFound();
         CredentialLookup miss = resolve("aws-local", "auth = \"keychain\"\nkeychainEntry = \"svc/acct\"", Map.of(), notFound);
         assertThat(miss).isInstanceOf(CredentialLookup.Missing.class);
         assertThat(((CredentialLookup.Missing) miss).misses())
             .containsExactly(new CredentialMiss(CredentialPart.PASSWORD, "OS keychain entry svc/acct"));
 
-        KeychainCredentialProvider unavail = (s, a) -> new KeychainLookupResult.Unavailable("dbus unset");
+        KeychainCredentialProvider unavail = (_, _) -> new KeychainLookupResult.Unavailable("dbus unset");
         CredentialLookup unsup = resolve("aws-local", "auth = \"keychain\"\nkeychainEntry = \"svc/acct\"", Map.of(), unavail);
         assertThat(unsup).isEqualTo(new CredentialLookup.Unsupported(AuthMethod.KEYCHAIN));
     }
 
+    private final java.util.concurrent.atomic.AtomicInteger fileCounter = new java.util.concurrent.atomic.AtomicInteger();
+
     private CredentialLookup resolve(String alias, String extraBody, Map<String, String> envMap, KeychainCredentialProvider provider)
             throws IOException {
-        Path config = Files.writeString(tempDir.resolve(alias + "-" + Math.abs(extraBody.hashCode()) + ".toml"),
+        Path config = Files.writeString(tempDir.resolve(alias + "-" + fileCounter.incrementAndGet() + ".toml"),
             "[[profiles]]\nname = \"" + alias + "\"\nhost = \"127.0.0.1\"\nuser = \"op\"\n"
                 + "trustedHostKey = \"SHA256:test\"\n" + extraBody + "\n");
         ProfileCatalog catalog = new TomlProfileLoader(VALIDATOR).load(config);

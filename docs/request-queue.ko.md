@@ -31,4 +31,4 @@ MCP HTTP 요청당 단일 JSON-RPC 메시지만 전송하세요. 배열 형태�
 
 장기 대기 `observe`(`waitMs > 0`) 호출은 일반 도구 호출을 막지 않도록 분리된 응답 슬롯을 사용합니다(가득 찰 경우 `REQUEST_WAIT_LIMIT`). 관리자와 MCP 접수 풀은 독립적이며 `/health`는 대기열 밖에서 응답합니다.
 
-시작 전 클라이언트 연결 종료, 접수 타임아웃, 서비스 종료 시 대기 항목이 제거됩니다. 이미 시작된 SSH 작업은 HTTP 연결이 끊겨도 취소되거나 자동 재시도되지 않으므로 원래 작업 `id`나 `operationKey`로 `observe`를 호출해 상태를 확인하세요. `/health`는 명령·본문·자격 증명 없이 `requestAdmission.mcp`와 `requestAdmission.admin` 카운터(`active`, `queued`, `detached`, `closed`, 상한)를 보고합니다.
+시작 전 클라이언트 연결 종료, 접수 타임아웃, 서비스 종료 시 대기 항목이 제거됩니다. 이미 시작된 SSH 작업은 HTTP 연결이 끊겨도 취소되거나 자동 재시도되지 않으므로 원래 작업 `id`나 `operationKey`로 `observe`를 호출해 상태를 확인하세요. `/health`는 내부 접수 카운터·명령·본문·자격 증명을 노출하지 않고 최소 응답(`{"status":"UP"}`)만 반환합니다.

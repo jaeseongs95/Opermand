@@ -12,19 +12,12 @@ import java.nio.channels.FileLock;
 import java.nio.channels.ReadableByteChannel;
 import java.nio.channels.WritableByteChannel;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
-import java.nio.file.attribute.AclEntry;
-import java.nio.file.attribute.AclEntryFlag;
-import java.nio.file.attribute.AclEntryPermission;
-import java.nio.file.attribute.AclEntryType;
 import java.nio.file.attribute.AclFileAttributeView;
-import java.nio.file.attribute.UserPrincipal;
 import java.util.ArrayList;
-import java.util.EnumSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
@@ -32,15 +25,18 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicReference;
+import io.github.jaeseongs95.opermand.client.TestClientFsLinks;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
+@VeridgerKind("CLI")
 class HookLauncherTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0057")
     @Test
     @DisplayName("HookLauncher verifies structured identity, resists PID reuse, respects kernel alive locks, and serializes concurrent launches")
     void ensureResidentStartsOnceResistsPidReuseAndSerializesConcurrency(@TempDir Path tempDir) throws Exception {
@@ -49,24 +45,7 @@ class HookLauncherTest {
         AutostartConfig config = new AutostartConfig("opermand-watch", exe, List.of("watch.mjs"), tempDir.toAbsolutePath(), tempDir.toAbsolutePath());
 
         AtomicInteger spawns = new AtomicInteger();
-        CommandRunner runner = new CommandRunner() {
-            @Override
-            public CommandResult run(List<String> command) {
-                return new CommandResult(0, "", "");
-            }
-
-            @Override
-            public long spawnDetached(List<String> command, Path workingDirectory) {
-                assertThat(workingDirectory).isEqualTo(config.workingDirectory());
-                return 5000L + spawns.incrementAndGet();
-            }
-        };
-
-        HookLauncher launcher = new HookLauncher(
-            runner,
-            (rec, cfg) -> rec.pid() == 5001L && rec.startEpochMillis() == 1700000001000L && "node".equals(rec.executableName()),
-            pid -> 1700000000000L + (pid - 5000L) * 1000L
-        );
+        HookLauncher launcher = createIdentityTestLauncher(config, spawns);
 
         HookLauncher.LaunchOutcome first = launcher.ensureResident(config, pidFile);
         assertThat(first.startedNew()).isTrue();
@@ -142,16 +121,11 @@ class HookLauncherTest {
             new CommandRunner() {
                 @Override public CommandResult run(List<String> command) { return new CommandResult(0, "", ""); }
                 @Override public long spawnDetached(List<String> command, Path workingDirectory) {
-                    try {
-                        Thread.sleep(25L);
-                    } catch (InterruptedException ie) {
-                        Thread.currentThread().interrupt();
-                    }
                     return 8000L + concSpawns.incrementAndGet();
                 }
             },
-            (rec, cfg) -> rec.pid() == 8001L && rec.startEpochMillis() == 1700000009000L,
-            pid -> 1700000009000L
+            (rec, _) -> rec.pid() == 8001L && rec.startEpochMillis() == 1700000009000L,
+            _ -> 1700000009000L
         );
         int threads = 6;
         CountDownLatch ready = new CountDownLatch(threads);
@@ -233,22 +207,37 @@ class HookLauncherTest {
         try {
             assertThatThrownBy(() -> launcher.ensureResident(config, linkDir.resolve("resident.pid")))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("junction");
+                .hasMessageContaining("Symbolic link or reparse point");
             assertThatThrownBy(() -> HookLauncher.tryAcquireWatcherAliveLock(linkDir))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("junction");
+                .hasMessageContaining("Symbolic link or reparse point");
         } finally {
             Files.deleteIfExists(linkDir);
         }
 
+        // UNC, mixed-slash UNC, reserved device names, and ADS paths are rejected upfront before any OS I/O
+        for (Path candidate : List.of(
+            Path.of("\\\\127.0.0.1\\share\\watcher.pid"),
+            TestClientFsLinks.syntheticPath("//127.0.0.1/share/watcher.pid"),
+            Path.of("\\/127.0.0.1/share/watcher.pid"),
+            tempDir.resolve("CON"),
+            tempDir.resolve("NUL"),
+            TestClientFsLinks.syntheticPath(tempDir.toAbsolutePath() + "\\watcher.pid:ads")
+        )) {
+            assertThatThrownBy(() -> launcher.ensureResident(config, candidate))
+                .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> HookLauncher.tryAcquireWatcherAliveLock(candidate))
+                .isInstanceOf(IllegalArgumentException.class);
+        }
+
         // ResidentRecord.parse rejects malformed, negative, and missing-field records fail-closed
-        assertThat(HookLauncher.ResidentRecord.parse(null)).isNull();
-        assertThat(HookLauncher.ResidentRecord.parse("5001|12345")).isNull();
-        assertThat(HookLauncher.ResidentRecord.parse("5001|12345|")).isNull();
-        assertThat(HookLauncher.ResidentRecord.parse("abc|12345|node")).isNull();
-        assertThat(HookLauncher.ResidentRecord.parse("-5|12345|node")).isNull();
-        assertThat(HookLauncher.ResidentRecord.parse("5001|-1|node")).isNull();
-        assertThat(HookLauncher.ResidentRecord.parse("5001|12345|   ")).isNull();
+        assertThat(HookLauncher.ResidentRecord.parse(null)).isEmpty();
+        assertThat(HookLauncher.ResidentRecord.parse("5001|12345")).isEmpty();
+        assertThat(HookLauncher.ResidentRecord.parse("5001|12345|")).isEmpty();
+        assertThat(HookLauncher.ResidentRecord.parse("abc|12345|node")).isEmpty();
+        assertThat(HookLauncher.ResidentRecord.parse("-5|12345|node")).isEmpty();
+        assertThat(HookLauncher.ResidentRecord.parse("5001|-1|node")).isEmpty();
+        assertThat(HookLauncher.ResidentRecord.parse("5001|12345|   ")).isEmpty();
 
         // isVerifiedProcessAlive accepts matching current JVM process (with .exe normalization) and rejects invalid/dead records
         Path currentCmd = Path.of(ProcessHandle.current().info().command().orElseThrow());
@@ -268,7 +257,7 @@ class HookLauncherTest {
         Files.createDirectories(dirAsAliveLock);
         assertThatThrownBy(() -> HookLauncher.tryAcquireWatcherAliveLock(dirAsAliveLock))
             .isInstanceOf(IllegalArgumentException.class)
-            .hasMessageContaining("non-regular");
+            .hasMessageContaining("Expected regular file");
 
         // Regular file occupying parent directory fails cleanly with UncheckedIOException
         Path fileAsParent = tempDir.resolve("file-as-parent");
@@ -310,9 +299,10 @@ class HookLauncherTest {
         assertThat(afterCrossRelease.startedNew()).isTrue();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0058")
     @Test
-    @DisplayName("closeLockQuietly always closes FileChannel when FileLock.release fails, and ACL/atomic-move retry helpers cover all paths")
-    void closeLockQuietlyAclAndAtomicMoveRetryBoundaries(@TempDir Path tempDir) throws Exception {
+    @DisplayName("closeLockQuietly always closes FileChannel when FileLock.release fails, and lock files receive owner-only ACLs")
+    void closeLockQuietlyAndOwnerAclBoundaries(@TempDir Path tempDir) throws Exception {
         // 1. closeLockQuietly closes FileChannel even when FileLock.release throws IOException
         Path lockFile = tempDir.resolve("close-check.lock");
         FileChannel realChannel = FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
@@ -350,85 +340,31 @@ class HookLauncherTest {
             @Override public FileLock tryLock(long position, long size, boolean shared) { return null; }
             @Override protected void implCloseChannel() throws IOException { throw new IOException("simulated close failure"); }
         };
-        HookLauncher.closeLockQuietly(null, failingCloseChannel);
-        HookLauncher.closeLockQuietly(null, null);
-
-        // 2. applyAclOwnerPermissions configures owner-only ALLOW ACL for files and inheritable ACL for directories
-        HookLauncher.applyAclOwnerPermissions(null, false);
-        UserPrincipal principal = () -> "opermand-owner";
-        AtomicReference<List<AclEntry>> capturedAcl = new AtomicReference<>();
-        AclFileAttributeView stubAcl = new AclFileAttributeView() {
-            @Override public String name() { return "acl"; }
-            @Override public UserPrincipal getOwner() { return principal; }
-            @Override public void setOwner(UserPrincipal owner) { /* no-op */ }
-            @Override public List<AclEntry> getAcl() { return capturedAcl.get(); }
-            @Override public void setAcl(List<AclEntry> acl) { capturedAcl.set(List.copyOf(acl)); }
-        };
-        HookLauncher.applyAclOwnerPermissions(stubAcl, false);
-        assertThat(capturedAcl.get()).hasSize(1);
-        AclEntry fileEntry = capturedAcl.get().get(0);
-        assertThat(fileEntry.type()).isEqualTo(AclEntryType.ALLOW);
-        assertThat(fileEntry.principal()).isEqualTo(principal);
-        assertThat(fileEntry.permissions()).containsExactlyInAnyOrderElementsOf(EnumSet.allOf(AclEntryPermission.class));
-        assertThat(fileEntry.flags()).isEmpty();
-
-        HookLauncher.applyAclOwnerPermissions(stubAcl, true);
-        assertThat(capturedAcl.get()).hasSize(1);
-        assertThat(capturedAcl.get().get(0).flags()).containsExactlyInAnyOrder(AclEntryFlag.FILE_INHERIT, AclEntryFlag.DIRECTORY_INHERIT);
+        org.assertj.core.api.Assertions.assertThatCode(() -> {
+            HookLauncher.closeLockQuietly(null, failingCloseChannel);
+            HookLauncher.closeLockQuietly(null, null);
+        }).doesNotThrowAnyException();
+        assertThat(failingCloseChannel.isOpen()).isFalse();
 
         // On Windows filesystems, real created lock/PID files receive single owner-only NTFS ACL entry
         Path realAlive = tempDir.resolve("acl-real/watch.alive");
         try (HookLauncher.WatcherLock wl = HookLauncher.tryAcquireWatcherAliveLock(realAlive).orElseThrow()) {
             assertThat(wl).isNotNull();
             AclFileAttributeView realAcl = Files.getFileAttributeView(realAlive, AclFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
+            boolean aclRequired = java.util.Arrays.stream(System.getProperty("portal.test.require", "").split(","))
+                .map(String::strip)
+                .anyMatch("acl"::equals);
+            if (aclRequired) {
+                assertThat(realAcl).as("Windows ACL view must be available when -Pportal.test.require=acl").isNotNull();
+            }
             if (realAcl != null) {
                 assertThat(realAcl.getAcl()).hasSize(1);
-                assertThat(realAcl.getAcl().get(0).principal()).isEqualTo(realAcl.getOwner());
+                assertThat(realAcl.getAcl().getFirst().principal()).isEqualTo(realAcl.getOwner());
             }
-        }
-
-        // 3. moveAtomicallyWithRetry handles transient retry, AtomicMoveNotSupportedException fallback, exhaustion, and interruption
-        Path src = tempDir.resolve("move-src.tmp");
-        Path dst = tempDir.resolve("move-dst.pid");
-        Files.writeString(src, "payload", StandardCharsets.UTF_8);
-        HookLauncher.performMove(src, dst, false);
-        assertThat(Files.readString(dst, StandardCharsets.UTF_8)).isEqualTo("payload");
-
-        AtomicInteger transientAttempts = new AtomicInteger();
-        HookLauncher.moveAtomicallyWithRetry(src, dst, (s, t, atomic) -> {
-            if (transientAttempts.incrementAndGet() == 1) {
-                throw new IOException("transient AV lock");
-            }
-        });
-        assertThat(transientAttempts.get()).isEqualTo(2);
-
-        AtomicBoolean usedNonAtomicFallback = new AtomicBoolean();
-        HookLauncher.moveAtomicallyWithRetry(src, dst, (s, t, atomic) -> {
-            if (atomic) {
-                throw new AtomicMoveNotSupportedException(s.toString(), t.toString(), "unsupported");
-            }
-            usedNonAtomicFallback.set(true);
-        });
-        assertThat(usedNonAtomicFallback.get()).isTrue();
-
-        AtomicInteger exhaustedAttempts = new AtomicInteger();
-        assertThatThrownBy(() -> HookLauncher.moveAtomicallyWithRetry(src, dst, (s, t, atomic) -> {
-            exhaustedAttempts.incrementAndGet();
-            throw new IOException("persistent lock");
-        })).isInstanceOf(IOException.class).hasMessageContaining("persistent lock");
-        assertThat(exhaustedAttempts.get()).isEqualTo(5);
-
-        Thread.currentThread().interrupt();
-        try {
-            assertThatThrownBy(() -> HookLauncher.moveAtomicallyWithRetry(src, dst, (s, t, atomic) -> {
-                throw new IOException("trigger backoff while interrupted");
-            })).isInstanceOf(IOException.class).hasMessageContaining("Interrupted");
-            assertThat(Thread.currentThread().isInterrupted()).isTrue();
-        } finally {
-            Thread.interrupted();
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0059")
     @Test
     @DisplayName("ensureResident rejects symlink or NTFS junction planted at sibling .alive or .spawn.lock paths")
     void ensureResidentRejectsPlantedLinkAtSiblingAliveAndSpawnLocks(@TempDir Path tempDir) throws Exception {
@@ -472,14 +408,34 @@ class HookLauncherTest {
         }
     }
 
+    private static HookLauncher createIdentityTestLauncher(AutostartConfig config, AtomicInteger spawns) {
+        CommandRunner runner = new CommandRunner() {
+            @Override
+            public CommandResult run(List<String> command) {
+                return new CommandResult(0, "", "");
+            }
+
+            @Override
+            public long spawnDetached(List<String> command, Path workingDirectory) {
+                assertThat(workingDirectory).isEqualTo(config.workingDirectory());
+                return 5000L + spawns.incrementAndGet();
+            }
+        };
+        return new HookLauncher(
+            runner,
+            (rec, _) -> rec.pid() == 5001L && rec.startEpochMillis() == 1700000001000L && "node".equals(rec.executableName()),
+            pid -> 1700000000000L + (pid - 5000L) * 1000L
+        );
+    }
+
     public static final class CrossProcessAliveLockHolder {
-        public static void main(String[] args) throws Exception {
+        static void main(String[] args) throws Exception {
             Path lockPath = Path.of(args[0]);
             try (HookLauncher.WatcherLock lock = HookLauncher.tryAcquireWatcherAliveLock(lockPath).orElseThrow()) {
                 assertThat(lock).isNotNull();
                 System.out.println("LOCKED");
                 System.out.flush();
-                System.in.read();
+                int _ = System.in.read();
             }
         }
     }

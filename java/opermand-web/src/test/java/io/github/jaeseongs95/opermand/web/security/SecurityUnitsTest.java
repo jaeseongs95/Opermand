@@ -15,18 +15,23 @@ import java.util.List;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpHeaders;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpSession;
 
 import io.github.jaeseongs95.opermand.app.remote.SecretValue;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * Deterministic unit tests on injected {@link Clock} for
  * {@link LoginThrottle}, {@link PreAuthSessionGuard}, {@link BrowserSessionAdapter}, {@link OwnerSubjectPolicy},
  * {@link SourceAddressKey}, and {@link UiTicketSigner}.
  */
+@VeridgerKind("SEC")
 class SecurityUnitsTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0336")
     @Test
     @DisplayName("LoginThrottle blocks on 5th failure, doubles Retry-After up to 15m, and resets on success")
     void loginThrottleDoublesBackoffAndResetsOnSuccess() {
@@ -63,6 +68,7 @@ class SecurityUnitsTest {
         assertThat(throttle.trackedSourceCount()).isLessThanOrEqualTo(LoginThrottle.MAX_TRACKED_SOURCES);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0337")
     @Test
     @DisplayName("PreAuthSessionGuard caps pre-auth sessions at 256 with 5m timeout and frees slots on promotion or destruction")
     void preAuthSessionGuardCapsAt256AndFreesOnPromote() {
@@ -77,7 +83,7 @@ class SecurityUnitsTest {
         assertThat(guard.isSaturated()).isTrue();
         assertThat(guard.registerPreAuthSession(new MockHttpSession())).isFalse();
 
-        MockHttpSession promoted = sessions.get(0);
+        MockHttpSession promoted = sessions.getFirst();
         guard.promoteToAuthenticated(promoted, promoted.getId());
         assertThat(promoted.getMaxInactiveInterval()).isEqualTo(PreAuthSessionGuard.AUTHENTICATED_MAX_INACTIVE_SECONDS);
         assertThat(guard.activePreAuthCount()).isEqualTo(PreAuthSessionGuard.MAX_PRE_AUTH_SESSIONS - 1);
@@ -87,6 +93,7 @@ class SecurityUnitsTest {
         assertThat(guard.activePreAuthCount()).isEqualTo(PreAuthSessionGuard.MAX_PRE_AUTH_SESSIONS - 2);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0338")
     @Test
     @DisplayName("BrowserSessionAdapter enforces 30m idle timeout and 12h absolute lifetime")
     void browserSessionExpiresOnIdleAndAbsoluteLimit() {
@@ -110,6 +117,7 @@ class SecurityUnitsTest {
         assertThat(adapter.isExpired(longSession)).isTrue();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0339")
     @Test
     @DisplayName("OwnerSubjectPolicy enforces exact issuer and subject and rejects multi-account OIDC configuration")
     void ownerSubjectPolicyEnforcesSingleIssuerAndSubject() {
@@ -132,6 +140,7 @@ class SecurityUnitsTest {
         assertThatThrownBy(() -> new OwnerSubjectPolicy(multi)).isInstanceOf(IllegalStateException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0340")
     @Test
     @DisplayName("B-2b / UiTicketSigner enforces one-time GET claim, non-consuming HEAD, target binding, and 10m TTL cap")
     void uiTicketSignerEnforcesOneTimeAndBinding() {
@@ -169,13 +178,17 @@ class SecurityUnitsTest {
         assertThat(signer.isValidUnexpiredDownloadTicketFormat(futureExp + "." + "A".repeat(42) + "/")).isFalse();
         assertThat(signer.isValidUnexpiredDownloadTicketFormat(futureExp + "." + "Az09-_".repeat(7) + "X")).isTrue();
 
-        for (String overflowTicket : List.of("999999999999999999." + "A".repeat(43), "-999999999999999999." + "A".repeat(43))) {
+        assertThat(signer.isValidUnexpiredDownloadTicketFormat("+" + expiring)).isFalse();
+        assertThat(signer.verifyDownloadTicket("+" + ticket, "a".repeat(48), "b".repeat(64), "c".repeat(32), "prod", "d".repeat(64), false)).isFalse();
+
+        for (String overflowTicket : List.of("999999999999999999." + "A".repeat(43), "-999999999999999999." + "A".repeat(43), "+" + futureExp + "." + "A".repeat(43))) {
             assertThat(signer.isValidUnexpiredDownloadTicketFormat(overflowTicket)).isFalse();
             assertThat(signer.verifyDownloadTicket(overflowTicket, "a".repeat(48), "b".repeat(64), "c".repeat(32), "prod", "d".repeat(64), false)).isFalse();
             assertThat(signer.verifyCardTicket(overflowTicket, CardTicketScope.APPROVAL_DECIDE, "op-1")).isFalse();
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0341")
     @Test
     @DisplayName("SourceAddressKey ignores forwarding headers by default, resolves loopback proxy headers rightmost-first when opted in, and normalizes IPv6/zones")
     void sourceAddressKeyNormalizesAndResolvesForwardedHeadersSafely() {
@@ -190,7 +203,7 @@ class SecurityUnitsTest {
         assertThat(SourceAddressKey.fromRemoteAddr("h".repeat(80)).value()).hasSize(64);
         assertThat(SourceAddressKey.fromRemoteAddr("198.51.100.7").scoped("bearer").value()).isEqualTo("bearer:198.51.100.7");
 
-        // By default (trustProxyHeaders=false), forwarding headers are ignored even on loopback peers.
+        // By default, when trustProxyHeaders=false, forwarding headers are ignored even on loopback peers.
         MockHttpServletRequest loopbackXff = new MockHttpServletRequest();
         loopbackXff.setRemoteAddr("127.0.0.1");
         loopbackXff.addHeader("X-Forwarded-For", "192.0.2.1");
@@ -263,6 +276,7 @@ class SecurityUnitsTest {
         assertThat(SourceAddressKey.fromRequest(unclosedQuoteForwarded, true).value()).isEqualTo("127.0.0.1");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0342")
     @Test
     @DisplayName("Covers WebSecuritySettings validation, OwnerSubjectPolicy edge checks, AdminAuthMode parsing, and ticket error branches")
     void coversSecuritySettingsPolicyTicketAndFilterEdgeBranches() throws Exception {
@@ -498,12 +512,21 @@ class SecurityUnitsTest {
         MockHttpServletRequest oidcCbReq = new MockHttpServletRequest("GET", OidcAdminAuthMethod.CALLBACK_PATH);
         oidcCbReq.setServletPath(OidcAdminAuthMethod.CALLBACK_PATH);
         assertThat(routes.loginEndpoints().matches(oidcCbReq)).isTrue();
-        MockHttpServletRequest withPathInfo = new MockHttpServletRequest("GET", "/api/targets");
-        withPathInfo.setServletPath(null);
-        withPathInfo.setPathInfo("/api/targets");
+        MockHttpServletRequest withPathInfoBase = new MockHttpServletRequest("GET", "/api/targets");
+        withPathInfoBase.setPathInfo("/api/targets");
+        jakarta.servlet.http.HttpServletRequest withPathInfo = new jakarta.servlet.http.HttpServletRequestWrapper(withPathInfoBase) {
+            @Override
+            public String getServletPath() {
+                return null;
+            }
+        };
         assertThat(routes.pathOf(withPathInfo)).isEqualTo("/api/targets");
-        MockHttpServletRequest nullBoth = new MockHttpServletRequest();
-        nullBoth.setServletPath(null);
+        jakarta.servlet.http.HttpServletRequest nullBoth = new jakarta.servlet.http.HttpServletRequestWrapper(new MockHttpServletRequest()) {
+            @Override
+            public String getServletPath() {
+                return null;
+            }
+        };
         assertThat(routes.pathOf(nullBoth)).isEmpty();
 
         // AdminPrincipal, OwnerSubjectRejectedException, TokenLoginFilter edge paths
@@ -520,20 +543,37 @@ class SecurityUnitsTest {
             "https://admin.opermand.test", "", "", null, "", null, "", "", false
         );
         LoginThrottle filterThrottle = new LoginThrottle(clock);
-        io.github.jaeseongs95.opermand.app.audit.RefusalStreakLog noopStreakLog = new io.github.jaeseongs95.opermand.app.audit.RefusalStreakLog() {
-            @Override
-            public void record(io.github.jaeseongs95.opermand.app.audit.RefusalStreakKind kind, String sourceKey, String subjectKey, Instant at) {
-            }
-
-            @Override
-            public void closeOpen(io.github.jaeseongs95.opermand.app.audit.RefusalStreakKind kind, String sourceKey, Instant at) {
-            }
-        };
+        java.util.List<String> recordedKeys = new java.util.ArrayList<>();
+        LoginRefusalRecorder recorder = recordingRefusalRecorder(recordedKeys, clock);
+        SourceAddressKey sampleSrc = SourceAddressKey.fromRemoteAddr("198.51.100.77");
+        recorder.recordOwnerMismatch(sampleSrc, "https://idp\u0000\r\n.example/\uD800", "sub\u0000\uDC00-\uD83D\uDE00");
+        String boundaryIssuer = "i".repeat(253 - "OWNER_MISMATCH:".length());
+        recorder.recordOwnerMismatch(sampleSrc, boundaryIssuer, "\uD83D\uDE00tail");
+        String fullBudgetIssuer = "i".repeat(254 - "OWNER_MISMATCH:".length());
+        recorder.recordOwnerMismatch(sampleSrc, fullBudgetIssuer, "\uD83D\uDE00tail");
+        recorder.recordOwnerMismatch(sampleSrc, "a".repeat(100_000), "b".repeat(100_000));
+        assertThat(recordedKeys).hasSize(4);
+        assertThat(recordedKeys.getFirst())
+            .doesNotContain("\u0000", "\r", "\n")
+            .contains("\uD83D\uDE00")
+            .satisfies(k -> assertThat(io.github.jaeseongs95.opermand.domain.text.Utf8Text.isWellFormed(k)).isTrue());
+        assertThat(recordedKeys.get(1))
+            .hasSize(254)
+            .doesNotContain("\uD83D\uDE00")
+            .satisfies(k -> assertThat(io.github.jaeseongs95.opermand.domain.text.Utf8Text.isWellFormed(k)).isTrue());
+        assertThat(recordedKeys.get(2))
+            .hasSize(255)
+            .endsWith("|")
+            .doesNotContain("\uD83D\uDE00")
+            .satisfies(k -> assertThat(io.github.jaeseongs95.opermand.domain.text.Utf8Text.isWellFormed(k)).isTrue());
+        assertThat(recordedKeys.get(3))
+            .hasSizeLessThanOrEqualTo(255)
+            .satisfies(k -> assertThat(io.github.jaeseongs95.opermand.domain.text.Utf8Text.isWellFormed(k)).isTrue());
         TokenLoginFilter filter = new TokenLoginFilter(
             tokenSettings,
             new AdminRequestPolicy(tokenSettings),
             filterThrottle,
-            new LoginRefusalRecorder(noopStreakLog, clock),
+            recorder,
             new PreAuthSessionGuard(),
             new BrowserSessionAdapter(clock),
             new SecurityRefusal(tools.jackson.databind.json.JsonMapper.builder().build())
@@ -543,8 +583,15 @@ class SecurityUnitsTest {
         MockHttpServletRequest badOriginLogin = new MockHttpServletRequest("POST", TokenLoginFilter.LOGIN_PATH);
         badOriginLogin.setServletPath(TokenLoginFilter.LOGIN_PATH);
         org.springframework.mock.web.MockHttpServletResponse badOriginResp = new org.springframework.mock.web.MockHttpServletResponse();
-        filter.doFilter(badOriginLogin, badOriginResp, new org.springframework.mock.web.MockFilterChain());
+        org.springframework.mock.web.MockFilterChain badOriginChain = new org.springframework.mock.web.MockFilterChain();
+        filter.doFilter(badOriginLogin, badOriginResp, badOriginChain);
+        assertThat(badOriginChain.getRequest()).isNull();
         assertThat(badOriginResp.getStatus()).isEqualTo(403);
+        assertThat(badOriginResp.getContentAsString()).isEqualTo(
+            "{\"detail\":null,\"instance\":null,\"properties\":{\"code\":\"ORIGIN_REJECTED\",\"retryable\":false,\"executionAttempted\":false},\"status\":403,\"title\":\"ORIGIN_REJECTED\",\"type\":\"urn:opermand:error:ORIGIN_REJECTED\"}"
+        );
+        assertThat(badOriginResp.getHeader("Cache-Control")).isEqualTo("no-store");
+        assertThat(badOriginResp.getHeader("X-Content-Type-Options")).isEqualTo("nosniff");
 
         // Trigger throttle and hit throttled branch
         for (int i = 0; i < 6; i++) {
@@ -552,11 +599,26 @@ class SecurityUnitsTest {
             badTok.setServletPath(TokenLoginFilter.LOGIN_PATH);
             badTok.setRemoteAddr("198.51.100.88");
             badTok.addHeader("Origin", "https://admin.opermand.test");
+            badTok.setContentType("application/x-www-form-urlencoded");
             badTok.setParameter("token", "wrong");
             org.springframework.mock.web.MockHttpServletResponse resp = new org.springframework.mock.web.MockHttpServletResponse();
-            filter.doFilter(badTok, resp, new org.springframework.mock.web.MockFilterChain());
+            org.springframework.mock.web.MockFilterChain tokChain = new org.springframework.mock.web.MockFilterChain();
+            filter.doFilter(badTok, resp, tokChain);
+            assertThat(tokChain.getRequest()).isNull();
+            assertThat(resp.getHeader("Cache-Control")).isEqualTo("no-store");
+            assertThat(resp.getHeader("X-Content-Type-Options")).isEqualTo("nosniff");
             if (i >= 4) {
                 assertThat(resp.getStatus()).isEqualTo(429);
+                var throttledNode = tools.jackson.databind.json.JsonMapper.builder().build().readTree(resp.getContentAsString());
+                assertThat(throttledNode.path("status").asInt()).isEqualTo(429);
+                assertThat(throttledNode.path("title").asString()).isEqualTo("LOGIN_THROTTLED");
+                assertThat(throttledNode.path("properties").path("code").asString()).isEqualTo("LOGIN_THROTTLED");
+            } else {
+                assertThat(resp.getStatus()).isEqualTo(401);
+                var unauthNode = tools.jackson.databind.json.JsonMapper.builder().build().readTree(resp.getContentAsString());
+                assertThat(unauthNode.path("status").asInt()).isEqualTo(401);
+                assertThat(unauthNode.path("title").asString()).isEqualTo("UNAUTHENTICATED");
+                assertThat(unauthNode.path("properties").path("code").asString()).isEqualTo("UNAUTHENTICATED");
             }
         }
 
@@ -565,14 +627,73 @@ class SecurityUnitsTest {
         okLogin.setServletPath(TokenLoginFilter.LOGIN_PATH);
         okLogin.setRemoteAddr("198.51.100.89");
         okLogin.addHeader("Origin", "https://admin.opermand.test");
+        okLogin.setContentType("application/x-www-form-urlencoded");
         okLogin.setParameter("token", "admin-secret-token-1234");
         okLogin.setSession(new MockHttpSession());
         org.springframework.mock.web.MockHttpServletResponse okResp = new org.springframework.mock.web.MockHttpServletResponse();
         filter.doFilter(okLogin, okResp, new org.springframework.mock.web.MockFilterChain());
         assertThat(okResp.getStatus()).isEqualTo(302);
+
+        // Raw form body: wrong Content-Type, gzip Content-Encoding, oversize, invalid UTF-8, duplicate token, unexpected param -> 401
+        String validBody = "token=admin-secret-token-1234";
+        String[] rawCases = {
+            "text/plain", "", validBody,
+            "application/x-www-form-urlencoded", "gzip", validBody,
+            "application/x-www-form-urlencoded", "", "token=" + "x".repeat(5_000),
+            "application/x-www-form-urlencoded", "", "token=wrong&token=admin-secret-token-1234",
+            "application/x-www-form-urlencoded", "", "token=admin-secret-token-1234&extra=1"
+        };
+        for (int i = 0; i < rawCases.length; i += 3) {
+            MockHttpServletRequest rejected = rawFormLoginRequest(
+                "198.51.100." + (100 + i),
+                rawCases[i],
+                rawCases[i + 1],
+                rawCases[i + 2].getBytes(java.nio.charset.StandardCharsets.UTF_8)
+            );
+            org.springframework.mock.web.MockHttpServletResponse rejectedResp = new org.springframework.mock.web.MockHttpServletResponse();
+            org.springframework.mock.web.MockFilterChain rejectedChain = new org.springframework.mock.web.MockFilterChain();
+            filter.doFilter(rejected, rejectedResp, rejectedChain);
+            assertThat(rejectedChain.getRequest()).as("case %d", i / 3).isNull();
+            assertThat(rejectedResp.getStatus()).as("case %d", i / 3).isEqualTo(401);
+            var rejectedNode = tools.jackson.databind.json.JsonMapper.builder().build().readTree(rejectedResp.getContentAsString());
+            assertThat(rejectedNode.path("status").asInt()).as("case %d", i / 3).isEqualTo(401);
+            assertThat(rejectedNode.path("title").asString()).as("case %d", i / 3).isEqualTo("UNAUTHENTICATED");
+            assertThat(rejectedNode.path("properties").path("code").asString()).as("case %d", i / 3).isEqualTo("UNAUTHENTICATED");
+            assertThat(rejectedResp.getHeader("Cache-Control")).isEqualTo("no-store");
+            assertThat(rejectedResp.getHeader("X-Content-Type-Options")).isEqualTo("nosniff");
+        }
+        MockHttpServletRequest badUtf8Login = new MockHttpServletRequest("POST", TokenLoginFilter.LOGIN_PATH);
+        badUtf8Login.setServletPath(TokenLoginFilter.LOGIN_PATH);
+        badUtf8Login.setRemoteAddr("198.51.100.130");
+        badUtf8Login.addHeader("Origin", "https://admin.opermand.test");
+        badUtf8Login.setContentType("application/x-www-form-urlencoded");
+        badUtf8Login.setContent(new byte[] {'t', 'o', 'k', 'e', 'n', '=', (byte) 0xC3, (byte) 0x28});
+        org.springframework.mock.web.MockHttpServletResponse badUtf8Resp = new org.springframework.mock.web.MockHttpServletResponse();
+        org.springframework.mock.web.MockFilterChain badUtf8Chain = new org.springframework.mock.web.MockFilterChain();
+        filter.doFilter(badUtf8Login, badUtf8Resp, badUtf8Chain);
+        assertThat(badUtf8Chain.getRequest()).isNull();
+        assertThat(badUtf8Resp.getStatus()).isEqualTo(401);
+        var badUtf8Node = tools.jackson.databind.json.JsonMapper.builder().build().readTree(badUtf8Resp.getContentAsString());
+        assertThat(badUtf8Node.path("status").asInt()).isEqualTo(401);
+        assertThat(badUtf8Node.path("title").asString()).isEqualTo("UNAUTHENTICATED");
+        assertThat(badUtf8Node.path("properties").path("code").asString()).isEqualTo("UNAUTHENTICATED");
+        assertThat(badUtf8Resp.getHeader("Cache-Control")).isEqualTo("no-store");
+        assertThat(badUtf8Resp.getHeader("X-Content-Type-Options")).isEqualTo("nosniff");
+
+        // Valid raw form body succeeds with 302
+        MockHttpServletRequest rawOkLogin = new MockHttpServletRequest("POST", TokenLoginFilter.LOGIN_PATH);
+        rawOkLogin.setServletPath(TokenLoginFilter.LOGIN_PATH);
+        rawOkLogin.setRemoteAddr("198.51.100.131");
+        rawOkLogin.addHeader("Origin", "https://admin.opermand.test");
+        rawOkLogin.setContentType("application/x-www-form-urlencoded; charset=utf-8");
+        rawOkLogin.setContent(validBody.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        org.springframework.mock.web.MockHttpServletResponse rawOkResp = new org.springframework.mock.web.MockHttpServletResponse();
+        filter.doFilter(rawOkLogin, rawOkResp, new org.springframework.mock.web.MockFilterChain());
+        assertThat(rawOkResp.getStatus()).isEqualTo(302);
         org.springframework.security.core.context.SecurityContextHolder.clearContext();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0343")
     @Test
     @DisplayName("SourceAddressKey rejects hex hostnames and non-canonical IPv4 literals without DNS and preserves throttling")
     void sourceAddressKeyRejectsHexHostnamesAndNonCanonicalIpv4WithoutDns() {
@@ -650,6 +771,7 @@ class SecurityUnitsTest {
         assertThat(throttle.checkRetryAfterSeconds(SourceAddressKey.fromRemoteAddr("198.51.100.77"))).isPositive();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0344")
     @Test
     @DisplayName("CardTicketScope round-trips every wire value, exposes card metadata fields, and rejects unknown values")
     void cardTicketScopeWireValuesAndMetadataFields() {
@@ -671,6 +793,77 @@ class SecurityUnitsTest {
         assertThat(CardTicketScope.fromWireValue("")).isEmpty();
         assertThat(CardTicketScope.fromWireValue("approval")).isEmpty();
         assertThat(CardTicketScope.fromWireValue("TRANSFER")).isEmpty();
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0345")
+    @Test
+    @DisplayName("AdminRequestPolicy rejects multiple, comma-delimited, whitespace-containing, or blank Origin headers fail-closed")
+    void adminRequestPolicyRejectsMultipleOrAmbiguousOriginHeaders() {
+        WebSecuritySettings settings = new WebSecuritySettings(
+            AdminAuthMode.TOKEN, null, SecretValue.of("admin-secret-token-012345"), "https://127.0.0.1",
+            "", "", null, "", null, "", "", false
+        );
+        AdminRequestPolicy policy = new AdminRequestPolicy(settings);
+
+        MockHttpServletRequest singleAllowed = new MockHttpServletRequest("POST", "/api/test");
+        singleAllowed.addHeader(HttpHeaders.ORIGIN, "https://127.0.0.1");
+        assertThat(policy.hasMatchingRequiredOrigin(singleAllowed)).isTrue();
+        assertThat(policy.isOptionalOriginAllowed(singleAllowed)).isTrue();
+
+        MockHttpServletRequest absentOrigin = new MockHttpServletRequest("GET", "/api/test");
+        assertThat(policy.hasMatchingRequiredOrigin(absentOrigin)).isFalse();
+        assertThat(policy.isOptionalOriginAllowed(absentOrigin)).isTrue();
+
+        MockHttpServletRequest dualOrigin = new MockHttpServletRequest("POST", "/api/test");
+        dualOrigin.addHeader(HttpHeaders.ORIGIN, "https://127.0.0.1");
+        dualOrigin.addHeader(HttpHeaders.ORIGIN, "https://evil.example");
+        assertThat(policy.hasMatchingRequiredOrigin(dualOrigin)).isFalse();
+        assertThat(policy.isOptionalOriginAllowed(dualOrigin)).isFalse();
+
+        MockHttpServletRequest duplicateSameOrigin = new MockHttpServletRequest("POST", "/api/test");
+        duplicateSameOrigin.addHeader(HttpHeaders.ORIGIN, "https://127.0.0.1");
+        duplicateSameOrigin.addHeader(HttpHeaders.ORIGIN, "https://127.0.0.1");
+        assertThat(policy.hasMatchingRequiredOrigin(duplicateSameOrigin)).isFalse();
+        assertThat(policy.isOptionalOriginAllowed(duplicateSameOrigin)).isFalse();
+
+        for (String ambiguous : List.of(
+            "https://127.0.0.1, https://evil.example",
+            "https://127.0.0.1 https://evil.example",
+            "   ",
+            ""
+        )) {
+            MockHttpServletRequest req = new MockHttpServletRequest("POST", "/api/test");
+            req.addHeader(HttpHeaders.ORIGIN, ambiguous);
+            assertThat(policy.hasMatchingRequiredOrigin(req)).as("required origin: %s", ambiguous).isFalse();
+            assertThat(policy.isOptionalOriginAllowed(req)).as("optional origin: %s", ambiguous).isFalse();
+        }
+    }
+
+    private static LoginRefusalRecorder recordingRefusalRecorder(List<String> recordedKeys, Clock clock) {
+        io.github.jaeseongs95.opermand.app.audit.RefusalStreakLog recordingStreakLog = new io.github.jaeseongs95.opermand.app.audit.RefusalStreakLog() {
+            @Override
+            public void record(io.github.jaeseongs95.opermand.app.audit.RefusalStreakKind kind, String sourceKey, String subjectKey, Instant at) {
+                recordedKeys.add(subjectKey);
+            }
+
+            @Override
+            public void closeOpen(io.github.jaeseongs95.opermand.app.audit.RefusalStreakKind kind, String sourceKey, Instant at) {
+            }
+        };
+        return new LoginRefusalRecorder(recordingStreakLog, clock);
+    }
+
+    private static MockHttpServletRequest rawFormLoginRequest(String remoteAddr, String contentType, String contentEncoding, byte[] body) {
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", TokenLoginFilter.LOGIN_PATH);
+        request.setServletPath(TokenLoginFilter.LOGIN_PATH);
+        request.setRemoteAddr(remoteAddr);
+        request.addHeader("Origin", "https://admin.opermand.test");
+        request.setContentType(contentType);
+        if (!contentEncoding.isEmpty()) {
+            request.addHeader("Content-Encoding", contentEncoding);
+        }
+        request.setContent(body);
+        return request;
     }
 
     private static final class MutableClock extends Clock {
@@ -698,5 +891,29 @@ class SecurityUnitsTest {
         public Instant instant() {
             return current;
         }
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-SEC-1022")
+    @Test
+    @DisplayName("RFC 7239 Forwarded takes precedence over X-Forwarded-For and VIEWER is denied GET /api/{id}/source")
+    void forwardedHeaderPrecedenceAndViewerSourceDenied() {
+        MockHttpServletRequest bothHeaders = new MockHttpServletRequest();
+        bothHeaders.setRemoteAddr("127.0.0.1");
+        bothHeaders.addHeader("X-Forwarded-For", "198.51.100.11");
+        bothHeaders.addHeader("Forwarded", "for=203.0.113.22");
+        assertThat(SourceAddressKey.fromRequest(bothHeaders, true).value()).isEqualTo("203.0.113.22");
+
+        MockHttpServletRequest invalidForwardedFallback = new MockHttpServletRequest();
+        invalidForwardedFallback.setRemoteAddr("127.0.0.1");
+        invalidForwardedFallback.addHeader("Forwarded", "for=not-an-ip");
+        invalidForwardedFallback.addHeader("X-Forwarded-For", "198.51.100.33");
+        assertThat(SourceAddressKey.fromRequest(invalidForwardedFallback, true).value()).isEqualTo("198.51.100.33");
+
+        AdminRouteMatchers matchers = new AdminRouteMatchers();
+        MockHttpServletRequest sourceReq = new MockHttpServletRequest("GET", "/api/" + "a".repeat(48) + "/source");
+        sourceReq.setServletPath("/api/" + "a".repeat(48) + "/source");
+        assertThat(matchers.viewerAllowed().matches(sourceReq)).isFalse();
+        assertThat(matchers.operatorAllowed().matches(sourceReq)).isFalse();
+        assertThat(matchers.ownerOrDevice().matches(sourceReq)).isFalse();
     }
 }

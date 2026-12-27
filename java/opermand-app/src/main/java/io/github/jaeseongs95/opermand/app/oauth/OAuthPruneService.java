@@ -6,18 +6,15 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
-import io.github.jaeseongs95.opermand.app.oauth.OAuthRecords.SigningKeyRow;
 import io.github.jaeseongs95.opermand.app.storage.UnsafeStorageException;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthClientId;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthKeyId;
@@ -27,7 +24,6 @@ import io.github.jaeseongs95.opermand.domain.oauth.OAuthKeyId;
  * Keeps all transaction boundaries in {@code opermand-app}, never in {@code opermand-store}, and performs key-ring refresh
  * and retired key file deletion strictly outside DB transactions ({@code A-TX-NO-FILE-IO}).
  */
-@Service
 public final class OAuthPruneService {
 
     /** How long a never-approved DCR client may stay live. */
@@ -74,9 +70,6 @@ public final class OAuthPruneService {
     ) {
     }
 
-    private record KeyRetirementOutcome(List<OAuthKeyId> retiredKeyIds, List<SigningKeyRow> allRows) {
-    }
-
     public PruneSummary pruneOnce(OAuthRuntimePolicy policy) {
         Instant now = clock.instant();
         Instant cutoff = now.minus(policy.pruneRetention());
@@ -108,26 +101,30 @@ public final class OAuthPruneService {
         return revokeUnusedDcrClientsCreatedBefore(now, now, Objects.requireNonNull(revokedBy, "revokedBy"));
     }
 
+    private record BatchOutcome(int fetched, int changed) {
+    }
+
     private int revokeUnusedDcrClientsCreatedBefore(Instant createdBefore, Instant now, String revokedBy) {
         int total = 0;
         while (true) {
-            Integer revoked = tx.execute(status -> {
+            BatchOutcome outcome = tx.execute(_ -> {
+                List<String> ids = repository.findUnusedDcrClientIdsToRevoke(createdBefore, now, BATCH_SIZE);
                 int count = 0;
-                for (String clientId : repository.findUnusedDcrClientIdsToRevoke(createdBefore, now, BATCH_SIZE)) {
+                for (String clientId : ids) {
                     count += repository.revokeUnusedDcrClient(new OAuthClientId(clientId), now, revokedBy);
                 }
-                return count;
+                return new BatchOutcome(ids.size(), count);
             });
-            int batch = revoked == null ? 0 : revoked;
-            total += batch;
-            if (batch < BATCH_SIZE) {
+            BatchOutcome batch = outcome == null ? new BatchOutcome(0, 0) : outcome;
+            total += batch.changed();
+            if (batch.fetched() < BATCH_SIZE || batch.changed() == 0) {
                 return total;
             }
         }
     }
 
     private int retireEligibleVerifyOnlyKeys(Instant retireRequestedBefore, Instant now) {
-        KeyRetirementOutcome outcome = tx.execute(status -> {
+        List<OAuthKeyId> retiredKeyIds = tx.execute(_ -> {
             List<OAuthKeyId> ready = repository.findVerifyOnlyKeysReadyToRetire(retireRequestedBefore, BATCH_SIZE);
             List<OAuthKeyId> retired = new ArrayList<>();
             for (OAuthKeyId keyId : ready) {
@@ -135,26 +132,22 @@ public final class OAuthPruneService {
                     retired.add(keyId);
                 }
             }
-            if (retired.isEmpty()) {
-                return new KeyRetirementOutcome(List.of(), List.of());
-            }
-            return new KeyRetirementOutcome(retired, repository.listSigningKeys());
+            return retired;
         });
-        if (outcome == null || outcome.retiredKeyIds().isEmpty()) {
+        if (retiredKeyIds == null || retiredKeyIds.isEmpty()) {
             return 0;
         }
-        refreshKeyRingAndDeleteRetiredFiles(outcome);
-        return outcome.retiredKeyIds().size();
+        refreshKeyRingAndDeleteRetiredFiles(retiredKeyIds);
+        return retiredKeyIds.size();
     }
 
-    private void refreshKeyRingAndDeleteRetiredFiles(KeyRetirementOutcome outcome) {
+    private void refreshKeyRingAndDeleteRetiredFiles(List<OAuthKeyId> retiredKeyIds) {
         Path keyDir = settings.keyDirectory();
         if (keyDir == null) {
             return;
         }
-        Map<String, LoadedSigningKey> onDisk = keyStore.loadAllKeys(keyDir);
-        bootstrapService.publishSnapshot(outcome.allRows(), onDisk);
-        for (OAuthKeyId retiredKeyId : outcome.retiredKeyIds()) {
+        bootstrapService.reloadAndPublishKeyRing();
+        for (OAuthKeyId retiredKeyId : retiredKeyIds) {
             try {
                 keyStore.deleteKeyFileIfExists(keyDir, retiredKeyId);
             } catch (UncheckedIOException | UnsafeStorageException e) {
@@ -166,7 +159,7 @@ public final class OAuthPruneService {
     private int deleteRefreshTokenBatches(Instant cutoff) {
         int total = 0;
         while (true) {
-            Integer deleted = tx.execute(status -> {
+            Integer deleted = tx.execute(_ -> {
                 List<String> hashes = repository.findPrunableRefreshTokenHashes(cutoff, BATCH_SIZE);
                 if (hashes.isEmpty()) {
                     return 0;
@@ -184,7 +177,7 @@ public final class OAuthPruneService {
     private int deleteTokenFamilyBatches(Instant cutoff) {
         int total = 0;
         while (true) {
-            Integer deleted = tx.execute(status -> {
+            Integer deleted = tx.execute(_ -> {
                 List<String> ids = repository.findPrunableTokenFamilyIds(cutoff, BATCH_SIZE);
                 if (ids.isEmpty()) {
                     return 0;
@@ -202,7 +195,7 @@ public final class OAuthPruneService {
     private int deleteAuthCodeBatches(Instant cutoff) {
         int total = 0;
         while (true) {
-            Integer deleted = tx.execute(status -> {
+            Integer deleted = tx.execute(_ -> {
                 List<String> ids = repository.findPrunableAuthCodeIds(cutoff, BATCH_SIZE);
                 if (ids.isEmpty()) {
                     return 0;
@@ -220,16 +213,16 @@ public final class OAuthPruneService {
     private int deleteUnusedDcrClientBatches(Instant createdBefore) {
         int total = 0;
         while (true) {
-            Integer deleted = tx.execute(status -> {
+            BatchOutcome outcome = tx.execute(_ -> {
                 List<String> ids = repository.findPrunableUnusedDcrClientIds(createdBefore, BATCH_SIZE);
                 if (ids.isEmpty()) {
-                    return 0;
+                    return new BatchOutcome(0, 0);
                 }
-                return deleteDcrClientIdsIndividually(ids);
+                return new BatchOutcome(ids.size(), deleteDcrClientIdsIndividually(ids));
             });
-            int batch = deleted == null ? 0 : deleted;
-            total += batch;
-            if (batch < BATCH_SIZE) {
+            BatchOutcome batch = outcome == null ? new BatchOutcome(0, 0) : outcome;
+            total += batch.changed();
+            if (batch.fetched() < BATCH_SIZE || batch.changed() == 0) {
                 return total;
             }
         }
@@ -239,7 +232,7 @@ public final class OAuthPruneService {
         int removed = 0;
         for (String clientId : ids) {
             try {
-                Integer one = nestedTx.execute(nested -> repository.deleteClientById(clientId));
+                Integer one = nestedTx.execute(_ -> repository.deleteClientById(clientId));
                 if (one != null) {
                     removed += one;
                 }

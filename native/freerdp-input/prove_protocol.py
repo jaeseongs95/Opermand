@@ -45,12 +45,12 @@ def main():
         for name in FILES:
             dest=root/name;dest.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(repo/name,dest)
         if label=='red':
-            target=root/FILES[0];text=target.read_text()
+            target=root/FILES[0];text=target.read_text(encoding='utf-8')
             old='p[0] = (uint8_t)(v >> 8);\n    p[1] = (uint8_t)v;'
             assert text.count(old)==1,'mutation anchor mismatch'
-            target.write_text(text.replace(old,'p[1] = (uint8_t)(v >> 8);\n    p[0] = (uint8_t)v;',1))
+            target.write_text(text.replace(old,'p[1] = (uint8_t)(v >> 8);\n    p[0] = (uint8_t)v;',1),encoding='utf-8')
         r=subprocess.run(compiler,cwd=root,capture_output=True,text=True,timeout=60)
-        (out/(label+'-compile.log')).write_text(r.stdout+r.stderr)
+        (out/(label+'-compile.log')).write_text(r.stdout+r.stderr,encoding='utf-8')
         assert r.returncode==0,'compilation is not an assertion witness'
         before=snapshot(root);started=iso()
         r=subprocess.run(ARGV,cwd=root,capture_output=True,text=True,timeout=30)
@@ -63,11 +63,11 @@ def main():
             'stderrDigest':hashed(r.stderr.encode()),'timeoutMs':30000,'executable':'./protocol-test',
             'nodeVersion':'native-C11-GCC13','platform':'linux',
             'environmentNote':'TEST Ubuntu24.04 pinned Docker, ASan+UBSan, CPU1 RAM2GiB'})
-        (out/(label+'.json')).write_text(json.dumps(receipt,ensure_ascii=False,indent=2)+'\n')
+        (out/(label+'.json')).write_text(json.dumps(receipt,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
         receipts[label]=receipt
     assert receipts['red']['exitCode']!=0 and 'r32(hello + 8) == 88' in receipts['red']['stderr']
     assert receipts['green']['exitCode']==0
-    plan=json.loads((repo/'native/freerdp-input/engineering-test-plan.json').read_text())
+    plan=json.loads((repo/'native/freerdp-input/engineering-test-plan.json').read_text(encoding='utf-8'))
     proof={'schemaVersion':'1.0.0','kind':'engineering-test-proof',
         'planDigest':hashed(json.dumps(plan,ensure_ascii=False,sort_keys=True,separators=(',',':')).encode()),
         'candidate':receipts['green']['snapshot'],'proofs':[{'caseId':'AGNI-PROTOCOL-001',
@@ -77,7 +77,7 @@ def main():
                  'digest':hashed((out/'green.json').read_bytes())},
             'mutationPaths':[FILES[0]],'assertionWitness':'r32(hello + 8) == 88',
             'reason':'Native BE writer mutation fails the unchanged wire oracle; real Windows consumption remains a separate TEST.'}]}
-    (out/'proof.json').write_text(json.dumps(proof,ensure_ascii=False,indent=2)+'\n')
+    (out/'proof.json').write_text(json.dumps(proof,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
     print(json.dumps({'redExit':receipts['red']['exitCode'],'greenExit':receipts['green']['exitCode'],
                      'testSha256':receipts['green']['snapshot']['files'][2]['digest']}))
 

@@ -38,12 +38,16 @@ import io.github.jaeseongs95.opermand.domain.id.ArtifactUuid;
 import io.github.jaeseongs95.opermand.domain.id.Digest;
 import io.github.jaeseongs95.opermand.domain.id.RequestKey;
 import io.github.jaeseongs95.opermand.domain.id.Sha256Digester;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
+@VeridgerKind("SEC")
 class WatchRouteConfigTest {
 
     private static final JsonMapper JSON = new JsonMapper();
     private static final Clock FIXED_CLOCK = Clock.fixed(Instant.parse("2026-12-03T12:00:00Z"), ZoneOffset.UTC);
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0397")
     @Test
     @DisplayName("Routes test and prod MCP calls across Claude Code, Codex, and Antigravity and rejects literal tokens in config")
     void parsesAndMatchesRoutesSafely(@TempDir Path tempDir) throws Exception {
@@ -89,6 +93,19 @@ class WatchRouteConfigTest {
         assertThat(cfg.matchTool("mcp:staging_mcp:ssh-test_submit", null, null).orElseThrow().name()).isEqualTo("test");
         assertThat(cfg.matchTool("mcp:primary_mcp:ssh-approval-bridge_submit", null, null).orElseThrow().name()).isEqualTo("prod");
         assertThat(cfg.matchTool("mcp__other__tool", "other", "read")).isEmpty();
+        // Control chars or outer whitespace on tool/server/name fail closed without trimming
+        assertThat(cfg.matchTool("\u0000mcp__ssh-test__submit\r\n ", null, null)).isEmpty();
+        assertThat(cfg.matchTool("call_mcp_tool", "\u0000staging_mcp\r\n ", "ssh-test_submit")).isEmpty();
+        assertThat(cfg.matchTool("call_mcp_tool", "staging_mcp", " ssh-test_submit ")).isEmpty();
+        assertThat(cfg.matchTool(" mcp__ssh-test__submit", null, null)).isEmpty();
+        assertThat(cfg.findByName(" test ")).isEmpty();
+        assertThat(cfg.findByName("test\r\n")).isEmpty();
+        // Empty trailing port colon is rejected by ClientHttpSupport.parseHttpOrigin
+        io.github.jaeseongs95.opermand.client.ClientHttpSupport httpSupport = new io.github.jaeseongs95.opermand.client.ClientHttpSupport();
+        assertThatThrownBy(() -> httpSupport.parseHttpOrigin("https://example.test:"))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> httpSupport.parseHttpOrigin("https://[::1]:"))
+            .isInstanceOf(IllegalArgumentException.class);
 
         // Rejects literal tokens in config
         Path badSecret = tempDir.resolve("bad-secret.json");
@@ -107,6 +124,52 @@ class WatchRouteConfigTest {
         assertThatThrownBy(() -> WatchRouteConfig.load(badEnv, JSON))
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessageContaining("Invalid tokenEnv");
+
+        // Rejects forbidden host, secret, injection, OS base, and control-char tokenEnv in both JSON load and Route constructor
+        for (String forbiddenEnv : List.of(
+            "ANTIGRAVITY_CSRF_TOKEN", "HOME", "USER", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS",
+            "BRIDGE_UI_TICKET_KEY", "BRIDGE_OIDC_CLIENT_SECRET", "CLASSPATH", "OPENSSL_CONF",
+            "SHELLOPTS", "GLIBC_TUNABLES", "GCONV_PATH", "PS4", "NODE_PATH", "DOTNET_STARTUP_HOOKS",
+            "MY_TOK\n", "MY_TOK\0"
+        )) {
+            Path badRouteFile = tempDir.resolve("forbidden-" + Integer.toHexString(forbiddenEnv.hashCode()) + ".json");
+            String escaped = forbiddenEnv.replace("\n", "\\n").replace("\0", "\\u0000");
+            Files.writeString(badRouteFile,
+                "{\"version\":1,\"routes\":[{\"name\":\"prod\",\"origin\":\"https://approve.example.test\",\"tokenEnv\":\"" + escaped + "\"}]}",
+                StandardCharsets.UTF_8);
+            assertThatThrownBy(() -> WatchRouteConfig.load(badRouteFile, JSON))
+                .as("WatchRouteConfig.load(%s)", forbiddenEnv)
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Invalid tokenEnv");
+            assertThatThrownBy(() -> new WatchRouteConfig.Route(
+                "prod", "https://approve.example.test", null, forbiddenEnv, null, List.of(), List.of()
+            ))
+                .as("new Route(%s)", forbiddenEnv)
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Invalid tokenEnv");
+        }
+        // Blank tokenEnv is treated as absent; padded and non-allowlisted names are rejected strictly while exact allowlisted names succeed
+        WatchRouteConfig.Route blankEnvRoute = new WatchRouteConfig.Route(
+            "blank", "https://approve.example.test", null, "   ", null, List.of(), List.of()
+        );
+        assertThat(blankEnvRoute.tokenEnv()).isEqualTo("   ");
+        for (String rejectedTokenEnv : List.of(
+            " OPERMAND_STAGING_ROUTE_TOKEN ",
+            "OPERMAND_CUSTOM_ROUTE_TOKEN",
+            "OPERMAND_MASTERKEY_ROUTE_TOKEN",
+            "MY_CUSTOM_AUTH_TOKEN"
+        )) {
+            assertThatThrownBy(() -> new WatchRouteConfig.Route(
+                "rejected", "https://approve.example.test", null, rejectedTokenEnv, null, List.of(), List.of()
+            ))
+                .as("new Route(%s)", rejectedTokenEnv)
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Invalid tokenEnv");
+        }
+        WatchRouteConfig.Route validEnvRoute = new WatchRouteConfig.Route(
+            "valid", "https://approve.example.test", null, "OPERMAND_STAGING_ROUTE_TOKEN", null, List.of(), List.of()
+        );
+        assertThat(validEnvRoute.tokenEnv()).isEqualTo("OPERMAND_STAGING_ROUTE_TOKEN");
 
         // ClientCommand doctor & PostToolUse route selection
         Path fakeJar = tempDir.resolve("opermand-client.jar");
@@ -165,6 +228,7 @@ class WatchRouteConfigTest {
         assertThat(String.join(" ", spawned.get(1))).doesNotContain("prod-secret-token-value");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0398")
     @Test
     @DisplayName("Blocks cross-origin global token fallback, supports custom MCP aliases, validates --token-env, and degrades gracefully on invalid watch config")
     void enforcesCredentialIsolationAndCustomAliasSafety(@TempDir Path tempDir) throws Exception {
@@ -261,7 +325,7 @@ class WatchRouteConfigTest {
             noopUpload(), new Sha256Digester(), runner
         ).run(new String[] {"--inbox", inboxFile.toString(), "--host", "claude-code"})).isZero();
         assertThat(spawned).hasSize(1);
-        assertThat(spawned.get(0)).contains("--origin", "https://bastion.example.test", "--token-file", customTok.toString());
+        assertThat(spawned.getFirst()).contains("--origin", "https://bastion.example.test", "--token-file", customTok.toString());
 
         // Rejects unsafe --token-env (e.g., JVM system property names)
         ByteArrayOutputStream badEnvErr = new ByteArrayOutputStream();
@@ -286,6 +350,7 @@ class WatchRouteConfigTest {
         assertThat(brokenErr.toString(StandardCharsets.UTF_8)).contains("WATCH_CONFIG_INVALID");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0399")
     @Test
     @DisplayName("Validates WatchRouteConfig error boundaries, default naming, cloudflared propagation, and route prefix matching")
     void validatesConfigErrorBoundariesAndCloudflaredPropagation(@TempDir Path tempDir) throws Exception {
@@ -375,7 +440,8 @@ class WatchRouteConfigTest {
         assertThat(cfg.matchTool("beta_observe", null, null)).isEmpty();
         assertThat(cfg.matchTool(null, "beta", null).orElseThrow().name()).isEqualTo("custom");
         assertThat(WatchRouteConfig.isSafeEnvName(null)).isFalse();
-        assertThat(WatchRouteConfig.isSafeEnvName("OPERMAND_PROD_TOKEN")).isTrue();
+        assertThat(WatchRouteConfig.isSafeEnvName("OPERMAND_PROD_DEVICE_TOKEN")).isTrue();
+        assertThat(WatchRouteConfig.isSafeEnvName(" OPERMAND_PROD_DEVICE_TOKEN ")).isFalse();
         assertThat(WatchRouteConfig.isSafeEnvName("bad.prop")).isFalse();
 
         // Single-arg constructor
@@ -404,7 +470,7 @@ class WatchRouteConfigTest {
             noopUpload(), new Sha256Digester(), recordingRunner(spawned)
         ).run(new String[] {"--inbox", inboxFile.toString(), "--host", "claude-code", "--cloudflared", routeCf.toString()})).isZero();
         assertThat(spawned).hasSize(1);
-        assertThat(spawned.get(0)).contains("--origin", "https://custom.example.test", "--cloudflared", routeCf.toString());
+        assertThat(spawned.getFirst()).contains("--origin", "https://custom.example.test", "--cloudflared", routeCf.toString());
 
         // doctor reports cloudflaredConfigured
         ByteArrayOutputStream docOut = new ByteArrayOutputStream();
@@ -418,6 +484,7 @@ class WatchRouteConfigTest {
         assertThat(docJson.path("routes").get(0).path("cloudflaredConfigured").booleanValue()).isTrue();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0400")
     @Test
     @DisplayName("Executes real watch --route, upload, and status through default HTTP transport with Cloudflare Service Token headers")
     void executesRealWatchAndUploadWithServiceTokenHeaders(@TempDir Path tempDir) throws Exception {
@@ -450,7 +517,7 @@ class WatchRouteConfigTest {
                 body = ("{\"uuid\":\"" + artifactUuid + "\"}").getBytes(StandardCharsets.UTF_8);
             } else if ("PUT".equals(method) && path.contains("/chunks/")) {
                 int seq = Integer.parseInt(path.substring(path.lastIndexOf('/') + 1));
-                body = ("{\"uuid\":\"" + artifactUuid + "\",\"sequence\":" + seq + ",\"received\":5}").getBytes(StandardCharsets.UTF_8);
+                body = ("{\"uuid\":\"" + artifactUuid + "\",\"sequence\":" + (seq + 1) + ",\"received\":5}").getBytes(StandardCharsets.UTF_8);
             } else if ("POST".equals(method) && path.endsWith("/complete")) {
                 body = ("{\"uuid\":\"" + artifactUuid + "\"}").getBytes(StandardCharsets.UTF_8);
             } else {
@@ -481,7 +548,7 @@ class WatchRouteConfigTest {
                     {
                       "name": "local-env",
                       "origin": "%s",
-                      "tokenEnv": "OPERMAND_LOCAL_TOKEN"
+                      "tokenEnv": "OPERMAND_LOCAL_DEVICE_TOKEN"
                     }
                   ]
                 }
@@ -493,7 +560,7 @@ class WatchRouteConfigTest {
 
             StandardEnvironment env = isolatedEnv(Map.of(
                 "OPERMAND_WATCH_CONFIG", cfgFile.toString(),
-                "OPERMAND_LOCAL_TOKEN", "route-token-from-env",
+                "OPERMAND_LOCAL_DEVICE_TOKEN", "route-token-from-env",
                 "CF_ACCESS_CLIENT_ID", "cf-svc-id",
                 "CF_ACCESS_CLIENT_SECRET", "cf-svc-secret"
             ));
@@ -559,7 +626,7 @@ class WatchRouteConfigTest {
                 InputStream.nullInputStream()
             ).run(new String[] {
                 "--origin", origin,
-                "--token-env", "OPERMAND_LOCAL_TOKEN",
+                "--token-env", "OPERMAND_LOCAL_DEVICE_TOKEN",
                 "--file", payloadFile.toString(),
                 "--operation-key", "op-upload-key-000001",
                 "upload"
@@ -574,13 +641,13 @@ class WatchRouteConfigTest {
                 InputStream.nullInputStream()
             ).run(new String[] {
                 "--origin", origin,
-                "--token-env", "OPERMAND_LOCAL_TOKEN",
+                "--token-env", "OPERMAND_LOCAL_DEVICE_TOKEN",
                 "status", artifactUuid
             })).isZero();
             assertThat(JSON.readTree(statOut.toString(StandardCharsets.UTF_8)).path("state").stringValue()).isEqualTo("ready");
 
             // 5. Direct watch & status without Cloudflare Access headers (unconfigured provider falls through cleanly)
-            StandardEnvironment plainEnv = isolatedEnv(Map.of("OPERMAND_LOCAL_TOKEN", "plain-token"));
+            StandardEnvironment plainEnv = isolatedEnv(Map.of("OPERMAND_LOCAL_DEVICE_TOKEN", "plain-token"));
             assertThat(new ClientCommand(plainEnv, JSON, FIXED_CLOCK,
                 new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8),
                 new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8),
@@ -588,7 +655,7 @@ class WatchRouteConfigTest {
             ).run(new String[] {
                 "--inbox", inboxFile.toString(),
                 "--origin", origin,
-                "--token-env", "OPERMAND_LOCAL_TOKEN",
+                "--token-env", "OPERMAND_LOCAL_DEVICE_TOKEN",
                 "--host", "claude-code",
                 "--session", "s-plain",
                 "watch", opId
@@ -599,7 +666,7 @@ class WatchRouteConfigTest {
                 InputStream.nullInputStream()
             ).run(new String[] {
                 "--origin", origin,
-                "--token-env", "OPERMAND_LOCAL_TOKEN",
+                "--token-env", "OPERMAND_LOCAL_DEVICE_TOKEN",
                 "status", artifactUuid
             })).isZero();
 
@@ -613,7 +680,7 @@ class WatchRouteConfigTest {
             ).run(new String[] {
                 "--inbox", inboxFile.toString(),
                 "--origin", origin,
-                "--token-env", "OPERMAND_LOCAL_TOKEN",
+                "--token-env", "OPERMAND_LOCAL_DEVICE_TOKEN",
                 "--cloudflared", dummyCf.toString(),
                 "--host", "claude-code",
                 "--session", "s-cf-err",
@@ -624,6 +691,7 @@ class WatchRouteConfigTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0401")
     @Test
     @DisplayName("Rejects symbolic links (POSIX) and NTFS junctions (Windows) for watch config, token files, and cloudflared binaries with zero skips")
     void rejectsSymbolicLinksForConfigTokenAndCloudflared(@TempDir Path tempDir) throws Exception {
@@ -638,7 +706,6 @@ class WatchRouteConfigTest {
         Path linkDir = io.github.jaeseongs95.opermand.client.TestClientFsLinks.createDirectoryLink(
             tempDir.resolve("linked-dir"), realDir
         );
-        Path cleanupLink = linkDir;
         Path linkCfg = linkDir.resolve("real-watch.json");
         Path linkTok = linkDir.resolve("real.tok");
         Path linkCf = linkDir.resolve("real-cf");
@@ -672,12 +739,11 @@ class WatchRouteConfigTest {
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("Symbolic link");
         } finally {
-            if (cleanupLink != null) {
-                Files.deleteIfExists(cleanupLink);
-            }
+            Files.deleteIfExists(linkDir);
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0402")
     @Test
     @DisplayName("matchTool fails closed on normalization collisions, rejects single-underscore prefix hijacking, and prioritizes explicit mcpServerName")
     void matchToolRejectsAmbiguousNormalizationSingleUnderscoreHijackAndHonorsMcpServerPriority() {
@@ -781,6 +847,7 @@ class WatchRouteConfigTest {
             .isPresent().get().extracting(WatchRouteConfig.Route::name).isEqualTo("fallback");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0403")
     @Test
     @DisplayName("load rejects directory, symlink/junction, and oversized watch configs via bounded NOFOLLOW_LINKS reads")
     void loadRejectsDirectoryJunctionAndOversizedConfig(@TempDir Path tempDir) throws Exception {

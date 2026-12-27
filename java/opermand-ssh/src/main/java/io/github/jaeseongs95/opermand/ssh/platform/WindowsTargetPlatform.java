@@ -14,7 +14,6 @@ import io.github.jaeseongs95.opermand.app.target.TargetPlatform;
 import io.github.jaeseongs95.opermand.domain.classify.CommandClass;
 import io.github.jaeseongs95.opermand.domain.classify.CommandClassification;
 import io.github.jaeseongs95.opermand.domain.command.CommandLineGrammar;
-import io.github.jaeseongs95.opermand.domain.command.PolicyName;
 import io.github.jaeseongs95.opermand.domain.command.TargetRule;
 import io.github.jaeseongs95.opermand.domain.error.RequestErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
@@ -28,13 +27,8 @@ import io.github.jaeseongs95.opermand.domain.target.WindowsDirectory;
 import io.github.jaeseongs95.opermand.domain.target.WindowsPythonExecutable;
 import io.github.jaeseongs95.opermand.domain.text.CommandText;
 import io.github.jaeseongs95.opermand.domain.text.SourceText;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Locale;
 import java.util.Objects;
-import java.util.Set;
 import java.util.regex.Pattern;
-import org.springframework.stereotype.Component;
 
 /**
  * What differs about a Windows target running Windows PowerShell 5.1 over the Win32-OpenSSH server: the path grammar with its allowed-root rule, the capabilities, the
@@ -49,15 +43,11 @@ import org.springframework.stereotype.Component;
  * <p>{@link #execReply()} is {@link ExecReply#AWAITED} for now, the same as for POSIX targets. Whether Win32-OpenSSH answers the {@code exec} request is shown by the
  * Windows tests against a real server (S3-RW-01); if it does not, this method answers {@link ExecReply#NOT_AWAITED} and nothing else changes.
  */
-@Component
 public final class WindowsTargetPlatform implements TargetPlatform {
 
     /** The two cmdlets, qualified by their module, that are read only without arguments (2.x target-platform.mjs:20-28). */
-    private static final Pattern READ_ONLY = Pattern.compile("(?:Microsoft\\.PowerShell\\.Utility\\\\Get-Date|Microsoft\\.PowerShell\\.Management\\\\Get-Location)",
+    private static final Pattern READ_ONLY = Pattern.compile("Microsoft\\.PowerShell\\.Utility\\\\Get-Date|Microsoft\\.PowerShell\\.Management\\\\Get-Location",
         Pattern.CASE_INSENSITIVE);
-    private static final Pattern NOT_A_NAME_CHARACTER = Pattern.compile("[^a-z0-9_.+-]+");
-    private static final Pattern OBFUSCATION_CHARS = Pattern.compile("[`'^\"\\u2018-\\u201e]+");
-    private static final Pattern PATH_SEPARATOR = Pattern.compile("[\\\\/]");
     /** Ends with 0 when the connection's token is the administrator's, with 1 when it is not. */
     private static final String ADMINISTRATOR_PROBE = "$p=[Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent();"
         + "exit ([int](-not $p.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)))";
@@ -104,20 +94,9 @@ public final class WindowsTargetPlatform implements TargetPlatform {
         return grammar;
     }
 
-    /** A deny hint, not a PowerShell parser (2.x {@code deniedForTarget}): a denied name is the last path segment of the name, compared in lower case with the words of the line. */
     @Override
     public boolean deniesName(TargetRule rule, CommandText command) {
-        String lower = command.value().toLowerCase(Locale.ROOT);
-        Set<String> words = new HashSet<>(List.of(NOT_A_NAME_CHARACTER.split(lower)));
-        String deobfuscated = OBFUSCATION_CHARS.matcher(lower).replaceAll("");
-        words.addAll(List.of(NOT_A_NAME_CHARACTER.split(deobfuscated)));
-        for (PolicyName denied : rule.deniedCommands().names()) {
-            String[] segments = PATH_SEPARATOR.split(denied.key().toLowerCase(Locale.ROOT));
-            if (words.contains(segments[segments.length - 1])) {
-                return true;
-            }
-        }
-        return false;
+        return rule.denies(grammar.analyze(command), command);
     }
 
     @Override
@@ -146,15 +125,15 @@ public final class WindowsTargetPlatform implements TargetPlatform {
         Objects.requireNonNull(workdir, "workdir");
         Objects.requireNonNull(runtime, "runtime");
         Objects.requireNonNull(elevation, "elevation");
-        if (!(runtime instanceof SourceRuntime.WindowsPython windows)) {
+        if (!(runtime instanceof SourceRuntime.WindowsPython(WindowsPythonExecutable python))) {
             throw new RequestRefusedException(RequestErrorCode.TARGET_CAPABILITY_UNSUPPORTED);
         }
         WindowsDirectory cwd = switch (workdir) {
-            case WorkingDirectory.Default none -> new WindowsDirectory("C:\\");
+            case WorkingDirectory.Default _ -> new WindowsDirectory("C:\\");
             case WorkingDirectory.At at -> new WindowsDirectory(at.directory().value());
             case WorkingDirectory.DriveRoot root -> root.directory();
         };
-        return receiver.prepareWindows(source, args, cwd, windows.python(), elevation == Elevation.SUDO, executionTag);
+        return receiver.prepareWindows(source, args, cwd, python, elevation == Elevation.SUDO, executionTag);
     }
 
     @Override
@@ -163,11 +142,6 @@ public final class WindowsTargetPlatform implements TargetPlatform {
         return matchToken != null
             ? new RemoteStopPolicy.ProcessTreeKill(wrapper.processTreeKillCommand(matchToken))
             : new RemoteStopPolicy.None();
-    }
-
-    /** Convenience overload with an explicit {@link WindowsDirectory}, {@link WindowsPythonExecutable} and boolean elevation flag. */
-    public PreparedCommand prepareSource(SourceText source, SourceArguments args, WindowsDirectory cwd, WindowsPythonExecutable interpreter, boolean elevate) {
-        return receiver.prepareWindows(source, args, cwd, interpreter, elevate);
     }
 
     @Override

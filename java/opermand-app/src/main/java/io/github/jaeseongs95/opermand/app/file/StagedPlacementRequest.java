@@ -23,7 +23,7 @@ import io.github.jaeseongs95.opermand.domain.target.TargetRevision;
  * @param expectedRevision the revision of the target the client saw
  * @param remotePath where the file goes
  * @param overwrite what to do when the file exists
- * @param elevation whether the write is elevated
+ * @param elevation whether the write operation is elevated
  */
 public record StagedPlacementRequest(OwnerId owner, ArtifactUuid uuid, StagedActionKind kind, String operationKey, ResolvedTarget target, TargetRevision expectedRevision,
                                      RemotePath remotePath, OverwriteMode overwrite, Elevation elevation) {

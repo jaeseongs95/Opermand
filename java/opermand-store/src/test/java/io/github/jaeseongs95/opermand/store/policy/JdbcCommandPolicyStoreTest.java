@@ -14,8 +14,11 @@ import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.jdbc.core.JdbcAggregateOperations;
+import org.springframework.jdbc.core.JdbcOperations;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -38,10 +41,34 @@ import io.github.jaeseongs95.opermand.domain.target.TargetConnection;
 import io.github.jaeseongs95.opermand.domain.target.TargetOs;
 import io.github.jaeseongs95.opermand.domain.target.Toggle;
 import io.github.jaeseongs95.opermand.store.StoreTest;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
+@VeridgerKind("INT")
 @StoreTest
-@Import({JdbcCommandPolicyStore.class, PolicyMapper.class})
+@Import(JdbcCommandPolicyStoreTest.PolicyTestConfig.class)
+@org.junit.jupiter.api.parallel.ResourceLock("store-db")
 class JdbcCommandPolicyStoreTest {
+
+    @TestConfiguration(proxyBeanMethods = false)
+    static class PolicyTestConfig {
+        @Bean
+        PolicyMapper policyMapper() {
+            return new PolicyMapper();
+        }
+
+        @Bean
+        JdbcCommandPolicyStore jdbcCommandPolicyStore(
+            CommandPolicyRowRepository policies,
+            PolicyRuleRowRepository rules,
+            PolicyNameRowRepository names,
+            JdbcAggregateOperations aggregates,
+            PolicyMapper mapper,
+            JdbcOperations jdbcOperations
+        ) {
+            return new JdbcCommandPolicyStore(policies, rules, names, aggregates, mapper, jdbcOperations);
+        }
+    }
 
     private static final long WAIT_SECONDS = 30;
 
@@ -71,6 +98,7 @@ class JdbcCommandPolicyStoreTest {
         this.mapper = mapper;
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0749")
     @Test
     @DisplayName("S2-DB-08: a fresh installation has the empty policy at revision 0")
     void aFreshInstallationHasTheEmptyPolicy() {
@@ -80,11 +108,12 @@ class JdbcCommandPolicyStoreTest {
         assertThat(snapshot.document()).isEqualTo(CommandPolicyDocument.empty());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0750")
     @Test
     @DisplayName("S2-DB-08: a replaced policy is read back equal (names with their order, Windows names) at the next revision")
     void aReplacedPolicyIsReadBackEqual() {
         CommandPolicyDocument document = new CommandPolicyDocument(List.of(linuxRule("alpha", 'a', List.of("ls", "cat", "df"), List.of("rm")),
-            windowsRule("beta", 'b', List.of("powershell.exe", "Get-ChildItem.exe"))));
+            betaWindowsRule(List.of("powershell.exe", "Get-ChildItem.exe"))));
 
         PolicySnapshot returned = store.replace(document, 0);
         PolicySnapshot read = store.current();
@@ -93,6 +122,7 @@ class JdbcCommandPolicyStoreTest {
         assertThat(read).isEqualTo(new PolicySnapshot(1, document));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0751")
     @Test
     @DisplayName("S2-DB-08: a replace with a stale expected revision is refused and changes nothing")
     void aStaleReplaceIsRefused() {
@@ -108,6 +138,7 @@ class JdbcCommandPolicyStoreTest {
         assertThat(store.current()).isEqualTo(new PolicySnapshot(1, first));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0752")
     @Test
     @DisplayName("S2-DB-08: a second replace removes the child rows of the rules that are gone")
     void aSecondReplaceRemovesTheOldChildRows() {
@@ -122,6 +153,7 @@ class JdbcCommandPolicyStoreTest {
         assertThat(count("command_policy_name")).isEqualTo(1);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0753")
     @Test
     @DisplayName("targetPolicy reads a single target with monotonic rule_revision (preserved on unchanged, incremented on add/change/re-add)")
     void targetPolicyTracksMonotonicPerTargetRuleRevision() {
@@ -130,13 +162,13 @@ class JdbcCommandPolicyStoreTest {
         assertThat(store.targetPolicy(alphaId)).isEqualTo(TargetPolicy.none());
 
         TargetRule alpha1 = linuxRule("alpha", 'a', List.of("ls"), List.of());
-        TargetRule beta1 = windowsRule("beta", 'b', List.of("powershell.exe"));
+        TargetRule beta1 = betaWindowsRule(List.of("powershell.exe"));
         store.replace(new CommandPolicyDocument(List.of(alpha1, beta1)), 0);
         assertThat(store.targetPolicy(alphaId)).isEqualTo(new TargetPolicy(1L, new RuleLookup.Rule(alpha1)));
         assertThat(store.targetPolicy(betaId)).isEqualTo(new TargetPolicy(1L, new RuleLookup.Rule(beta1)));
 
         // Change only beta -> alpha stays at 1, beta advances to 2
-        TargetRule beta2 = windowsRule("beta", 'b', List.of("powershell.exe", "whoami.exe"));
+        TargetRule beta2 = betaWindowsRule(List.of("powershell.exe", "whoami.exe"));
         store.replace(new CommandPolicyDocument(List.of(alpha1, beta2)), 1);
         assertThat(store.targetPolicy(alphaId)).isEqualTo(new TargetPolicy(1L, new RuleLookup.Rule(alpha1)));
         assertThat(store.targetPolicy(betaId)).isEqualTo(new TargetPolicy(2L, new RuleLookup.Rule(beta2)));
@@ -159,12 +191,13 @@ class JdbcCommandPolicyStoreTest {
         assertThat(store.current()).isEqualTo(new PolicySnapshot(5L, new CommandPolicyDocument(List.of(alpha2, beta2))));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0754")
     @Test
     @DisplayName("five-arg constructor without JdbcOperations persists and clears policy rows via JdbcAggregateOperations fallback")
     void fiveArgConstructorReplacesPolicyViaAggregateInsertFallback() {
         JdbcCommandPolicyStore fallbackStore = new JdbcCommandPolicyStore(policies, rules, names, aggregates, mapper);
         TargetRule alpha = linuxRule("alpha", 'a', List.of("ls", "cat"), List.of("rm"));
-        TargetRule beta = windowsRule("beta", 'b', List.of("powershell.exe"));
+        TargetRule beta = betaWindowsRule(List.of("powershell.exe"));
         CommandPolicyDocument document = new CommandPolicyDocument(List.of(alpha, beta));
 
         PolicySnapshot saved = fallbackStore.replace(document, 0);
@@ -182,6 +215,7 @@ class JdbcCommandPolicyStoreTest {
         assertThat(count("command_policy_name")).isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0755")
     @Test
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     @DisplayName("S2-DB-08: two replaces with the same expected revision succeed once; the loser is refused and the child tables hold the winner only")
@@ -189,19 +223,23 @@ class JdbcCommandPolicyStoreTest {
         CommandPolicyDocument documentA = new CommandPolicyDocument(List.of(linuxRule("alpha", 'a', List.of("ls", "cat"), List.of("rm"))));
         CommandPolicyDocument documentB = new CommandPolicyDocument(List.of(linuxRule("beta", 'b', List.of("df"), List.of())));
         try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
-            CyclicBarrier barrier = new CyclicBarrier(2);
-            Future<Throwable> resultA = pool.submit(attempt(barrier, documentA));
-            Future<Throwable> resultB = pool.submit(attempt(barrier, documentB));
-            Throwable failureA = resultA.get(WAIT_SECONDS, TimeUnit.SECONDS);
-            Throwable failureB = resultB.get(WAIT_SECONDS, TimeUnit.SECONDS);
+            try {
+                CyclicBarrier barrier = new CyclicBarrier(2);
+                Future<Throwable> resultA = pool.submit(attempt(barrier, documentA));
+                Future<Throwable> resultB = pool.submit(attempt(barrier, documentB));
+                Throwable failureA = resultA.get(WAIT_SECONDS, TimeUnit.SECONDS);
+                Throwable failureB = resultB.get(WAIT_SECONDS, TimeUnit.SECONDS);
 
-            assertThat(List.of(failureA == null, failureB == null)).containsExactlyInAnyOrder(true, false);
-            Throwable loser = failureA == null ? failureB : failureA;
-            assertThat(loser).isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(RequestErrorCode.POLICY_REVISION_CONFLICT));
-            CommandPolicyDocument winner = failureA == null ? documentA : documentB;
-            assertThat(store.current()).isEqualTo(new PolicySnapshot(1, winner));
-            assertThat(count("command_policy_rule")).isEqualTo(1);
-            assertThat(count("command_policy_name")).isEqualTo(winner.targets().get(0).commands().names().size() + winner.targets().get(0).deniedCommands().names().size());
+                assertThat(List.of(failureA == null, failureB == null)).containsExactlyInAnyOrder(true, false);
+                Throwable loser = failureA == null ? failureB : failureA;
+                assertThat(loser).isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(RequestErrorCode.POLICY_REVISION_CONFLICT));
+                CommandPolicyDocument winner = failureA == null ? documentA : documentB;
+                assertThat(store.current()).isEqualTo(new PolicySnapshot(1, winner));
+                assertThat(count("command_policy_rule")).isEqualTo(1);
+                assertThat(count("command_policy_name")).isEqualTo(winner.targets().getFirst().commands().names().size() + winner.targets().getFirst().deniedCommands().names().size());
+            } finally {
+                pool.shutdownNow();
+            }
         } finally {
             jdbc.update("DELETE FROM command_policy_name");
             jdbc.update("DELETE FROM command_policy_rule");
@@ -225,9 +263,9 @@ class JdbcCommandPolicyStoreTest {
             new CommandNames(linuxNames(allowed)), new CommandNames(linuxNames(denied)), Toggle.OFF, Toggle.OFF, Toggle.ON, Toggle.OFF, SourceContract.PYTHON_SOURCE_V1);
     }
 
-    private TargetRule windowsRule(String id, char revision, List<String> allowed) {
+    private TargetRule betaWindowsRule(List<String> allowed) {
         List<PolicyName> names = allowed.stream().<PolicyName>map(WindowsPolicyName::new).toList();
-        return new TargetRule(new TargetId(id), TargetConnection.of(String.valueOf(revision).repeat(64)), new ProfileAlias(id + "-write"), TargetOs.WINDOWS,
+        return new TargetRule(new TargetId("beta"), TargetConnection.of("b".repeat(64)), new ProfileAlias("beta-write"), TargetOs.WINDOWS,
             new CommandNames(names), CommandNames.none(), Toggle.ON, Toggle.ON, Toggle.OFF, Toggle.ON, SourceContract.NONE);
     }
 

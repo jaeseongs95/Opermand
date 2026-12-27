@@ -1,113 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { FakeElement, installUnrefSetTimeout } from './helpers/fake-dom.mjs';
 
-const rawSetTimeout = globalThis.setTimeout;
-globalThis.setTimeout = (fn, ms, ...args) => {
-  const handle = rawSetTimeout(fn, ms, ...args);
-  if (typeof ms === 'number' && ms >= 1000) handle.unref?.();
-  return handle;
-};
+import { veridgerKind, veridgerCase } from '@jaeseongs95/veridger-test-adapter/veridger-sdk.js';
 
-class FakeElement {
-  constructor(tag) {
-    this.tagName = tag.toUpperCase();
-    this.children = [];
-    this.attributes = new Map();
-    this.dataset = {};
-    this.disabled = false;
-    this.hidden = false;
-    this.isConnected = true;
-    this.listeners = new Map();
-    this.value = '';
-    this.textContent = '';
-    this.className = '';
-    this.href = '';
-    this.type = '';
-    this.focused = false;
-    this.scrollCalls = [];
-  }
+veridgerKind('UI');
 
-  scrollIntoView(opts) {
-    this.scrollCalls.push(opts ?? {});
-  }
+installUnrefSetTimeout(test);
 
-  setAttribute(k, v) {
-    this.attributes.set(k, String(v));
-    if (k === 'id') this.id = String(v);
-    if (k === 'value') this.value = String(v);
-    if (k === 'href') this.href = String(v);
-    if (k === 'type') this.type = String(v);
-    if (k === 'hidden') this.hidden = true;
-  }
-
-  getAttribute(k) {
-    return this.attributes.get(k) ?? null;
-  }
-
-  removeAttribute(k) {
-    this.attributes.delete(k);
-  }
-
-  addEventListener(type, fn) {
-    if (!this.listeners.has(type)) this.listeners.set(type, []);
-    this.listeners.get(type).push(fn);
-  }
-
-  focus() {
-    this.focused = true;
-  }
-
-  remove() {
-    this.isConnected = false;
-  }
-
-  async click() {
-    for (const fn of this.listeners.get('click') || []) {
-      await fn({ preventDefault: () => {} });
-    }
-  }
-
-  async dispatch(type, ev = {}) {
-    for (const fn of this.listeners.get(type) || []) {
-      await fn({ preventDefault: () => {}, ...ev });
-    }
-  }
-
-  append(...nodes) {
-    this.children.push(...nodes);
-  }
-
-  replaceChildren(...nodes) {
-    this.children = [...nodes];
-  }
-
-  queryAll(pred) {
-    const out = [];
-    const walk = node => {
-      if (!(node instanceof FakeElement)) return;
-      if (pred(node)) out.push(node);
-      for (const ch of node.children) walk(ch);
-    };
-    walk(this);
-    return out;
-  }
-
-  findById(id) {
-    return this.queryAll(n => n.id === id)[0] ?? null;
-  }
-
-  fullText() {
-    let out = this.textContent || '';
-    for (const ch of this.children) {
-      if (ch instanceof FakeElement) {
-        out += ' ' + ch.fullText();
-      } else if (ch && typeof ch.textContent === 'string') {
-        out += ' ' + ch.textContent;
-      }
-    }
-    return out.trim();
-  }
-}
 
 let currentLang = 'ko';
 globalThis.localStorage = {
@@ -142,7 +42,7 @@ function jsonResponse(obj, status = 200) {
   };
 }
 
-test('TTL unit helpers convert and validate boundaries cleanly', () => {
+test('TTL unit helpers convert and validate boundaries cleanly', veridgerCase('SSH_PORTAL-TC-UI-0221', () => {
   assert.deepEqual(decomposeTtlMinutes(10080), { value: 7, unit: 'days' });
   assert.deepEqual(decomposeTtlMinutes(120), { value: 2, unit: 'hours' });
   assert.deepEqual(decomposeTtlMinutes(45), { value: 45, unit: 'minutes' });
@@ -165,9 +65,9 @@ test('TTL unit helpers convert and validate boundaries cleanly', () => {
   assert.equal(formatSessionAuthMode('token', 'ko'), '토큰');
   assert.equal(formatSessionAuthMode('oidc', 'en'), 'OIDC');
   assert.equal(formatSessionAuthMode('', 'en'), '—');
-});
+}));
 
-test('renderSessionsView renders banner, policy card, 7-column active table, and converts TTL units on save', async () => {
+test('renderSessionsView renders banner, policy card, 7-column active table, and converts TTL units on save', veridgerCase('SSH_PORTAL-TC-UI-0222', async () => {
   currentLang = 'ko';
   const posted = [];
   let assignedUrl = null;
@@ -298,9 +198,9 @@ test('renderSessionsView renders banner, policy card, 7-column active table, and
   await flush();
   assert.deepEqual(posted[2], { url: '/api/session/revoke-all', body: {} });
   assert.equal(assignedUrl, '/signed-out');
-});
+}));
 
-test('renderSessionsView retries policy save after step-up reauth on OWNER_REAUTH_REQUIRED', async () => {
+test('renderSessionsView retries policy save after step-up reauth on OWNER_REAUTH_REQUIRED', veridgerCase('SSH_PORTAL-TC-UI-0223', async () => {
   currentLang = 'en';
   let stepUpDone = false;
   const posted = [];
@@ -349,9 +249,9 @@ test('renderSessionsView retries policy save after step-up reauth on OWNER_REAUT
     { url: '/api/session/policy', body: { ttlMinutes: 10080 } },
   ]);
   assert.match(root.findById('session-feedback').fullText(), /7 days/);
-});
+}));
 
-test('renderSessionsView resolves live OIDC mode for step-up and emits scroll+toast on errors', async () => {
+test('renderSessionsView resolves live OIDC mode for step-up and emits scroll+toast on errors', veridgerCase('SSH_PORTAL-TC-UI-0224', async () => {
   currentLang = 'en';
   toastRegion.replaceChildren();
   globalThis.fetch = async (url, opts = {}) => {
@@ -414,4 +314,12 @@ test('renderSessionsView resolves live OIDC mode for step-up and emits scroll+to
   await flush();
   assert.ok(feedback.scrollCalls.length > scrollBeforeAll, 'Revoke-all error must scroll feedback into view');
   assert.ok(toastRegion.children.some(n => n.className.includes('error')), 'Revoke-all error must emit error toast');
-});
+
+  // Prototype property unit value falls back cleanly to minutes bounds without crashing
+  const unitSelect = root.findById('session-ttl-unit');
+  const ttlInput = root.findById('session-ttl-value');
+  unitSelect.value = 'toString';
+  assert.doesNotThrow(() => unitSelect.dispatch('change'));
+  assert.equal(ttlInput.getAttribute('min'), '15');
+  assert.equal(ttlInput.getAttribute('max'), '43200');
+}));

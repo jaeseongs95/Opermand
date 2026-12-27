@@ -12,10 +12,13 @@ import {
   reauthWithToken,
 } from './api.js';
 import {
+  ALERT_TONE,
   alertBox,
   createEmptyState,
   createLoadingState,
+  createTabList,
   el,
+  isSafeHttpOrRelativeUrl,
   makeCopyButton,
   makePageHeader,
   makeStatusPill,
@@ -23,8 +26,17 @@ import {
   runLocked,
   showErrorFeedback,
   showToast,
+  syncTabSelection,
 } from './dom.js';
 import { formatTime, t } from './i18n.js';
+
+export const OAUTH_TAB = Object.freeze({
+  CONTROL: 'control',
+  POLICY: 'policy',
+  CLIENTS: 'clients',
+  CONNECTIONS: 'connections',
+  KEYS: 'keys',
+});
 
 function fieldRow(labelText, inputEl, hintText = '') {
   return el('label', { className: 'field' },
@@ -40,14 +52,6 @@ function keyStateToPillState(state) {
   return UI_STATUS_STATE.INACTIVE;
 }
 
-function setExtraDisabled(buttons, primaryBtn, disabled) {
-  for (const extra of buttons) {
-    if (extra && extra !== primaryBtn) {
-      extra.disabled = disabled;
-    }
-  }
-}
-
 function showStepUpPrompt(ctx, retryFn, lockButtons = []) {
   return mountLiveStepUp(ctx.feedbackSlot, {
     session: ctx.session,
@@ -61,7 +65,8 @@ function showStepUpPrompt(ctx, retryFn, lockButtons = []) {
 }
 
 async function runWithStepUp(ctx, btn, action, extraLockButtons = []) {
-  const lockSet = Array.from(new Set([btn, ...extraLockButtons].filter(Boolean)));
+  const extras = (extraLockButtons || []).filter(extra => extra && extra !== btn);
+  const lockSet = Array.from(new Set([btn, ...extras].filter(Boolean)));
   const executeAction = async () => {
     try {
       await action();
@@ -74,11 +79,18 @@ async function runWithStepUp(ctx, btn, action, extraLockButtons = []) {
     }
   };
   return runLocked(btn, async () => {
-    setExtraDisabled(extraLockButtons, btn, true);
+    const prevDisabled = extras.map(extra => extra.disabled);
+    for (const extra of extras) {
+      extra.disabled = true;
+    }
     try {
       await executeAction();
     } finally {
-      setExtraDisabled(extraLockButtons, btn, false);
+      extras.forEach((extra, idx) => {
+        if (extra.isConnected !== false) {
+          extra.disabled = prevDisabled[idx];
+        }
+      });
     }
   });
 }
@@ -99,7 +111,7 @@ function renderSecretBanner(ctx, secretSlot) {
     },
   });
   secretSlot.replaceChildren(
-    alertBox('warn', `${t('oauthClientSecretOnce')} ${clientSecret}`),
+    alertBox(ALERT_TONE.WARN, `${t('oauthClientSecretOnce')} ${clientSecret}`),
     el('div', { className: 'actions inline-controls' }, makeCopyButton(() => clientSecret), dismissBtn)
   );
 }
@@ -109,12 +121,13 @@ function buildConsentCard(ctx, consent) {
     type: 'text',
     value: consent.suggestedOwnerId || '',
     placeholder: 'oauth:client-name',
+    spellcheck: false,
     className: 'env-control',
   });
   const isDcr = consent.registrationKind === 'DCR';
   const approveBtn = el('button', {
     type: 'button',
-    className: 'btn',
+    className: 'btn oauth-consent-approve-btn',
     textContent: t('oauthConsentApproveHost', { host: consent.redirectHost || '' }),
   });
   const denyBtn = el('button', { type: 'button', className: 'btn secondary', textContent: t('oauthConsentDeny') });
@@ -132,14 +145,17 @@ function buildConsentCard(ctx, consent) {
         try {
           res = await apiRequest('/api/oauth/consent/current', { method: 'POST', body });
         } catch (err) {
-          if (err?.status === 409 && err?.code === 'OAUTH_CONSENT_CHANGED') {
-            showToast(t('oauthConsentChanged'), 'warn');
+          if (err?.status === 409 && err?.code === API_ERROR_CODE.OAUTH_CONSENT_CHANGED) {
+            showToast(t('oauthConsentChanged'), ALERT_TONE.WARN);
             await ctx.loadAll();
             return;
           }
           throw err;
         }
         if (res?.redirectUrl) {
+          if (!isSafeHttpOrRelativeUrl(res.redirectUrl)) {
+            throw new Error(t('requestFailed'));
+          }
           globalThis.location.assign(res.redirectUrl);
         } else {
           await ctx.loadAll();
@@ -155,7 +171,7 @@ function buildConsentCard(ctx, consent) {
 
   return el('section', { className: 'card' },
     el('h2', { textContent: t('oauthConsentTitle') }),
-    isDcr ? alertBox('warn', t('oauthConsentDcrWarn')) : null,
+    isDcr ? alertBox(ALERT_TONE.WARN, t('oauthConsentDcrWarn')) : null,
     el('p', { className: 'consent-redirect-host' },
       el('span', { textContent: `${t('oauthRedirectHost')}: ` }),
       el('strong', { className: 'consent-redirect-host-value', textContent: consent.redirectHost || '' })
@@ -182,10 +198,27 @@ function makeBoundedNumberInput(minVal, maxVal, currentVal) {
     min: String(minVal),
     max: String(maxVal),
     value: String(currentVal),
+    required: true,
   });
 }
 
 function buildPolicyForm(ctx, policy) {
+  /**
+   * @type {{
+   *   minAccessTokenTtlSeconds?: number,
+   *   maxAccessTokenTtlSeconds?: number,
+   *   minRefreshTokenTtlSeconds?: number,
+   *   maxRefreshTokenTtlSeconds?: number,
+   *   minAuthCodeTtlSeconds?: number,
+   *   maxAuthCodeTtlSeconds?: number,
+   *   minHandoffTtlSeconds?: number,
+   *   maxHandoffTtlSeconds?: number,
+   *   minDcrMaxClients?: number,
+   *   maxDcrMaxClients?: number,
+   *   minPruneRetentionSeconds?: number,
+   *   maxPruneRetentionSeconds?: number,
+   * }}
+   */
   const b = policy.bounds || {};
   const accessInput = makeBoundedNumberInput(b.minAccessTokenTtlSeconds ?? 60, b.maxAccessTokenTtlSeconds ?? 86400, policy.accessTokenTtlSeconds);
   const refreshInput = makeBoundedNumberInput(b.minRefreshTokenTtlSeconds ?? 300, b.maxRefreshTokenTtlSeconds ?? 31536000, policy.refreshTokenTtlSeconds);
@@ -203,6 +236,7 @@ function buildPolicyForm(ctx, policy) {
     className: 'env-control',
     value: (policy.dcrRedirectHosts || []).join(', '),
     placeholder: 'app.example.com, client.example.org',
+    spellcheck: false,
   });
   const saveBtn = el('button', { type: 'submit', className: 'btn', textContent: t('oauthPolicySave') });
 
@@ -228,7 +262,7 @@ function buildPolicyForm(ctx, policy) {
           dcrRedirectHosts: dcrHostsInput.value.split(/[,\s]+/).map(h => h.trim()).filter(Boolean),
         },
       });
-      showToast(updated?.persistedToEnv ? t('oauthPolicySavedEnv') : t('oauthPolicySavedMemory'), 'success');
+      showToast(updated?.persistedToEnv ? t('oauthPolicySavedEnv') : t('oauthPolicySavedMemory'), ALERT_TONE.SUCCESS);
       await ctx.loadAll();
     });
   };
@@ -269,11 +303,11 @@ function buildStatusAndPolicyCard(ctx, policy) {
 }
 
 const CONTROL_ERROR_KEYS = {
-  OAUTH_FORCED_OFF: 'oauthControlErrForcedOff',
-  OAUTH_URLS_LOCKED: 'oauthControlErrUrlsLocked',
-  OAUTH_INVALID_URL: 'oauthControlErrInvalidUrl',
-  OAUTH_KEY_RING_UNAVAILABLE: 'oauthControlErrKeyRing',
-  OAUTH_SETTINGS_NOT_SAVED: 'oauthControlErrNotSaved',
+  [API_ERROR_CODE.OAUTH_FORCED_OFF]: 'oauthControlErrForcedOff',
+  [API_ERROR_CODE.OAUTH_URLS_LOCKED]: 'oauthControlErrUrlsLocked',
+  [API_ERROR_CODE.OAUTH_INVALID_URL]: 'oauthControlErrInvalidUrl',
+  [API_ERROR_CODE.OAUTH_KEY_RING_UNAVAILABLE]: 'oauthControlErrKeyRing',
+  [API_ERROR_CODE.OAUTH_SETTINGS_NOT_SAVED]: 'oauthControlErrNotSaved',
 };
 
 function modeToPillState(mode) {
@@ -286,7 +320,9 @@ async function controlRequest(path, options) {
   try {
     return await apiRequest(path, options);
   } catch (err) {
-    const key = CONTROL_ERROR_KEYS[err?.code];
+    const key = (typeof err?.code === 'string' && Object.hasOwn(CONTROL_ERROR_KEYS, err.code))
+      ? CONTROL_ERROR_KEYS[err.code]
+      : null;
     if (key) {
       const mapped = new Error(t(key));
       mapped.status = err.status;
@@ -318,7 +354,7 @@ function buildModeButtons(ctx, control) {
     btn.addEventListener('click', () => void runWithStepUp(ctx, btn, async () => {
       const res = await controlRequest('/api/oauth/control/mode', { method: 'PUT', body: { mode } });
       const savedKey = res?.persistedToEnv ? 'oauthControlSavedEnv' : 'oauthControlSavedMemory';
-      showToast(t(savedKey, { mode: t(`oauthMode_${mode}`) }), 'success');
+      showToast(t(savedKey, { mode: t(`oauthMode_${mode}`) }), ALERT_TONE.SUCCESS);
       await ctx.loadAll();
     }, buttons));
     buttons.push(btn);
@@ -360,7 +396,7 @@ function buildUrlForm(ctx, control) {
           adminMcpResourceUrl: resourceInput.value.trim(),
         },
       });
-      showToast(res?.persistedToEnv ? t('oauthControlUrlsSavedEnv') : t('oauthControlUrlsSavedMemory'), 'success');
+      showToast(res?.persistedToEnv ? t('oauthControlUrlsSavedEnv') : t('oauthControlUrlsSavedMemory'), ALERT_TONE.SUCCESS);
       await ctx.loadAll();
     });
   };
@@ -376,6 +412,15 @@ function buildUrlForm(ctx, control) {
 }
 
 function buildCapacitySection(ctx, control) {
+  /**
+   * @type {{
+   *   pendingConsents?: number,
+   *   pendingConsentLimit?: number,
+   *   pendingConsentPerClientLimit?: number,
+   *   dcrClients?: number,
+   *   dcrClientLimit?: number,
+   * }}
+   */
   const cap = control.capacity || {};
   const clearBtn = el('button', {
     type: 'button',
@@ -386,7 +431,7 @@ function buildCapacitySection(ctx, control) {
   });
   clearBtn.addEventListener('click', () => void runWithStepUp(ctx, clearBtn, async () => {
     const res = await controlRequest('/api/oauth/control/pending-consents/clear', { method: 'POST' });
-    showToast(t('oauthControlPendingCleared', { count: String(res?.clearedConsents ?? 0) }), 'success');
+    showToast(t('oauthControlPendingCleared', { count: String(res?.clearedConsents ?? 0) }), ALERT_TONE.SUCCESS);
     await ctx.loadAll();
   }));
   const cleanupBtn = el('button', {
@@ -398,7 +443,7 @@ function buildCapacitySection(ctx, control) {
   });
   cleanupBtn.addEventListener('click', () => void runWithStepUp(ctx, cleanupBtn, async () => {
     const res = await controlRequest('/api/oauth/control/dcr-clients/cleanup', { method: 'POST' });
-    showToast(t('oauthControlDcrCleaned', { count: String(res?.revokedClients ?? 0) }), 'success');
+    showToast(t('oauthControlDcrCleaned', { count: String(res?.revokedClients ?? 0) }), ALERT_TONE.SUCCESS);
     await ctx.loadAll();
   }));
   return el('div', { 'data-oauth-control': 'capacity' },
@@ -432,7 +477,7 @@ function buildRevokeAllSection(ctx, control) {
     }
     void runWithStepUp(ctx, revokeBtn, async () => {
       const res = await controlRequest('/api/oauth/control/revoke-all', { method: 'POST', body: { reason } });
-      showToast(t('oauthControlRevokedAll', { count: String(res?.revokedConnections ?? 0) }), 'success');
+      showToast(t('oauthControlRevokedAll', { count: String(res?.revokedConnections ?? 0) }), ALERT_TONE.SUCCESS);
       reasonInput.value = '';
       await ctx.loadAll();
     });
@@ -448,11 +493,11 @@ function buildRevokeAllSection(ctx, control) {
 
 function buildControlCard(ctx, control) {
   const notices = [];
-  if (control.forceOff) notices.push(alertBox('warn', t('oauthControlForceOffNotice')));
-  if (control.mode === OAUTH_CONTROL_MODE.MIXED) notices.push(alertBox('info', t('oauthControlMixedNotice')));
-  if (control.mode === OAUTH_CONTROL_MODE.PAUSED) notices.push(alertBox('info', t('oauthControlPausedNotice')));
-  if (!control.persistenceAvailable) notices.push(alertBox('info', t('oauthControlMemoryOnlyNotice')));
-  if (!control.keyDirectoryConfigured) notices.push(alertBox('warn', t('oauthControlNoKeyDirNotice')));
+  if (control.forceOff) notices.push(alertBox(ALERT_TONE.WARN, t('oauthControlForceOffNotice')));
+  if (control.mode === OAUTH_CONTROL_MODE.MIXED) notices.push(alertBox(ALERT_TONE.INFO, t('oauthControlMixedNotice')));
+  if (control.mode === OAUTH_CONTROL_MODE.PAUSED) notices.push(alertBox(ALERT_TONE.INFO, t('oauthControlPausedNotice')));
+  if (!control.persistenceAvailable) notices.push(alertBox(ALERT_TONE.INFO, t('oauthControlMemoryOnlyNotice')));
+  if (!control.keyDirectoryConfigured) notices.push(alertBox(ALERT_TONE.WARN, t('oauthControlNoKeyDirNotice')));
   return el('section', { className: 'card', 'data-oauth-section': 'control' },
     el('div', { className: 'section-header' },
       el('h2', { textContent: t('oauthControlTitle') }),
@@ -476,7 +521,7 @@ function buildClientRow(ctx, client) {
     disabled: revoked,
     onClick: () => void runWithStepUp(ctx, revokeBtn, async () => {
       await apiRequest(`/api/oauth/clients/${encodeURIComponent(client.clientId)}/revoke`, { method: 'POST' });
-      showToast(t('oauthClientRevoked'), 'success');
+      showToast(t('oauthClientRevoked'), ALERT_TONE.SUCCESS);
       await ctx.loadAll();
     }),
   });
@@ -517,7 +562,7 @@ function buildClientCreateForm(ctx) {
         });
         nameInput.value = '';
         redirectInput.value = '';
-        showToast(t('oauthClientCreated'), 'success');
+        showToast(t('oauthClientCreated'), ALERT_TONE.SUCCESS);
         ctx.pendingCreatedSecret = created?.clientSecret ? { clientSecret: created.clientSecret } : null;
         await ctx.loadAll();
       });
@@ -567,7 +612,7 @@ function buildConnectionRow(ctx, conn) {
     textContent: t('oauthRevoke'),
     onClick: () => void runWithStepUp(ctx, revokeBtn, async () => {
       await apiRequest(`/api/oauth/connections/${encodeURIComponent(conn.familyId)}/revoke`, { method: 'POST' });
-      showToast(t('oauthConnectionRevoked'), 'success');
+      showToast(t('oauthConnectionRevoked'), ALERT_TONE.SUCCESS);
       await ctx.loadAll();
     }),
   });
@@ -613,7 +658,7 @@ function buildKeyActions(ctx, key) {
       textContent: t('oauthKeyRetire'),
       onClick: () => void runWithStepUp(ctx, retireBtn, async () => {
         await apiRequest(`/api/oauth/keys/${encodeURIComponent(key.keyId)}/retire`, { method: 'POST' });
-        showToast(t('oauthKeyRotated'), 'success');
+        showToast(t('oauthKeyRotated'), ALERT_TONE.SUCCESS);
         await ctx.loadAll();
       }),
     });
@@ -626,7 +671,7 @@ function buildKeyActions(ctx, key) {
       textContent: t('oauthKeyForceRetire'),
       onClick: () => void runWithStepUp(ctx, forceBtn, async () => {
         await apiRequest(`/api/oauth/keys/${encodeURIComponent(key.keyId)}/force-retire`, { method: 'POST' });
-        showToast(t('oauthKeyForceRetired'), 'success');
+        showToast(t('oauthKeyForceRetired'), ALERT_TONE.SUCCESS);
         await ctx.loadAll();
       }),
     });
@@ -671,30 +716,43 @@ async function fetchAdminSections(ctx, policy, reqSignal) {
   if (!policy.adminOAuthEnabled) {
     return {
       consentCard: null,
-      disabledCard: el('section', { className: 'card', 'data-oauth-section': 'disabled' }, alertBox('info', t('oauthDisabledNotice'))),
+      disabledCard: el('section', { className: 'card', 'data-oauth-section': 'disabled' }, alertBox(ALERT_TONE.INFO, t('oauthDisabledNotice'))),
       sections: [],
     };
   }
+  let consentError = null;
   const [consent, clientsRes, connectionsRes, keysRes] = await Promise.all([
-    apiRequest('/api/oauth/consent/current', { signal: reqSignal }).catch(() => ({ pending: false })),
+    apiRequest('/api/oauth/consent/current', { signal: reqSignal }).catch(err => {
+      if (isAbortError(err)) throw err;
+      console.warn?.('Failed to load pending OAuth consent:', err);
+      consentError = err;
+      return { pending: false };
+    }),
     apiRequest('/api/oauth/clients', { signal: reqSignal }),
     apiRequest('/api/oauth/connections', { signal: reqSignal }),
     apiRequest('/api/oauth/keys', { signal: reqSignal }),
   ]);
   if (ctx.isStale() || reqSignal.aborted) return null;
-  const consentCard = consent?.pending ? buildConsentCard(ctx, consent) : null;
-  if (consentCard) consentCard.setAttribute?.('data-oauth-section', 'consent');
+  let consentCard = null;
+  if (consentError) {
+    consentCard = el('section', { className: 'card', 'data-oauth-section': 'consent-error' },
+      alertBox(ALERT_TONE.ERROR, consentError?.message || t('oauthConsentLoadError'))
+    );
+  } else if (consent?.pending) {
+    consentCard = buildConsentCard(ctx, consent);
+    consentCard.setAttribute?.('data-oauth-section', 'consent');
+  }
   return {
     consentCard,
     sections: [
-      { key: 'clients', label: t('oauthTabClients'), panel: buildClientsCard(ctx, clientsRes?.clients || []) },
-      { key: 'connections', label: t('oauthTabConnections'), panel: buildConnectionsCard(ctx, connectionsRes?.connections || []) },
-      { key: 'keys', label: t('oauthTabKeys'), panel: buildKeysCard(ctx, keysRes?.keys || []) },
+      { key: OAUTH_TAB.CLIENTS, label: t('oauthTabClients'), panel: buildClientsCard(ctx, clientsRes?.clients || []) },
+      { key: OAUTH_TAB.CONNECTIONS, label: t('oauthTabConnections'), panel: buildConnectionsCard(ctx, connectionsRes?.connections || []) },
+      { key: OAUTH_TAB.KEYS, label: t('oauthTabKeys'), panel: buildKeysCard(ctx, keysRes?.keys || []) },
     ],
   };
 }
 
-const OAUTH_TAB_KEYS = ['control', 'policy', 'clients', 'connections', 'keys'];
+const OAUTH_TAB_KEYS = Object.freeze(Object.values(OAUTH_TAB));
 
 function normalizeOAuthTab(value) {
   return OAUTH_TAB_KEYS.includes(value) ? value : null;
@@ -705,22 +763,11 @@ function buildOAuthTabs(ctx, tabSpecs) {
   if (!validTabs.has(ctx.activeTab)) {
     ctx.activeTab = tabSpecs[0].key;
   }
-  const tabButtons = new Map();
+  let tabButtons = new Map();
 
   function selectTab(nextKey, { focusTab = false } = {}) {
     ctx.activeTab = nextKey;
-    for (const spec of tabSpecs) {
-      const selected = spec.key === nextKey;
-      const btn = tabButtons.get(spec.key);
-      if (btn) {
-        btn.setAttribute('aria-selected', String(selected));
-        btn.tabIndex = selected ? 0 : -1;
-        if (selected && focusTab) {
-          btn.focus();
-        }
-      }
-      spec.panel.hidden = !selected;
-    }
+    syncTabSelection(tabSpecs, tabButtons, nextKey, { focusTab });
   }
 
   for (const spec of tabSpecs) {
@@ -729,34 +776,14 @@ function buildOAuthTabs(ctx, tabSpecs) {
     spec.panel.setAttribute('aria-labelledby', `oauth-tab-${spec.key}`);
   }
 
-  const tablist = el('div', {
-    className: 'servers-tablist',
-    role: 'tablist',
-    'aria-label': t('oauthTitle'),
-  }, ...tabSpecs.map((spec, idx) => {
-    const btn = el('button', {
-      type: 'button',
-      role: 'tab',
-      className: 'tab-btn',
-      id: `oauth-tab-${spec.key}`,
-      'aria-controls': `oauth-panel-${spec.key}`,
-      textContent: spec.label,
-      onClick: () => selectTab(spec.key),
-      onKeydown: ev => {
-        let nextIdx = null;
-        if (ev.key === 'ArrowRight') nextIdx = (idx + 1) % tabSpecs.length;
-        else if (ev.key === 'ArrowLeft') nextIdx = (idx - 1 + tabSpecs.length) % tabSpecs.length;
-        else if (ev.key === 'Home') nextIdx = 0;
-        else if (ev.key === 'End') nextIdx = tabSpecs.length - 1;
-        if (nextIdx !== null) {
-          ev.preventDefault();
-          selectTab(tabSpecs[nextIdx].key, { focusTab: true });
-        }
-      },
-    });
-    tabButtons.set(spec.key, btn);
-    return btn;
-  }));
+  const built = createTabList({
+    specs: tabSpecs,
+    label: t('oauthTitle'),
+    idPrefix: 'oauth',
+    onSelect: selectTab,
+  });
+  tabButtons = built.buttons;
+  const { tablist } = built;
 
   selectTab(ctx.activeTab);
   return tablist;
@@ -767,9 +794,9 @@ function assembleOrderedSections(ctx, policy, control, fetched) {
   statusCard.setAttribute?.('data-oauth-section', 'status');
   const tabSpecs = [];
   if (control) {
-    tabSpecs.push({ key: 'control', label: t('oauthTabControl'), panel: buildControlCard(ctx, control) });
+    tabSpecs.push({ key: OAUTH_TAB.CONTROL, label: t('oauthTabControl'), panel: buildControlCard(ctx, control) });
   }
-  tabSpecs.push({ key: 'policy', label: t('oauthTabPolicy'), panel: statusCard });
+  tabSpecs.push({ key: OAUTH_TAB.POLICY, label: t('oauthTabPolicy'), panel: statusCard });
   tabSpecs.push(...fetched.sections);
   const tablist = buildOAuthTabs(ctx, tabSpecs);
   // A pending consent request and the "admin OAuth is off" notice stay above
@@ -797,7 +824,7 @@ async function loadOAuthViewData(ctx, routeSignal) {
   } catch (err) {
     if (isAbortError(err) || ctx.isStale()) return;
     ctx.contentSlot.replaceChildren(
-      el('section', { className: 'card' }, alertBox('error', err?.message || t('requestFailed')))
+      el('section', { className: 'card' }, alertBox(ALERT_TONE.ERROR, err?.message || t('requestFailed')))
     );
   } finally {
     currentLoad.dispose?.();
@@ -807,6 +834,17 @@ async function loadOAuthViewData(ctx, routeSignal) {
   }
 }
 
+/**
+ * @param {any} root
+ * @param {{
+ *   registerCleanup?: (fn: () => void) => void,
+ *   isStale?: () => boolean,
+ *   signal?: AbortSignal,
+ *   session?: any,
+ *   onSessionUpdated?: ((session: any) => void) | null,
+ *   initialTab?: string | null,
+ * }} [options]
+ */
 export async function renderOAuthView(
   root,
   {
@@ -818,7 +856,7 @@ export async function renderOAuthView(
     initialTab = null,
   } = {}
 ) {
-  const feedbackSlot = el('div', { 'aria-live': 'polite' });
+  const feedbackSlot = el('div', { className: 'card-feedback' });
   const contentSlot = el('div', {}, createLoadingState());
   const ctx = {
     feedbackSlot,
@@ -828,7 +866,7 @@ export async function renderOAuthView(
     onSessionUpdated,
     loadAbort: null,
     pendingCreatedSecret: null,
-    activeTab: normalizeOAuthTab(initialTab) || 'control',
+    activeTab: normalizeOAuthTab(initialTab) || OAUTH_TAB.CONTROL,
     loadAll: null,
   };
   ctx.loadAll = () => loadOAuthViewData(ctx, signal);

@@ -12,6 +12,7 @@ import java.util.Map;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpHeaders;
@@ -31,6 +32,8 @@ import io.github.jaeseongs95.opermand.web.security.BrowserSessionAdapter;
 import io.github.jaeseongs95.opermand.web.security.OidcAdminAuthMethod;
 import io.github.jaeseongs95.opermand.web.security.PreAuthSessionGuard;
 import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * end-to-end integration tests over real embedded Tomcat ports
@@ -38,6 +41,7 @@ import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
  * CSRF & Origin enforcement, anonymous {@code GET /api/session} zero-session guarantee, and OIDC redirect URI pinning +
  * pre-auth session cap.
  */
+@VeridgerKind("SEC")
 class AdminAndMcpSecurityIntegrationTest {
 
     private static final String MCP_TOKEN = "mcp-sec-integration-token";
@@ -64,7 +68,8 @@ class AdminAndMcpSecurityIntegrationTest {
     @Configuration(proxyBeanMethods = false)
     static class OidcStubRegistrationConfig {
         @Bean
-        ClientRegistrationRepository stubOidcClientRegistrationRepository(WebSecuritySettings settings) {
+        ClientRegistrationRepository stubOidcClientRegistrationRepository(ObjectProvider<WebSecuritySettings> settingsProvider) {
+            WebSecuritySettings settings = settingsProvider.getObject();
             ClientRegistration reg = ClientRegistration.withRegistrationId(OidcAdminAuthMethod.REGISTRATION_ID)
                 .clientId(settings.oidcClientId())
                 .clientSecret("stub-secret")
@@ -81,6 +86,7 @@ class AdminAndMcpSecurityIntegrationTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0924")
     @Test
     @DisplayName("& enforces MCP token, admin Bearer, device token scope, browser session/CSRF/Origin, and login throttle")
     void enforcesTokenModeAndDeviceTokenSecurityEndToEnd(@TempDir Path root) throws Exception {
@@ -164,7 +170,7 @@ class AdminAndMcpSecurityIntegrationTest {
             }
 
             // & POST /login/token succeeds with Origin -> 302 / + __Host-portal-admin Secure HttpOnly SameSite=Lax
-            Reply loginOk = postForm(adminHttp, "/login/token", ADMIN_ORIGIN, null, null, "token=" + ADMIN_TOKEN);
+            Reply loginOk = postForm(adminHttp, "token=" + ADMIN_TOKEN);
             assertThat(loginOk.status()).isEqualTo(302);
             assertThat(loginOk.headers().getFirst(HttpHeaders.LOCATION)).isEqualTo("/");
             List<String> setCookies = loginOk.headers().get(HttpHeaders.SET_COOKIE);
@@ -206,7 +212,7 @@ class AdminAndMcpSecurityIntegrationTest {
             Reply badBrowserGetOrigin = adminHttp.get().uri("/api/targets")
                 .header(HttpHeaders.COOKIE, cookiePair)
                 .header(HttpHeaders.ORIGIN, "https://evil.example")
-                .exchange((req, res) -> new Reply(res.getStatusCode().value(), res.getHeaders(), new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)), true);
+                .exchange((_, res) -> new Reply(res.getStatusCode().value(), res.getHeaders(), new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)), true);
             assertThat(badBrowserGetOrigin.status()).isEqualTo(403);
             assertThat(MAPPER.readTree(badBrowserGetOrigin.body()).get("code").asString()).isEqualTo("ORIGIN_REJECTED");
 
@@ -234,11 +240,11 @@ class AdminAndMcpSecurityIntegrationTest {
 
             // wrong tokens -> 401 then 429 LOGIN_THROTTLED on 5th attempt + single streak row
             for (int i = 1; i <= 4; i++) {
-                Reply fail = postForm(adminHttp, "/login/token", ADMIN_ORIGIN, null, null, "token=wrong-" + i);
+                Reply fail = postForm(adminHttp, "token=wrong-" + i);
                 assertThat(fail.status()).isEqualTo(401);
                 assertThat(fail.headers().get(HttpHeaders.SET_COOKIE)).isNull();
             }
-            Reply throttled = postForm(adminHttp, "/login/token", ADMIN_ORIGIN, null, null, "token=wrong-5");
+            Reply throttled = postForm(adminHttp, "token=wrong-5");
             assertThat(throttled.status()).isEqualTo(429);
             assertThat(throttled.headers().getFirst(HttpHeaders.RETRY_AFTER)).isNotBlank();
             assertThat(MAPPER.readTree(throttled.body()).get("code").asString()).isEqualTo("LOGIN_THROTTLED");
@@ -247,6 +253,7 @@ class AdminAndMcpSecurityIntegrationTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0925")
     @Test
     @DisplayName("OIDC mode pins redirect_uri to BRIDGE_ADMIN_ORIGIN regardless of Host/X-Forwarded-Host and returns 503 LOGIN_BUSY at pre-auth ceiling")
     void enforcesOidcRedirectUriPinningAndPreAuthCeiling(@TempDir Path root) throws Exception {
@@ -274,7 +281,7 @@ class AdminAndMcpSecurityIntegrationTest {
             Reply authRedirect = adminHttp.get().uri("/oauth2/authorization/oidc")
                 .header("X-Forwarded-Host", "evil.attacker.example")
                 .header("X-Forwarded-Proto", "http")
-                .exchange((request, response) -> new Reply(
+                .exchange((_, response) -> new Reply(
                     response.getStatusCode().value(),
                     response.getHeaders(),
                     new String(response.getBody().readAllBytes(), StandardCharsets.UTF_8)
@@ -298,6 +305,7 @@ class AdminAndMcpSecurityIntegrationTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0926")
     @Test
     @DisplayName("Throttles Bearer brute force (429 + Retry-After) and isolates throttle buckets via loopback reverse-proxy X-Forwarded-For when trust-proxy=true")
     void throttlesBearerBruteForceAndIsolatesForwardedClientIps(@TempDir Path root) throws Exception {
@@ -323,10 +331,10 @@ class AdminAndMcpSecurityIntegrationTest {
 
             // Admin Bearer brute force from attacker IP -> 429 LOGIN_THROTTLED on 5th failure
             for (int i = 1; i <= 4; i++) {
-                Reply fail = getWithForwarded(adminHttp, "/api/targets", "Bearer wrong-admin-token-" + i, attackerIp);
+                Reply fail = getWithForwarded(adminHttp, "Bearer wrong-admin-token-" + i, attackerIp);
                 assertThat(fail.status()).isEqualTo(401);
             }
-            Reply adminThrottled = getWithForwarded(adminHttp, "/api/targets", "Bearer wrong-admin-token-5", attackerIp);
+            Reply adminThrottled = getWithForwarded(adminHttp, "Bearer wrong-admin-token-5", attackerIp);
             assertThat(adminThrottled.status()).isEqualTo(429);
             assertThat(adminThrottled.headers().getFirst(HttpHeaders.RETRY_AFTER)).isNotBlank();
             assertThat(MAPPER.readTree(adminThrottled.body()).get("code").asString()).isEqualTo("LOGIN_THROTTLED");
@@ -336,7 +344,6 @@ class AdminAndMcpSecurityIntegrationTest {
                 Reply queryStringToken = postFormForwarded(
                     adminHttp,
                     "/login/token?token=" + ADMIN_TOKEN,
-                    ADMIN_ORIGIN,
                     "198.51.100.200",
                     "token=" + ADMIN_TOKEN
                 );
@@ -346,7 +353,6 @@ class AdminAndMcpSecurityIntegrationTest {
             Reply queryStringThrottled = postFormForwarded(
                 adminHttp,
                 "/login/token?token=" + ADMIN_TOKEN,
-                ADMIN_ORIGIN,
                 "198.51.100.200",
                 "token=" + ADMIN_TOKEN
             );
@@ -356,27 +362,28 @@ class AdminAndMcpSecurityIntegrationTest {
             // MCP Bearer brute force from attacker IP -> 429 on 5th failure
             String initBody = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"t\",\"version\":\"1\"}}}";
             for (int i = 1; i <= 4; i++) {
-                Reply fail = postJsonForwarded(mcpHttp, "/mcp", "Bearer wrong-mcp-token-" + i, attackerIp, initBody);
+                Reply fail = postJsonForwarded(mcpHttp, "Bearer wrong-mcp-token-" + i, attackerIp, initBody);
                 assertThat(fail.status()).isEqualTo(401);
             }
-            Reply mcpThrottled = postJsonForwarded(mcpHttp, "/mcp", "Bearer wrong-mcp-token-5", attackerIp, initBody);
+            Reply mcpThrottled = postJsonForwarded(mcpHttp, "Bearer wrong-mcp-token-5", attackerIp, initBody);
             assertThat(mcpThrottled.status()).isEqualTo(429);
             assertThat(mcpThrottled.headers().getFirst(HttpHeaders.RETRY_AFTER)).isNotBlank();
 
             // Owner behind same loopback reverse proxy with distinct X-Forwarded-For IP must NOT be locked out
             for (int i = 1; i <= 5; i++) {
-                Reply attackerLoginFail = postFormForwarded(adminHttp, "/login/token", ADMIN_ORIGIN, ownerIp + ", " + attackerIp, "token=wrong-" + i);
+                Reply attackerLoginFail = postFormForwarded(adminHttp, "/login/token", ownerIp + ", " + attackerIp, "token=wrong-" + i);
                 assertThat(attackerLoginFail.status()).isEqualTo(i < 5 ? 401 : 429);
             }
-            Reply ownerLoginOk = postFormForwarded(adminHttp, "/login/token", ADMIN_ORIGIN, ownerIp, "token=" + ADMIN_TOKEN);
+            Reply ownerLoginOk = postFormForwarded(adminHttp, "/login/token", ownerIp, "token=" + ADMIN_TOKEN);
             assertThat(ownerLoginOk.status()).isEqualTo(302);
-            Reply ownerBearerOk = getWithForwarded(adminHttp, "/api/targets", "Bearer " + ADMIN_TOKEN, ownerIp);
+            Reply ownerBearerOk = getWithForwarded(adminHttp, "Bearer " + ADMIN_TOKEN, ownerIp);
             assertThat(ownerBearerOk.status()).isEqualTo(200);
-            Reply ownerMcpOk = postJsonForwarded(mcpHttp, "/mcp", "Bearer " + MCP_TOKEN, ownerIp, initBody);
+            Reply ownerMcpOk = postJsonForwarded(mcpHttp, "Bearer " + MCP_TOKEN, ownerIp, initBody);
             assertThat(ownerMcpOk.status()).isEqualTo(200);
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0927")
     @Test
     @DisplayName("By default (opermand.admin.trust-proxy omitted/false), loopback X-Forwarded-For spoofing is ignored and shares the direct peer throttle bucket")
     void ignoresForwardedHeadersByDefaultSoSpoofedXffCannotBypassThrottling(@TempDir Path root) throws Exception {
@@ -397,35 +404,35 @@ class AdminAndMcpSecurityIntegrationTest {
 
             // Admin Bearer brute force rotating spoofed X-Forwarded-For on every request -> still shares 127.0.0.1 bucket and hits 429 on 5th
             for (int i = 1; i <= 4; i++) {
-                Reply fail = getWithForwarded(adminHttp, "/api/targets", "Bearer wrong-admin-" + i, "198.51.100." + (10 + i));
+                Reply fail = getWithForwarded(adminHttp, "Bearer wrong-admin-" + i, "198.51.100." + (10 + i));
                 assertThat(fail.status()).isEqualTo(401);
             }
-            Reply adminThrottled = getWithForwarded(adminHttp, "/api/targets", "Bearer wrong-admin-5", "198.51.100.99");
+            Reply adminThrottled = getWithForwarded(adminHttp, "Bearer wrong-admin-5", "198.51.100.99");
             assertThat(adminThrottled.status()).isEqualTo(429);
             assertThat(adminThrottled.headers().getFirst(HttpHeaders.RETRY_AFTER)).isNotBlank();
             assertThat(MAPPER.readTree(adminThrottled.body()).get("code").asString()).isEqualTo("LOGIN_THROTTLED");
             // Even with a fresh spoofed IP and valid token, direct peer bucket remains throttled
-            Reply adminBypassAttempt = getWithForwarded(adminHttp, "/api/targets", "Bearer " + ADMIN_TOKEN, "203.0.113.77");
+            Reply adminBypassAttempt = getWithForwarded(adminHttp, "Bearer " + ADMIN_TOKEN, "203.0.113.77");
             assertThat(adminBypassAttempt.status()).isEqualTo(429);
 
             // MCP Bearer brute force rotating spoofed X-Forwarded-For -> shares direct peer bucket and hits 429 on 5th
             String initBody = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"t\",\"version\":\"1\"}}}";
             for (int i = 1; i <= 4; i++) {
-                Reply fail = postJsonForwarded(mcpHttp, "/mcp", "Bearer wrong-mcp-" + i, "198.51.100." + (20 + i), initBody);
+                Reply fail = postJsonForwarded(mcpHttp, "Bearer wrong-mcp-" + i, "198.51.100." + (20 + i), initBody);
                 assertThat(fail.status()).isEqualTo(401);
             }
-            Reply mcpThrottled = postJsonForwarded(mcpHttp, "/mcp", "Bearer wrong-mcp-5", "198.51.100.88", initBody);
+            Reply mcpThrottled = postJsonForwarded(mcpHttp, "Bearer wrong-mcp-5", "198.51.100.88", initBody);
             assertThat(mcpThrottled.status()).isEqualTo(429);
             assertThat(mcpThrottled.headers().getFirst(HttpHeaders.RETRY_AFTER)).isNotBlank();
-            Reply mcpBypassAttempt = postJsonForwarded(mcpHttp, "/mcp", "Bearer " + MCP_TOKEN, "203.0.113.88", initBody);
+            Reply mcpBypassAttempt = postJsonForwarded(mcpHttp, "Bearer " + MCP_TOKEN, "203.0.113.88", initBody);
             assertThat(mcpBypassAttempt.status()).isEqualTo(429);
 
             // Form /login/token rotating spoofed X-Forwarded-For -> shares direct peer bucket and hits 429 on 5th
             for (int i = 1; i <= 4; i++) {
-                Reply fail = postFormForwarded(adminHttp, "/login/token", ADMIN_ORIGIN, "198.51.100." + (30 + i), "token=wrong-" + i);
+                Reply fail = postFormForwarded(adminHttp, "/login/token", "198.51.100." + (30 + i), "token=wrong-" + i);
                 assertThat(fail.status()).isEqualTo(401);
             }
-            Reply loginThrottled = postFormForwarded(adminHttp, "/login/token", ADMIN_ORIGIN, "203.0.113.99", "token=wrong-5");
+            Reply loginThrottled = postFormForwarded(adminHttp, "/login/token", "203.0.113.99", "token=wrong-5");
             assertThat(loginThrottled.status()).isEqualTo(429);
             assertThat(MAPPER.readTree(loginThrottled.body()).get("code").asString()).isEqualTo("LOGIN_THROTTLED");
         }
@@ -453,7 +460,7 @@ class AdminAndMcpSecurityIntegrationTest {
         if (cookie != null) {
             req = req.header(HttpHeaders.COOKIE, cookie);
         }
-        return req.exchange((request, response) -> new Reply(
+        return req.exchange((_, response) -> new Reply(
             response.getStatusCode().value(),
             response.getHeaders(),
             new String(response.getBody().readAllBytes(), StandardCharsets.UTF_8)
@@ -470,63 +477,57 @@ class AdminAndMcpSecurityIntegrationTest {
         if (origin != null) {
             req = req.header(HttpHeaders.ORIGIN, origin);
         }
-        return req.body(body).exchange((request, response) -> new Reply(
+        return req.body(body).exchange((_, response) -> new Reply(
             response.getStatusCode().value(),
             response.getHeaders(),
             new String(response.getBody().readAllBytes(), StandardCharsets.UTF_8)
         ), true);
     }
 
-    private static Reply postForm(RestClient client, String path, String origin, String cookie, String csrf, String formBody) {
-        var req = client.post().uri(path).contentType(MediaType.APPLICATION_FORM_URLENCODED);
-        if (origin != null) {
-            req = req.header(HttpHeaders.ORIGIN, origin);
-        }
-        if (cookie != null) {
-            req = req.header(HttpHeaders.COOKIE, cookie);
-        }
-        if (csrf != null) {
-            req = req.header("X-CSRF-TOKEN", csrf);
-        }
-        return req.body(formBody).exchange((request, response) -> new Reply(
-            response.getStatusCode().value(),
-            response.getHeaders(),
-            new String(response.getBody().readAllBytes(), StandardCharsets.UTF_8)
-        ), true);
-    }
-
-    private static Reply getWithForwarded(RestClient client, String path, String authorization, String forwardedFor) {
-        return client.get().uri(path)
-            .header(HttpHeaders.AUTHORIZATION, authorization)
-            .header("X-Forwarded-For", forwardedFor)
-            .exchange((request, response) -> new Reply(
+    private static Reply postForm(RestClient client, String formBody) {
+        return client.post().uri("/login/token")
+            .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+            .header(HttpHeaders.ORIGIN, ADMIN_ORIGIN)
+            .body(formBody)
+            .exchange((_, response) -> new Reply(
                 response.getStatusCode().value(),
                 response.getHeaders(),
                 new String(response.getBody().readAllBytes(), StandardCharsets.UTF_8)
             ), true);
     }
 
-    private static Reply postJsonForwarded(RestClient client, String path, String authorization, String forwardedFor, String body) {
-        return client.post().uri(path)
+    private static Reply getWithForwarded(RestClient client, String authorization, String forwardedFor) {
+        return client.get().uri("/api/targets")
+            .header(HttpHeaders.AUTHORIZATION, authorization)
+            .header("X-Forwarded-For", forwardedFor)
+            .exchange((_, response) -> new Reply(
+                response.getStatusCode().value(),
+                response.getHeaders(),
+                new String(response.getBody().readAllBytes(), StandardCharsets.UTF_8)
+            ), true);
+    }
+
+    private static Reply postJsonForwarded(RestClient client, String authorization, String forwardedFor, String body) {
+        return client.post().uri("/mcp")
             .contentType(MediaType.APPLICATION_JSON)
             .accept(MediaType.APPLICATION_JSON, MediaType.TEXT_EVENT_STREAM)
             .header(HttpHeaders.AUTHORIZATION, authorization)
             .header("X-Forwarded-For", forwardedFor)
             .body(body)
-            .exchange((request, response) -> new Reply(
+            .exchange((_, response) -> new Reply(
                 response.getStatusCode().value(),
                 response.getHeaders(),
                 new String(response.getBody().readAllBytes(), StandardCharsets.UTF_8)
             ), true);
     }
 
-    private static Reply postFormForwarded(RestClient client, String path, String origin, String forwardedFor, String formBody) {
+    private static Reply postFormForwarded(RestClient client, String path, String forwardedFor, String formBody) {
         return client.post().uri(path)
             .contentType(MediaType.APPLICATION_FORM_URLENCODED)
-            .header(HttpHeaders.ORIGIN, origin)
+            .header(HttpHeaders.ORIGIN, ADMIN_ORIGIN)
             .header("X-Forwarded-For", forwardedFor)
             .body(formBody)
-            .exchange((request, response) -> new Reply(
+            .exchange((_, response) -> new Reply(
                 response.getStatusCode().value(),
                 response.getHeaders(),
                 new String(response.getBody().readAllBytes(), StandardCharsets.UTF_8)
@@ -541,7 +542,7 @@ class AdminAndMcpSecurityIntegrationTest {
         if (csrf != null) {
             req = req.header("X-CSRF-TOKEN", csrf);
         }
-        return req.body("{}").exchange((request, response) -> new Reply(
+        return req.body("{}").exchange((_, response) -> new Reply(
             response.getStatusCode().value(),
             response.getHeaders(),
             new String(response.getBody().readAllBytes(), StandardCharsets.UTF_8)

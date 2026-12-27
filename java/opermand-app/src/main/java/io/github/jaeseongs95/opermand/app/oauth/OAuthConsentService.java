@@ -14,7 +14,6 @@ import java.util.regex.Pattern;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -32,6 +31,7 @@ import io.github.jaeseongs95.opermand.domain.oauth.OAuthOwnerIdFormat;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthProtocolError;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthRegistrationKind;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthScope;
+import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 
 /**
  * Browser-bound OAuth 2.1 consent &amp; handoff service (Consent Fixation / Open Redirect defense).
@@ -43,7 +43,6 @@ import io.github.jaeseongs95.opermand.domain.oauth.OAuthScope;
  * pending-handoff caps (global and per client) are checked and taken under one lock so concurrent requests cannot
  * overshoot them.</p>
  */
-@Service
 public final class OAuthConsentService {
 
     public static final int MAX_PENDING_HANDOFFS = 256;
@@ -141,7 +140,8 @@ public final class OAuthConsentService {
     }
 
     public HandoffResult createHandoff(AuthorizeRequest req) {
-        HandoffResult.Rejected validationError = validateAuthorizeParams(req);
+        OAuthServerSettings.Snapshot snap = settings.snapshot();
+        HandoffResult.Rejected validationError = validateAuthorizeParams(req, snap);
         if (validationError != null) {
             return validationError;
         }
@@ -149,15 +149,15 @@ public final class OAuthConsentService {
         OAuthRuntimePolicy policy = policyHolder.current();
         Instant now = clock.instant();
         synchronized (handoffCapacityLock) {
-            return tx.execute(status -> persistHandoff(req, validated, policy, now));
+            return tx.execute(_ -> persistHandoff(req, validated, policy, now));
         }
     }
 
-    private HandoffResult.Rejected validateAuthorizeParams(AuthorizeRequest req) {
-        if (!settings.adminOAuthEnabled()) {
+    private HandoffResult.Rejected validateAuthorizeParams(AuthorizeRequest req, OAuthServerSettings.Snapshot snap) {
+        if (!snap.adminOAuthEnabled()) {
             return new HandoffResult.Rejected(OAuthProtocolError.TEMPORARILY_UNAVAILABLE, "Admin OAuth is disabled");
         }
-        if (settings.paused()) {
+        if (snap.paused()) {
             return new HandoffResult.Rejected(OAuthProtocolError.TEMPORARILY_UNAVAILABLE, PAUSED_MESSAGE);
         }
         if (!OAuthProtocolConstants.RESPONSE_TYPE_CODE.equals(req.responseType())) {
@@ -167,13 +167,18 @@ public final class OAuthConsentService {
             || !OAuthTokens.isValidPkceChallenge(req.codeChallenge())) {
             return new HandoffResult.Rejected(OAuthProtocolError.INVALID_REQUEST, "PKCE S256 code_challenge is required");
         }
-        if (req.state() != null && req.state().length() > MAX_STATE_LENGTH) {
-            return new HandoffResult.Rejected(OAuthProtocolError.INVALID_REQUEST, "state is too long");
+        if (req.state() != null) {
+            if (req.state().length() > MAX_STATE_LENGTH) {
+                return new HandoffResult.Rejected(OAuthProtocolError.INVALID_REQUEST, "state is too long");
+            }
+            if (Utf8Text.hasInvalidOrHiddenCharacters(req.state())) {
+                return new HandoffResult.Rejected(OAuthProtocolError.INVALID_REQUEST, "state must not contain control, format, or invalid Unicode characters");
+            }
         }
         if (!isValidClientId(req.clientId())) {
             return new HandoffResult.Rejected(OAuthProtocolError.INVALID_CLIENT, "Unknown client_id");
         }
-        if (!matchesConfiguredResource(req.resource())) {
+        if (!matchesConfiguredResource(req.resource(), snap)) {
             return new HandoffResult.Rejected(OAuthProtocolError.INVALID_TARGET, "Invalid or mismatched resource parameter");
         }
         return validateRequestedScopes(req.scope());
@@ -183,9 +188,9 @@ public final class OAuthConsentService {
         return OAuthClientId.isValid(rawClientId);
     }
 
-    private boolean matchesConfiguredResource(String requestedResource) {
+    private boolean matchesConfiguredResource(String requestedResource, OAuthServerSettings.Snapshot snap) {
         try {
-            String expected = uriPolicy.normalizeResourceUrl(settings.adminMcpResourceUrl());
+            String expected = uriPolicy.normalizeResourceUrl(snap.adminMcpResourceUrl());
             String requested = uriPolicy.normalizeResourceUrl(requestedResource);
             return expected.equals(requested);
         } catch (IllegalArgumentException e) {
@@ -229,7 +234,8 @@ public final class OAuthConsentService {
         if (client == null || client.isRevoked()) {
             return new HandoffResult.Rejected(OAuthProtocolError.INVALID_CLIENT, "Unknown or revoked client");
         }
-        if (!uriPolicy.matchesRegisteredRedirectUri(req.redirectUri(), client.redirectUris(), client.registrationKind())) {
+        if (req.redirectUri() == null || Utf8Text.hasInvalidOrHiddenCharacters(req.redirectUri())
+            || !uriPolicy.matchesRegisteredRedirectUri(req.redirectUri(), client.redirectUris(), client.registrationKind())) {
             return new HandoffResult.Rejected(OAuthProtocolError.INVALID_REDIRECT_URI, "redirect_uri is not registered for client");
         }
         if (client.registrationKind() == OAuthRegistrationKind.DCR
@@ -275,21 +281,23 @@ public final class OAuthConsentService {
 
     /** Server-side check for {@code GET /api/session} (called only on authenticated owner sessions). */
     public boolean hasPendingHandoff(String rawHandoffCookie) {
-        if (!settings.adminOAuthEnabled() || rawHandoffCookie == null || rawHandoffCookie.isBlank()) {
+        OAuthServerSettings.Snapshot snap = settings.snapshot();
+        if (!snap.adminOAuthEnabled() || rawHandoffCookie == null || rawHandoffCookie.isBlank()) {
             return false;
         }
         String hash = OAuthTokens.sha256Hex(rawHandoffCookie);
         Instant now = clock.instant();
-        return Boolean.TRUE.equals(readTx.execute(status -> repository.existsUnconsumedHandoff(hash, now)));
+        return Boolean.TRUE.equals(readTx.execute(_ -> repository.existsUnconsumedHandoff(hash, now)));
     }
 
     public Optional<ConsentSummary> currentConsent(String rawHandoffCookie) {
-        if (!settings.adminOAuthEnabled() || rawHandoffCookie == null || rawHandoffCookie.isBlank()) {
+        OAuthServerSettings.Snapshot snap = settings.snapshot();
+        if (!snap.adminOAuthEnabled() || rawHandoffCookie == null || rawHandoffCookie.isBlank()) {
             return Optional.empty();
         }
         String hash = OAuthTokens.sha256Hex(rawHandoffCookie);
         Instant now = clock.instant();
-        return readTx.execute(status -> loadConsentSummary(hash, now));
+        return readTx.execute(_ -> loadConsentSummary(hash, now));
     }
 
     private Optional<ConsentSummary> loadConsentSummary(String handoffHash, Instant now) {
@@ -335,20 +343,29 @@ public final class OAuthConsentService {
         String requestedOwnerId,
         String approvedBy
     ) {
-        if (!settings.adminOAuthEnabled() || rawHandoffCookie == null || rawHandoffCookie.isBlank()) {
+        OAuthServerSettings.Snapshot snap = settings.snapshot();
+        if (!snap.adminOAuthEnabled() || rawHandoffCookie == null || rawHandoffCookie.isBlank()) {
             return new ConsentDecisionResult.Rejected(OAuthProtocolError.INVALID_REQUEST, "Missing OAuth consent handoff");
         }
         if (expectedConsentId == null || expectedConsentId.isBlank()) {
             return new ConsentDecisionResult.Rejected(OAuthProtocolError.INVALID_REQUEST, "Missing consent id");
         }
-        if (approve && settings.paused()) {
+        if (Utf8Text.hasInvalidOrHiddenCharacters(expectedConsentId) || new Utf8Text(expectedConsentId).hasOuterWhitespace()) {
+            return new ConsentDecisionResult.Rejected(OAuthProtocolError.INVALID_REQUEST, "Invalid consent id");
+        }
+        if (approvedBy != null && Utf8Text.hasInvalidOrHiddenCharacters(approvedBy)) {
+            return new ConsentDecisionResult.Rejected(OAuthProtocolError.INVALID_REQUEST, "Invalid approver identifier");
+        }
+        if (requestedOwnerId != null && Utf8Text.hasInvalidOrHiddenCharacters(requestedOwnerId)) {
+            return new ConsentDecisionResult.Rejected(OAuthProtocolError.INVALID_REQUEST, "Invalid owner identifier");
+        }
+        if (approve && snap.paused()) {
             return new ConsentDecisionResult.Rejected(OAuthProtocolError.TEMPORARILY_UNAVAILABLE, PAUSED_MESSAGE);
         }
         String handoffHash = OAuthTokens.sha256Hex(rawHandoffCookie);
         OAuthRuntimePolicy policy = policyHolder.current();
         Instant now = clock.instant();
-        String expected = expectedConsentId.trim();
-        return tx.execute(status -> executeConsentDecision(handoffHash, expected, approve, requestedOwnerId, approvedBy, policy, now));
+        return tx.execute(_ -> executeConsentDecision(handoffHash, expectedConsentId, approve, requestedOwnerId, approvedBy, policy, now));
     }
 
     private ConsentDecisionResult executeConsentDecision(
@@ -405,7 +422,7 @@ public final class OAuthConsentService {
             return new ConsentDecisionResult.DeniedLocally();
         }
         return new ConsentDecisionResult.Redirect(
-            buildErrorRedirect(row.redirectUri(), OAuthProtocolConstants.ERROR_ACCESS_DENIED, row.clientState())
+            buildAccessDeniedRedirect(row.redirectUri(), row.clientState())
         );
     }
 
@@ -418,9 +435,15 @@ public final class OAuthConsentService {
         OAuthRuntimePolicy policy,
         Instant now
     ) {
-        String resolvedOwner = (requestedOwnerId == null || requestedOwnerId.isBlank())
-            ? suggestOwnerId(client.clientId())
-            : requestedOwnerId.trim();
+        String resolvedOwner;
+        if (requestedOwnerId == null || requestedOwnerId.isBlank()) {
+            resolvedOwner = suggestOwnerId(client.clientId());
+        } else {
+            if (Utf8Text.hasInvalidOrHiddenCharacters(requestedOwnerId) || new Utf8Text(requestedOwnerId).hasOuterWhitespace()) {
+                return new ConsentDecisionResult.Rejected(OAuthProtocolError.INVALID_REQUEST, "Invalid owner identifier");
+            }
+            resolvedOwner = requestedOwnerId;
+        }
         OwnerId validatedOwner;
         try {
             validatedOwner = OAuthOwnerIdFormat.parse(resolvedOwner);
@@ -470,8 +493,8 @@ public final class OAuthConsentService {
         return appendQueryParams(redirectUri, "code", code, state);
     }
 
-    private static String buildErrorRedirect(String redirectUri, String error, String state) {
-        return appendQueryParams(redirectUri, "error", error, state);
+    private static String buildAccessDeniedRedirect(String redirectUri, String state) {
+        return appendQueryParams(redirectUri, "error", OAuthProtocolConstants.ERROR_ACCESS_DENIED, state);
     }
 
     private static String appendQueryParams(String redirectUri, String key, String value, String state) {

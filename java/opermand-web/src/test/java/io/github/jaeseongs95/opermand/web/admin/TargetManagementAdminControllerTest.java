@@ -58,8 +58,14 @@ import io.github.jaeseongs95.opermand.domain.auth.AdminAuthMode;
 import io.github.jaeseongs95.opermand.web.security.AdminPrincipal;
 import io.github.jaeseongs95.opermand.web.security.BrowserSessionAdapter;
 import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
+@VeridgerKind("INT")
 class TargetManagementAdminControllerTest {
+
+    private static final Instant FIXED_NOW = Instant.parse("2026-12-26T00:00:00Z");
+    private static final Clock FIXED_CLOCK = Clock.fixed(FIXED_NOW, java.time.ZoneOffset.UTC);
 
     private final JsonMapper mapper = JsonMapper.builder().build();
 
@@ -71,9 +77,10 @@ class TargetManagementAdminControllerTest {
                 @Override public List<DeviceTokenSummary> listAll() { return List.of(); }
                 @Override public boolean appendRevocationIfAbsent(DeviceTokenId id, Instant revokedAt, String revokedBy) { return false; }
             },
-            ev -> {},
+            _ -> {},
             new Sha256Digester(),
-            Clock.systemUTC()
+            FIXED_CLOCK,
+            new java.security.SecureRandom()
         );
         WebSecuritySettings settings = new WebSecuritySettings(
             AdminAuthMode.TOKEN,
@@ -83,8 +90,8 @@ class TargetManagementAdminControllerTest {
             "", "", null, "", null, "Opermand", "Node", false
         );
         ConfiguredTargets targets = List::of;
-        TargetSource source = id -> new TargetLookup.NotRegistered(id);
-        return new AdminRequestHelper(mapper, devices, new BrowserSessionAdapter(Clock.systemUTC()), settings, targets, source);
+        TargetSource source = TargetLookup.NotRegistered::new;
+        return new AdminRequestHelper(mapper, devices, new BrowserSessionAdapter(FIXED_CLOCK), settings, targets, source);
     }
 
     private static TargetManagementPort.ManagedTargetView sampleView(String id) {
@@ -97,6 +104,7 @@ class TargetManagementAdminControllerTest {
         );
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0403")
     @Test
     @DisplayName("exercises all 5 endpoints, step-up enforcement, bounded body check, and error mappings")
     void exercisesEndpointsAndValidations() throws Exception {
@@ -140,7 +148,7 @@ class TargetManagementAdminControllerTest {
         TestingAuthenticationToken sessionAuth = new TestingAuthenticationToken(new AdminPrincipal.OwnerSession("sub-1"), null, "ROLE_OWNER");
         sessionAuth.setAuthenticated(true);
         MockHttpSession freshSession = new MockHttpSession();
-        new BrowserSessionAdapter(Clock.systemUTC()).markAuthenticated(freshSession, Instant.now());
+        new BrowserSessionAdapter(FIXED_CLOCK).markAuthenticated(freshSession, FIXED_NOW);
 
         // GET succeeds and never contains secret strings
         mvc.perform(get("/api/targets/manage").principal(sessionAuth))
@@ -193,6 +201,7 @@ class TargetManagementAdminControllerTest {
             .andExpect(jsonPath("$.code").value("TARGET_BODY_TOO_LARGE"));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0404")
     @Test
     @DisplayName("maps all TargetManagementError variants and rejects malformed JSON field types/enums with 400")
     void coversErrorTranslationsAndInputBoundaries() throws Exception {
@@ -239,7 +248,7 @@ class TargetManagementAdminControllerTest {
         TestingAuthenticationToken sessionAuth = new TestingAuthenticationToken(new AdminPrincipal.OwnerSession("sub-1"), null, "ROLE_OWNER");
         sessionAuth.setAuthenticated(true);
         MockHttpSession freshSession = new MockHttpSession();
-        new BrowserSessionAdapter(Clock.systemUTC()).markAuthenticated(freshSession, Instant.now());
+        new BrowserSessionAdapter(FIXED_CLOCK).markAuthenticated(freshSession, FIXED_NOW);
 
         // Error mappings across endpoints
         nextError.set(new TargetManagementException(TargetManagementError.INVALID_CONFIG, "bad cfg"));
@@ -276,9 +285,9 @@ class TargetManagementAdminControllerTest {
         assertThat(lastAttach.get().os()).isEqualTo(io.github.jaeseongs95.opermand.domain.target.TargetOs.WINDOWS);
         assertThat(lastAttach.get().profileMode()).isEqualTo(io.github.jaeseongs95.opermand.app.target.ProfileMode.EXISTING_PROFILES);
 
-        for (String authMethod : List.of("agent", "key", "keychain")) {
+        for (String authMethod : List.of("agent", "key", "keychain", " AGENT ", "Key", "PASSWORD", " KeyChain ")) {
             mvc.perform(put("/api/targets/manage/win1").principal(sessionAuth).session(freshSession).contentType(MediaType.APPLICATION_JSON)
-                    .content("{\"expectedVersion\":2,\"os\":\"linux\",\"auth\":\"" + authMethod + "\",\"passwordAction\":\"replace\",\"passphraseAction\":\"clear\"}"))
+                    .content("{\"expectedVersion\":2,\"os\":\"linux\",\"auth\":\"" + authMethod + "\",\"passwordAction\":\" REPLACE \",\"passphraseAction\":\" CLEAR \"}"))
                 .andExpect(status().isOk());
         }
         assertThat(lastUpdate.get().passwordAction()).isEqualTo(io.github.jaeseongs95.opermand.app.target.SecretUpdateAction.REPLACE);
@@ -308,8 +317,24 @@ class TargetManagementAdminControllerTest {
         mvc.perform(delete("/api/targets/manage/n1").param("expectedVersion", "not-a-long").principal(sessionAuth).session(freshSession))
             .andExpect(status().isBadRequest())
             .andExpect(jsonPath("$.code").value("INVALID_TARGET_CONFIG"));
+
+        for (String badVersion : List.of("+1", "-1", "0", "01", "9999999999999999999")) {
+            mvc.perform(delete("/api/targets/manage/n1").param("expectedVersion", badVersion).principal(sessionAuth).session(freshSession))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_TARGET_CONFIG"));
+        }
+
+        for (String dupJson : List.of(
+            "{\"expectedVersion\":1,\"expectedVersion\":2,\"targetId\":\"n1\",\"os\":\"linux\"}",
+            "{\"expectedVersion\":1,\"\\u0065xpectedVersion\":2,\"targetId\":\"n1\",\"os\":\"linux\"}"
+        )) {
+            mvc.perform(post("/api/targets/manage").principal(sessionAuth).session(freshSession).contentType(MediaType.APPLICATION_JSON).content(dupJson))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_JSON"));
+        }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0405")
     @Test
     @DisplayName("parses desktop backend variants and optional null/blank fields with strict defaults")
     void parsesDesktopBackendsAndOptionalFieldDefaults() throws Exception {
@@ -399,6 +424,7 @@ class TargetManagementAdminControllerTest {
         assertThat(port.lastUpdate).isNull();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0406")
     @ParameterizedTest
     @DisplayName("rejects invalid desktop blocks, incompatible backend attributes, and numeric overflows with 400 INVALID_TARGET_CONFIG")
     @ValueSource(strings = {
@@ -426,7 +452,11 @@ class TargetManagementAdminControllerTest {
         "{\"expectedVersion\":1,\"targetId\":\"n1\",\"os\":\"linux\",\"desktop\":{\"backend\":\"spice\"}}",
         "{\"expectedVersion\":1,\"targetId\":\"n1\",\"os\":\"linux\",\"desktop\":{\"backend\":\"xvnc\",\"width\":100,\"height\":100}}",
         "{\"expectedVersion\":null,\"targetId\":\"n1\",\"os\":\"linux\"}",
+        "{\"expectedVersion\":1.0,\"targetId\":\"n1\",\"os\":\"linux\"}",
+        "{\"expectedVersion\":1e2,\"targetId\":\"n1\",\"os\":\"linux\"}",
+        "{\"expectedVersion\":1.5,\"targetId\":\"n1\",\"os\":\"linux\"}",
         "{\"expectedVersion\":999999999999999999999999,\"targetId\":\"n1\",\"os\":\"linux\"}",
+        "{\"expectedVersion\":1,\"targetId\":\"n1\",\"os\":\"linux\",\"port\":1.0}",
         "{\"expectedVersion\":1,\"targetId\":\"n1\",\"os\":\"linux\",\"port\":3000000000}"
     })
     void rejectsInvalidDesktopAndNumericBoundaries(String payload) throws Exception {
@@ -440,6 +470,7 @@ class TargetManagementAdminControllerTest {
             .andExpect(jsonPath("$.code").value("INVALID_TARGET_CONFIG"));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0407")
     @Test
     @DisplayName("rejects invalid path target ID directly with 400 INVALID_TARGET_CONFIG")
     void rejectsInvalidPathTargetIdDirectly() {
@@ -456,6 +487,7 @@ class TargetManagementAdminControllerTest {
             });
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0408")
     @Test
     @DisplayName("preserves IllegalArgumentException cause when desktop configuration fails domain validation")
     void preservesCauseWhenDesktopConfigurationFailsValidation() {
@@ -491,7 +523,7 @@ class TargetManagementAdminControllerTest {
 
     private static MockHttpSession freshStepUpSession() {
         MockHttpSession session = new MockHttpSession();
-        new BrowserSessionAdapter(Clock.systemUTC()).markAuthenticated(session, Instant.now());
+        new BrowserSessionAdapter(FIXED_CLOCK).markAuthenticated(session, FIXED_NOW);
         return session;
     }
 

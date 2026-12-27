@@ -7,7 +7,6 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 
-import org.springframework.stereotype.Component;
 
 /**
  * Per-source exponential backoff throttle for admin login attempts.
@@ -15,7 +14,6 @@ import org.springframework.stereotype.Component;
  * and a {@code Retry-After} delay that doubles on each additional failure up to 15 minutes.
  * A successful login clears the source's failure record.
  */
-@Component
 public class LoginThrottle {
 
     public static final int FAILURE_THRESHOLD = 5;
@@ -69,7 +67,9 @@ public class LoginThrottle {
                 bucket.failures = 0;
                 bucket.blockedUntil = null;
             }
-            bucket.failures++;
+            if (bucket.failures < Integer.MAX_VALUE) {
+                bucket.failures++;
+            }
             bucket.lastAttemptAt = now;
             if (bucket.failures >= FAILURE_THRESHOLD) {
                 Duration delay = backoffFor(bucket.failures);
@@ -95,7 +95,7 @@ public class LoginThrottle {
     }
 
     private Duration backoffFor(int failures) {
-        int exponent = Math.min(10, Math.max(0, failures - FAILURE_THRESHOLD));
+        int exponent = Math.clamp(failures - FAILURE_THRESHOLD, 0, 10);
         long seconds = INITIAL_BACKOFF.toSeconds() << exponent;
         long capped = Math.min(MAX_BACKOFF.toSeconds(), seconds);
         return Duration.ofSeconds(capped);

@@ -46,12 +46,14 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
-import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
+@VeridgerKind("SEC")
 class WindowsMetadataPreservingReplacerTest {
 
     private static final RemoteTarget TARGET = new RemoteTarget(
@@ -89,6 +91,7 @@ class WindowsMetadataPreservingReplacerTest {
             List.of(), new CompletionEvidence.NoEvidence());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0778")
     @Test
     @DisplayName("WindowsMetadataPreservingReplacer applies only to WindowsRemotePath instances")
     void appliesOnlyToWindowsPaths() {
@@ -100,6 +103,7 @@ class WindowsMetadataPreservingReplacerTest {
         assertThat(replacer.applies(null)).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0779")
     @Test
     @DisplayName("Path and sibling names travel strictly as Base64 data inside the stdin script and invoke ReplaceFile fail-closed")
     void inputsTravelAsBase64DataAndFailClosed() {
@@ -110,16 +114,17 @@ class WindowsMetadataPreservingReplacerTest {
 
         assertThat(outcome).isEqualTo(new MetadataPreservingReplacer.Replaced(ReplaceMethod.WINDOWS_REPLACE_FILE));
         assertThat(executor.stdins).hasSize(1);
-        String script = executor.stdins.get(0);
+        String script = executor.stdins.getFirst();
         assertThat(script).contains(Base64.getEncoder().encodeToString(PATH.value().getBytes(StandardCharsets.UTF_8)));
         assertThat(script).contains(Base64.getEncoder().encodeToString(TEMP_NAME.getBytes(StandardCharsets.UTF_8)));
         assertThat(script).contains(Base64.getEncoder().encodeToString(BACKUP_NAME.getBytes(StandardCharsets.UTF_8)));
         assertThat(script).doesNotContain("dir [1]").doesNotContain("file 'a'").doesNotContain(TEMP_NAME).doesNotContain(BACKUP_NAME);
         assertThat(script).contains("[IO.File]::Replace($src,$dst,$bak,$false)");
         assertThat(script).contains("ReparsePoint");
-        assertThat(executor.commandLines.get(0)).doesNotContain("dir [1]").doesNotContain(TEMP_NAME);
+        assertThat(executor.commandLines.getFirst()).doesNotContain("dir [1]").doesNotContain(TEMP_NAME);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0780")
     @Test
     @DisplayName("Exit codes 0, 3, 4, 5, 6, 7 and unexpected exit codes map to the exact replacement outcomes")
     void mapsAllExitCodes() {
@@ -141,6 +146,7 @@ class WindowsMetadataPreservingReplacerTest {
             .isEqualTo(new MetadataPreservingReplacer.Unconfirmed(new UnconfirmedCause.RestoreUnconfirmed(BACKUP_NAME)));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0781")
     @Test
     @DisplayName("Transport loss, deadline, cancel, channel open failure, connect failure, and non-exited statuses fail closed as RestoreUnconfirmed")
     void mapsNonCleanExecutionOutcomesToRestoreUnconfirmed() {
@@ -161,6 +167,7 @@ class WindowsMetadataPreservingReplacerTest {
         assertThat(replaceWith(customOutcome(ExecutionReason.EXIT, new ExitStatus.NoExit(), new ExecutionFailure.Unclassified()))).isEqualTo(expected);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0782")
     @Test
     @DisplayName("Invalid sibling names or non-Windows target paths are refused before invoking the remote executor")
     void rejectsInvalidNamesAndNonWindowsPathsWithoutDispatching() {
@@ -181,6 +188,7 @@ class WindowsMetadataPreservingReplacerTest {
         assertThat(executor.stdins).isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0783")
     @Test
     @DisplayName("Null arguments are rejected eagerly")
     void rejectsNullArguments() {
@@ -197,20 +205,34 @@ class WindowsMetadataPreservingReplacerTest {
         assertThatThrownBy(() -> replacer.replace(TARGET, PATH, TEMP_NAME, BACKUP_NAME, null)).isInstanceOf(NullPointerException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0784")
     @Test
     @Tag("windows-only")
     @DisplayName("Real PowerShell replacement preserves protected explicit NTFS DACL, owner, Low integrity label, and creation time, and refuses NTFS junctions and read-only targets")
     void realPowerShellReplacementPreservesNtfsMetadataAndRefusesReparsePoints(@TempDir Path tempDir) throws IOException, InterruptedException {
-        RemoteExecutor localPowershellExecutor = (request, sink, control) -> {
+        String psExe = io.github.jaeseongs95.opermand.ssh.profile.TestFiles.resolveWindowsSystemExecutable(
+            "System32", "WindowsPowerShell", "v1.0", "powershell.exe"
+        );
+        String icaclsExe = io.github.jaeseongs95.opermand.ssh.profile.TestFiles.resolveWindowsSystemExecutable(
+            "System32", "icacls.exe"
+        );
+        String encodedIcacls = Base64.getEncoder().encodeToString(icaclsExe.getBytes(StandardCharsets.UTF_8));
+        RemoteExecutor localPowershellExecutor = (request, _, _) -> {
             try {
-                Process ps = new ProcessBuilder(request.command().commandLine().split(" "))
-                    .redirectErrorStream(true)
-                    .start();
-                ps.getOutputStream().write(request.command().stdin().bytes());
-                ps.getOutputStream().close();
-                String output = new String(ps.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-                assertThat(ps.waitFor(20, TimeUnit.SECONDS)).as("PowerShell replace script output: %s", output).isTrue();
-                return new ExecutionReport(ExecutionOutcome.exited(ps.exitValue(), List.of()), ExecutionTimeline.empty());
+                String line = request.command().commandLine();
+                String marker = " -EncodedCommand ";
+                int idx = line.indexOf(marker);
+                assertThat(idx).as("expected -EncodedCommand in %s", line).isPositive();
+                String encoded = line.substring(idx + marker.length());
+                io.github.jaeseongs95.opermand.ssh.profile.TestFiles.HelperProcessResult result =
+                    io.github.jaeseongs95.opermand.ssh.profile.TestFiles.runHelperProcess(
+                        new ProcessBuilder(psExe, "-NoLogo", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden",
+                            "-InputFormat", "Text", "-OutputFormat", "Text", "-EncodedCommand", encoded),
+                        request.command().stdin().bytes(),
+                        20
+                    );
+                assertThat(result.finished()).as("PowerShell replace script output: %s", result.output()).isTrue();
+                return new ExecutionReport(ExecutionOutcome.exited(result.exitCode(), List.of()), ExecutionTimeline.empty());
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 throw new AssertionError("Interrupted executing local WindowsMetadataPreservingReplacer script", e);
@@ -224,8 +246,9 @@ class WindowsMetadataPreservingReplacerTest {
         Path realDir = Files.createDirectory(tempDir.resolve("realdir"));
         Path targetFile = Files.writeString(realDir.resolve("target.txt"), "original-bytes", StandardCharsets.UTF_8);
         String encodedTarget = Base64.getEncoder().encodeToString(targetFile.toString().getBytes(StandardCharsets.UTF_8));
-        String setupScript = "$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';"
-            + "$p=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + encodedTarget + "'));"
+        String setupAndInspectScript = "$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';"
+            + "$p=[Text.UTF8Encoding]::new($false,$true).GetString([Convert]::FromBase64String('" + encodedTarget + "'));"
+            + "$icacls=[Text.UTF8Encoding]::new($false,$true).GetString([Convert]::FromBase64String('" + encodedIcacls + "'));"
             + "$t=New-Object DateTime(2020,1,2,3,4,5,[DateTimeKind]::Utc);"
             + "[IO.File]::SetCreationTimeUtc($p,$t);"
             + "$acl=Get-Acl -LiteralPath $p;"
@@ -234,21 +257,28 @@ class WindowsMetadataPreservingReplacerTest {
             + "$u=[Security.Principal.WindowsIdentity]::GetCurrent().Name;"
             + "$acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($u,'FullControl','Allow')));"
             + "Set-Acl -LiteralPath $p -AclObject $acl;"
-            + "& icacls.exe $p /setintegritylevel Low | Out-Null;"
-            + "if($LASTEXITCODE -ne 0){exit 11};exit 0";
-        runLocalPowerShell(setupScript);
-
-        String inspectScript = "$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';"
-            + "$p=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + encodedTarget + "'));"
+            + "& $icacls $p /setintegritylevel Low | Out-Null;"
+            + "if($LASTEXITCODE -ne 0){exit 11};"
             + "Write-Output ('SDDL=' + (Get-Acl -LiteralPath $p).Sddl);"
             + "Write-Output ('CTIME=' + [IO.File]::GetCreationTimeUtc($p).ToString('o'));"
             + "$save=$p + '.sddl.tmp';"
-            + "try{& icacls.exe $p /save $save | Out-Null;"
+            + "try{& $icacls $p /save $save | Out-Null;"
             + "if($LASTEXITCODE -ne 0){exit 12};"
             + "$saved=([IO.File]::ReadAllText($save,[Text.Encoding]::Unicode) -replace \"`r?`n\",' | ');"
             + "Write-Output ('ICACLS_SDDL=' + $saved)}finally{if([IO.File]::Exists($save)){[IO.File]::Delete($save)}};"
             + "exit 0";
-        String beforeOut = runLocalPowerShell(inspectScript);
+        String inspectScript = "$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';"
+            + "$p=[Text.UTF8Encoding]::new($false,$true).GetString([Convert]::FromBase64String('" + encodedTarget + "'));"
+            + "$icacls=[Text.UTF8Encoding]::new($false,$true).GetString([Convert]::FromBase64String('" + encodedIcacls + "'));"
+            + "Write-Output ('SDDL=' + (Get-Acl -LiteralPath $p).Sddl);"
+            + "Write-Output ('CTIME=' + [IO.File]::GetCreationTimeUtc($p).ToString('o'));"
+            + "$save=$p + '.sddl.tmp';"
+            + "try{& $icacls $p /save $save | Out-Null;"
+            + "if($LASTEXITCODE -ne 0){exit 12};"
+            + "$saved=([IO.File]::ReadAllText($save,[Text.Encoding]::Unicode) -replace \"`r?`n\",' | ');"
+            + "Write-Output ('ICACLS_SDDL=' + $saved)}finally{if([IO.File]::Exists($save)){[IO.File]::Delete($save)}};"
+            + "exit 0";
+        String beforeOut = runLocalPowerShell(setupAndInspectScript);
         String sddlBefore = requiredLineValue(beforeOut, "SDDL=");
         String ctimeBefore = requiredLineValue(beforeOut, "CTIME=");
         String icaclsSddlBefore = requiredLineValue(beforeOut, "ICACLS_SDDL=");
@@ -272,12 +302,7 @@ class WindowsMetadataPreservingReplacerTest {
 
         // 2. NTFS junction ancestor is refused with UNSAFE_PATH (exit 3)
         Path junctionDir = tempDir.resolve("junctiondir");
-        Process mklink = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", junctionDir.toString(), realDir.toString())
-            .redirectErrorStream(true)
-            .start();
-        String mklinkOut = new String(mklink.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-        assertThat(mklink.waitFor(10, TimeUnit.SECONDS)).isTrue();
-        assertThat(mklink.exitValue()).as("mklink /J output: %s", mklinkOut).isZero();
+        io.github.jaeseongs95.opermand.ssh.profile.TestFiles.createNtfsJunction(junctionDir, realDir);
         try {
             String tmp2 = ".opermand-aaaaaaaaaaaaaaaa.part";
             String bak2 = ".opermand-bak-bbbbbbbbbbbbbbbb";
@@ -316,6 +341,60 @@ class WindowsMetadataPreservingReplacerTest {
         MetadataPreservingReplacer.Outcome badTempPattern = realReplacer.replace(
             TARGET, new WindowsRemotePath(targetFile.toString()), "not-opermand-temp.txt", ".opermand-bak-ffffffffffffffff", TransferLimits.defaults());
         assertThat(badTempPattern).isEqualTo(new MetadataPreservingReplacer.Refused(TransferErrorCode.UNSAFE_PATH, new FileDiagnostic.None()));
+
+        // 6. Extracted TakeOwnership catch block skips only UnauthorizedAccessException / PrivilegeNotHeldException and exits 6 otherwise
+        RecordingExecutor capture = new RecordingExecutor(ExecutionOutcome.exited(0, List.of()));
+        newReplacer(capture).replace(TARGET, new WindowsRemotePath(targetFile.toString()), TEMP_NAME, BACKUP_NAME, TransferLimits.defaults());
+        String takeOwnershipClause = extractTakeOwnershipStatement(capture.stdins.getFirst());
+        String unexpectedOut = runLocalPowerShellExpectExit(
+            takeOwnershipClause.replaceFirst("try\\{.*?\\}catch", "try{throw [InvalidOperationException]::new('boom')}catch") + ";exit 0", 6);
+        assertThat(unexpectedOut).isNotNull();
+        runLocalPowerShellExpectExit(
+            takeOwnershipClause.replaceFirst("try\\{.*?\\}catch", "try{throw [Security.AccessControl.PrivilegeNotHeldException]::new('SeTakeOwnershipPrivilege')}catch") + ";exit 0", 0);
+        runLocalPowerShellExpectExit(
+            takeOwnershipClause.replaceFirst("try\\{.*?\\}catch", "try{throw [UnauthorizedAccessException]::new('denied')}catch") + ";exit 0", 0);
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-SEC-1016")
+    @Test
+    @DisplayName("TakeOwnership grant catches only UnauthorizedAccessException and PrivilegeNotHeldException and fails closed with exit 6 otherwise")
+    void takeOwnershipCatchNarrowsExceptionsAndFailsClosed() {
+        RecordingExecutor executor = new RecordingExecutor(ExecutionOutcome.exited(0, List.of()));
+        WindowsMetadataPreservingReplacer replacer = newReplacer(executor);
+
+        replacer.replace(TARGET, PATH, TEMP_NAME, BACKUP_NAME, TransferLimits.defaults());
+
+        String statement = extractTakeOwnershipStatement(executor.stdins.getFirst());
+        assertThat(statement)
+            .contains("catch [UnauthorizedAccessException],[Security.AccessControl.PrivilegeNotHeldException]")
+            .contains("catch{exit 6}")
+            .doesNotContain("catch{}");
+    }
+
+    private static String extractTakeOwnershipStatement(String script) {
+        String prefix = "try{$fi=New-Object IO.FileInfo($src);";
+        int start = script.indexOf(prefix);
+        assertThat(start).as("Missing TakeOwnership try block in script: %s", script).isNotNegative();
+        int replaceIdx = script.indexOf("try{[IO.File]::Replace", start);
+        assertThat(replaceIdx).as("Missing File.Replace statement after TakeOwnership block in script: %s", script).isGreaterThan(start);
+        String statement = script.substring(start, replaceIdx).stripTrailing();
+        return statement.endsWith(";") ? statement.substring(0, statement.length() - 1) : statement;
+    }
+
+    private static String runLocalPowerShellExpectExit(String script, int expectedExit) throws IOException, InterruptedException {
+        String psExe = io.github.jaeseongs95.opermand.ssh.profile.TestFiles.resolveWindowsSystemExecutable(
+            "System32", "WindowsPowerShell", "v1.0", "powershell.exe"
+        );
+        String encoded = Base64.getEncoder().encodeToString(script.getBytes(StandardCharsets.UTF_16LE));
+        io.github.jaeseongs95.opermand.ssh.profile.TestFiles.HelperProcessResult result =
+            io.github.jaeseongs95.opermand.ssh.profile.TestFiles.runHelperProcess(
+                new ProcessBuilder(psExe, "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded),
+                new byte[0],
+                20
+            );
+        assertThat(result.finished()).as("Local PowerShell helper output: %s", result.output()).isTrue();
+        assertThat(result.exitCode()).as("Local PowerShell helper exit value; output: %s", result.output()).isEqualTo(expectedExit);
+        return result.output();
     }
 
     private static MetadataPreservingReplacer.Outcome replaceWith(ExecutionOutcome outcome) {
@@ -323,14 +402,19 @@ class WindowsMetadataPreservingReplacerTest {
     }
 
     private static String runLocalPowerShell(String script) throws IOException, InterruptedException {
+        String psExe = io.github.jaeseongs95.opermand.ssh.profile.TestFiles.resolveWindowsSystemExecutable(
+            "System32", "WindowsPowerShell", "v1.0", "powershell.exe"
+        );
         String encoded = Base64.getEncoder().encodeToString(script.getBytes(StandardCharsets.UTF_16LE));
-        Process ps = new ProcessBuilder("powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded)
-            .redirectErrorStream(true)
-            .start();
-        String output = new String(ps.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-        assertThat(ps.waitFor(20, TimeUnit.SECONDS)).as("Local PowerShell helper output: %s", output).isTrue();
-        assertThat(ps.exitValue()).as("Local PowerShell helper exit value; output: %s", output).isZero();
-        return output;
+        io.github.jaeseongs95.opermand.ssh.profile.TestFiles.HelperProcessResult result =
+            io.github.jaeseongs95.opermand.ssh.profile.TestFiles.runHelperProcess(
+                new ProcessBuilder(psExe, "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded),
+                new byte[0],
+                20
+            );
+        assertThat(result.finished()).as("Local PowerShell helper output: %s", result.output()).isTrue();
+        assertThat(result.exitCode()).as("Local PowerShell helper exit value; output: %s", result.output()).isZero();
+        return result.output();
     }
 
     private static String requiredLineValue(String stdout, String prefix) {

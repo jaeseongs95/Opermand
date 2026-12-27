@@ -10,7 +10,6 @@ import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessException;
-import org.springframework.stereotype.Component;
 import tools.jackson.databind.json.JsonMapper;
 
 import io.github.jaeseongs95.opermand.app.artifact.ArtifactRefusal;
@@ -26,7 +25,6 @@ import io.github.jaeseongs95.opermand.web.presentation.ResultPresenter;
  * Formats every MCP tool outcome into the Contract 3.0 wire structure ({@code structuredContent} + identical JSON {@code content[0]},
  * plus optional PNG {@code content[1]} for {@code desktop-observe}) and maps refusals through {@link ResultPresenter}.
  */
-@Component
 public class McpEnvelopeFormatter {
 
     private static final Logger LOG = LoggerFactory.getLogger(McpEnvelopeFormatter.class);

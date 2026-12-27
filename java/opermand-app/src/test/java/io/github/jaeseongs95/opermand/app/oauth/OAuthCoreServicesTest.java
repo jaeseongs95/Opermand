@@ -25,9 +25,13 @@ import io.github.jaeseongs95.opermand.domain.oauth.OAuthFamilyId;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthKeyId;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthRegistrationKind;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthScope;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
+@VeridgerKind("SEC")
 class OAuthCoreServicesTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0421")
     @Test
     void runtimePolicyEnforcesBoundsAndCrossFieldInvariant() {
         OAuthRuntimePolicy defaults = OAuthRuntimePolicy.defaults();
@@ -58,6 +62,7 @@ class OAuthCoreServicesTest {
         )).isInstanceOf(IllegalArgumentException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0422")
     @Test
     void uriPolicyEnforcesHttpsLoopbackAndNoFragmentsOrUserinfo() {
         OAuthUriPolicy policy = new OAuthUriPolicy();
@@ -88,6 +93,7 @@ class OAuthCoreServicesTest {
         )).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0423")
     @Test
     void pkceS256VerificationWorksAndRejectsTamperedVerifier() throws Exception {
         String verifier = OAuthTokens.randomOpaqueToken(new SecureRandom(), 32);
@@ -97,6 +103,7 @@ class OAuthCoreServicesTest {
         assertThat(OAuthTokens.verifyPkceS256(verifier + "x", challenge)).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0424")
     @Test
     void ed25519AccessTokenCodecSignsVerifiesAndDistinguishesExpiredValidSignature() throws Exception {
         KeyPairGenerator kpg = KeyPairGenerator.getInstance("Ed25519");
@@ -140,6 +147,7 @@ class OAuthCoreServicesTest {
         assertThat(wrongAud).isInstanceOf(VerifyResult.Invalid.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0425")
     @Test
     void uriPolicyRejectsTraversalDoubleSlashBackslashAndNullGuards() {
         OAuthUriPolicy policy = new OAuthUriPolicy();
@@ -170,5 +178,64 @@ class OAuthCoreServicesTest {
         assertThatThrownBy(() -> policy.normalizeResourceUrl("https://mcp.example//mcp"))
             .isInstanceOf(IllegalArgumentException.class);
         assertThat(policy.normalizeResourceUrl("HTTPS://MCP.Example:443/mcp/")).isEqualTo("https://mcp.example/mcp");
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0426")
+    @Test
+    void uriPolicyAndSettingsSnapshotRejectHiddenAndInvalidUnicodeCharacters() {
+        OAuthUriPolicy policy = new OAuthUriPolicy();
+        OAuthRuntimePolicy runtimePolicy = new OAuthRuntimePolicy(
+            Duration.ofSeconds(900), Duration.ofSeconds(3600), Duration.ofSeconds(120), Duration.ofSeconds(300),
+            true, 32, Duration.ofSeconds(86_400), List.of("client.example")
+        );
+        List<String> hiddenTokens = List.of(
+            "\u200B",
+            "\u202E",
+            "\uFEFF",
+            Character.toString(0x3164),
+            "\u034F",
+            Character.toString(0xFFA0),
+            "\uDB40\uDC20",
+            "\uD800",
+            "\n\r\t"
+        );
+        for (String token : hiddenTokens) {
+            String redirect = "https://client.example/cb" + token;
+            String resource = "https://mcp.example/" + token + "/mcp";
+            String auth = "https://admin.example/" + token + "/oauth/authorize";
+
+            assertThatThrownBy(() -> policy.validateRedirectUriForRegistration(redirect, OAuthRegistrationKind.MANUAL))
+                .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> policy.validateRedirectUriForRegistration(token, OAuthRegistrationKind.MANUAL))
+                .isInstanceOf(IllegalArgumentException.class);
+            assertThat(policy.matchesRegisteredRedirectUri(redirect, List.of("https://client.example/cb"), OAuthRegistrationKind.MANUAL))
+                .isFalse();
+            assertThat(policy.matchesRegisteredRedirectUri(redirect, List.of(redirect), OAuthRegistrationKind.MANUAL))
+                .isFalse();
+            assertThat(policy.isAllowedDcrRedirect(redirect, runtimePolicy)).isFalse();
+            assertThatThrownBy(() -> OAuthUriPolicy.validateConfiguredUrls(resource, "https://admin.example/oauth/authorize", "https://mcp.example/mcp", true, true))
+                .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> OAuthUriPolicy.validateConfiguredUrls(token, "https://admin.example/oauth/authorize", "https://mcp.example/mcp", false, false))
+                .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> OAuthUriPolicy.validateNonEmptyUrlCrossInvariants("https://mcp.example/mcp", auth, "https://mcp.example/mcp"))
+                .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> OAuthUriPolicy.validateNonEmptyUrlCrossInvariants(token, "", ""))
+                .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> policy.normalizeResourceUrl(resource))
+                .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> policy.originOf(resource))
+                .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> policy.hostOf(resource))
+                .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> new OAuthServerSettings.Snapshot(false, false, false, resource, "", ""))
+                .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> new OAuthServerSettings.Snapshot(false, false, false, "", auth, ""))
+                .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> new OAuthServerSettings.Snapshot(false, false, false, "", "", resource))
+                .isInstanceOf(IllegalArgumentException.class);
+            OAuthServerSettings.Snapshot clean = new OAuthServerSettings.Snapshot(false, false, false, "", "", "");
+            assertThatThrownBy(() -> clean.withUrls(resource, "", ""))
+                .isInstanceOf(IllegalArgumentException.class);
+        }
     }
 }

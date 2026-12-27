@@ -1,52 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { FakeElement } from './helpers/fake-dom.mjs';
 
-class FakeElement {
-  constructor(tag) {
-    this.tagName = tag.toUpperCase();
-    this.children = [];
-    this.attributes = new Map();
-    this.dataset = {};
-    this.disabled = false;
-    this.isConnected = true;
-    this.listeners = new Map();
-    this.value = '';
-    this.textContent = '';
-    this.className = '';
-    this.href = '';
-    this.focused = false;
-  }
+import { veridgerKind, veridgerCase } from '@jaeseongs95/veridger-test-adapter/veridger-sdk.js';
 
-  setAttribute(k, v) {
-    this.attributes.set(k, String(v));
-    if (k === 'value') this.value = String(v);
-  }
-  getAttribute(k) { return this.attributes.get(k) ?? null; }
-  get childElementCount() { return this.children.length; }
-  removeAttribute(k) { this.attributes.delete(k); }
-  addEventListener(type, fn) {
-    if (!this.listeners.has(type)) this.listeners.set(type, []);
-    this.listeners.get(type).push(fn);
-  }
-  async click() {
-    for (const fn of this.listeners.get('click') || []) {
-      await fn({ preventDefault: () => {} });
-    }
-  }
-  focus() { this.focused = true; }
-  append(...nodes) { this.children.push(...nodes); }
-  replaceChildren(...nodes) { this.children = [...nodes]; }
-  queryAll(pred) {
-    const out = [];
-    const walk = node => {
-      if (!(node instanceof FakeElement)) return;
-      if (pred(node)) out.push(node);
-      for (const ch of node.children) walk(ch);
-    };
-    walk(this);
-    return out;
-  }
-}
+veridgerKind('UI');
+
+
 
 const docListeners = new Map();
 globalThis.localStorage = { getItem: () => 'en', setItem: () => {}, removeItem: () => {} };
@@ -75,14 +35,12 @@ function jsonResponse(obj, status = 200) {
   };
 }
 
-test('history view renders download link for completed download op and cleans up keydown listeners', async () => {
+test('history view renders download link for completed download op and cleans up keydown listeners', veridgerCase('SSH_PORTAL-TC-UI-0174', async () => {
   docListeners.clear();
   const opId = 'a'.repeat(48);
-  const requests = [];
   let rejectNextInspect = null;
 
   globalThis.fetch = async (url, opts) => {
-    requests.push({ url, method: opts?.method || 'GET' });
     if (url === '/api/targets') return jsonResponse({ targets: [{ id: 'alpha', os: 'linux' }] });
     if (url.startsWith('/api/automation-metrics')) return jsonResponse({ counts: {} });
     if (url.startsWith('/api/history')) {
@@ -132,7 +90,6 @@ test('history view renders download link for completed download op and cleans up
   });
 
   assert.ok(typeof cleanupFn === 'function', 'Should register cleanup callback');
-  const inspectBtns = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent.includes('Details') || n.textContent.includes('View') || n.textContent.includes('Inspect'));
   const dataCells = root.queryAll(n => n.tagName === 'TD');
   assert.ok(dataCells.length > 0 && dataCells.every(td => td.getAttribute('data-label')), 'Every history table cell must declare mobile data-label');
   const tableBtn = root.queryAll(n => n.tagName === 'TR').flatMap(tr => tr.queryAll(n => n.tagName === 'BUTTON')).at(-1);
@@ -169,9 +126,9 @@ test('history view renders download link for completed download op and cleans up
   await inspectPromise;
   const alerts = root2.queryAll(n => n.getAttribute('role') === 'alert');
   assert.equal(alerts.length, 0, 'Dismissed inspector should suppress late error alert');
-});
+}));
 
-test('history view uses byte nextOffset for multibyte UTF-8 output and keeps pagination on empty filtered pages', async () => {
+test('history view uses byte nextOffset for multibyte UTF-8 output and keeps pagination on empty filtered pages', veridgerCase('SSH_PORTAL-TC-UI-0175', async () => {
   const opId = 'c'.repeat(48);
   const outputOffsets = [];
   const historyCursors = [];
@@ -249,12 +206,13 @@ test('history view uses byte nextOffset for multibyte UTF-8 output and keeps pag
   await new Promise(r => setTimeout(r, 15));
 
   assert.deepEqual(outputOffsets, [0, 9]);
-  const outputText = root.queryAll(n => n.tagName === 'PRE').at(-1)?.textContent;
-  assert.equal(outputText, '가나다라마바');
+  const preNodes = root.queryAll(n => n.tagName === 'PRE');
+  const lastPre = preNodes[preNodes.length - 1];
+  assert.equal(lastPre?.textContent, '가나다라마바');
   cleanupFn?.();
-});
+}));
 
-test('history view aborts in-flight fetches on route leave and aborts superseded filter queries', async () => {
+test('history view aborts in-flight fetches on route leave and aborts superseded filter queries', veridgerCase('SSH_PORTAL-TC-UI-0176', async () => {
   // 1. Superseded filter change aborts prior /api/history AbortController
   const historySignals = [];
   let callIndex = 0;
@@ -328,9 +286,9 @@ test('history view aborts in-flight fetches on route leave and aborts superseded
   await pending;
   assert.equal(routeSignalCaptured.aborted, true);
   cleanupFn?.();
-});
+}));
 
-test('history view covers filters, date validation, pagination back, import draft, format switch, and error paths', async () => {
+test('history view covers filters, date validation, pagination back, import draft, format switch, and error paths', veridgerCase('SSH_PORTAL-TC-UI-0177', async () => {
   docListeners.clear();
   const opCmd = 'd'.repeat(48);
   const opEmpty = 'e'.repeat(48);
@@ -510,8 +468,79 @@ test('history view covers filters, date validation, pagination back, import draf
     const rootErr = new FakeElement('div');
     await renderHistoryView(rootErr, {});
     assert.ok(rootErr.queryAll(n => n.textContent.includes('history down')).length > 0);
+    const stateOptions = rootErr
+      .queryAll(n => n.getAttribute('id') === 'history-state-select')[0]
+      .queryAll(n => n.tagName === 'OPTION')
+      .map(n => n.getAttribute('value'));
+    assert.ok(stateOptions.includes('starting'), 'history state filter must include starting');
+    assert.ok(stateOptions.includes('terminating'), 'history state filter must include terminating');
+    assert.ok(stateOptions.includes('cancelled'), 'history state filter must include cancelled');
     cleanupFn?.();
   } finally {
     globalThis.sessionStorage = prevSessionStorage;
   }
-});
+}));
+
+test('history-view blocks unsafe downloadUrl schemes and preserves page state when pagination fails', veridgerCase('SSH_PORTAL-TC-UI-0178', async () => {
+  const opDl = 'c'.repeat(48);
+  let failNextPage = false;
+  globalThis.fetch = async (url, opts = {}) => {
+    if (url === '/api/targets') return jsonResponse({ targets: [] });
+    if (url === '/api/automation-metrics') return jsonResponse({ pending: 0, queued: 0, running: 0, completed: 1, failed: 0, denied: 0, unknown: 0 });
+    if (url.startsWith('/api/history')) {
+      if (url.includes('cursor=page-2') && failNextPage) {
+        return jsonResponse({ detail: 'page-2 unavailable' }, 500);
+      }
+      return jsonResponse({
+        entries: [
+          { operation: { id: opDl, targetId: 'win-01', kind: 'download', state: 'completed', remotePath: '/tmp/a', createdAt: '2026-12-02T00:00:00Z' } },
+        ],
+        nextCursor: url.includes('cursor=page-2') ? null : 'page-2',
+      });
+    }
+    if (url === `/api/${opDl}`) {
+      return jsonResponse({ id: opDl, targetId: 'win-01', kind: 'download', state: 'completed', remotePath: '/tmp/a', createdAt: '2026-12-02T00:00:00Z', output: false });
+    }
+    if (url === `/api/${opDl}/download` && opts.method === 'POST') {
+      return jsonResponse({ downloadUrl: 'javascript:alert(1)' });
+    }
+    return jsonResponse({}, 404);
+  };
+
+  const root = new FakeElement('div');
+  let cleanupFn = null;
+  await renderHistoryView(root, { registerCleanup: fn => { cleanupFn = fn; } });
+
+  // Target cell has nowrap helper class (.cell-target)
+  const targetCell = root.queryAll(n => n.tagName === 'TD' && n.textContent === 'win-01')[0];
+  assert.equal(targetCell.className, 'cell-target');
+
+  // Unsafe "javascript:" downloadUrl is blocked (no anchor rendered)
+  const inspectBtn = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Inspect')[0];
+  await inspectBtn.click();
+  await new Promise(r => setTimeout(r, 15));
+  const dlBtn = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Get download link')[0];
+  await dlBtn.click();
+  await new Promise(r => setTimeout(r, 15));
+  assert.equal(root.queryAll(n => n.tagName === 'A' && n.href === 'javascript:alert(1)').length, 0);
+
+  // Failed pagination does not advance cursorStack / currentCursor and preserves existing rows + pagination
+  failNextPage = true;
+  const nextBtn = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Load next page')[0];
+  await nextBtn.click();
+  await new Promise(r => setTimeout(r, 15));
+  assert.ok(root.queryAll(n => n.textContent.includes('page-2 unavailable')).length > 0);
+  assert.ok(root.queryAll(n => n.tagName === 'TD' && n.textContent === 'win-01').length === 1, 'Existing page-1 rows must remain visible after page-2 failure');
+  assert.ok(root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Load next page').length === 1, 'Pagination bar must remain visible after page-2 failure');
+  assert.equal(root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Previous page').length, 0, 'Cursor stack must not advance on page-2 failure');
+  // Retrying page 1 -> page 2 succeeds with Previous page enabled only after success (page 2)
+  failNextPage = false;
+  const searchBtn = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Search')[0];
+  await searchBtn.click();
+  await new Promise(r => setTimeout(r, 15));
+  const nextBtn2 = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Load next page')[0];
+  await nextBtn2.click();
+  await new Promise(r => setTimeout(r, 15));
+  assert.ok(root.queryAll(n => n.textContent.includes('Page 2')).length > 0);
+  cleanupFn?.();
+}));

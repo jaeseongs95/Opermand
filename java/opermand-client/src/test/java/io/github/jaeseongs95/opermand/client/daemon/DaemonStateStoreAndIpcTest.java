@@ -25,8 +25,28 @@ import org.springframework.core.task.SimpleAsyncTaskExecutor;
 import io.github.jaeseongs95.opermand.client.fs.SafeFilesystem;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
+@VeridgerKind("INT")
 class DaemonStateStoreAndIpcTest {
+
+    private final List<SimpleAsyncTaskExecutor> testExecutors = new java.util.ArrayList<>();
+
+    private SimpleAsyncTaskExecutor newVirtualExecutor(String prefix) {
+        SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor(prefix);
+        exec.setVirtualThreads(true);
+        testExecutors.add(exec);
+        return exec;
+    }
+
+    @org.junit.jupiter.api.AfterEach
+    void closeTestExecutors() {
+        for (SimpleAsyncTaskExecutor exec : testExecutors) {
+            exec.close();
+        }
+        testExecutors.clear();
+    }
 
     private static final Logger LOG = LoggerFactory.getLogger(DaemonStateStoreAndIpcTest.class);
     private static final String OP_ID = "a".repeat(48);
@@ -37,6 +57,7 @@ class DaemonStateStoreAndIpcTest {
     private final JsonMapper json = JsonMapper.builder().build();
     private final SafeFilesystem fs = new SafeFilesystem();
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0449")
     @Test
     @DisplayName("DaemonStateStore enforces OS FileLock singleton, coalesces opKey<->id, deduplicates notices, leases wakes atomically, and recovers from torn WAL")
     void storeDurabilityDeduplicationLeaseAndTornWalRecovery(@TempDir Path dir) throws Exception {
@@ -89,7 +110,7 @@ class DaemonStateStoreAndIpcTest {
         // Simulate crash mid-write by appending corrupt trailing bytes to state.2.wal.
         Path wal2 = stateDir.resolve("state.2.wal");
         try (FileChannel ch = FileChannel.open(wal2, StandardOpenOption.WRITE, StandardOpenOption.APPEND)) {
-            ch.write(ByteBuffer.wrap(new byte[]{0, 0, 0, 50, 1, 2, 3, 4, 't', 'o', 'r', 'n'}));
+            writeFully(ch, ByteBuffer.wrap(new byte[]{0, 0, 0, 50, 1, 2, 3, 4, 't', 'o', 'r', 'n'}));
             ch.force(true);
         }
 
@@ -103,11 +124,12 @@ class DaemonStateStoreAndIpcTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0450")
     @Test
     @DisplayName("DaemonIpcServer authenticates per-boot nonce, rejects bad nonces, and works across AF_UNIX or loopback")
     void ipcServerRoundTripAndAuthRejection(@TempDir Path dir) throws Exception {
         Path stateDir = dir.resolve("ipc");
-        SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("test-ipc-");
+        SimpleAsyncTaskExecutor exec = newVirtualExecutor("test-ipc-");
         try (DaemonIpcServer server = new DaemonIpcServer(stateDir, json, fs, exec, req -> {
             String cmd = req.path("command").asString("");
             return Map.of("ok", true, "echo", cmd);
@@ -127,8 +149,9 @@ class DaemonStateStoreAndIpcTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0451")
     @Test
-    @DisplayName("DaemonIpcServer falls back to loopback when AF_UNIX path is too long or blocked, isolates handler exceptions, and drops bad frames")
+    @DisplayName("DaemonIpcServer falls back to loopback when AF_UNIX path is too long, isolates handler exceptions, and drops bad frames")
     void ipcLoopbackFallbackFrameGuardsAndFilesystemBoundaries(@TempDir Path dir) throws Exception {
         // SafeFilesystem type mismatch & regular-file checks
         Path subDir = fs.ensureOwnerDirectory(dir.resolve("sub"));
@@ -146,7 +169,7 @@ class DaemonStateStoreAndIpcTest {
 
         // Long state directory path (> 100 UTF-8 bytes) forces loopback TCP listener fallback
         Path longStateDir = dir.resolve("seg_" + "x".repeat(95)).resolve("ipc_loopback");
-        SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("test-ipc-loop-");
+        SimpleAsyncTaskExecutor exec = newVirtualExecutor("test-ipc-loop-");
         try (DaemonIpcServer server = new DaemonIpcServer(longStateDir, json, fs, exec, req -> {
             String cmd = req.path("command").asString("");
             return switch (cmd) {
@@ -192,15 +215,22 @@ class DaemonStateStoreAndIpcTest {
             assertThat(okReply.path("transportSeen").asString()).isEqualTo("loopback");
         }
 
-        // Short path where d.sock is pre-created as a directory also falls back cleanly to loopback
+        // Short path where d.sock is pre-created as a directory fails closed (no TCP loopback fallback) and preserves the directory
         Path blockedUnixDir = dir.resolve("short");
-        fs.ensureOwnerDirectory(blockedUnixDir.resolve("d.sock"));
-        try (DaemonIpcServer fallbackServer = new DaemonIpcServer(blockedUnixDir, json, fs, exec, req -> Map.of("ok", true))) {
-            assertThat(fallbackServer.transport()).isEqualTo("loopback");
-            assertThat(new DaemonIpcClient(blockedUnixDir, json, fs).send("status", Map.of()).orElseThrow().path("ok").asBoolean()).isTrue();
+        Path blockedSock = fs.ensureOwnerDirectory(blockedUnixDir.resolve("d.sock"));
+        if (blockedSock.toString().getBytes(StandardCharsets.UTF_8).length <= DaemonIpcServer.MAX_AF_UNIX_PATH_UTF8_BYTES) {
+            assertThatThrownBy(() -> new DaemonIpcServer(blockedUnixDir, json, fs, exec, _ -> Map.of("ok", true)))
+                .isInstanceOf(SecurityException.class);
+            assertThat(Files.isDirectory(blockedSock)).isTrue();
+        } else {
+            try (DaemonIpcServer fallbackServer = new DaemonIpcServer(blockedUnixDir, json, fs, exec, _ -> Map.of("ok", true))) {
+                assertThat(fallbackServer.transport()).isEqualTo("loopback");
+                assertThat(new DaemonIpcClient(blockedUnixDir, json, fs).send("status", Map.of()).orElseThrow().path("ok").asBoolean()).isTrue();
+            }
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0452")
     @Test
     @DisplayName("DaemonStateStore wakes long-polling claimNextWake and waitForPendingAfter immediately and enforces releaseWakeLease backoff")
     void storeLongPollWakeAndLeaseReleaseBoundaries(@TempDir Path dir) throws Exception {
@@ -216,16 +246,28 @@ class DaemonStateStoreAndIpcTest {
             assertThat(store.claimNextWake("antigravity", 5_000L, 40L)).isEmpty();
             assertThat(store.waitForPendingAfter("antigravity", SESSION_A, 0L, 40L)).isEmpty();
 
-            // Async terminal notice wakes long-polling claimNextWake immediately
+            // Async terminal notice wakes long-polling claimNextWake immediately once waiter blocks
+            java.util.concurrent.atomic.AtomicReference<Thread> claimWaiter = new java.util.concurrent.atomic.AtomicReference<>();
+            java.util.concurrent.CountDownLatch claimStarted = new java.util.concurrent.CountDownLatch(1);
             Thread producer = Thread.ofVirtual().start(() -> {
                 try {
-                    new java.util.concurrent.CountDownLatch(1).await(40L, java.util.concurrent.TimeUnit.MILLISECONDS);
+                    assertThat(claimStarted.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+                    long waitDeadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
+                    while (System.nanoTime() < waitDeadline) {
+                        Thread t = claimWaiter.get();
+                        if (t != null && (t.getState() == Thread.State.WAITING || t.getState() == Thread.State.TIMED_WAITING)) {
+                            break;
+                        }
+                        Thread.onSpinWait();
+                    }
                 } catch (InterruptedException ie) {
                     Thread.currentThread().interrupt();
                 }
                 store.updateWatchProgress(w.watchId(), OP_ID, OP_KEY, "srv-1", 2L, "TERMINAL_RECORDED");
                 store.recordTerminalNotice("prod", "antigravity", SESSION_A, OP_ID, OP_KEY, "srv-1", "COMPLETED", 0);
             });
+            claimWaiter.set(Thread.currentThread());
+            claimStarted.countDown();
             Optional<DaemonStateStore.NoticeEntry> claimed = store.claimNextWake("antigravity", 10_000L, 5_000L);
             producer.join();
             assertThat(claimed).isPresent();
@@ -245,11 +287,21 @@ class DaemonStateStoreAndIpcTest {
             java.util.concurrent.atomic.AtomicBoolean wasInterrupted = new java.util.concurrent.atomic.AtomicBoolean(false);
             java.util.concurrent.atomic.AtomicReference<Optional<DaemonStateStore.NoticeEntry>> interruptedResult =
                 new java.util.concurrent.atomic.AtomicReference<>();
+            java.util.concurrent.CountDownLatch waiterStarted = new java.util.concurrent.CountDownLatch(1);
             Thread waiter = Thread.ofVirtual().start(() -> {
+                waiterStarted.countDown();
                 interruptedResult.set(store.claimNextWake("antigravity", 5_000L, 10_000L));
                 wasInterrupted.set(Thread.currentThread().isInterrupted());
             });
-            new java.util.concurrent.CountDownLatch(1).await(40L, java.util.concurrent.TimeUnit.MILLISECONDS);
+            assertThat(waiterStarted.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            long waiterDeadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
+            while (System.nanoTime() < waiterDeadline) {
+                if (waiter.getState() == Thread.State.WAITING || waiter.getState() == Thread.State.TIMED_WAITING) {
+                    break;
+                }
+                Thread.onSpinWait();
+            }
+            assertThat(waiter.getState()).isIn(Thread.State.WAITING, Thread.State.TIMED_WAITING);
             waiter.interrupt();
             waiter.join();
             assertThat(interruptedResult.get()).isEmpty();
@@ -257,6 +309,7 @@ class DaemonStateStoreAndIpcTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0453")
     @Test
     @DisplayName("DaemonStateStore validates inputs, replays watch WAL, truncates CRC/length/JSON corruption, and prunes expired ACKed records on compaction")
     void storeValidationCorruptionAndRetentionPruning(@TempDir Path dir) throws Exception {
@@ -330,18 +383,18 @@ class DaemonStateStoreAndIpcTest {
                     // Valid length, wrong CRC32C
                     byte[] body = "{\"op\":\"UPSERT_WATCH\"}".getBytes(StandardCharsets.UTF_8);
                     ByteBuffer buf = ByteBuffer.allocate(8 + body.length).putInt(body.length).putInt(0xDEADBEEF).put(body).flip();
-                    ch.write(buf);
+                    writeFully(ch, buf);
                 } else if (shape == 1) {
                     // Invalid zero length
                     ByteBuffer buf = ByteBuffer.allocate(8).putInt(0).putInt(0).flip();
-                    ch.write(buf);
+                    writeFully(ch, buf);
                 } else {
                     // Valid CRC32C over invalid JSON bytes
                     byte[] badJson = "{not-valid-json".getBytes(StandardCharsets.UTF_8);
                     java.util.zip.CRC32C crc = new java.util.zip.CRC32C();
                     crc.update(badJson);
                     ByteBuffer buf = ByteBuffer.allocate(8 + badJson.length).putInt(badJson.length).putInt((int) crc.getValue()).put(badJson).flip();
-                    ch.write(buf);
+                    writeFully(ch, buf);
                 }
                 ch.force(true);
             }
@@ -352,57 +405,86 @@ class DaemonStateStoreAndIpcTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0454")
     @Test
     @DisplayName("DaemonStateStore.close() wakes blocked claimNextWake/waitForPendingAfter immediately and guards post-close operations without NPE")
     void storeCloseWakesBlockedWaitersAndGuardsPostCloseOperations(@TempDir Path dir) throws Exception {
         Clock clock = Clock.systemUTC();
         Path stateDir = dir.resolve("close-wake-state");
         DaemonStateStore store = DaemonStateStore.tryOpen(stateDir, json, clock, fs).orElseThrow();
+        try (java.util.concurrent.ExecutorService waiters = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+            java.util.concurrent.atomic.AtomicReference<Thread> claimThreadRef = new java.util.concurrent.atomic.AtomicReference<>();
+            java.util.concurrent.atomic.AtomicReference<Thread> pendingThreadRef = new java.util.concurrent.atomic.AtomicReference<>();
+            java.util.concurrent.CountDownLatch claimEntered = new java.util.concurrent.CountDownLatch(1);
+            java.util.concurrent.CountDownLatch pendingEntered = new java.util.concurrent.CountDownLatch(1);
+            java.util.concurrent.CompletableFuture<Optional<DaemonStateStore.NoticeEntry>> claimWaiter =
+                java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+                    claimThreadRef.set(Thread.currentThread());
+                    claimEntered.countDown();
+                    return store.claimNextWake("antigravity", 5_000L, 15_000L);
+                }, waiters);
+            java.util.concurrent.CompletableFuture<List<DaemonStateStore.NoticeEntry>> pendingWaiter =
+                java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+                    pendingThreadRef.set(Thread.currentThread());
+                    pendingEntered.countDown();
+                    return store.waitForPendingAfter("claude-code", SESSION_A, 0L, 15_000L);
+                }, waiters);
 
-        java.util.concurrent.CompletableFuture<Optional<DaemonStateStore.NoticeEntry>> claimWaiter =
-            java.util.concurrent.CompletableFuture.supplyAsync(() -> store.claimNextWake("antigravity", 5_000L, 15_000L));
-        java.util.concurrent.CompletableFuture<List<DaemonStateStore.NoticeEntry>> pendingWaiter =
-            java.util.concurrent.CompletableFuture.supplyAsync(() -> store.waitForPendingAfter("claude-code", SESSION_A, 0L, 15_000L));
+            assertThat(claimEntered.await(2, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            assertThat(pendingEntered.await(2, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            long waitDeadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(2);
+            while (System.nanoTime() < waitDeadline) {
+                Thread.State cs = claimThreadRef.get().getState();
+                Thread.State ps = pendingThreadRef.get().getState();
+                if ((cs == Thread.State.WAITING || cs == Thread.State.TIMED_WAITING)
+                    && (ps == Thread.State.WAITING || ps == Thread.State.TIMED_WAITING)) {
+                    break;
+                }
+                java.util.concurrent.locks.LockSupport.parkNanos(java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(5L));
+            }
+            assertThat(claimThreadRef.get().getState()).isIn(Thread.State.WAITING, Thread.State.TIMED_WAITING);
+            assertThat(pendingThreadRef.get().getState()).isIn(Thread.State.WAITING, Thread.State.TIMED_WAITING);
+            long t0 = System.nanoTime();
+            store.close();
+            Optional<DaemonStateStore.NoticeEntry> claimRes = claimWaiter.get(2, java.util.concurrent.TimeUnit.SECONDS);
+            List<DaemonStateStore.NoticeEntry> pendingRes = pendingWaiter.get(2, java.util.concurrent.TimeUnit.SECONDS);
+            long elapsedMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - t0);
 
-        Thread.sleep(60L);
-        long t0 = System.nanoTime();
-        store.close();
-        Optional<DaemonStateStore.NoticeEntry> claimRes = claimWaiter.get(2, java.util.concurrent.TimeUnit.SECONDS);
-        List<DaemonStateStore.NoticeEntry> pendingRes = pendingWaiter.get(2, java.util.concurrent.TimeUnit.SECONDS);
-        long elapsedMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - t0);
+            assertThat(claimRes).isEmpty();
+            assertThat(pendingRes).isEmpty();
+            assertThat(elapsedMs).isLessThan(1_000L);
 
-        assertThat(claimRes).isEmpty();
-        assertThat(pendingRes).isEmpty();
-        assertThat(elapsedMs).isLessThan(1_000L);
-
-        // Post-close calls return empty for readers and throw IllegalStateException (never NPE) for mutators
-        assertThat(store.claimNextWake("antigravity", 5_000L, 1_000L)).isEmpty();
-        assertThat(store.waitForPendingAfter("claude-code", SESSION_A, 0L, 1_000L)).isEmpty();
-        assertThat(store.releaseWakeLease("missing", 0L, "CLOSED")).isEmpty();
-        assertThat(store.reportWakeResult("missing", "REQUESTED", null)).isEmpty();
-        assertThatThrownBy(() -> store.registerWatch("prod", "codex", SESSION_A, OP_ID, null, "srv-1"))
-            .isInstanceOf(IllegalStateException.class);
-        assertThatThrownBy(() -> store.recordTerminalNotice("prod", "codex", SESSION_A, OP_ID, OP_KEY, "srv-1", "COMPLETED", 0))
-            .isInstanceOf(IllegalStateException.class);
-        assertThatThrownBy(() -> store.ack("codex", SESSION_A, "rcpt", "claim"))
-            .isInstanceOf(IllegalStateException.class);
-        // Post-close compactNow and repeated close are safe no-ops without NPE
-        store.compactNow();
-        store.close();
+            // Post-close calls return empty for readers and throw IllegalStateException (never NPE) for mutators
+            assertThat(store.claimNextWake("antigravity", 5_000L, 1_000L)).isEmpty();
+            assertThat(store.waitForPendingAfter("claude-code", SESSION_A, 0L, 1_000L)).isEmpty();
+            assertThat(store.releaseWakeLease("missing", 0L, "CLOSED")).isEmpty();
+            assertThat(store.reportWakeResult("missing", "REQUESTED", null)).isEmpty();
+            assertThatThrownBy(() -> store.registerWatch("prod", "codex", SESSION_A, OP_ID, null, "srv-1"))
+                .isInstanceOf(IllegalStateException.class);
+            assertThatThrownBy(() -> store.recordTerminalNotice("prod", "codex", SESSION_A, OP_ID, OP_KEY, "srv-1", "COMPLETED", 0))
+                .isInstanceOf(IllegalStateException.class);
+            assertThatThrownBy(() -> store.ack("codex", SESSION_A, "rcpt", "claim"))
+                .isInstanceOf(IllegalStateException.class);
+            // Post-close compactNow and repeated close are safe no-ops without NPE
+            store.compactNow();
+            store.close();
+        } finally {
+            store.close();
+        }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0455")
     @Test
     @DisplayName("DaemonIpcServer reaps 64 idle unauthenticated connections on read timeout and DaemonIpcClient bounds hung reads")
     void ipcServerReapsSlowlorisConnectionsAndClientBoundsHungReads(@TempDir Path dir) throws Exception {
         Path stateDir = dir.resolve("slowloris-state");
-        SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("slowloris-ipc-");
-        exec.setVirtualThreads(true);
+        SimpleAsyncTaskExecutor exec = newVirtualExecutor("slowloris-ipc-");
         try (DaemonIpcServer server = new DaemonIpcServer(
             stateDir,
             json,
             fs,
             exec,
-            req -> Map.of("ok", true, "pong", true),
+            _ -> Map.of("ok", true, "pong", true),
             200L
         )) {
             JsonNode ep = json.readTree(Files.readString(server.endpointFile(), StandardCharsets.UTF_8));
@@ -420,10 +502,17 @@ class DaemonStateStoreAndIpcTest {
                     sc.connect(addr);
                     idleSockets.add(sc);
                 }
-                // Wait just past the 200ms server read timeout so idle slots are forcibly reaped
-                Thread.sleep(350L);
+                // Wait until the 200ms server read timeout reaps idle slots and IPC responds again.
                 DaemonIpcClient client = new DaemonIpcClient(stateDir, json, fs);
-                Optional<JsonNode> status = client.send("status", Map.of());
+                Optional<JsonNode> status = Optional.empty();
+                long pollDeadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(3);
+                while (System.nanoTime() < pollDeadline) {
+                    status = client.send("status", Map.of());
+                    if (status.isPresent()) {
+                        break;
+                    }
+                    java.util.concurrent.locks.LockSupport.parkNanos(java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(25L));
+                }
                 assertThat(status).isPresent();
                 assertThat(status.orElseThrow().path("ok").asBoolean()).isTrue();
                 assertThat(status.orElseThrow().path("pong").asBoolean()).isTrue();
@@ -448,27 +537,30 @@ class DaemonStateStoreAndIpcTest {
                 hungDir.resolve("daemon.endpoint"),
                 "{\"transport\":\"loopback\",\"host\":\"127.0.0.1\",\"port\":" + port + ",\"nonce\":\"deadbeef\"}\n"
             );
-            java.util.concurrent.CompletableFuture<java.nio.channels.SocketChannel> accepted =
-                java.util.concurrent.CompletableFuture.supplyAsync(() -> {
-                    try {
-                        return silentServer.accept();
-                    } catch (java.io.IOException ex) {
-                        return null;
-                    }
-                });
-            DaemonIpcClient boundedClient = new DaemonIpcClient(hungDir, json, fs, 200L);
-            long t0 = System.nanoTime();
-            Optional<JsonNode> hungReply = boundedClient.send("status", Map.of());
-            long elapsedMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - t0);
-            assertThat(hungReply).isEmpty();
-            assertThat(elapsedMs).isLessThan(1_500L);
-            java.nio.channels.SocketChannel peer = accepted.get(1, java.util.concurrent.TimeUnit.SECONDS);
-            if (peer != null) {
-                peer.close();
+            try (java.util.concurrent.ExecutorService acceptExec = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+                java.util.concurrent.CompletableFuture<java.nio.channels.SocketChannel> accepted =
+                    java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+                        try {
+                            return silentServer.accept();
+                        } catch (java.io.IOException ex) {
+                            return null;
+                        }
+                    }, acceptExec);
+                DaemonIpcClient boundedClient = new DaemonIpcClient(hungDir, json, fs, 200L);
+                long t0 = System.nanoTime();
+                Optional<JsonNode> hungReply = boundedClient.send("status", Map.of());
+                long elapsedMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - t0);
+                assertThat(hungReply).isEmpty();
+                assertThat(elapsedMs).isLessThan(1_500L);
+                java.nio.channels.SocketChannel peer = accepted.get(1, java.util.concurrent.TimeUnit.SECONDS);
+                if (peer != null) {
+                    peer.close();
+                }
             }
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0456")
     @Test
     @DisplayName("DaemonIpcClient handles corrupt endpoint JSON, escaping AF_UNIX socket paths, and directory socket paths without throwing")
     void ipcClientHandlesCorruptEndpointAndEscapingUnixSocketPath(@TempDir Path dir) throws Exception {
@@ -477,29 +569,103 @@ class DaemonStateStoreAndIpcTest {
         DaemonIpcClient client = new DaemonIpcClient(stateDir, json, fs);
 
         // 1. Corrupt JSON -> Optional.empty() (no JacksonException propagation)
-        fs.writeAtomicFsync(stateDir.resolve("daemon.endpoint"), "{corrupt-json");
-        assertThat(client.send("status", Map.of())).isEmpty();
+        ch.qos.logback.classic.Logger ipcLogger =
+            (ch.qos.logback.classic.Logger) LoggerFactory.getLogger(DaemonIpcClient.class);
+        ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> appender =
+            new ch.qos.logback.core.read.ListAppender<>();
+        appender.start();
+        ipcLogger.addAppender(appender);
+        try {
+            // Normal missing endpoint -> empty without WARN diagnostic
+            Path missingDir = dir.resolve("missing-ep-state");
+            assertThat(new DaemonIpcClient(missingDir, json, fs).send("status", Map.of())).isEmpty();
+            assertThat(appender.list).noneMatch(e -> e.getLevel() == ch.qos.logback.classic.Level.WARN);
 
-        // 2. Non-object JSON array -> Optional.empty()
-        fs.writeAtomicFsync(stateDir.resolve("daemon.endpoint"), "[1,2,3]");
-        assertThat(client.send("status", Map.of())).isEmpty();
+            // Corrupt JSON containing a secret-like nonce -> WARN emitted without echoing the nonce
+            fs.writeAtomicFsync(stateDir.resolve("daemon.endpoint"), "{\"nonce\":\"SECRET_IPC_NONCE_42\",corrupt");
+            assertThat(client.send("status", Map.of())).isEmpty();
+            assertThat(appender.list)
+                .anyMatch(e -> e.getLevel() == ch.qos.logback.classic.Level.WARN
+                    && e.getFormattedMessage().contains("malformed")
+                    && !e.getFormattedMessage().contains("SECRET_IPC_NONCE_42"));
 
-        // 3. AF_UNIX socket path escaping stateDir -> rejected cleanly with Optional.empty()
-        Path outsideSock = dir.resolve("outside.sock");
-        fs.writeAtomicFsync(
-            stateDir.resolve("daemon.endpoint"),
-            "{\"transport\":\"unix\",\"path\":\"" + outsideSock.toString().replace("\\", "\\\\") + "\",\"nonce\":\"abc\"}\n"
-        );
-        assertThat(client.send("status", Map.of())).isEmpty();
+            // 2. Non-object JSON array -> Optional.empty() with WARN
+            appender.list.clear();
+            fs.writeAtomicFsync(stateDir.resolve("daemon.endpoint"), "[1,2,3]");
+            assertThat(client.send("status", Map.of())).isEmpty();
+            assertThat(appender.list).anyMatch(e -> e.getLevel() == ch.qos.logback.classic.Level.WARN);
+        } finally {
+            ipcLogger.detachAppender(appender);
+        }
 
-        // 4. AF_UNIX socket path pointing to a directory inside stateDir -> rejected cleanly
-        Path dirSock = stateDir.resolve("dir.sock");
-        Files.createDirectories(dirSock);
-        fs.writeAtomicFsync(
-            stateDir.resolve("daemon.endpoint"),
-            "{\"transport\":\"unix\",\"path\":\"" + dirSock.toString().replace("\\", "\\\\") + "\",\"nonce\":\"abc\"}\n"
-        );
-        assertThat(client.send("status", Map.of())).isEmpty();
+        // 3. All 5 security/format endpoint rejections log WARN (not just DEBUG) without echoing raw paths/secrets
+        ch.qos.logback.classic.Logger warnLogger =
+            (ch.qos.logback.classic.Logger) LoggerFactory.getLogger(DaemonIpcClient.class);
+        ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> warnAppender =
+            new ch.qos.logback.core.read.ListAppender<>();
+        warnAppender.start();
+        warnLogger.addAppender(warnAppender);
+        try {
+            // (a) Unsupported transport
+            warnAppender.list.clear();
+            fs.writeAtomicFsync(stateDir.resolve("daemon.endpoint"), "{\"transport\":\"bogus\",\"nonce\":\"SECRET_T_1\"}\n");
+            assertThat(client.send("status", Map.of())).isEmpty();
+            assertThat(warnAppender.list).anyMatch(e -> e.getLevel() == ch.qos.logback.classic.Level.WARN
+                && !e.getFormattedMessage().contains("SECRET_T_1"));
+
+            // (b) Missing unix socket path
+            warnAppender.list.clear();
+            fs.writeAtomicFsync(stateDir.resolve("daemon.endpoint"), "{\"transport\":\"unix\",\"path\":\"  \",\"nonce\":\"abc\"}\n");
+            assertThat(client.send("status", Map.of())).isEmpty();
+            assertThat(warnAppender.list).anyMatch(e -> e.getLevel() == ch.qos.logback.classic.Level.WARN);
+
+            // (c) AF_UNIX socket path escaping stateDir
+            warnAppender.list.clear();
+            Path outsideSock = dir.resolve("outside.sock");
+            fs.writeAtomicFsync(
+                stateDir.resolve("daemon.endpoint"),
+                "{\"transport\":\"unix\",\"path\":\"" + outsideSock.toString().replace("\\", "\\\\") + "\",\"nonce\":\"abc\"}\n"
+            );
+            assertThat(client.send("status", Map.of())).isEmpty();
+            assertThat(warnAppender.list).anyMatch(e -> e.getLevel() == ch.qos.logback.classic.Level.WARN
+                && !e.getFormattedMessage().contains("outside.sock"));
+
+            // (d) AF_UNIX socket path pointing to a directory or regular file inside stateDir
+            warnAppender.list.clear();
+            Path dirSock = stateDir.resolve("dir.sock");
+            Files.createDirectories(dirSock);
+            fs.writeAtomicFsync(
+                stateDir.resolve("daemon.endpoint"),
+                "{\"transport\":\"unix\",\"path\":\"" + dirSock.toString().replace("\\", "\\\\") + "\",\"nonce\":\"abc\"}\n"
+            );
+            assertThat(client.send("status", Map.of())).isEmpty();
+            assertThat(warnAppender.list).anyMatch(e -> e.getLevel() == ch.qos.logback.classic.Level.WARN);
+
+            warnAppender.list.clear();
+            Path regSock = Files.writeString(stateDir.resolve("reg.sock"), "not-a-socket", StandardCharsets.UTF_8);
+            fs.writeAtomicFsync(
+                stateDir.resolve("daemon.endpoint"),
+                "{\"transport\":\"unix\",\"path\":\"" + regSock.toString().replace("\\", "\\\\") + "\",\"nonce\":\"abc\"}\n"
+            );
+            assertThat(client.send("status", Map.of())).isEmpty();
+            assertThat(warnAppender.list).anyMatch(e -> e.getLevel() == ch.qos.logback.classic.Level.WARN);
+
+            // (e) Invalid loopback port
+            warnAppender.list.clear();
+            fs.writeAtomicFsync(stateDir.resolve("daemon.endpoint"), "{\"transport\":\"loopback\",\"port\":70000,\"nonce\":\"abc\"}\n");
+            assertThat(client.send("status", Map.of())).isEmpty();
+            assertThat(warnAppender.list).anyMatch(e -> e.getLevel() == ch.qos.logback.classic.Level.WARN);
+        } finally {
+            warnLogger.detachAppender(warnAppender);
+        }
+
+        // Oversized snapshot generation filename is ignored safely without throwing NumberFormatException
+        Path overflowSnapDir = dir.resolve("overflow-snap-state");
+        fs.ensureOwnerDirectory(overflowSnapDir);
+        fs.writeAtomicFsync(overflowSnapDir.resolve("state.99999999999999999999999999.snap"), "{}");
+        try (DaemonStateStore overflowStore = DaemonStateStore.tryOpen(overflowSnapDir, json, Clock.systemUTC(), fs).orElseThrow()) {
+            assertThat(overflowStore.currentSeq()).isZero();
+        }
 
         // 5. send(command, null) with null fields map and non-object JSON reply from peer -> Optional.empty()
         assertThat(client.send("status", null)).isEmpty();
@@ -512,19 +678,22 @@ class DaemonStateStoreAndIpcTest {
                 nonObjDir.resolve("daemon.endpoint"),
                 "{\"transport\":\"loopback\",\"host\":\"127.0.0.1\",\"port\":" + port + ",\"nonce\":\"abc\"}\n"
             );
-            java.util.concurrent.CompletableFuture<Void> responder = java.util.concurrent.CompletableFuture.runAsync(() -> {
-                try (java.nio.channels.SocketChannel peer = rawSrv.accept()) {
-                    DaemonIpcServer.readFrame(peer, 1_000L);
-                    DaemonIpcServer.writeFrame(peer, "[1,2,3]".getBytes(StandardCharsets.UTF_8), 1_000L);
-                } catch (java.io.IOException ex) {
-                    LOG.debug("Ignoring peer responder socket close failure during non-object reply test", ex);
-                }
-            });
-            assertThat(new DaemonIpcClient(nonObjDir, json, fs).send("status", null)).isEmpty();
-            responder.get(2, java.util.concurrent.TimeUnit.SECONDS);
+            try (java.util.concurrent.ExecutorService respExec = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+                java.util.concurrent.CompletableFuture<Void> responder = java.util.concurrent.CompletableFuture.runAsync(() -> {
+                    try (java.nio.channels.SocketChannel peer = rawSrv.accept()) {
+                        DaemonIpcServer.readFrame(peer, 1_000L);
+                        DaemonIpcServer.writeFrame(peer, "[1,2,3]".getBytes(StandardCharsets.UTF_8), 1_000L);
+                    } catch (java.io.IOException ex) {
+                        LOG.debug("Ignoring peer responder socket close failure during non-object reply test", ex);
+                    }
+                }, respExec);
+                assertThat(new DaemonIpcClient(nonObjDir, json, fs).send("status", null)).isEmpty();
+                responder.get(2, java.util.concurrent.TimeUnit.SECONDS);
+            }
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0457")
     @Test
     @DisplayName("DaemonStateStore covers duplicate watch no-op, missing updateWatchProgress, interrupted wait, invalid fields, truncated WAL, and corrupt timestamps")
     void storeExtraValidationTruncatedWalAndCorruptTimestamps(@TempDir Path dir) throws Exception {
@@ -539,8 +708,10 @@ class DaemonStateStoreAndIpcTest {
             .isInstanceOf(IllegalArgumentException.class);
 
         try (DaemonStateStore store = DaemonStateStore.tryOpen(stateDir, json, clock, fs).orElseThrow()) {
-            // Identical duplicate registerWatch returns existing entry unchanged; blank route defaults to "default"
-            DaemonStateStore.WatchEntry w1 = store.registerWatch("  ", "codex", SESSION_A, OP_ID, OP_KEY, "srv-1");
+            // Identical duplicate registerWatch returns existing entry unchanged; empty/null route defaults to "default", whitespace fails closed
+            assertThatThrownBy(() -> store.registerWatch("  ", "codex", SESSION_A, OP_ID, OP_KEY, "srv-1"))
+                .isInstanceOf(IllegalArgumentException.class);
+            DaemonStateStore.WatchEntry w1 = store.registerWatch("", "codex", SESSION_A, OP_ID, OP_KEY, "srv-1");
             assertThat(w1.routeName()).isEqualTo("default");
             DaemonStateStore.WatchEntry wDup = store.registerWatch(null, "codex", SESSION_A, OP_ID, OP_KEY, "srv-1");
             assertThat(wDup).isEqualTo(w1);
@@ -570,7 +741,7 @@ class DaemonStateStoreAndIpcTest {
                 assertThat(store.waitForPendingAfter("claude-code", SESSION_A, 0L, 500L)).isEmpty();
                 assertThat(Thread.currentThread().isInterrupted()).isTrue();
             } finally {
-                Thread.interrupted();
+                boolean _ = Thread.interrupted();
             }
         }
 
@@ -619,9 +790,9 @@ class DaemonStateStoreAndIpcTest {
             Path wal = truncDir.resolve("state.1.wal");
             try (FileChannel ch = FileChannel.open(wal, StandardOpenOption.WRITE, StandardOpenOption.APPEND)) {
                 if (kind == 0) {
-                    ch.write(ByteBuffer.wrap(new byte[]{0, 0, 1})); // truncated 3-byte header
+                    writeFully(ch, ByteBuffer.wrap(new byte[]{0, 0, 1})); // truncated 3-byte header
                 } else {
-                    ch.write(ByteBuffer.allocate(10).putInt(500).putInt(0).putShort((short) 0x7B7D).flip()); // truncated body
+                    writeFully(ch, ByteBuffer.allocate(10).putInt(500).putInt(0).putShort((short) 0x7B7D).flip()); // truncated body
                 }
                 ch.force(true);
             }
@@ -631,6 +802,7 @@ class DaemonStateStoreAndIpcTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0458")
     @Test
     @org.junit.jupiter.api.Tag("windows-only")
     @DisplayName("DaemonIpcClient rejects Windows NTFS junction stateDir cleanly without following reparse point")
@@ -653,12 +825,13 @@ class DaemonStateStoreAndIpcTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0459")
     @Test
     @DisplayName("DaemonIpcServer safely handles null IllegalArgumentException messages and WAL append recovers after I/O failure")
     void nullIpcErrorMessageAndWalRollback(@TempDir Path dir) throws Exception {
         Path ipcDir = dir.resolve("null-msg-ipc");
-        SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("test-ipc-null-");
-        try (DaemonIpcServer server = new DaemonIpcServer(ipcDir, json, fs, exec, req -> {
+        SimpleAsyncTaskExecutor exec = newVirtualExecutor("test-ipc-null-");
+        try (DaemonIpcServer server = new DaemonIpcServer(ipcDir, json, fs, exec, _ -> {
             throw new IllegalArgumentException((String) null);
         })) {
             assertThat(server.endpointFile()).isRegularFile();
@@ -678,17 +851,24 @@ class DaemonStateStoreAndIpcTest {
             store.registerWatch("prod", "codex", SESSION_A, OP_ID, null, "srv-1");
             sizeAfterFirst = Files.size(wal1);
             assertThat(sizeAfterFirst).isPositive();
-            FileChannel failingDelegate = new FailingFirstWriteFileChannel();
-            store.wrapWalChannelForTest(ch -> ((FailingFirstWriteFileChannel) failingDelegate).wrap(ch));
-            assertThatThrownBy(() -> store.registerWatch("prod", "codex", SESSION_B, "c".repeat(48), null, "srv-fail"))
-                .isInstanceOf(java.io.UncheckedIOException.class);
-            assertThat(Files.size(wal1)).isEqualTo(sizeAfterFirst);
-            DaemonStateStore.WatchEntry second = store.registerWatch("prod", "codex", SESSION_B, "b".repeat(48), null, "srv-2");
-            assertThat(second.requestId()).isEqualTo("b".repeat(48));
+            try (FailingFirstWriteFileChannel failingDelegate = new FailingFirstWriteFileChannel()) {
+                store.wrapWalChannelForTest(failingDelegate::wrap);
+                assertThatThrownBy(() -> store.registerWatch("prod", "codex", SESSION_B, "c".repeat(48), null, "srv-fail"))
+                    .isInstanceOf(java.io.UncheckedIOException.class);
+                assertThat(Files.size(wal1)).isEqualTo(sizeAfterFirst);
+                DaemonStateStore.WatchEntry second = store.registerWatch("prod", "codex", SESSION_B, "b".repeat(48), null, "srv-2");
+                assertThat(second.requestId()).isEqualTo("b".repeat(48));
+            }
         }
         try (DaemonStateStore reopenedAgain = DaemonStateStore.tryOpen(walDir, json, fixedClock, fs).orElseThrow()) {
             assertThat(reopenedAgain.activeWatches()).extracting(DaemonStateStore.WatchEntry::requestId)
                 .containsExactlyInAnyOrder(OP_ID, "b".repeat(48));
+        }
+    }
+
+    private static void writeFully(FileChannel ch, ByteBuffer buf) throws java.io.IOException {
+        while (buf.hasRemaining()) {
+            assertThat(ch.write(buf)).isPositive();
         }
     }
 
@@ -708,7 +888,12 @@ class DaemonStateStoreAndIpcTest {
             if (failNextWrite.compareAndSet(true, false)) {
                 byte[] partial = new byte[Math.min(4, src.remaining())];
                 src.get(partial);
-                delegate.write(ByteBuffer.wrap(partial));
+                ByteBuffer partialBuf = ByteBuffer.wrap(partial);
+                while (partialBuf.hasRemaining()) {
+                    if (delegate.write(partialBuf) <= 0) {
+                        throw new java.io.IOException("Expected partial WAL write progress");
+                    }
+                }
                 throw new java.io.IOException("Simulated mid-frame WAL write failure");
             }
             return delegate.write(src);
@@ -725,6 +910,10 @@ class DaemonStateStoreAndIpcTest {
         @Override public java.nio.MappedByteBuffer map(MapMode mode, long position, long size) throws java.io.IOException { return delegate.map(mode, position, size); }
         @Override public java.nio.channels.FileLock lock(long position, long size, boolean shared) throws java.io.IOException { return delegate.lock(position, size, shared); }
         @Override public java.nio.channels.FileLock tryLock(long position, long size, boolean shared) throws java.io.IOException { return delegate.tryLock(position, size, shared); }
-        @Override protected void implCloseChannel() throws java.io.IOException { delegate.close(); }
+        @Override protected void implCloseChannel() throws java.io.IOException {
+            if (delegate != null) {
+                delegate.close();
+            }
+        }
     }
 }

@@ -54,7 +54,10 @@ import io.github.jaeseongs95.opermand.domain.operation.StreamCapture;
 import io.github.jaeseongs95.opermand.domain.operation.TimeoutMs;
 import io.github.jaeseongs95.opermand.domain.operation.Truncation;
 import io.github.jaeseongs95.opermand.domain.redact.OutputRedactor;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class OpenOutputTest {
 
     private static final Instant NOW = Instant.parse("2026-11-17T00:00:00Z");
@@ -72,14 +75,15 @@ class OpenOutputTest {
     void setUp() {
         payloads = mock(OutputPayloadStore.class);
         manifests = mock(OutputManifestStore.class);
-        redactor = raw -> new io.github.jaeseongs95.opermand.domain.redact.RedactedText(raw);
+        redactor = io.github.jaeseongs95.opermand.domain.redact.RedactedText::new;
         json = JsonMapper.builder().build();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3988")
     @Test
     @DisplayName("accept spools stdout and stderr frames and returns SinkResult.Failed when payload spooling throws")
     void acceptHandlesStdoutStderrAndSpoolError() {
-        OpenOutput output = new OpenOutput(OUTPUT_ID, 1024L, payloads, manifests, redactor, json, DIGESTER, CLOCK);
+        OpenOutput output = new OpenOutput(OUTPUT_ID, 1024L, payloads, manifests, redactor, json, CLOCK);
 
         assertThat(output.accept(new StreamFrame(StreamKind.STDOUT, "out".getBytes(StandardCharsets.UTF_8))))
             .isInstanceOf(SinkResult.Accepted.class);
@@ -92,6 +96,7 @@ class OpenOutputTest {
         assertThat(failed).isInstanceOfSatisfying(SinkResult.Failed.class, f -> assertThat(f.cause()).isSameAs(ioBoom));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3989")
     @Test
     @DisplayName("finish records truncated stream metadata when either stdout or stderr was truncated")
     void finishRecordsTruncatedStreams() {
@@ -100,7 +105,7 @@ class OpenOutputTest {
             io.github.jaeseongs95.opermand.app.output.OutputFormat.TEXT, new FormatSpan(5, 5, DUMMY_DIGEST, List.of(DUMMY_DIGEST))));
         when(payloads.finish(eq(OUTPUT_ID), any(), any())).thenReturn(formats);
 
-        OpenOutput out1 = new OpenOutput(OUTPUT_ID, 4096L, payloads, manifests, redactor, json, DIGESTER, CLOCK);
+        OpenOutput out1 = new OpenOutput(OUTPUT_ID, 4096L, payloads, manifests, redactor, json, CLOCK);
         out1.accept(new StreamFrame(StreamKind.STDOUT, "hello".getBytes(StandardCharsets.UTF_8)));
         ExecutionOutcome truncatedStdout = outcome(RemoteState.EXITED, new ExecutionFailure.Unclassified(),
             new StreamCapture.Captured(5L, 5L, 5L, Truncation.TRUNCATED), new StreamCapture.Captured(0L, 0L, 0L, Truncation.COMPLETE));
@@ -111,7 +116,7 @@ class OpenOutputTest {
         assertThat(captor.getValue().truncation()).isEqualTo(StreamInfo.Truncation.TRUNCATED);
 
         OutputManifestStore manifests2 = mock(OutputManifestStore.class);
-        OpenOutput out2 = new OpenOutput(OUTPUT_ID, 4096L, payloads, manifests2, redactor, json, DIGESTER, CLOCK);
+        OpenOutput out2 = new OpenOutput(OUTPUT_ID, 4096L, payloads, manifests2, redactor, json, CLOCK);
         out2.accept(new StreamFrame(StreamKind.STDERR, "err".getBytes(StandardCharsets.UTF_8)));
         ExecutionOutcome truncatedStderr = outcome(RemoteState.EXITED, new ExecutionFailure.Unclassified(),
             new StreamCapture.Captured(0L, 0L, 0L, Truncation.COMPLETE), new StreamCapture.Captured(3L, 3L, 3L, Truncation.TRUNCATED));
@@ -122,12 +127,13 @@ class OpenOutputTest {
         assertThat(captor2.getValue().truncation()).isEqualTo(StreamInfo.Truncation.TRUNCATED);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3990")
     @Test
     @DisplayName("finish abandons output and classifies capture failure across NOT_DISPATCHED, EXITED, UNKNOWN, and already-classified outcomes when rendering exceeds reservation")
     void finishConvertsReservationOverflowIntoCaptureFailedAcrossRemoteStates() {
         when(payloads.retainedBytes(OUTPUT_ID)).thenReturn(42L);
 
-        OpenOutput tiny = new OpenOutput(OUTPUT_ID, 1L, payloads, manifests, redactor, json, DIGESTER, CLOCK);
+        OpenOutput tiny = new OpenOutput(OUTPUT_ID, 1L, payloads, manifests, redactor, json, CLOCK);
         tiny.accept(new StreamFrame(StreamKind.STDOUT, "too large for 1 byte".getBytes(StandardCharsets.UTF_8)));
 
         ExecutionOutcome notDispatched = tiny.finish(outcome(RemoteState.NOT_DISPATCHED, new ExecutionFailure.Unclassified(),
@@ -153,11 +159,12 @@ class OpenOutputTest {
         assertThat(keptFailure.failure()).isEqualTo(existing);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3991")
     @Test
     @DisplayName("abandon falls back to Unmeasured on RequestRefusedException and swallows manifest persistence errors")
     void abandonHandlesMeasurementRefusalAndManifestFailure() {
         when(payloads.retainedBytes(OUTPUT_ID)).thenThrow(new RequestRefusedException(RequestErrorCode.OPERATIONS_UNAVAILABLE));
-        OpenOutput output = new OpenOutput(OUTPUT_ID, 1024L, payloads, manifests, redactor, json, DIGESTER, CLOCK);
+        OpenOutput output = new OpenOutput(OUTPUT_ID, 1024L, payloads, manifests, redactor, json, CLOCK);
 
         output.abandon();
         verify(manifests).markUnavailable(eq(OUTPUT_ID), eq(NOW.plusSeconds(3600)), eq(new RetainedBytes.Unmeasured()));
@@ -166,6 +173,7 @@ class OpenOutputTest {
         output.abandon();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3992")
     @Test
     @DisplayName("accept enforces reservedBytes upper bound before unbounded heap growth and keeps streaming SHA-256 identical")
     void enforcesReservedBytesInAcceptAndComputesStreamingSha256() {
@@ -175,9 +183,10 @@ class OpenOutputTest {
         when(payloads.finish(eq(OUTPUT_ID), any(), any())).thenReturn(formats);
         when(payloads.retainedBytes(OUTPUT_ID)).thenReturn(0L);
 
-        OpenOutput capped = new OpenOutput(OUTPUT_ID, 4L, payloads, manifests, redactor, json, DIGESTER, CLOCK);
+        OpenOutput capped = new OpenOutput(OUTPUT_ID, 4L, payloads, manifests, redactor, json, CLOCK);
         assertThat(capped.accept(new StreamFrame(StreamKind.STDOUT, "abcdefgh".getBytes(StandardCharsets.UTF_8))))
-            .isInstanceOf(SinkResult.Failed.class);
+            .isInstanceOfSatisfying(SinkResult.Failed.class,
+                failed -> assertThat(failed.cause()).isNotNull());
         ExecutionOutcome out = capped.finish(outcome(RemoteState.EXITED, new ExecutionFailure.Unclassified(),
             new StreamCapture.NotCaptured(), new StreamCapture.NotCaptured()));
         assertThat(out.capture()).isEqualTo(CaptureState.FAILED);
@@ -185,7 +194,7 @@ class OpenOutputTest {
         byte[] part1 = "hello ".getBytes(StandardCharsets.UTF_8);
         byte[] part2 = "world".getBytes(StandardCharsets.UTF_8);
         byte[] whole = "hello world".getBytes(StandardCharsets.UTF_8);
-        OpenOutput normal = new OpenOutput(OUTPUT_ID, 4096L, payloads, manifests, redactor, json, DIGESTER, CLOCK);
+        OpenOutput normal = new OpenOutput(OUTPUT_ID, 4096L, payloads, manifests, redactor, json, CLOCK);
         normal.accept(new StreamFrame(StreamKind.STDOUT, part1));
         normal.accept(new StreamFrame(StreamKind.STDERR, part2));
         normal.finish(outcome(RemoteState.EXITED, new ExecutionFailure.Unclassified(),

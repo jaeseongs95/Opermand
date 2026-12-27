@@ -83,7 +83,7 @@ public sealed interface UploadResult permits UploadResult.Published, UploadResul
     }
 
     /**
-     * The upload did not get to write anything: the connection, the channel or the SFTP subsystem failed, the time ran out or the owner cancelled before the first
+     * The upload did not get to write anything: the connection, the channel or the SFTP subsystem failed, the time ran out or the owner canceled before the first
      * write. The target is unchanged.
      *
      * @param cause why

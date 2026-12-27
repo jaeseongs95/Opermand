@@ -1,11 +1,7 @@
 package io.github.jaeseongs95.opermand.server.config;
 
 import java.net.URI;
-import java.nio.ByteBuffer;
-import java.nio.CharBuffer;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
-import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -61,7 +57,7 @@ public record BridgeProperties(
 
     public static final int MIN_TOKEN_LENGTH = 16;
 
-    private static final Pattern ORIGIN_PATTERN = Pattern.compile("^https://(?:\\[[0-9a-f:]+\\]|[a-z0-9._-]+)(?::[1-9][0-9]{0,4})?$");
+    private static final Pattern ORIGIN_PATTERN = Pattern.compile("^https://(?:\\[[0-9a-f:]+]|[a-z0-9._-]+)(?::([1-9][0-9]{0,4}))?$");
     private static final Pattern VAULT_MOUNT_PATTERN = Pattern.compile("^[A-Za-z0-9._-]+$");
     private static final Pattern AGENT_ID_PATTERN = Pattern.compile("^[A-Za-z0-9._-]{1,64}$");
     private static final int MAX_ORIGIN_BYTES = 4096;
@@ -149,8 +145,13 @@ public record BridgeProperties(
             session = session != null ? session : new Session();
             oauth = oauth != null ? oauth : new AdminOAuth();
             if (!origin.isEmpty()) {
-                if (origin.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > MAX_ORIGIN_BYTES || !ORIGIN_PATTERN.matcher(origin).matches()) {
+                java.util.regex.Matcher originMatcher = ORIGIN_PATTERN.matcher(origin);
+                if (origin.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > MAX_ORIGIN_BYTES || !originMatcher.matches()) {
                     throw new IllegalArgumentException("BRIDGE_ADMIN_ORIGIN must be a valid https origin");
+                }
+                String portGroup = originMatcher.group(1);
+                if (portGroup != null && Integer.parseInt(portGroup) > 65535) {
+                    throw new IllegalArgumentException("BRIDGE_ADMIN_ORIGIN port must be between 1 and 65535");
                 }
             }
         }
@@ -451,8 +452,8 @@ public record BridgeProperties(
     public record Source(@DefaultValue("") String url) {
         public Source {
             url = url != null ? url : "";
-            if (!url.isEmpty() && !url.startsWith("https://")) {
-                throw new IllegalArgumentException("BRIDGE_SOURCE_URL must use https:// when specified");
+            if (!url.isEmpty()) {
+                validateHttpsUrl("BRIDGE_SOURCE_URL", url);
             }
         }
     }
@@ -508,7 +509,7 @@ public record BridgeProperties(
             return;
         }
         for (SecretValue existing : seen) {
-            if (secretEquals(existing, candidate)) {
+            if (existing.constantTimeEquals(candidate)) {
                 throw new IllegalArgumentException("Configured bearer tokens must be distinct");
             }
         }
@@ -563,7 +564,7 @@ public record BridgeProperties(
         }
     }
 
-    private static void validateHttpsUrl(String key, String rawUrl) {
+    static void validateHttpsUrl(String key, String rawUrl) {
         URI uri;
         try {
             uri = URI.create(rawUrl);
@@ -577,7 +578,7 @@ public record BridgeProperties(
         }
     }
 
-    private static String trimSlashes(String value) {
+    public static String trimSlashes(String value) {
         int start = 0;
         int end = value.length();
         while (start < end && value.charAt(start) == '/') {
@@ -587,31 +588,6 @@ public record BridgeProperties(
             end--;
         }
         return value.substring(start, end);
-    }
-
-    private static boolean secretEquals(SecretValue first, SecretValue second) {
-        char[] c1 = first.reveal();
-        char[] c2 = second.reveal();
-        try {
-            byte[] b1 = encodeUtf8(c1);
-            byte[] b2 = encodeUtf8(c2);
-            try {
-                return MessageDigest.isEqual(b1, b2);
-            } finally {
-                Arrays.fill(b1, (byte) 0);
-                Arrays.fill(b2, (byte) 0);
-            }
-        } finally {
-            Arrays.fill(c1, '\0');
-            Arrays.fill(c2, '\0');
-        }
-    }
-
-    private static byte[] encodeUtf8(char[] chars) {
-        ByteBuffer buf = StandardCharsets.UTF_8.encode(CharBuffer.wrap(chars));
-        byte[] bytes = new byte[buf.remaining()];
-        buf.get(bytes);
-        return bytes;
     }
 
     /**

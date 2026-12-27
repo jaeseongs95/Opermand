@@ -3,6 +3,8 @@ package io.github.jaeseongs95.opermand.app.output;
 import java.util.Arrays;
 import java.util.Objects;
 
+import org.jspecify.annotations.NonNull;
+
 /** A piece of one stream. The payload store writes a frame as one byte of {@link StreamKind}, four bytes (big endian) of length and the data (2.x {@code .stream}). */
 public record StreamFrame(StreamKind kind, byte[] data) {
 
@@ -27,7 +29,7 @@ public record StreamFrame(StreamKind kind, byte[] data) {
     }
 
     @Override
-    public String toString() {
+    public @NonNull String toString() {
         return "StreamFrame[kind=" + kind + ", bytes=" + data.length + "]";
     }
 }

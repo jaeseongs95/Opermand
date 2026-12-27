@@ -5,13 +5,34 @@ SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 REPO_ROOT=$(CDPATH='' cd -- "$SCRIPT_DIR/../.." && pwd)
 GRADLE_PROPS="$REPO_ROOT/java/gradle.properties"
 
-VERSION="4.5.3"
+VERSION="4.5.4"
 if [ -f "$GRADLE_PROPS" ]; then
     PARSED_VERSION=$(sed -n 's/^version=//p' "$GRADLE_PROPS" | head -n 1 | tr -d '\r')
     if [ -n "$PARSED_VERSION" ]; then
         VERSION="$PARSED_VERSION"
     fi
 fi
+if ! sh "$REPO_ROOT/packaging/release/validate-semver.sh" "$VERSION"; then
+    echo "Error: invalid SemVer version '$VERSION' in $GRADLE_PROPS" >&2
+    exit 1
+fi
+
+# Use RPM native '~' for pre-releases so they sort strictly below the final release.
+# Map '.' -> '^' and '-' -> '.' within the pre-release segment so internal hyphens never collide
+# with dots (4.5.4-alpha-1 -> 4.5.4~alpha.1 vs 4.5.4-alpha.1 -> 4.5.4~alpha^1) and RPM vercmp
+# preserves SemVer precedence (a-b > a, alpha-beta.1 > alpha.1, alpha-1 > alpha.1).
+RPM_RELEASE="1"
+case "$VERSION" in
+    *-*)
+        RPM_CORE="${VERSION%%-*}"
+        RPM_PRE="${VERSION#*-}"
+        RPM_PRE_SAFE="$(printf '%s' "$RPM_PRE" | tr '.-' '^.')"
+        RPM_VERSION="${RPM_CORE}~${RPM_PRE_SAFE}"
+        ;;
+    *)
+        RPM_VERSION="$VERSION"
+        ;;
+esac
 
 OUT_DIR="${1:-$REPO_ROOT/build/packages}"
 JAR_PATH="${JAR_PATH:-}"
@@ -64,7 +85,8 @@ install -m 0644 "$SCRIPT_DIR/opermand.spec" "$RPM_TOPDIR/SPECS/opermand.spec"
 
 rpmbuild -bb \
     --define "_topdir $RPM_TOPDIR" \
-    --define "_opermand_version $VERSION" \
+    --define "_opermand_version $RPM_VERSION" \
+    --define "_opermand_release $RPM_RELEASE" \
     "$RPM_TOPDIR/SPECS/opermand.spec"
 
 mkdir -p "$OUT_DIR"

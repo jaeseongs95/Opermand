@@ -20,7 +20,7 @@ import java.sql.SQLException;
  */
 public record LegacyRow(String source, String id, String requestKey, String body, String problem) {
 
-    /** Reads the row the result set is on; the columns are, in order, the id, the request key (may be null) and the body. */
+    /** Reads the row the result set is on; the columns are, in order, the id, the request key (nullable) and the body. */
     public static LegacyRow read(String source, ResultSet rows) throws SQLException {
         String id = rows.getString(1);
         String requestKey = rows.getString(2);

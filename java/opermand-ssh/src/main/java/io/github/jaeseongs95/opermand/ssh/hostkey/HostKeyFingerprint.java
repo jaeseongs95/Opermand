@@ -5,6 +5,7 @@ import java.util.Base64;
 import java.util.Objects;
 
 import org.apache.sshd.common.util.buffer.ByteArrayBuffer;
+import org.jspecify.annotations.NonNull;
 
 import io.github.jaeseongs95.opermand.domain.id.StreamDigest;
 
@@ -39,7 +40,7 @@ public record HostKeyFingerprint(String text) {
     }
 
     @Override
-    public String toString() {
+    public @NonNull String toString() {
         return text;
     }
 }

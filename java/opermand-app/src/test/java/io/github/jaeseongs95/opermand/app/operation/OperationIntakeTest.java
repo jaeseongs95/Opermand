@@ -5,7 +5,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doNothing;
-import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -15,6 +14,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.Optional;
 
+import org.jspecify.annotations.NonNull;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -75,7 +75,10 @@ import io.github.jaeseongs95.opermand.domain.target.TtyMode;
 import io.github.jaeseongs95.opermand.domain.target.WindowsRuntime;
 import io.github.jaeseongs95.opermand.domain.text.CommandText;
 import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class OperationIntakeTest {
 
     private static final Instant NOW = Instant.parse("2026-11-17T00:00:00Z");
@@ -135,6 +138,7 @@ class OperationIntakeTest {
             ConcurrencyLimits.defaults(), gate, audit, outcomes, writes, attachments, IntakeRateLimiter.unlimited(CLOCK), CLOCK, noOpTxManager());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4051")
     @Test
     @DisplayName("14-arg constructor delegates cleanly and submits an operation")
     void fourteenArgConstructorSubmitsOperation() {
@@ -152,6 +156,7 @@ class OperationIntakeTest {
         verify(writes).announce(pending);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4052")
     @Test
     @DisplayName("submit ends audit lines and attaches suppressed exception when prepareInput fails and NOT_STORED audit also fails")
     void submitHandlesPrepareInputFailureAndNotStoredAuditFailure() {
@@ -171,6 +176,7 @@ class OperationIntakeTest {
             .satisfies(ex -> assertThat(ex.getSuppressed()).containsExactly(auditFail));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4053")
     @Test
     @DisplayName("submit handles DuplicateKeyException by resolving absent winner, contract conflict, and idempotent matching winner")
     void submitHandlesDuplicateKeyExceptionResolutionPaths() {
@@ -223,16 +229,16 @@ class OperationIntakeTest {
     private static PlatformTransactionManager noOpTxManager() {
         return new PlatformTransactionManager() {
             @Override
-            public TransactionStatus getTransaction(TransactionDefinition definition) {
+            public @NonNull TransactionStatus getTransaction(TransactionDefinition definition) {
                 return new SimpleTransactionStatus();
             }
 
             @Override
-            public void commit(TransactionStatus status) {
+            public void commit(@NonNull TransactionStatus status) {
             }
 
             @Override
-            public void rollback(TransactionStatus status) {
+            public void rollback(@NonNull TransactionStatus status) {
             }
         };
     }

@@ -9,8 +9,6 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.function.Supplier;
 
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionOperations;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -30,7 +28,6 @@ import io.github.jaeseongs95.opermand.domain.operation.OperationState;
  * Looking at an operation and cancelling it (2.x {@code operations.mjs}, cases B-234, B-240 to B-242, B-193, B-194). Both re-check the target revision: an operation is
  * bound to the revision it was approved for, and a target that changed since is {@code TARGET_REVISION_CONFLICT}, before and after a wait.
  */
-@Service
 public class OperationsService {
 
     private final OperationJournal journal;
@@ -42,7 +39,6 @@ public class OperationsService {
     private final Clock clock;
     private final TransactionOperations readTx;
 
-    @Autowired
     public OperationsService(OperationJournal journal, CurrentTargets targets, ChangeWaiters waiters, RunningExecutions running, OperationWrites writes,
                              OutcomeAudit outcomes, Clock clock, PlatformTransactionManager transactionManager) {
         this(journal, targets, waiters, running, writes, outcomes, clock, readOnly(transactionManager));
@@ -73,7 +69,7 @@ public class OperationsService {
 
     /**
      * The operation, after it waited up to {@code wait} for a change (no wait at all for a zero wait or a terminal operation). A running operation is returned as it
-     * is, never waited for to its end by default (B-242). A caller that stops waiting ({@code cancel}) ends only its wait: the operation is not cancelled (B-193).
+     * is, never waited for to its end by default (B-242). A caller that stops waiting ({@code cancel}) ends only its wait: the operation is not canceled (B-193).
      */
     public CompletionStage<Observation> observe(OperationId id, Duration wait, CancelToken cancel) {
         Operation first = require(id);
@@ -103,7 +99,7 @@ public class OperationsService {
             pending.cancel(false);
             return CompletableFuture.completedStage(observed(again, seen));
         }
-        return pending.thenApply(result -> observed(require(id), seen));
+        return pending.thenApply(_ -> observed(require(id), seen));
     }
 
     /**
@@ -134,7 +130,7 @@ public class OperationsService {
     }
 
     /**
-     * Cancels the operation itself (no replacement is submitted, B-241): before dispatch it is cancelled at once, while it runs it becomes {@code TERMINATING} and the
+     * Cancels the operation itself (no replacement is submitted, B-241): before dispatch it is canceled at once, while it runs it becomes {@code TERMINATING} and the
      * running execution is asked to stop; the stop is not confirmed until the executor settles (B-194). An operation that already ended is returned unchanged.
      */
     public Operation cancel(OperationId id) {
@@ -181,7 +177,7 @@ public class OperationsService {
     }
 
     private Operation require(OperationId id) {
-        Supplier<Optional<Operation>> fetched = Objects.requireNonNull(readTx.execute(status -> journal.fetch(id)), "fetched");
+        Supplier<Optional<Operation>> fetched = Objects.requireNonNull(readTx.execute(_ -> journal.fetch(id)), "fetched");
         return fetched.get().orElseThrow(() -> new RequestRefusedException(RequestErrorCode.OPERATION_NOT_FOUND));
     }
 }

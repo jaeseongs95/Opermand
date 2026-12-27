@@ -3,21 +3,38 @@ package io.github.jaeseongs95.opermand.ssh.platform;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 
+import io.github.jaeseongs95.opermand.domain.command.ApprovalSubject;
 import io.github.jaeseongs95.opermand.domain.command.CommandLineAnalysis;
+import io.github.jaeseongs95.opermand.domain.command.CommandNames;
 import io.github.jaeseongs95.opermand.domain.command.Completeness;
 import io.github.jaeseongs95.opermand.domain.command.NormalizedName;
+import io.github.jaeseongs95.opermand.domain.command.RuleApprovalPolicy;
+import io.github.jaeseongs95.opermand.domain.command.RuleLookup;
+import io.github.jaeseongs95.opermand.domain.command.SourceContract;
 import io.github.jaeseongs95.opermand.domain.command.SudoUse;
+import io.github.jaeseongs95.opermand.domain.command.TargetRule;
+import io.github.jaeseongs95.opermand.domain.command.WindowsPolicyName;
+import io.github.jaeseongs95.opermand.domain.id.TargetId;
+import io.github.jaeseongs95.opermand.domain.operation.DecisionReason;
+import io.github.jaeseongs95.opermand.domain.target.ProfileAlias;
+import io.github.jaeseongs95.opermand.domain.target.TargetConnection;
+import io.github.jaeseongs95.opermand.domain.target.TargetOs;
+import io.github.jaeseongs95.opermand.domain.target.Toggle;
 import io.github.jaeseongs95.opermand.domain.text.CommandText;
 import java.util.List;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * The PowerShell command-line name grammar, against the cases of 2.x test/windows-command-line.test.mjs and test/multiline-commands.test.mjs. The checks of
- * {@code CommandLineGrammarContract} are written out here (the contract class is not on the classpath of this module's tests): a complete line names its programs
+ * grammar contract checks are written out here: a complete line names its programs
  * and every name is a comparison key, an unknown construct is incomplete and not an exception, the answer depends on the text only, and a name is accepted or
  * refused as an answer.
  */
+@VeridgerKind("SEC")
 class WindowsCommandLineGrammarTest {
 
     private static final CommandLineAnalysis NOTHING_KNOWN = new CommandLineAnalysis(List.of(), Completeness.INCOMPLETE, SudoUse.NO_SUDO);
@@ -51,8 +68,9 @@ class WindowsCommandLineGrammarTest {
         }
     }
 
-    // ---- the checks of CommandLineGrammarContract ----
+    // ---- the grammar contract checks ----
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0737")
     @Test
     @DisplayName("grammar contract: a complete line names at least one program and every name is a comparison key")
     void completeLinesNameTheirPrograms() {
@@ -68,6 +86,7 @@ class WindowsCommandLineGrammarTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0738")
     @Test
     @DisplayName("grammar contract: what the grammar does not know is incomplete, not an exception, and the line is left to the full evaluation")
     void unsupportedLinesAreIncomplete() {
@@ -78,6 +97,7 @@ class WindowsCommandLineGrammarTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0739")
     @Test
     @DisplayName("grammar contract: the answer depends on the command text only")
     void theAnswerIsDeterministic() {
@@ -91,6 +111,7 @@ class WindowsCommandLineGrammarTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0740")
     @Test
     @DisplayName("grammar contract: a name is accepted or refused as an answer; a refusal is not an exception")
     void namesAreAcceptedOrRefused() {
@@ -98,11 +119,12 @@ class WindowsCommandLineGrammarTest {
             assertThat(grammar.normalize(name)).as(name).isInstanceOf(NormalizedName.Accepted.class);
         }
         for (String name : List.of("", "ls", "Get-Date", " git.exe", "git.exe ", "C:\\a:stream.exe", "C:\\" + "가".repeat(171) + ".exe", "C:\\a\\..\\whoami.exe",
-            "whoami\u2019.exe")) {
+            "whoami" + (char) 0x2019 + ".exe")) {
             assertThat(grammar.normalize(name)).as(name).isInstanceOf(NormalizedName.Rejected.class);
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0741")
     @Test
     @DisplayName("grammar contract: the grammar states the operating system whose shell it reads (platform windows)")
     void thePlatformIsStated() {
@@ -111,6 +133,7 @@ class WindowsCommandLineGrammarTest {
 
     // ---- 2.x cases ----
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0742")
     @Test
     @DisplayName("a static whole-line name is recognised and its case is normalised (6 inputs of windows-command-line.test.mjs:245)")
     void staticNamesAreRecognisedAndCaseFolded() {
@@ -125,6 +148,7 @@ class WindowsCommandLineGrammarTest {
         assertReadsCompletely(cases);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0743")
     @Test
     @DisplayName("windowsPolicyName gives the comparison key of a path and of a module-qualified name")
     void policyNamesAreNormalised() {
@@ -134,6 +158,7 @@ class WindowsCommandLineGrammarTest {
             accepted -> assertThat(accepted.name().key()).isEqualTo("microsoft.powershell.utility\\get-date"));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0744")
     @Test
     @DisplayName("the order of the names is the order they are found in and a repeated name (any case) is listed once")
     void namesKeepInsertionOrderWithoutDuplicates() {
@@ -148,6 +173,7 @@ class WindowsCommandLineGrammarTest {
             reads("Microsoft.PowerShell.Utility\\Get-Date", "microsoft.powershell.utility\\get-date")));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0745")
     @Test
     @DisplayName("PowerShell never uses sudo, and a line that names sudo is not a name of this grammar")
     void sudoIsNeverUsed() {
@@ -157,6 +183,7 @@ class WindowsCommandLineGrammarTest {
         assertThat(analysis.sudo()).isEqualTo(SudoUse.NO_SUDO);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0746")
     @Test
     @DisplayName("an incomplete or risky construct gives up the name approval (21 inputs of windows-command-line.test.mjs:245)")
     void incompleteOrRiskyConstructsAreIncomplete() {
@@ -167,6 +194,7 @@ class WindowsCommandLineGrammarTest {
         assertIncomplete(lines);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0747")
     @Test
     @DisplayName("more incomplete shapes: a dangling or doubled separator, an unclosed quote, a bare call operator, a TAB (a control character)")
     void moreIncompleteShapes() {
@@ -177,6 +205,7 @@ class WindowsCommandLineGrammarTest {
         assertThat(found.names()).containsExactly("whoami.exe");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0748")
     @Test
     @DisplayName("text that is not a policy name is refused as an answer (the non-null names of windows-command-line.test.mjs:245)")
     void invalidPolicyNamesAreRefused() {
@@ -185,13 +214,14 @@ class WindowsCommandLineGrammarTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0749")
     @Test
     @DisplayName("a PowerShell Unicode quote anywhere gives up the whole name approval: no name, incomplete, no sudo (7 shapes x 7 quotes)")
     void curvedQuotesGiveUpEverything() {
-        CommandLineAnalysis attack = analyze("whoami.exe 'ok\u2019; calc.exe; #'");
+        CommandLineAnalysis attack = analyze("whoami.exe 'ok" + (char) 0x2019 + "; calc.exe; #'");
         assertThat(attack).isEqualTo(NOTHING_KNOWN);
         int shapes = 0;
-        for (String quote : List.of("\u2018", "\u2019", "\u201a", "\u201b", "\u201c", "\u201d", "\u201e")) {
+        for (String quote : List.of(Character.toString(0x2018), Character.toString(0x2019), Character.toString(0x201a), Character.toString(0x201b), Character.toString(0x201c), Character.toString(0x201d), Character.toString(0x201e))) {
             List<String> lines = List.of(quote + "whoami.exe" + quote, "C:/dir" + quote + "/tool.exe", "& 'C:/dir" + quote + "/tool.exe'", "whoami.exe bare" + quote + "argument",
                 "whoami.exe " + quote + "argument" + quote, "whoami.exe 'mixed" + quote + "; calc.exe; #'", "whoami.exe \"mixed" + quote + "; calc.exe; #\"");
             assertThat(lines).hasSize(7);
@@ -203,16 +233,18 @@ class WindowsCommandLineGrammarTest {
         assertThat(shapes).isEqualTo(49);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0750")
     @Test
     @DisplayName("a name with a PowerShell Unicode quote is refused as a policy name (3 shapes x 7 quotes)")
     void policyNamesWithCurvedQuotesAreRefused() {
-        for (String quote : List.of("\u2018", "\u2019", "\u201a", "\u201b", "\u201c", "\u201d", "\u201e")) {
+        for (String quote : List.of(Character.toString(0x2018), Character.toString(0x2019), Character.toString(0x201a), Character.toString(0x201b), Character.toString(0x201c), Character.toString(0x201d), Character.toString(0x201e))) {
             for (String name : List.of("whoami" + quote + ".exe", "C:/dir" + quote + "/tool.exe", "C:/dir/tool" + quote + ".exe")) {
                 assertThat(grammar.normalize(name)).as(name).isInstanceOf(NormalizedName.Rejected.class);
             }
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0751")
     @Test
     @DisplayName("a line with plain quotes is still read: two names")
     void plainQuotesAreStillRead() {
@@ -222,6 +254,7 @@ class WindowsCommandLineGrammarTest {
         assertThat(analysis.usesSudo()).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0752")
     @Test
     @DisplayName("a multiline command never gives a partial name approval (3 PowerShell programs and 3 more lines of multiline-commands.test.mjs:105)")
     void multilineCommandsAreIncomplete() {
@@ -239,6 +272,7 @@ class WindowsCommandLineGrammarTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0753")
     @Test
     @DisplayName("dangerous PowerShell cmdlets, shell exec flags, and file-writing tool flags fail closed as INCOMPLETE")
     void dangerousCmdletsAndFlagsAreIncomplete() {
@@ -309,9 +343,9 @@ class WindowsCommandLineGrammarTest {
             "certutil.exe -decode in.b64 out.bin",
             "certutil.exe /decodehex in.hex out.bin",
             "certutil.exe /f -decode in out",
-            "Microsoft.PowerShell.Utility\\Invoke-WebRequest https://example.com \u2013OutFile C:\\temp\\x.txt",
-            "Microsoft.PowerShell.Utility\\Invoke-WebRequest https://example.com \u2014OutFile C:\\temp\\x.txt",
-            "Microsoft.PowerShell.Utility\\Invoke-WebRequest https://example.com \u2015OutFile C:\\temp\\x.txt",
+            "Microsoft.PowerShell.Utility\\Invoke-WebRequest https://example.com " + (char) 0x2013 + "OutFile C:\\temp\\x.txt",
+            "Microsoft.PowerShell.Utility\\Invoke-WebRequest https://example.com " + (char) 0x2014 + "OutFile C:\\temp\\x.txt",
+            "Microsoft.PowerShell.Utility\\Invoke-WebRequest https://example.com " + (char) 0x2015 + "OutFile C:\\temp\\x.txt",
             "git.exe --config=core.pager=cmd.exe status",
             "git.exe -u all status",
             "git.exe diff --ext",
@@ -611,6 +645,7 @@ class WindowsCommandLineGrammarTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0754")
     @Test
     @DisplayName("Windows UNC/file-URI slash pairs, glued short-option UNC, semicolon PSDrive lists, Invoke-WebRequest provider values, and drive/ADS specs fail closed")
     void windowsUncFileUriProviderAndDriveBoundaries() {
@@ -642,7 +677,117 @@ class WindowsCommandLineGrammarTest {
             reads("findstr.exe /D: foo a.txt", "findstr.exe"),
             reads("Microsoft.PowerShell.Management\\Test-Path ''", "microsoft.powershell.management\\test-path"),
             reads("Microsoft.PowerShell.Management\\Test-Path ';C:\\temp;'", "microsoft.powershell.management\\test-path"),
-            reads("tar.exe -tfC:\\pkg\\a.tgz", "tar.exe")
+            reads("tar.exe -tfC:\\pkg\\a.tgz", "tar.exe"),
+            reads("tar.exe --version", "tar.exe"),
+            reads("tar.exe --help", "tar.exe"),
+            reads("tar.exe -tzvf C:\\pkg\\a.tgz", "tar.exe")
         ));
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0755")
+    @Test
+    @DisplayName("Windows tar.exe requires explicit read-only mode and rejects cross-implementation short flags so bsdtar flags cannot bypass COMMAND_SET")
+    void windowsTarStrictReadOnlyAllowlistBlocksBsdtarFlagArityBypass() {
+        RuleApprovalPolicy policy = new RuleApprovalPolicy();
+        TargetRule rule = new TargetRule(
+            new TargetId("win"), TargetConnection.of("a".repeat(64)), new ProfileAlias("writer"), TargetOs.WINDOWS,
+            new CommandNames(List.of(new WindowsPolicyName("tar.exe"))), CommandNames.none(),
+            Toggle.OFF, Toggle.OFF, Toggle.OFF, Toggle.OFF, SourceContract.NONE
+        );
+        RuleLookup lookup = new RuleLookup.Rule(rule);
+
+        for (String unsafeTar : List.of(
+            "tar.exe -L -c -L --use-compress-program=whoami.exe -f C:\\temp\\rce.tar -C C:\\temp src.txt",
+            "tar.exe -H -c -H --use-compress-program=whoami.exe -f C:\\temp\\rce.tar -C C:\\temp src.txt",
+            "tar.exe -Lcf C:\\temp\\victim.txt -C C:\\temp src.txt",
+            "tar.exe -Hcf C:\\temp\\victim.txt -C C:\\temp src.txt",
+            "tar.exe -L --create -f C:\\temp\\victim.txt -C C:\\temp src.txt",
+            "tar.exe -L -r -f C:\\temp\\victim.txt -C C:\\temp src.txt",
+            "tar.exe -L -u -f C:\\temp\\victim.txt -C C:\\temp src.txt",
+            "tar.exe -b -c -f C:\\temp\\victim.txt -C C:\\temp src.txt",
+            "tar.exe -bcf 20 C:\\temp\\victim.txt -C C:\\temp src.txt",
+            "tar.exe -Ccf C:\\temp\\victim.txt src.txt",
+            "tar.exe Lcf C:\\temp\\victim.txt src.txt",
+            "tar.exe -f C:\\temp\\a.tar",
+            "tar.exe -t -C",
+            "tar.exe -t -f",
+            "tar.exe -tL -f C:\\temp\\a.tar",
+            "tar.exe -tH -f C:\\temp\\a.tar"
+        )) {
+            CommandText text = new CommandText(unsafeTar);
+            CommandLineAnalysis analysis = grammar.analyze(text);
+            assertThat(analysis.isComplete()).as(unsafeTar).isFalse();
+            assertThat(rule.approves(analysis)).as(unsafeTar).isFalse();
+            assertThat(policy.decideCommand(lookup, new ApprovalSubject.ShellCommand(text, analysis), false, false))
+                .as(unsafeTar)
+                .isEqualTo(DecisionReason.NO_MATCHING_RULE);
+        }
+
+        CommandText safeTar = new CommandText("tar.exe -tf C:\\temp\\a.tar");
+        CommandLineAnalysis safeAnalysis = grammar.analyze(safeTar);
+        assertThat(safeAnalysis.isComplete()).isTrue();
+        assertThat(policy.decideCommand(lookup, new ApprovalSubject.ShellCommand(safeTar, safeAnalysis), false, false))
+            .isEqualTo(DecisionReason.COMMAND_SET);
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0756")
+    @Test
+    @DisplayName("Windows ported utilities and PowerShell cmdlets prevent option-value and quoted -- desync bypasses")
+    void windowsUtilitiesAndCmdletsBlockOptionArityAndQuotedDoubleDashDesync() {
+        RuleApprovalPolicy policy = new RuleApprovalPolicy();
+        CommandNames approved = new CommandNames(Stream.of(
+            "awk.exe", "gawk.exe", "mawk.exe", "nawk.exe", "git.exe", "sort.exe", "sed.exe",
+            "Microsoft.PowerShell.Management\\Get-Service",
+            "Microsoft.PowerShell.Utility\\Invoke-WebRequest"
+        ).map(name -> (io.github.jaeseongs95.opermand.domain.command.PolicyName) new WindowsPolicyName(name)).toList());
+        TargetRule rule = new TargetRule(
+            new TargetId("win"), TargetConnection.of("a".repeat(64)), new ProfileAlias("writer"), TargetOs.WINDOWS,
+            approved, CommandNames.none(), Toggle.OFF, Toggle.OFF, Toggle.OFF, Toggle.OFF, SourceContract.NONE
+        );
+        RuleLookup lookup = new RuleLookup.Rule(rule);
+
+        List<String> blocked = List.of(
+            "awk.exe -F -- -f C:\\temp\\evil.awk C:\\temp\\in.txt",
+            "gawk.exe --field-separator -- -oC:\\temp\\pwn.txt '{ print 1 }' C:\\temp\\in.txt",
+            "gawk.exe --assign -- -f C:\\temp\\evil.awk C:\\temp\\in.txt",
+            "mawk.exe -F -- -f C:\\temp\\evil.awk C:\\temp\\in.txt",
+            "nawk.exe -v -- -f C:\\temp\\evil.awk C:\\temp\\in.txt",
+            "git.exe for-each-ref --format -- --help",
+            "git.exe for-each-ref --count -- --help",
+            "git.exe log -n -- --help",
+            "sort.exe --key -- -o C:\\temp\\pwn.txt C:\\temp\\in.txt",
+            "sort.exe -t -- -o C:\\temp\\pwn.txt C:\\temp\\in.txt",
+            "sort.exe -rk -- -o C:\\temp\\pwn.txt C:\\temp\\in.txt",
+            "sort.exe --key /o C:\\temp\\pwn.txt C:\\temp\\in.txt",
+            "sed.exe -n 'p' -l",
+            "findstr.exe -k:v=\\\\server\\share",
+            "findstr.exe -k=v:\\\\server\\share",
+            "Microsoft.PowerShell.Management\\Get-Service -Name '--' -ComputerName localhost",
+            "Microsoft.PowerShell.Utility\\Invoke-WebRequest -UserAgent '--' -OutFile C:\\temp\\pwn.ps1 -Uri https://example.com",
+            "Microsoft.PowerShell.Utility\\Invoke-WebRequest '--' -Credential admin https://example.com"
+        );
+        for (String line : blocked) {
+            CommandText text = new CommandText(line);
+            CommandLineAnalysis analysis = grammar.analyze(text);
+            assertThat(analysis.isComplete()).as(line).isFalse();
+            assertThat(policy.decideCommand(lookup, new ApprovalSubject.ShellCommand(text, analysis), false, false))
+                .as(line)
+                .isEqualTo(DecisionReason.NO_MATCHING_RULE);
+        }
+
+        for (String safe : List.of(
+            "awk.exe -F ',' '{ print $1 }' C:\\temp\\in.txt",
+            "git.exe for-each-ref --format '%(refname)' --count 3",
+            "sort.exe -k '1,1' C:\\temp\\in.txt",
+            "Microsoft.PowerShell.Management\\Get-Service -Name '--'",
+            "Microsoft.PowerShell.Utility\\Invoke-WebRequest -Uri https://example.com -UserAgent probe"
+        )) {
+            CommandText text = new CommandText(safe);
+            CommandLineAnalysis analysis = grammar.analyze(text);
+            assertThat(analysis.isComplete()).as(safe).isTrue();
+            assertThat(policy.decideCommand(lookup, new ApprovalSubject.ShellCommand(text, analysis), false, false))
+                .as(safe)
+                .isEqualTo(DecisionReason.COMMAND_SET);
+        }
     }
 }

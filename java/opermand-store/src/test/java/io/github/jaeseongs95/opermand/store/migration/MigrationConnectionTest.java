@@ -12,31 +12,36 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import javax.sql.DataSource;
 
+import org.jspecify.annotations.NonNull;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.datasource.DelegatingDataSource;
 
 import io.github.jaeseongs95.opermand.store.migration.MigrationRunner.Phase;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * a run uses the one connection it opened. An error translator made from the data source ({@code new SQLErrorCodeSQLExceptionTranslator(dataSource)}) opens a connection
  * of its own to read the product name, which the runner has already read from its connection; the count of {@code getConnection()} shows whether that is so.
  */
+@VeridgerKind("MIG")
 class MigrationConnectionTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0216")
     @Test
     @DisplayName("a run that applies two scripts calls getConnection() once")
     void aRunOpensOneConnection() {
         AtomicInteger opened = new AtomicInteger();
         DataSource counting = new DelegatingDataSource(freshDatabase()) {
             @Override
-            public Connection getConnection() throws SQLException {
+            public @NonNull Connection getConnection() throws SQLException {
                 opened.incrementAndGet();
                 return super.getConnection();
             }
 
             @Override
-            public Connection getConnection(String username, String password) throws SQLException {
+            public @NonNull Connection getConnection(@NonNull String username, @NonNull String password) throws SQLException {
                 opened.incrementAndGet();
                 return super.getConnection(username, password);
             }

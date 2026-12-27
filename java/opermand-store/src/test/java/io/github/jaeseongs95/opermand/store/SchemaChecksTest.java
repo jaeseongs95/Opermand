@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.List;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -33,12 +34,15 @@ import io.github.jaeseongs95.opermand.domain.oauth.OAuthKeyState;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthRegistrationKind;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthRevocationReason;
 import io.github.jaeseongs95.opermand.domain.operation.RemoteState;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
- * S2-DB-02: the CHECK constraints of the enum columns. For each column the one value that the fixture holds is changed to a value that is in no list (rejected), and
- * for the columns that map one to one to a domain enum every constant of that enum is accepted, so a constant that was added to the enum and not to the CHECK is found
- * here. Primary key, foreign key and unique constraints are tested at the end.
+ * S2-DB-02: the CHECK constraints of the enum columns. For each column, the fixture's value is changed to an unlisted value, which must be rejected.
+ * For columns mapped one-to-one to a domain enum, every enum constant is tested and must be accepted.
+ * This catches any constant missing from the CHECK constraint. Primary key, foreign key, and unique constraints are tested at the end.
  */
+@VeridgerKind("INT")
 @StoreTest
 class SchemaChecksTest {
 
@@ -48,6 +52,14 @@ class SchemaChecksTest {
     private static final String ATT = "f".repeat(48);
     private static final String HEX = "0".repeat(64);
     private static final String STAMP = "TIMESTAMP '2026-11-12 00:00:00'";
+    private static final Pattern SAFE_IDENTIFIER = Pattern.compile("^[a-z][a-z0-9_]*$");
+
+    private static String requireSafeIdentifier(String identifier) {
+        if (identifier == null || !SAFE_IDENTIFIER.matcher(identifier).matches()) {
+            throw new IllegalArgumentException("Unsafe SQL identifier in schema test: " + identifier);
+        }
+        return identifier;
+    }
 
     private final JdbcTemplate jdbc;
     private final TestSavepoints savepoints;
@@ -125,10 +137,24 @@ class SchemaChecksTest {
             + " VALUES ('22222222-2222-4222-8222-222222222222', '" + HEX + "', 'oc_schema_1', 'https://client.example/cb', 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', 'https://mcp.example/mcp', 'mcp:tools', " + STAMP + ", " + STAMP + ")");
         jdbc.update("INSERT INTO oauth_refresh_token (token_hash, family_id, issued_at)"
             + " VALUES ('" + HEX + "', '11111111-1111-4111-8111-111111111111', " + STAMP + ")");
+        jdbc.update("INSERT INTO operation_reconciliation (operation_id, outcome, evidence_kind, confirmed_at, reconciled_by)"
+            + " VALUES ('" + OP + "', 'COMPLETED', 'OWNER_CONFIRMED', " + STAMP + ", 'OWNER')");
+        jdbc.update("INSERT INTO desktop_lease (session_id, operation_key, owner_id, input_digest, target_id, target_revision, backend, epoch, state, opened_at, expires_at, version)"
+            + " VALUES ('33333333-3333-4333-8333-333333333333', 'desk-op-00000001', 'owner', '" + HEX + "', 'alpha', '" + HEX + "', 'XVNC', 1, 'OPEN', " + STAMP + ", " + STAMP + ", 1)");
+        jdbc.update("INSERT INTO staged_remove (artifact_id, operation_key, input_digest, state)"
+            + " VALUES ('" + ARTIFACT + "', 'rm-op-0000000001', '" + HEX + "', 'RESERVED')");
+        jdbc.update("INSERT INTO operation_execution_timeline (operation_id, phase, occurred_at)"
+            + " VALUES ('" + OP + "', 'CONNECTED', " + STAMP + ")");
+        jdbc.update("INSERT INTO admin_session_family (family_id, principal_subject, auth_mode, config_fingerprint, csrf_token, client_family, client_hash, created_at, last_seen_at, auth_time, expires_at, revocation_reason)"
+            + " VALUES ('44444444-4444-4444-8444-444444444444', 'owner', 'token', '" + HEX + "', '" + HEX + "', 'Chrome', '" + HEX + "', " + STAMP + ", " + STAMP + ", " + STAMP + ", " + STAMP + ", 'LOGOUT')");
     }
 
     /** One enum column of the fixture: the table and the column. */
     record Column(String table, String column) {
+        Column {
+            requireSafeIdentifier(table);
+            requireSafeIdentifier(column);
+        }
     }
 
     static Stream<Column> enumColumns() {
@@ -162,18 +188,30 @@ class SchemaChecksTest {
             new Column("oauth_client", "reg_kind"),
             new Column("oauth_client", "auth_method"),
             new Column("oauth_token_family", "revocation_reason"),
-            new Column("oauth_signing_key", "key_state"));
+            new Column("oauth_signing_key", "key_state"),
+            new Column("operation_reconciliation", "outcome"),
+            new Column("desktop_lease", "backend"),
+            new Column("desktop_lease", "state"),
+            new Column("staged_remove", "state"),
+            new Column("operation_execution_timeline", "phase"),
+            new Column("admin_session_family", "auth_mode"),
+            new Column("admin_session_family", "revocation_reason"),
+            new Column("storage_budget", "scope"));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0538")
     @ParameterizedTest(name = "{0}")
     @MethodSource("enumColumns")
     @DisplayName("S2-DB-02: a value that is in no list is refused by the CHECK of every enum column, and the value of the fixture is accepted")
     void everyEnumColumnRefusesAnUnknownValue(Column column) {
-        assertThat(jdbc.update("UPDATE " + column.table() + " SET " + column.column() + " = " + column.column())).isGreaterThanOrEqualTo(1);
-        assertThatThrownBy(() -> inSavepoint("UPDATE " + column.table() + " SET " + column.column() + " = 'X'")).as(column.toString())
+        String table = requireSafeIdentifier(column.table());
+        String col = requireSafeIdentifier(column.column());
+        assertThat(jdbc.update("UPDATE " + table + " SET " + col + " = " + col)).isGreaterThanOrEqualTo(1);
+        assertThatThrownBy(() -> inSavepoint("UPDATE " + table + " SET " + col + " = 'X'")).as(column.toString())
             .isInstanceOf(DataIntegrityViolationException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0539")
     @Test
     @DisplayName("S2-DB-02: every constant of the domain enums that map to a column is accepted by that column's CHECK")
     void everyDomainConstantIsAccepted() {
@@ -206,6 +244,7 @@ class SchemaChecksTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0540")
     @Test
     @DisplayName("S2-DB-02: the dispatch reasons and stages of the domain are accepted by the columns of a refused result")
     void dispatchReasonsAndStagesAreAccepted() {
@@ -222,6 +261,7 @@ class SchemaChecksTest {
         assertThat(inserted).isEqualTo(DispatchReason.values().length * DispatchStage.values().length);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0541")
     @Test
     @DisplayName("S2-DB-02: ranges and shapes are enforced: a version below 1, a slot number below 1, a size over 64 MiB, a policy id other than 1")
     void rangesAndShapesAreEnforced() {
@@ -259,6 +299,7 @@ class SchemaChecksTest {
         acceptAll("audit_record", "subject_kind", List.of("OPERATION", "DEVICE", "TARGET", "OAUTH"));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0542")
     @Test
     @DisplayName("there is no accepted and no evaluating state: neither the operation nor its events can hold them, and every state of the domain is accepted")
     void noStateBeforeTheJudgement() {
@@ -272,6 +313,7 @@ class SchemaChecksTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0543")
     @Test
     @DisplayName("TC-D0122-01: every decision reason of the domain is accepted, and removed 2.x model-evaluation values are rejected")
     void everyDecisionReasonIsAccepted() {
@@ -298,6 +340,7 @@ class SchemaChecksTest {
             + " 'UNKNOWN', 'NO_EVIDENCE', '" + ATT + "')")).as("PLAN_EXPIRED").isInstanceOf(DataIntegrityViolationException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0544")
     @Test
     @DisplayName("S2-DB-02: keys are enforced: a second operation with the same request key, a second row for one slot, a child without its parent")
     void keysAreEnforced() {
@@ -314,6 +357,7 @@ class SchemaChecksTest {
         assertThatThrownBy(() -> inSavepoint("DELETE FROM operation")).as("an operation with rows below it cannot be deleted").isInstanceOf(DataIntegrityViolationException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0545")
     @Test
     @DisplayName("OAuth schema non-enum CHECK, UNIQUE, FK constraints and V22 first_authorized_at and consent audit actions are enforced")
     void oauthNonEnumConstraintsAndV22ColumnsAreEnforced() {
@@ -395,10 +439,12 @@ class SchemaChecksTest {
     }
 
     private void acceptAll(String table, String column, List<String> values) {
+        String safeTable = requireSafeIdentifier(table);
+        String safeColumn = requireSafeIdentifier(column);
         for (String value : values) {
-            // The row is read back after the change, so that the statement is a write that the CHECK has judged, not a statement that matched no row.
-            assertThat(jdbc.update("UPDATE " + table + " SET " + column + " = '" + value + "'")).as(table + "." + column + " = " + value).isGreaterThanOrEqualTo(1);
+            // The row is read back after the change, so that the statement exercises the CHECK constraint, not a statement that matched no row.
+            assertThat(jdbc.update("UPDATE " + safeTable + " SET " + safeColumn + " = ?", value)).as(safeTable + "." + safeColumn + " = " + value).isGreaterThanOrEqualTo(1);
         }
-        jdbc.update("UPDATE " + table + " SET " + column + " = " + column);
+        jdbc.update("UPDATE " + safeTable + " SET " + safeColumn + " = " + safeColumn);
     }
 }

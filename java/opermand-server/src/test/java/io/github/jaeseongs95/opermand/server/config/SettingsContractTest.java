@@ -9,24 +9,31 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import org.jspecify.annotations.NonNull;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.boot.context.properties.source.ConfigurationPropertySources;
 import org.springframework.core.convert.support.DefaultConversionService;
+import org.springframework.core.env.MutablePropertySources;
+import org.springframework.core.env.StandardEnvironment;
 import org.springframework.core.env.SystemEnvironmentPropertySource;
 
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * verifies the product settings key catalog ({@code settings/settings-keys.json}) matches the Stage 4 contract baseline
  * ({@code settings-contract.json}) and that every one of the 54 allowed keys binds cleanly into {@link BridgeProperties}.
  */
+@VeridgerKind("UNIT")
 class SettingsContractTest {
 
     private final JsonMapper mapper = JsonMapper.builder().build();
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4279")
     @Test
     @DisplayName("product settings-keys.json matches contract baseline settings-contract.json in prefix, auth modes, 54 allowed keys, defaults, and 12 removed keys")
     void productCatalogMatchesContractBaseline() throws Exception {
@@ -53,8 +60,12 @@ class SettingsContractTest {
         Map<String, String> expectedRemoved = new LinkedHashMap<>();
         contract.path("removedKeys").forEach(n -> expectedRemoved.put(n.path("key").asString(), n.path("reason").asString()));
         assertThat(catalog.removedKeys()).containsExactlyEntriesOf(expectedRemoved).hasSize(12);
+        java.util.regex.Pattern originPattern = java.util.regex.Pattern.compile(contract.path("originPattern").asString());
+        assertThat(originPattern.matcher("https://example.com").matches()).isTrue();
+        assertThat(originPattern.matcher("https://example.com\n").matches()).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4280")
     @Test
     @DisplayName("every single key in allowedKeys binds cleanly into BridgeProperties with no unbound keys")
     void everyAllowedKeyBindsIntoBridgeProperties() {
@@ -120,7 +131,14 @@ class SettingsContractTest {
         DefaultConversionService conversion = new DefaultConversionService();
         conversion.addConverter(new SecretValueConverter());
         conversion.addConverter(new BridgeTargetsConverter());
-        Binder binder = new Binder(ConfigurationPropertySources.from(new SystemEnvironmentPropertySource("test-systemEnvironment", env)), null, conversion);
+        StandardEnvironment isolated = new StandardEnvironment() {
+            @Override
+            protected void customizePropertySources(@NonNull MutablePropertySources propertySources) {
+                // Keep test binding isolated from host OS environment and JVM system properties.
+            }
+        };
+        isolated.getPropertySources().addFirst(new SystemEnvironmentPropertySource("test-systemEnvironment", env));
+        Binder binder = new Binder(ConfigurationPropertySources.get(isolated), null, conversion);
 
         BridgeProperties props = binder.bindOrCreate("bridge", BridgeProperties.class);
         assertThat(props.mcp().port()).isEqualTo(39124);

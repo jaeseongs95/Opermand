@@ -15,67 +15,158 @@ import java.util.Set;
 
 import javax.sql.DataSource;
 
+import org.jspecify.annotations.NonNull;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.BeansException;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.ComponentScan;
-import org.springframework.context.annotation.FilterType;
 import org.springframework.context.annotation.Import;
-import org.springframework.data.jdbc.repository.config.EnableJdbcRepositories;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
+import org.springframework.transaction.PlatformTransactionManager;
+
+import java.time.Clock;
 
 import tools.jackson.databind.json.JsonMapper;
 
 import io.github.jaeseongs95.opermand.app.artifact.ArtifactImporter;
+import io.github.jaeseongs95.opermand.app.artifact.ArtifactPayloadStore;
+import io.github.jaeseongs95.opermand.app.artifact.ArtifactRegistry;
 import io.github.jaeseongs95.opermand.app.artifact.QuarantineNotice;
+import io.github.jaeseongs95.opermand.app.artifact.StagedRemoveStore;
 import io.github.jaeseongs95.opermand.app.artifact.StagingTimes;
+import io.github.jaeseongs95.opermand.app.attachment.AttachmentPrepConfiguration;
+import io.github.jaeseongs95.opermand.app.attachment.AttachmentReaper;
+import io.github.jaeseongs95.opermand.app.attachment.AttachmentStore;
+import io.github.jaeseongs95.opermand.app.audit.AuditLog;
 import io.github.jaeseongs95.opermand.app.config.DomainBeans;
+import io.github.jaeseongs95.opermand.server.assembly.ExecutionAppAssembly;
+import io.github.jaeseongs95.opermand.server.assembly.StoreAssembly;
 import io.github.jaeseongs95.opermand.app.file.DownloadService;
-import io.github.jaeseongs95.opermand.app.file.OperationUploadAdmission;
 import io.github.jaeseongs95.opermand.app.file.StagedFileService;
+import io.github.jaeseongs95.opermand.app.file.UploadAdmission;
 import io.github.jaeseongs95.opermand.app.lifecycle.StartupSequence;
+import io.github.jaeseongs95.opermand.app.maintenance.MaintenanceStore;
 import io.github.jaeseongs95.opermand.app.file.TransferOutcomes;
 import io.github.jaeseongs95.opermand.app.file.TransferSupport;
 import io.github.jaeseongs95.opermand.app.file.UploadService;
+import io.github.jaeseongs95.opermand.app.remote.RemoteFileTransfer;
 import io.github.jaeseongs95.opermand.app.remote.TransferLimits;
 import io.github.jaeseongs95.opermand.app.event.ChangeWaiters;
 import io.github.jaeseongs95.opermand.app.journal.OperationJournal;
 import io.github.jaeseongs95.opermand.app.remote.ExecutionLimits;
-import io.github.jaeseongs95.opermand.app.target.TargetPlatformRegistry;
+import io.github.jaeseongs95.opermand.app.storage.PrivateStorageConfiguration;
+import io.github.jaeseongs95.opermand.app.storage.ReapGate;
+import io.github.jaeseongs95.opermand.app.storage.StorageProtection;
 import io.github.jaeseongs95.opermand.domain.approval.ApprovalPolicy;
 import io.github.jaeseongs95.opermand.domain.capacity.Capacity;
 import io.github.jaeseongs95.opermand.domain.classify.CommandClassifier;
+import io.github.jaeseongs95.opermand.domain.id.ArtifactUuidGenerator;
 import io.github.jaeseongs95.opermand.domain.id.Digester;
+import io.github.jaeseongs95.opermand.domain.id.OperationIdGenerator;
 import io.github.jaeseongs95.opermand.domain.schedule.AdmissionLimits;
 import io.github.jaeseongs95.opermand.domain.schedule.ConcurrencyLimits;
 import io.github.jaeseongs95.opermand.domain.target.TargetOs;
 import io.github.jaeseongs95.opermand.store.StorageRoots;
 import io.github.jaeseongs95.opermand.store.artifact.ArtifactLimits;
-import io.github.jaeseongs95.opermand.store.output.OutputConfiguration;
 
 /**
- * The wiring of the use case slice. Real: every use case bean of opermand-app (found by scanning its packages), every storage adapter that the use cases need (found by
- * scanning the store packages, without the audit, capacity and agent CLI adapters, which no use case of this slice touches), the helper beans of
- * {@link DomainBeans}. The store scan includes {@code ArtifactStartupCheck}, which needs {@link QuarantineNotice}; that class is a {@code @Component} of the app artifact
- * package, which the production assembly scans ({@code CoreAssembly}), so it is imported here as the real class like {@link ArtifactImporter}. Plain test classes: the SSH executor ({@link ScriptedExecutor}), the audit port ({@link RecordingAudit}), the two target platforms
+ * The wiring of the use case slice using explicit {@code @Import} configurations (without component scanning): the execution/intake/recovery beans of
+ * {@link ExecutionAppAssembly}, storage adapters (excluding audit and capacity stores, which no use case of this slice touches), and the helper beans of
+ * {@link DomainBeans}. Plain test classes: the SSH executor ({@link ScriptedExecutor}), the audit port ({@link RecordingAudit}), the two target platforms
  * ({@link TestPlatform}), the targets ({@link FixedTargets}) and a listener of terminal operations. The limits are small numbers a test can reach: four operations at
  * once, two on one target.
  */
 @TestConfiguration(proxyBeanMethods = false)
-@Import({DomainBeans.class, OutputConfiguration.class, TargetPlatformRegistry.class, StagedFileService.class, UploadService.class, DownloadService.class,
-    TransferSupport.class, TransferOutcomes.class, OperationUploadAdmission.class, ArtifactImporter.class, QuarantineNotice.class, StartupSequence.class})
-@ComponentScan(basePackages = {"io.github.jaeseongs95.opermand.app.attachment", "io.github.jaeseongs95.opermand.app.event", "io.github.jaeseongs95.opermand.app.admission",
-    "io.github.jaeseongs95.opermand.app.operation", "io.github.jaeseongs95.opermand.app.execution", "io.github.jaeseongs95.opermand.app.recovery",
-    "io.github.jaeseongs95.opermand.app.storage"})
-@ComponentScan(basePackages = "io.github.jaeseongs95.opermand.store", excludeFilters = @ComponentScan.Filter(type = FilterType.REGEX,
-    pattern = "io\\.github\\.jaeseongs95\\.opermand\\.store\\.(audit|capacity)\\..*|io\\.github\\.jaeseongs95\\.opermand\\.store\\.StoreConfiguration"))
-@EnableJdbcRepositories(basePackages = "io.github.jaeseongs95.opermand.store")
+@Import({
+    DomainBeans.class,
+    PrivateStorageConfiguration.class,
+    AttachmentPrepConfiguration.class,
+    ExecutionAppAssembly.class,
+    StoreAssembly.class,
+    TransferSupport.class,
+    TransferOutcomes.class,
+    QuarantineNotice.class,
+    StartupSequence.class
+})
 class UseCaseWiring {
 
     private static final Logger LOG = LoggerFactory.getLogger(UseCaseWiring.class);
+
+    @Bean
+    ReapGate reapGate(MaintenanceStore maintenance, StorageProtection protection, PlatformTransactionManager tx) {
+        return new ReapGate(maintenance, protection, tx);
+    }
+
+    @Bean
+    AttachmentReaper attachmentReaper(AttachmentStore attachments, ReapGate gate, Clock clock, PlatformTransactionManager tx) {
+        return new AttachmentReaper(attachments, gate, clock, tx);
+    }
+
+    @Bean
+    ArtifactImporter artifactImporter(
+        ArtifactRegistry registry,
+        ArtifactPayloadStore payloads,
+        Digester digester,
+        Clock clock,
+        PlatformTransactionManager tx
+    ) {
+        return new ArtifactImporter(registry, payloads, digester, clock, tx);
+    }
+
+    @Bean
+    UploadService uploadService(
+        ArtifactRegistry registry,
+        ArtifactPayloadStore payloads,
+        RemoteFileTransfer transfer,
+        TransferSupport support,
+        TransferOutcomes outcomes,
+        TransferLimits limits,
+        PlatformTransactionManager tx
+    ) {
+        return new UploadService(registry, payloads, transfer, support, outcomes, limits, tx);
+    }
+
+    @Bean
+    DownloadService downloadService(
+        ArtifactRegistry registry,
+        ArtifactPayloadStore payloads,
+        RemoteFileTransfer transfer,
+        TransferSupport support,
+        TransferOutcomes outcomes,
+        TransferLimits limits,
+        StagingTimes times,
+        Digester digester,
+        Clock clock,
+        PlatformTransactionManager tx
+    ) {
+        return new DownloadService(registry, payloads, transfer, support, outcomes, limits, times, digester, clock, tx);
+    }
+
+    @Bean
+    StagedFileService stagedFileService(
+        ArtifactRegistry registry,
+        ArtifactPayloadStore payloads,
+        ArtifactImporter importer,
+        MaintenanceStore maintenance,
+        UploadAdmission admission,
+        OperationJournal journal,
+        StagingTimes times,
+        ArtifactUuidGenerator uuids,
+        OperationIdGenerator operationIds,
+        Digester digester,
+        Clock clock,
+        ObjectProvider<StagedRemoveStore> stagedRemoves,
+        ObjectProvider<AuditLog> auditLog,
+        PlatformTransactionManager tx
+    ) {
+        return new StagedFileService(
+            registry, payloads, importer, maintenance, admission, journal, times,
+            uuids, operationIds, digester, clock, stagedRemoves, auditLog, tx
+        );
+    }
 
     @Bean
     ConcurrencyLimits concurrencyLimits() {
@@ -155,6 +246,28 @@ class UseCaseWiring {
     }
 
     @Bean
+    org.springframework.beans.factory.DisposableBean storageRootsCleanup(StorageRoots roots) {
+        Path base = roots.artifacts().getParent();
+        return () -> {
+            if (base == null || !Files.exists(base)) {
+                return;
+            }
+            try (java.util.stream.Stream<Path> walk = Files.walk(base)) {
+                walk.sorted(java.util.Comparator.reverseOrder()).forEach(path -> {
+                    try {
+                        Files.deleteIfExists(path);
+                    } catch (IOException ignored) {
+                        // Best-effort test temp directory cleanup.
+                    }
+                });
+            } catch (IOException ignored) {
+                // Best-effort test temp directory cleanup.
+            }
+        };
+    }
+
+    @Bean
+    @org.springframework.context.annotation.Primary
     RecordingAudit audit() {
         return new RecordingAudit();
     }
@@ -196,11 +309,11 @@ class UseCaseWiring {
         Set<String> executors = Set.of("execute", "executeQuery", "executeUpdate", "executeBatch", "executeLargeUpdate", "executeLargeBatch");
         return new BeanPostProcessor() {
             @Override
-            public Object postProcessAfterInitialization(Object bean, String beanName) throws BeansException {
+            public @NonNull Object postProcessAfterInitialization(@NonNull Object bean, @NonNull String beanName) throws BeansException {
                 if (!(bean instanceof DataSource dataSource)) {
                     return bean;
                 }
-                return Proxy.newProxyInstance(UseCaseWiring.class.getClassLoader(), new Class<?>[] {DataSource.class}, (proxy, method, args) -> {
+                return Proxy.newProxyInstance(UseCaseWiring.class.getClassLoader(), new Class<?>[] {DataSource.class}, (_, method, args) -> {
                     Object result = invoke(dataSource, method, args);
                     if ("getConnection".equals(method.getName()) && result instanceof Connection connection) {
                         return proxyConnection(connection, creators, executors);
@@ -213,7 +326,7 @@ class UseCaseWiring {
 
     private static Connection proxyConnection(Connection delegate, Set<String> creators, Set<String> executors) {
         boolean[] aborted = {false};
-        return (Connection) Proxy.newProxyInstance(UseCaseWiring.class.getClassLoader(), new Class<?>[] {Connection.class}, (proxy, method, args) -> {
+        return (Connection) Proxy.newProxyInstance(UseCaseWiring.class.getClassLoader(), new Class<?>[] {Connection.class}, (_, method, args) -> {
             String name = method.getName();
             if ("rollback".equals(name) || "close".equals(name) || ("setAutoCommit".equals(name) && args != null && args.length == 1 && Boolean.TRUE.equals(args[0]))) {
                 aborted[0] = false;
@@ -254,7 +367,7 @@ class UseCaseWiring {
     }
 
     private static <T extends Statement> T proxyStatement(T statement, Class<T> iface, Connection connection, boolean[] aborted, Set<String> executors) {
-        return iface.cast(Proxy.newProxyInstance(UseCaseWiring.class.getClassLoader(), new Class<?>[] {iface}, (proxy, method, args) -> {
+        return iface.cast(Proxy.newProxyInstance(UseCaseWiring.class.getClassLoader(), new Class<?>[] {iface}, (_, method, args) -> {
             if (executors.contains(method.getName())) {
                 if (aborted[0]) {
                     throw aborted25P02();

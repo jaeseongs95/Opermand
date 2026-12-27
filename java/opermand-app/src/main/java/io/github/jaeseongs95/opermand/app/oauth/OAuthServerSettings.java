@@ -4,6 +4,8 @@ import java.nio.file.Path;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicReference;
 
+import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
+
 /**
  * OAuth 2.1 operating state and addresses.
  *
@@ -23,9 +25,22 @@ public final class OAuthServerSettings {
         String adminMcpResourceUrl
     ) {
         public Snapshot {
-            publicUrl = publicUrl == null ? "" : publicUrl.trim();
-            authorizationUrl = authorizationUrl == null ? "" : authorizationUrl.trim();
-            adminMcpResourceUrl = adminMcpResourceUrl == null ? "" : adminMcpResourceUrl.trim();
+            publicUrl = cleanAddress(publicUrl, "publicUrl");
+            authorizationUrl = cleanAddress(authorizationUrl, "authorizationUrl");
+            adminMcpResourceUrl = cleanAddress(adminMcpResourceUrl, "adminMcpResourceUrl");
+        }
+
+        private static String cleanAddress(String raw, String field) {
+            if (raw == null || raw.isEmpty()) {
+                return "";
+            }
+            if (Utf8Text.hasInvalidOrHiddenCharacters(raw)) {
+                throw new IllegalArgumentException(field + " must not contain control, format, or invalid Unicode characters");
+            }
+            if (new Utf8Text(raw).hasOuterWhitespace()) {
+                throw new IllegalArgumentException(field + " must not have leading or trailing whitespace");
+            }
+            return raw;
         }
 
         public OAuthOperatingMode mode() {

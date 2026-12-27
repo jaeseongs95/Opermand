@@ -16,10 +16,10 @@ record OperandRules(int max, List<String> first, Predicate<String> each, Functio
     static final int UNLIMITED = Integer.MAX_VALUE;
 
     /** No demand at all. */
-    static final OperandRules NONE = new OperandRules(UNLIMITED, List.of(), operand -> true, words -> Optional.empty());
+    static final OperandRules NONE = new OperandRules(UNLIMITED, List.of(), _ -> true, _ -> Optional.empty());
 
     OperandRules(int max, List<String> first, Predicate<String> each) {
-        this(max, first, each, words -> Optional.empty());
+        this(max, first, each, _ -> Optional.empty());
     }
 
     OperandRules {
@@ -27,15 +27,11 @@ record OperandRules(int max, List<String> first, Predicate<String> each, Functio
     }
 
     static OperandRules atMost(int max) {
-        return new OperandRules(max, List.of(), operand -> true);
+        return new OperandRules(max, List.of(), _ -> true);
     }
 
     static OperandRules firstIsOneOf(List<String> first) {
-        return new OperandRules(UNLIMITED, first, operand -> true);
-    }
-
-    static OperandRules atMostWithFirst(int max, List<String> first) {
-        return new OperandRules(max, first, operand -> true);
+        return new OperandRules(UNLIMITED, first, _ -> true);
     }
 
     /** Every operand satisfies {@code each}. */
@@ -45,7 +41,7 @@ record OperandRules(int max, List<String> first, Predicate<String> each, Functio
 
     /** Rejects the full word list when {@code rejector} returns a disqualifying word. */
     static OperandRules rejecting(Function<List<String>, Optional<String>> rejector) {
-        return new OperandRules(UNLIMITED, List.of(), operand -> true, rejector);
+        return new OperandRules(UNLIMITED, List.of(), _ -> true, rejector);
     }
 
     /** Every operand has a match of {@code each} ({@code RegExp.test}: a match anywhere, the pattern anchors itself). */
@@ -67,7 +63,7 @@ record OperandRules(int max, List<String> first, Predicate<String> each, Functio
                 return GrammarMatch.rejectedAt(operand);
             }
         }
-        int limit = max >= 0 ? max : 0;
+        int limit = Math.max(max, 0);
         if (operands.size() > limit) {
             return GrammarMatch.rejectedAt(operands.get(limit));
         }

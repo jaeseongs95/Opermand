@@ -8,9 +8,6 @@ import java.util.Set;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.scheduling.annotation.Scheduled;
-import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionOperations;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -32,7 +29,6 @@ import io.github.jaeseongs95.opermand.domain.attachment.AttachmentId;
  *   <li>Moves orphans to quarantine instead of permanently deleting them.</li>
  * </ul>
  */
-@Component
 public class AttachmentReaper {
 
     private static final Logger LOG = LoggerFactory.getLogger(AttachmentReaper.class);
@@ -45,7 +41,6 @@ public class AttachmentReaper {
     private final Duration gracePeriod;
     private final TransactionOperations readTx;
 
-    @Autowired
     public AttachmentReaper(AttachmentStore attachments, ReapGate gate, Clock clock, PlatformTransactionManager transactionManager) {
         this(attachments, gate, clock, DEFAULT_GRACE_PERIOD, readOnly(transactionManager));
     }
@@ -77,15 +72,15 @@ public class AttachmentReaper {
 
     /** One orphan-quarantine pass. Respects {@link ReapGate}, keeps all DB I/O short and read-only, and performs file I/O outside any transaction. */
     public ReapReport reap() {
-        if (gate.permission() instanceof ReapPermission.Suspended suspended) {
-            return new ReapReport.Suspended(suspended.reason());
+        if (gate.permission() instanceof ReapPermission.Suspended(ReapPermission.SuspendReason reason)) {
+            return new ReapReport.Suspended(reason);
         }
         Instant cutoff = clock.instant().minus(gracePeriod);
         Set<AttachmentId> candidates = attachments.storedFilesOlderThan(cutoff);
         if (candidates.isEmpty()) {
             return new ReapReport.Reaped(0, 0);
         }
-        Set<AttachmentId> referenced = Objects.requireNonNull(readTx.execute(status -> attachments.existingMetadataIds(candidates)), "referenced");
+        Set<AttachmentId> referenced = Objects.requireNonNull(readTx.execute(_ -> attachments.existingMetadataIds(candidates)), "referenced");
         int quarantined = 0;
         int failed = 0;
         for (AttachmentId candidate : candidates) {
@@ -104,7 +99,6 @@ public class AttachmentReaper {
         return new ReapReport.Reaped(quarantined, failed);
     }
 
-    @Scheduled(initialDelay = 300_000L, fixedDelay = 300_000L)
     public void reapOnSchedule() {
         reap();
     }

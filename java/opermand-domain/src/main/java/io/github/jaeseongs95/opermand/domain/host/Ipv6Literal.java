@@ -4,7 +4,7 @@ import java.util.Objects;
 import java.util.regex.Pattern;
 
 /**
- * The text between the brackets of an IPv6 address in a URL. It is canonical when the URL Standard's IPv6 serializer (https://url.spec.whatwg.org/#concept-ipv6-serializer)
+ * The text between the brackets of an IPv6 address in a URL. It is canonical when the URL Standard's IPv6 serializer (<a href="https://url.spec.whatwg.org/#concept-ipv6-serializer">https://url.spec.whatwg.org/#concept-ipv6-serializer</a>)
  * writes the same text back: lowercase hex without leading zeros, and the first longest run of two or more zero pieces written as {@code ::}. Another spelling
  * of the same address ({@code 0:0:0:0:0:0:0:1}) is not canonical. An address with an embedded IPv4 part is not canonical either, because the serializer writes
  * every piece as hex.
@@ -25,7 +25,7 @@ public record Ipv6Literal(String text) {
         }
         String head = compress >= 0 ? text.substring(0, compress) : text;
         String tail = compress >= 0 ? text.substring(compress + 2) : "";
-        if (!isRun(head) || !isRun(tail)) {
+        if (isNotRun(head) || isNotRun(tail)) {
             return false;
         }
         int[] first = values(head);
@@ -46,17 +46,17 @@ public record Ipv6Literal(String text) {
         return serialize(pieces).equals(text);
     }
 
-    /** True for an empty run or colon separated pieces of one to four lowercase hex digits. */
-    private static boolean isRun(String run) {
+    /** True when a run is neither empty nor colon separated pieces of one to four lowercase hex digits. */
+    private static boolean isNotRun(String run) {
         if (run.isEmpty()) {
-            return true;
+            return false;
         }
         for (String part : run.split(":", -1)) {
             if (!PIECE.matcher(part).matches()) {
-                return false;
+                return true;
             }
         }
-        return true;
+        return false;
     }
 
     private static int[] values(String run) {

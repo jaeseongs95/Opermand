@@ -1,6 +1,7 @@
 import { API_ERROR_CODE, UI_STATUS_STATE, apiRequest, isAbortError, probeSession, reauthWithToken, setCsrfToken } from './api.js';
 import {
   ADMIN_AUTH_MODE,
+  ALERT_TONE,
   alertBox,
   attachImeSafeEnter,
   createEmptyState,
@@ -14,20 +15,26 @@ import {
 } from './dom.js';
 import { UI_LOCALE, formatDateTime, getLang, t } from './i18n.js';
 
+export const TTL_UNIT = Object.freeze({
+  MINUTES: 'minutes',
+  HOURS: 'hours',
+  DAYS: 'days',
+});
+
 const MIN_TTL_MINUTES = 15;
 const MAX_TTL_MINUTES = 43200;
 const DEFAULT_TTL_MINUTES = 1440;
 
 const UNIT_FACTORS = Object.freeze({
-  minutes: 1,
-  hours: 60,
-  days: 1440,
+  [TTL_UNIT.MINUTES]: 1,
+  [TTL_UNIT.HOURS]: 60,
+  [TTL_UNIT.DAYS]: 1440,
 });
 
 const UNIT_INPUT_BOUNDS = Object.freeze({
-  minutes: { min: '15', max: '43200' },
-  hours: { min: '1', max: '720' },
-  days: { min: '1', max: '30' },
+  [TTL_UNIT.MINUTES]: { min: '15', max: '43200' },
+  [TTL_UNIT.HOURS]: { min: '1', max: '720' },
+  [TTL_UNIT.DAYS]: { min: '1', max: '30' },
 });
 
 export function decomposeTtlMinutes(ttlMinutes) {
@@ -36,12 +43,12 @@ export function decomposeTtlMinutes(ttlMinutes) {
     ? Math.max(MIN_TTL_MINUTES, Math.min(MAX_TTL_MINUTES, Math.round(numeric)))
     : DEFAULT_TTL_MINUTES;
   if (mins % 1440 === 0) {
-    return { value: mins / 1440, unit: 'days' };
+    return { value: mins / 1440, unit: TTL_UNIT.DAYS };
   }
   if (mins % 60 === 0) {
-    return { value: mins / 60, unit: 'hours' };
+    return { value: mins / 60, unit: TTL_UNIT.HOURS };
   }
-  return { value: mins, unit: 'minutes' };
+  return { value: mins, unit: TTL_UNIT.MINUTES };
 }
 
 export function toTtlMinutes(rawValue, unit) {
@@ -94,9 +101,18 @@ function isMeaningfulTimestamp(iso) {
   return Number.isFinite(parsed) && parsed > 0;
 }
 
+/**
+ * @param {any} root
+ * @param {{
+ *   session?: any,
+ *   onSessionUpdated?: ((session: any) => void) | null,
+ *   isStale?: () => boolean,
+ *   signal?: AbortSignal,
+ * }} [options]
+ */
 export async function renderSessionsView(root, { session = null, onSessionUpdated = null, isStale = () => false, signal = undefined } = {}) {
   const activeLang = getLang();
-  const feedbackSlot = el('div', { id: 'session-feedback', 'aria-live': 'polite' });
+  const feedbackSlot = el('div', { id: 'session-feedback', className: 'card-feedback' });
   const policyBody = el('div', {}, createLoadingState());
   const activeSessionsSlot = el('div', { id: 'active-sessions-body' }, createLoadingState());
 
@@ -115,28 +131,29 @@ export async function renderSessionsView(root, { session = null, onSessionUpdate
   });
 
   function reportSessionError(message) {
-    feedbackSlot.replaceChildren(alertBox('error', message));
+    feedbackSlot.replaceChildren(alertBox(ALERT_TONE.ERROR, message));
     feedbackSlot.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
-    showToast(message, 'error', 4500);
+    showToast(message, ALERT_TONE.ERROR, 4500);
   }
 
   async function executeRevokeAll() {
     try {
+      /** @type {{ signedOut?: boolean }} */
       const res = await apiRequest('/api/session/revoke-all', { method: 'POST', body: {} });
       if (isStale()) return;
       if (res?.signedOut) {
-        showToast(t('sessionRevokeAllSuccess', {}, activeLang), 'success');
+        showToast(t('sessionRevokeAllSuccess', {}, activeLang), ALERT_TONE.SUCCESS);
         globalThis.location.assign('/signed-out');
         return;
       }
       revokeConfirming = false;
       revokeAllBtn.textContent = t('sessionRevokeAllBtn', {}, activeLang);
       revokeCancelBtn.hidden = true;
-      feedbackSlot.replaceChildren(alertBox('success', t('sessionRevokeAllSuccess', {}, activeLang)));
+      feedbackSlot.replaceChildren(alertBox(ALERT_TONE.SUCCESS, t('sessionRevokeAllSuccess', {}, activeLang)));
     } catch (err) {
       if (isStale()) return;
       if (err.code === API_ERROR_CODE.OWNER_REAUTH_REQUIRED) {
-        await showStepUpForSession(executeRevokeAll);
+        await showStepUpForSession(executeRevokeAll, [revokeAllBtn, revokeCancelBtn]);
       } else {
         reportSessionError(err.message);
       }
@@ -155,7 +172,14 @@ export async function renderSessionsView(root, { session = null, onSessionUpdate
         revokeCancelBtn.hidden = false;
         return;
       }
-      void runLocked(revokeAllBtn, executeRevokeAll);
+      void runLocked(revokeAllBtn, async () => {
+        revokeCancelBtn.disabled = true;
+        try {
+          await executeRevokeAll();
+        } finally {
+          revokeCancelBtn.disabled = false;
+        }
+      });
     },
   });
 
@@ -194,6 +218,7 @@ export async function renderSessionsView(root, { session = null, onSessionUpdate
   let policyUnavailable = false;
 
   try {
+    /** @type {{ ttlMinutes?: number, updatedBy?: string | null, updatedAt?: string | null, csrfToken?: string, activeSessions?: Array<any> } | null} */
     const policy = await apiRequest('/api/session/policy', { signal });
     if (isStale()) return;
     if (policy) {
@@ -206,16 +231,18 @@ export async function renderSessionsView(root, { session = null, onSessionUpdate
   } catch (err) {
     if (isAbortError(err) || isStale()) return;
     policyUnavailable = true;
-    feedbackSlot.replaceChildren(alertBox('info', t('sessionPolicyUnavailable', {}, activeLang)));
+    feedbackSlot.replaceChildren(alertBox(ALERT_TONE.INFO, t('sessionPolicyUnavailable', {}, activeLang)));
   }
+  revokeAllBtn.disabled = policyUnavailable;
 
-  async function showStepUpForSession(retryFn) {
+  async function showStepUpForSession(retryFn, lockButtons = []) {
     await mountLiveStepUp(feedbackSlot, {
       session,
       onSessionUpdated,
       probeSession,
       reauth: reauthWithToken,
       retryFn,
+      lockButtons,
       isStale,
       lang: activeLang,
     });
@@ -259,12 +286,14 @@ export async function renderSessionsView(root, { session = null, onSessionUpdate
     id: 'session-ttl-unit',
     disabled: policyUnavailable,
   },
-  el('option', { value: 'minutes', textContent: t('sessionUnitMinutes', {}, activeLang) }),
-  el('option', { value: 'hours', textContent: t('sessionUnitHours', {}, activeLang) }),
-  el('option', { value: 'days', textContent: t('sessionUnitDays', {}, activeLang) }));
+  el('option', { value: TTL_UNIT.MINUTES, textContent: t('sessionUnitMinutes', {}, activeLang) }),
+  el('option', { value: TTL_UNIT.HOURS, textContent: t('sessionUnitHours', {}, activeLang) }),
+  el('option', { value: TTL_UNIT.DAYS, textContent: t('sessionUnitDays', {}, activeLang) }));
   unitSelect.value = initialParts.unit;
   unitSelect.addEventListener('change', () => {
-    const bounds = UNIT_INPUT_BOUNDS[unitSelect.value] || UNIT_INPUT_BOUNDS.minutes;
+    const bounds = Object.hasOwn(UNIT_INPUT_BOUNDS, unitSelect.value)
+      ? UNIT_INPUT_BOUNDS[unitSelect.value]
+      : UNIT_INPUT_BOUNDS[TTL_UNIT.MINUTES];
     ttlValueInput.setAttribute('min', bounds.min);
     ttlValueInput.setAttribute('max', bounds.max);
   });
@@ -304,6 +333,7 @@ export async function renderSessionsView(root, { session = null, onSessionUpdate
         onClick: () => void runLocked(revokeRowBtn, async () => {
           async function performRevokeRow() {
             try {
+              /** @type {{ revokedCurrent?: boolean, activeSessions?: Array<any> }} */
               const res = await apiRequest('/api/session/revoke', {
                 method: 'POST',
                 body: { familyId: item.familyId },
@@ -316,12 +346,12 @@ export async function renderSessionsView(root, { session = null, onSessionUpdate
               activeSessions = Array.isArray(res?.activeSessions) ? res.activeSessions : [];
               renderActiveSessionsTable(activeSessions);
               const revokedMsg = t('sessionRevokedMsg', {}, activeLang);
-              feedbackSlot.replaceChildren(alertBox('success', revokedMsg));
-              showToast(revokedMsg, 'success');
+              feedbackSlot.replaceChildren(alertBox(ALERT_TONE.SUCCESS, revokedMsg));
+              showToast(revokedMsg, ALERT_TONE.SUCCESS);
             } catch (err) {
               if (isStale()) return;
               if (err.code === API_ERROR_CODE.OWNER_REAUTH_REQUIRED) {
-                await showStepUpForSession(performRevokeRow);
+                await showStepUpForSession(performRevokeRow, [revokeRowBtn]);
               } else {
                 reportSessionError(err.message);
               }
@@ -375,6 +405,7 @@ export async function renderSessionsView(root, { session = null, onSessionUpdate
       return;
     }
     try {
+      /** @type {{ csrfToken?: string, ttlMinutes?: number, updatedBy?: string | null, updatedAt?: string | null, activeSessions?: Array<any> }} */
       const saved = await apiRequest('/api/session/policy', {
         method: 'POST',
         body: { ttlMinutes },
@@ -397,14 +428,14 @@ export async function renderSessionsView(root, { session = null, onSessionUpdate
       }
       const durationText = formatAbsoluteDuration(activeTtlMinutes, activeLang);
       const msg = t('sessionSavedMsg', { duration: durationText }, activeLang);
-      feedbackSlot.replaceChildren(alertBox('success', msg));
-      showToast(msg, 'success');
+      feedbackSlot.replaceChildren(alertBox(ALERT_TONE.SUCCESS, msg));
+      showToast(msg, ALERT_TONE.SUCCESS);
       const freshSession = await probeSession().catch(() => null);
       if (freshSession) onSessionUpdated?.(freshSession);
     } catch (err) {
       if (isStale()) return;
       if (err.code === API_ERROR_CODE.OWNER_REAUTH_REQUIRED) {
-        await showStepUpForSession(savePolicy);
+        await showStepUpForSession(savePolicy, [saveBtn]);
       } else {
         reportSessionError(err.message);
       }

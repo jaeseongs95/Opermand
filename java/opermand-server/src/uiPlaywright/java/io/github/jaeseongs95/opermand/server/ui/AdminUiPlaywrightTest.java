@@ -21,6 +21,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.stream.Stream;
@@ -90,11 +91,14 @@ import io.github.jaeseongs95.opermand.web.admin.ReleaseCheckStatus;
 import io.github.jaeseongs95.opermand.web.admin.ReleaseUpdatePort;
 import io.github.jaeseongs95.opermand.web.security.OidcAdminAuthMethod;
 import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * {@code }: Real headless Chromium Playwright UI tests driven end-to-end
  * against a live {@link PortalServerApplication} behind an embedded TLS reverse proxy.
  */
+@VeridgerKind("UI")
 class AdminUiPlaywrightTest {
 
     private static final String MCP_TOKEN = "mcp-playwright-secret-token-01";
@@ -123,6 +127,7 @@ class AdminUiPlaywrightTest {
 
     private static final String TARGETS_JSON = "[{\"id\":\"alpha\",\"readProfile\":\"alpha_ro\",\"writeProfile\":\"alpha_rw\"}]";
 
+    @VeridgerCase("SSH_PORTAL-TC-UI-0250")
     @Test
     @DisplayName("exercises token login, pre-auth modules, device tokens, reconciliation banners & actions, and footer source URL in real Chromium")
     void exercisesTokenModeAndAdminWorkflowsEndToEnd(@TempDir Path root) throws Exception {
@@ -180,7 +185,7 @@ class AdminUiPlaywrightTest {
                 }
 
                 // pre-auth modules return 200 and /login?error renders refusal text without setting a session cookie
-                Response errorRes = page.navigate(proxy.origin() + "/login?error=access_denied");
+                Response errorRes = Objects.requireNonNull(page.navigate(proxy.origin() + "/login?error=access_denied"), "navigation response");
                 assertThat(errorRes.status()).isEqualTo(200);
                 Locator loginAlert = page.locator("#view-root [role='alert']");
                 loginAlert.waitFor();
@@ -410,7 +415,7 @@ class AdminUiPlaywrightTest {
                 Locator deskObserveBtn = deskPanel.getByRole(AriaRole.BUTTON, new Locator.GetByRoleOptions().setName("Refresh frame"));
                 Locator deskCloseBtn = deskPanel.getByRole(AriaRole.BUTTON, new Locator.GetByRoleOptions().setName("Close session"));
                 deskOpenBtn.click();
-                page.waitForCondition(() -> Boolean.TRUE.equals(page.locator("#topbar-lang").isDisabled()));
+                page.waitForCondition(() -> page.locator("#topbar-lang").isDisabled());
                 assertThat(deskTarget.isDisabled()).isTrue();
                 assertThat(deskOpenBtn.isDisabled()).isTrue();
                 assertThat(deskStatusBtn.isDisabled()).isFalse();
@@ -424,7 +429,7 @@ class AdminUiPlaywrightTest {
                 deskCanvas.focus();
                 page.keyboard().press("Control+c");
                 page.waitForCondition(() -> !desktopBackend.inputBodies().isEmpty() && !deskCloseBtn.isDisabled());
-                assertThat(desktopBackend.inputBodies().get(0)).contains("\"type\":\"key\"").contains("65507");
+                assertThat(desktopBackend.inputBodies().getFirst()).contains("\"type\":\"key\"").contains("65507");
                 // WCAG 2.1.2 keyboard exit: Escape shifts focus out of canvasWrap to Close session without trapping
                 page.keyboard().press("Escape");
                 assertThat((String) page.evaluate("() => document.activeElement?.textContent")).isEqualTo("Close session");
@@ -432,7 +437,7 @@ class AdminUiPlaywrightTest {
                 page.keyboard().press("Tab");
                 assertThat((Boolean) page.evaluate("() => !document.activeElement?.classList?.contains('desktop-canvas-wrap')")).isTrue();
                 deskCloseBtn.click();
-                page.waitForCondition(() -> !Boolean.TRUE.equals(page.locator("#topbar-lang").isDisabled()));
+                page.waitForCondition(() -> !page.locator("#topbar-lang").isDisabled());
                 assertThat(deskTarget.isDisabled()).isFalse();
                 assertThat(deskOpenBtn.isDisabled()).isFalse();
                 assertThat(desktopBackend.calls()).contains("open", "status", "observe", "input", "close");
@@ -459,7 +464,7 @@ class AdminUiPlaywrightTest {
                 page.locator("nav a[href='/preferences']").click();
                 page.locator("h1", new Page.LocatorOptions().setHasText("Preferences")).waitFor();
                 page.locator("#pref-theme").selectOption("dark");
-                Double primaryContrast = (Double) page.evaluate("""
+                double primaryContrast = ((Number) page.evaluate("""
                     () => {
                       const probe = document.createElement('button');
                       probe.className = 'btn';
@@ -479,8 +484,54 @@ class AdminUiPlaywrightTest {
                       probe.remove();
                       return (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05);
                     }
-                    """);
+                    """)).doubleValue();
                 assertThat(primaryContrast).isGreaterThanOrEqualTo(4.5);
+                double darkHoverContrast = ((Number) page.evaluate("""
+                    () => {
+                      const parseRgb = str => str.match(/\\d+(\\.\\d+)?/g).slice(0, 3).map(Number);
+                      const lum = ([r, g, b]) => {
+                        const ch = [r, g, b].map(v => {
+                          v /= 255;
+                          return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+                        });
+                        return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2];
+                      };
+                      const probe = document.createElement('button');
+                      probe.className = 'btn';
+                      probe.style.backgroundColor = 'var(--accent-btn-hover)';
+                      probe.textContent = 'Save';
+                      document.body.appendChild(probe);
+                      const cs = getComputedStyle(probe);
+                      const fg = lum(parseRgb(cs.color));
+                      const bg = lum(parseRgb(cs.backgroundColor));
+                      probe.remove();
+                      return (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05);
+                    }
+                    """)).doubleValue();
+                assertThat(darkHoverContrast).as("dark mode --accent-btn-hover contrast").isGreaterThanOrEqualTo(4.5);
+                page.locator("nav a[href='/bridge']").click();
+                page.locator("h1", new Page.LocatorOptions().setHasText("Bridge Environment")).waitFor();
+                page.locator("#env-tab-general .env-tab-count").waitFor(new com.microsoft.playwright.Locator.WaitForOptions().setState(com.microsoft.playwright.options.WaitForSelectorState.ATTACHED));
+                double darkTabCountContrast = ((Number) page.evaluate("""
+                    () => {
+                      const badge = document.querySelector('#env-tab-general .env-tab-count');
+                      const parseRgb = str => str.match(/\\d+(\\.\\d+)?/g).slice(0, 3).map(Number);
+                      const lum = ([r, g, b]) => {
+                        const ch = [r, g, b].map(v => {
+                          v /= 255;
+                          return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+                        });
+                        return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2];
+                      };
+                      const cs = getComputedStyle(badge);
+                      const fg = lum(parseRgb(cs.color));
+                      const bg = lum(parseRgb(cs.backgroundColor));
+                      return (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05);
+                    }
+                    """)).doubleValue();
+                assertThat(darkTabCountContrast).as("dark mode active .env-tab-count contrast").isGreaterThanOrEqualTo(4.5);
+                page.locator("nav a[href='/preferences']").click();
+                page.locator("h1", new Page.LocatorOptions().setHasText("Preferences")).waitFor();
                 if (screenshotDir != null) {
                     page.locator("nav a[href='/']").click();
                     page.locator("h1", new Page.LocatorOptions().setHasText("Operations & Approvals")).waitFor();
@@ -499,6 +550,29 @@ class AdminUiPlaywrightTest {
                     }
                     """);
                 assertThat(lightBgConfirmed).as("explicit light theme stays light under dark OS").isTrue();
+                page.locator("nav a[href='/bridge']").click();
+                page.locator("h1", new Page.LocatorOptions().setHasText("Bridge Environment")).waitFor();
+                page.locator("#env-tab-general .env-tab-count").waitFor(new com.microsoft.playwright.Locator.WaitForOptions().setState(com.microsoft.playwright.options.WaitForSelectorState.ATTACHED));
+                double lightTabCountContrast = ((Number) page.evaluate("""
+                    () => {
+                      const badge = document.querySelector('#env-tab-general .env-tab-count');
+                      const parseRgb = str => str.match(/\\d+(\\.\\d+)?/g).slice(0, 3).map(Number);
+                      const lum = ([r, g, b]) => {
+                        const ch = [r, g, b].map(v => {
+                          v /= 255;
+                          return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+                        });
+                        return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2];
+                      };
+                      const cs = getComputedStyle(badge);
+                      const fg = lum(parseRgb(cs.color));
+                      const bg = lum(parseRgb(cs.backgroundColor));
+                      return (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05);
+                    }
+                    """)).doubleValue();
+                assertThat(lightTabCountContrast).as("light mode active .env-tab-count contrast").isGreaterThanOrEqualTo(4.5);
+                page.locator("nav a[href='/preferences']").click();
+                page.locator("h1", new Page.LocatorOptions().setHasText("Preferences")).waitFor();
                 page.locator("#pref-theme").selectOption("system");
                 page.emulateMedia(new Page.EmulateMediaOptions().setColorScheme(ColorScheme.LIGHT));
 
@@ -506,16 +580,43 @@ class AdminUiPlaywrightTest {
                 page.locator("nav a[href='/preferences']").click();
                 page.locator("h1", new Page.LocatorOptions().setHasText("화면 설정")).waitFor();
 
-                for (int[] vp : new int[][]{{1280, 900}, {1123, 914}, {390, 844}}) {
+                for (int[] vp : new int[][]{{1280, 900}, {1123, 914}, {640, 360}, {390, 844}, {360, 640}, {320, 640}}) {
                     page.setViewportSize(vp[0], vp[1]);
-                    for (String route : List.of("/", "/history", "/servers", "/devices", "/sessions", "/reconciliation", "/bridge", "/updates", "/preferences")) {
+                    for (String route : List.of("/", "/history", "/servers", "/devices", "/sessions", "/oauth", "/reconciliation", "/bridge", "/updates", "/preferences")) {
                         page.locator("nav a[href='" + route + "']").click();
                         page.locator("#view-root h1").waitFor();
+                        page.waitForFunction("() => document.querySelectorAll('#view-root .loading-state').length === 0");
                         if ("/sessions".equals(route)) {
                             page.locator("#active-sessions-table tbody tr").first().waitFor();
                         }
                         Boolean noOverflow = (Boolean) page.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth");
                         assertThat(noOverflow).as("no horizontal overflow on %s at %dx%d", route, vp[0], vp[1]).isTrue();
+                        if (vp[0] == 1280 && "/bridge".equals(route)) {
+                            page.setViewportSize(1280, 500);
+                            assertThat(page.locator(".env-sticky-bar").count())
+                                .as(".env-sticky-bar must exist on /bridge at 1280x500")
+                                .isGreaterThan(0);
+                            assertThat(page.locator(".env-control").count())
+                                .as(".env-control elements must exist on /bridge at 1280x500")
+                                .isGreaterThan(0);
+                            Boolean focusClearOfStickyBar = (Boolean) page.evaluate("""
+                                () => {
+                                  const sticky = document.querySelector('.env-sticky-bar');
+                                  const controls = Array.from(document.querySelectorAll('.env-control'));
+                                  if (!sticky || controls.length === 0) return false;
+                                  const target = controls[controls.length - 1];
+                                  target.focus();
+                                  target.scrollIntoView({ block: 'nearest' });
+                                  const c = target.getBoundingClientRect();
+                                  const s = sticky.getBoundingClientRect();
+                                  return c.bottom <= s.top || c.top >= s.bottom;
+                                }
+                                """);
+                            assertThat(focusClearOfStickyBar)
+                                .as("focused .env-control must not be obscured by .env-sticky-bar at 1280x500")
+                                .isTrue();
+                            page.setViewportSize(vp[0], vp[1]);
+                        }
                         if (screenshotDir != null && vp[0] == 390 && "/".equals(route)) {
                             page.locator("#view-root pre.code-block").first().waitFor();
                             page.screenshot(new Page.ScreenshotOptions().setPath(screenshotDir.resolve("06-work-mobile-ko.png")));
@@ -552,12 +653,12 @@ class AdminUiPlaywrightTest {
                     // HTTP 410 DESKTOP_EXPIRED, HTTP 409 DESKTOP_STALE_LEASE, and HTTP 404 DESKTOP_NOT_FOUND unlock controls and preserve panel
                     for (int i = 0; i < 3; i++) {
                         errOpen.click();
-                        deskErrPage.waitForCondition(() -> Boolean.TRUE.equals(deskErrPage.locator("#topbar-lang").isDisabled()));
+                        deskErrPage.waitForCondition(() -> deskErrPage.locator("#topbar-lang").isDisabled());
                         assertThat(errTarget.isDisabled()).isTrue();
                         assertThat(errOpen.isDisabled()).isTrue();
 
                         errStatus.click();
-                        deskErrPage.waitForCondition(() -> !Boolean.TRUE.equals(deskErrPage.locator("#topbar-lang").isDisabled()));
+                        deskErrPage.waitForCondition(() -> !deskErrPage.locator("#topbar-lang").isDisabled());
                         assertThat(errTarget.isDisabled()).isFalse();
                         assertThat(errOpen.isDisabled()).isFalse();
                         assertThat(errStatus.isDisabled()).isTrue();
@@ -572,6 +673,7 @@ class AdminUiPlaywrightTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UI-0251")
     @Test
     @DisplayName("renders OIDC login button without session cookies and falls back footer URL to version tag when BRIDGE_SOURCE_URL is blank")
     void exercisesOidcLoginScreenAndDefaultFooterFallback(@TempDir Path root) throws Exception {
@@ -636,6 +738,7 @@ class AdminUiPlaywrightTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UI-0252")
     @Test
     @DisplayName("persists rotating browser session across real server restart, enforces TTL policy & revoke-all, and keeps mobile /history responsive")
     void persistsBrowserSessionAcrossRestartEnforcesPolicyRevokeAndMobileHistory(@TempDir Path root) throws Exception {
@@ -738,7 +841,7 @@ class AdminUiPlaywrightTest {
                     .value;
                 assertThat(cookieAfterRestart).isNotEqualTo(cookieBeforeRestart);
 
-                // Sign out all devices revokes active session immediately and sends browser to /signed-out
+                // Clicking "Sign out all devices" revokes active sessions immediately and navigates to the sign-out view
                 page.locator("#session-revoke-all").click();
                 page.locator("#session-revoke-all").click();
                 page.waitForURL("**/signed-out");
@@ -748,6 +851,7 @@ class AdminUiPlaywrightTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UI-0253")
     @Test
     @DisplayName("triggers one-click self-update from /updates and displays completion status")
     void triggersOneClickSelfUpdateFromAdminUpdatesView(@TempDir Path root) throws Exception {
@@ -807,6 +911,7 @@ class AdminUiPlaywrightTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UI-0254")
     @Test
     @DisplayName("handles mobile touch approve/deny, transparent CSRF recovery, inline step-up reauth, and session expiry CTA in real Chromium")
     void exercisesMobileTouchApproveDenyCsrfRecoveryStepUpAndSessionExpiry(@TempDir Path root) throws Exception {
@@ -926,12 +1031,55 @@ class AdminUiPlaywrightTest {
                 assertThat(stepUpInputBox.height).as("mobile inline step-up input height >= 44px").isGreaterThanOrEqualTo(44.0);
                 assertThat(stepUpBtnBox.height).as("mobile inline step-up button height >= 44px").isGreaterThanOrEqualTo(44.0);
 
-                // Wrong token must preserve inline step-up input and button while displaying inline error
+                // Wrong token must preserve inline step-up input and button while displaying inline error without toast overlap
                 stepUpInput.fill("wrong-token-value");
                 stepUpVerifyBtn.tap();
                 inlineAlert.locator(".step-up-error [role='alert']").waitFor();
                 assertThat(stepUpInput.isVisible()).isTrue();
                 assertThat(stepUpVerifyBtn.isVisible()).isTrue();
+                for (int[] vp : new int[][]{{320, 640}, {360, 640}, {1024, 768}}) {
+                    page.setViewportSize(vp[0], vp[1]);
+                    assertThat(page.locator(".toast-region").count())
+                        .as(".toast-region must exist while verifying overlap at %dx%d", vp[0], vp[1])
+                        .isGreaterThan(0);
+                    assertThat(page.locator(".card-feedback .step-up-prompt").count())
+                        .as(".step-up-prompt must exist while verifying overlap at %dx%d", vp[0], vp[1])
+                        .isGreaterThan(0);
+                    assertThat(page.locator(".toast-region .toast").count())
+                        .as("active .toast must exist while verifying overlap at %dx%d", vp[0], vp[1])
+                        .isGreaterThan(0);
+                    Boolean toastClearOfStepUp = (Boolean) page.evaluate("""
+                        () => {
+                          const region = document.querySelector('.toast-region');
+                          const prompt = document.querySelector('.card-feedback .step-up-prompt');
+                          if (!region || !prompt) return false;
+                          const toasts = Array.from(region.querySelectorAll('.toast'));
+                          if (toasts.length === 0) return false;
+                          const extraToast = toasts[0].cloneNode(true);
+                          extraToast.dataset.probe = '1';
+                          region.appendChild(extraToast);
+                          try {
+                            prompt.scrollIntoView({ block: 'center' });
+                            const overlaps = (a, b) => !(a.right <= b.left || a.left >= b.right || a.bottom <= b.top || a.top >= b.bottom);
+                            const regionRect = region.getBoundingClientRect();
+                            const input = prompt.querySelector("input[type='password']");
+                            const buttons = Array.from(prompt.querySelectorAll('button'));
+                            if (input && overlaps(regionRect, input.getBoundingClientRect())) return false;
+                            if (!buttons.every(btn => !overlaps(regionRect, btn.getBoundingClientRect()))) return false;
+                            window.scrollTo(0, 0);
+                            const topRegionRect = region.getBoundingClientRect();
+                            if (input && overlaps(topRegionRect, input.getBoundingClientRect())) return false;
+                            return buttons.every(btn => !overlaps(topRegionRect, btn.getBoundingClientRect()));
+                          } finally {
+                            extraToast.remove();
+                          }
+                        }
+                        """);
+                    assertThat(toastClearOfStepUp)
+                        .as(".toast-region must not overlap .step-up-prompt controls after scrolling with multiple toasts at %dx%d", vp[0], vp[1])
+                        .isTrue();
+                }
+                page.setViewportSize(390, 844);
 
                 // Correct token succeeds on retry
                 stepUpInput.fill(ADMIN_TOKEN);
@@ -1047,7 +1195,7 @@ class AdminUiPlaywrightTest {
         @Bean("portalReleaseChecker")
         @org.springframework.context.annotation.Primary
         ReleaseCheckPort portalReleaseChecker(StubUpdateRecorder recorder) {
-            return refresh -> {
+            return _ -> {
                 boolean updated = recorder.calls() > 0;
                 return new ReleaseCheckPort.ReleaseStatusView(
                     updated ? "4.6.0" : "4.5.3",
@@ -1187,7 +1335,7 @@ class AdminUiPlaywrightTest {
         Operation op = intake.submit(spec);
         Instant now = clock.instant();
         ExecutionOutcome unknownOutcome = ExecutionOutcome.transportLost(new ExecutionFailure.Unclassified(), List.of("lost"));
-        Operation settled = writeTx.execute(tx -> {
+        Operation settled = writeTx.execute(_ -> {
             Operation s1 = journal.save(op.enqueue(new StartAuthority.Owner(), now), op.version());
             Operation s2 = ((ClaimResult.Claimed) claimStore.claim(s1.id(), s1.version(), limits, now)).operation();
             Operation s3 = journal.save(s2.markRunning(now), s2.version());
@@ -1311,6 +1459,7 @@ class AdminUiPlaywrightTest {
         }
 
         private static void generateKeystore(Path keystorePath) throws Exception {
+            // Test-only fixture: invokes JDK keytool (from java.home) to generate an ephemeral loopback TLS keystore.
             Path binDir = Path.of(System.getProperty("java.home"), "bin");
             Path keytoolExe = binDir.resolve("keytool.exe");
             Path keytool = Files.isRegularFile(keytoolExe) ? keytoolExe : binDir.resolve("keytool");
@@ -1327,10 +1476,49 @@ class AdminUiPlaywrightTest {
                 "-dname", "CN=localhost",
                 "-ext", "SAN=IP:127.0.0.1,DNS:localhost"
             ).redirectErrorStream(true).start();
-            String output = new String(proc.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-            int code = proc.waitFor();
-            if (code != 0) {
-                throw new IllegalStateException("keytool failed with exit " + code + ": " + output);
+            java.util.concurrent.atomic.AtomicReference<String> outRef = new java.util.concurrent.atomic.AtomicReference<>("");
+            Thread drainer = Thread.ofVirtual().start(() -> {
+                try (java.io.InputStream in = proc.getInputStream()) {
+                    outRef.set(new String(in.readAllBytes(), StandardCharsets.UTF_8));
+                } catch (IOException ignored) {
+                    // Pipe closed during forced termination.
+                }
+            });
+            try {
+                proc.getOutputStream().close();
+                boolean finished = proc.waitFor(30, java.util.concurrent.TimeUnit.SECONDS);
+                if (!finished) {
+                    proc.destroyForcibly();
+                    proc.waitFor(2, java.util.concurrent.TimeUnit.SECONDS);
+                }
+                drainer.join(2_000L);
+                String output = outRef.get();
+                if (!finished) {
+                    throw new IllegalStateException("keytool timed out: " + output);
+                }
+                int code = proc.exitValue();
+                if (code != 0) {
+                    throw new IllegalStateException("keytool failed with exit " + code + ": " + output);
+                }
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                throw ex;
+            } finally {
+                if (proc.isAlive()) {
+                    proc.destroyForcibly();
+                }
+                drainer.interrupt();
+                closeQuietly(proc.getOutputStream());
+                closeQuietly(proc.getInputStream());
+                closeQuietly(proc.getErrorStream());
+            }
+        }
+
+        private static void closeQuietly(java.io.Closeable closeable) {
+            try {
+                closeable.close();
+            } catch (IOException ignored) {
+                // Best-effort test helper stream cleanup.
             }
         }
 

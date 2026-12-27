@@ -16,7 +16,6 @@ import java.nio.file.attribute.AclEntryPermission;
 import java.nio.file.attribute.AclEntryType;
 import java.nio.file.attribute.AclFileAttributeView;
 import java.nio.file.attribute.UserPrincipal;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.EnumSet;
@@ -26,17 +25,14 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.function.Supplier;
 
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.core.annotation.Order;
-import org.springframework.stereotype.Component;
+import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
+
 
 /**
  * {@link PrivateStorage} for a file store with the {@code acl} view (an NTFS volume), where there are no permission bits.
  * Replaces the ACL of newly created folders/files with full control for the owner only (locale-independent, no hardcoded English account names —);
  * existing paths are neither read nor changed (decision).
  */
-@Component
-@Order(2)
 public final class AclPrivateStorage implements PrivateStorage {
 
     private static final String ACL_VIEW = "acl";
@@ -51,7 +47,6 @@ public final class AclPrivateStorage implements PrivateStorage {
     private final AclViewReader aclViewReader;
     private final Supplier<String> processOwnerSupplier;
 
-    @Autowired
     public AclPrivateStorage() {
         this(
             path -> Files.getFileAttributeView(path, AclFileAttributeView.class, LinkOption.NOFOLLOW_LINKS),
@@ -75,10 +70,7 @@ public final class AclPrivateStorage implements PrivateStorage {
 
     @Override
     public void createFolder(Path folder) throws IOException {
-        Deque<Path> missing = new ArrayDeque<>();
-        for (Path path = folder.toAbsolutePath(); path != null && !Files.exists(path, LinkOption.NOFOLLOW_LINKS); path = path.getParent()) {
-            missing.push(path);
-        }
+        Deque<Path> missing = PrivateStorages.missingDirectories(folder);
         List<Path> created = new ArrayList<>();
         for (Path path : missing) {
             try {
@@ -156,7 +148,9 @@ public final class AclPrivateStorage implements PrivateStorage {
                 if (!entry.principal().equals(owner)) {
                     throw new UnsafeStorageException(target.toString(), label + " grants access beyond its owner");
                 }
-                hasOwnerAllow = true;
+                if (!entry.flags().contains(AclEntryFlag.INHERIT_ONLY) && !entry.permissions().isEmpty()) {
+                    hasOwnerAllow = true;
+                }
             }
         }
         if (!hasOwnerAllow) {
@@ -170,7 +164,8 @@ public final class AclPrivateStorage implements PrivateStorage {
         }
         String procUser = processOwnerSupplier.get();
         if (procUser == null || procUser.isBlank()) {
-            return;
+            throw new UnsafeStorageException(target.toString(),
+                "cannot determine current process user to verify " + label + " ownership");
         }
         if (!principalMatchesProcessUser(owner.getName(), procUser)) {
             throw new UnsafeStorageException(target.toString(),
@@ -178,21 +173,22 @@ public final class AclPrivateStorage implements PrivateStorage {
         }
     }
 
+    /**
+     * Compares an ACL owner principal against the current process user using case-insensitive exact matching.
+     * Blank values and strings containing control, format, or invalid Unicode characters are rejected before comparison.
+     * Domain or machine prefixes are never stripped, so principals from different domains with the same account
+     * name cannot match one another or an unqualified name.
+     */
     static boolean principalMatchesProcessUser(String aclOwner, String procUser) {
-        String a = aclOwner.trim().toLowerCase(Locale.ROOT);
-        String b = procUser.trim().toLowerCase(Locale.ROOT);
-        if (a.equals(b)) {
-            return true;
+        if (aclOwner == null || procUser == null
+            || aclOwner.isBlank() || procUser.isBlank()
+            || Utf8Text.hasInvalidOrHiddenCharacters(aclOwner)
+            || Utf8Text.hasInvalidOrHiddenCharacters(procUser)) {
+            return false;
         }
-        int aSlash = a.lastIndexOf('\\');
-        int bSlash = b.lastIndexOf('\\');
-        if (aSlash >= 0 && bSlash < 0) {
-            return a.substring(aSlash + 1).equals(b);
-        }
-        if (bSlash >= 0 && aSlash < 0) {
-            return b.substring(bSlash + 1).equals(a);
-        }
-        return false;
+        String a = aclOwner.toLowerCase(Locale.ROOT);
+        String b = procUser.toLowerCase(Locale.ROOT);
+        return a.equals(b);
     }
 
     private UnsafeStorageException refusal(Path path, Exception cause, List<Path> left) {

@@ -38,7 +38,7 @@ public record QueuedOperation(OperationId id, long version, TargetId targetId, T
     /** True when the entry fences a resource that is in the fenced set. */
     public boolean isFencedBy(Set<FenceKey> fenced) {
         return switch (conflictKey) {
-            case ConflictKey.None none -> false;
+            case ConflictKey.None _ -> false;
             case ConflictKey.Of key -> fenced.contains(new FenceKey(targetId, targetRevision, key.value()));
         };
     }

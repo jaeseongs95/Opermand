@@ -14,6 +14,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
 
+import org.jspecify.annotations.NonNull;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -47,13 +48,17 @@ import io.github.jaeseongs95.opermand.domain.target.ProfileAlias;
 import io.github.jaeseongs95.opermand.domain.target.TargetRevision;
 import io.github.jaeseongs95.opermand.domain.text.CommandText;
 import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class StartupRecoveryTest {
 
     private static final Instant NOW = Instant.parse("2026-11-17T00:00:00Z");
     private static final Clock CLOCK = Clock.fixed(NOW, ZoneOffset.UTC);
     private static final Sha256Digester DIGESTER = new Sha256Digester();
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4071")
     @Test
     @DisplayName("recover rethrows PortalException directly, skips terminal notification for non-terminal changed items, and arms timers for queued items")
     void recoverHandlesPortalExceptionNonTerminalAndQueuedTimers() {
@@ -67,16 +72,16 @@ class StartupRecoveryTest {
 
         PlatformTransactionManager txManager = new PlatformTransactionManager() {
             @Override
-            public TransactionStatus getTransaction(TransactionDefinition definition) {
+            public @NonNull TransactionStatus getTransaction(TransactionDefinition definition) {
                 return new SimpleTransactionStatus();
             }
 
             @Override
-            public void commit(TransactionStatus status) {
+            public void commit(@NonNull TransactionStatus status) {
             }
 
             @Override
-            public void rollback(TransactionStatus status) {
+            public void rollback(@NonNull TransactionStatus status) {
             }
         };
         StartupRecovery startup = new StartupRecovery(restart, queueView, events, terminal, settlements, timers, dispatcher,

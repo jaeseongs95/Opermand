@@ -21,7 +21,7 @@
 
 ## MCP 도구 및 승인 경계
 
-Opermand는 24개 중립 MCP 도구(`contractVersion: "2.0"`)를 제공합니다.
+Opermand는 24개 중립 MCP 도구(`contractVersion: "3.0"`)를 제공합니다.
 
 | 도구 그룹 | 계약 |
 | --- | --- |

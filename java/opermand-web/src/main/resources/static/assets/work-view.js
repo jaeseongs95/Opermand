@@ -1,6 +1,7 @@
 import {
   API_ERROR_CODE,
   DECISION_ACTION,
+  OPERATION_KIND,
   apiRequest,
   createLinkedAbortController,
   isAbortError,
@@ -9,6 +10,7 @@ import {
 } from './api.js';
 import {
   ADMIN_AUTH_MODE,
+  ALERT_TONE,
   alertBox,
   createEmptyState,
   createLoadingState,
@@ -27,6 +29,18 @@ import {
 } from './dom.js';
 import { formatBytes, formatDateTime, formatNumber, formatOpKind, formatOpState, t } from './i18n.js';
 
+/**
+ * @param {any} root
+ * @param {{
+ *   session?: any,
+ *   onSessionUpdated?: ((session: any) => void) | null,
+ *   onRefreshBanner?: () => any,
+ *   onPendingCountChange?: (count: number) => void,
+ *   registerCleanup?: (fn: () => void) => void,
+ *   isStale?: () => boolean,
+ *   signal?: AbortSignal,
+ * }} [options]
+ */
 export async function renderWorkView(
   root,
   {
@@ -39,7 +53,7 @@ export async function renderWorkView(
     signal = undefined,
   } = {}
 ) {
-  const statusSlot = el('div', { 'aria-live': 'polite' });
+  const statusSlot = el('div', { className: 'card-feedback' });
   const metricsSlot = el('div', { className: 'metrics-row' });
   const pendingSlot = el('div', {}, createLoadingState());
   const detailSlot = el('div');
@@ -52,6 +66,7 @@ export async function renderWorkView(
   const lastUpdatedEl = el('span', { className: 'muted small-meta' });
   refreshBtn.addEventListener('click', () => void runLocked(refreshBtn, () => {
     activePrompts.clear();
+    activeErrors.clear();
     return load();
   }));
 
@@ -64,6 +79,7 @@ export async function renderWorkView(
   let closeInspector = null;
   let lastTargetKey = '';
   const activePrompts = new Set();
+  const activeErrors = new Set();
 
   function cleanupView() {
     if (autoTimer) {
@@ -75,6 +91,7 @@ export async function renderWorkView(
     inspectAbort?.controller.abort();
     inspectAbort = null;
     activePrompts.clear();
+    activeErrors.clear();
     closeInspector?.();
     closeInspector = null;
   }
@@ -86,7 +103,15 @@ export async function renderWorkView(
     }
     if (autoRefreshCheck.checked) {
       autoTimer = globalThis.setInterval(() => {
-        if (!document.hidden && root.isConnected && !isStale() && activePrompts.size === 0 && !loadInFlight) {
+        if (
+          !document.hidden
+          && root.isConnected
+          && !isStale()
+          && activePrompts.size === 0
+          && activeErrors.size === 0
+          && statusSlot.children.length === 0
+          && !loadInFlight
+        ) {
           void load();
         }
       }, 10000);
@@ -141,7 +166,7 @@ export async function renderWorkView(
     inspectAbort = linked;
     statusSlot.replaceChildren();
     try {
-      const src = await apiRequest(`/api/${opId}/source`, { signal: linked.signal });
+      const src = await apiRequest(`/api/${encodeURIComponent(opId)}/source`, { signal: linked.signal });
       if (isStale() || myInspectSeq !== inspectSeq) return;
       closeInspector?.();
       closeInspector = mountInspectorPanel(detailSlot, {
@@ -153,9 +178,9 @@ export async function renderWorkView(
       });
     } catch (err) {
       if (!isAbortError(err) && !isStale() && myInspectSeq === inspectSeq) {
-        statusSlot.replaceChildren(alertBox('error', err.message));
+        statusSlot.replaceChildren(alertBox(ALERT_TONE.ERROR, err.message));
         statusSlot.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
-        showToast(err.message, 'error', 4500);
+        showToast(err.message, ALERT_TONE.ERROR, 4500);
       }
     } finally {
       linked.dispose();
@@ -178,6 +203,14 @@ export async function renderWorkView(
     }
   }
 
+  /**
+   * @param {any} err
+   * @param {string} opId
+   * @param {string} shortId
+   * @param {string} decisionAction
+   * @param {any} cardFeedbackSlot
+   * @param {any[] | null} [lockButtons]
+   */
   async function handleDecisionError(err, opId, shortId, decisionAction, cardFeedbackSlot, lockButtons = null) {
     const targetSlot = cardFeedbackSlot || statusSlot;
     if (err.code === API_ERROR_CODE.OWNER_REAUTH_REQUIRED) {
@@ -208,32 +241,31 @@ export async function renderWorkView(
       return;
     }
     activePrompts.delete(opId);
+    activeErrors.add(opId);
     const msg = err?.message || String(err);
-    targetSlot.replaceChildren(alertBox('error', msg));
+    targetSlot.replaceChildren(alertBox(ALERT_TONE.ERROR, msg));
     targetSlot.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
-    showToast(msg, 'error', 4500);
+    showToast(msg, ALERT_TONE.ERROR, 4500);
   }
 
   function renderPendingList(items) {
     onPendingCountChange?.(items?.length ?? 0);
     if (!items?.length) {
       activePrompts.clear();
+      activeErrors.clear();
       pendingSlot.replaceChildren(createEmptyState({
         title: t('noPending'),
         description: t('noPendingHint'),
       }));
       return;
     }
-    const currentIds = new Set(items.map(op => op.id));
-    for (const promptId of [...activePrompts]) {
-      if (!currentIds.has(promptId)) {
-        activePrompts.delete(promptId);
-      }
-    }
+    // Rebuilding pendingSlot discards any mounted card prompt/error DOM nodes; clear tracking sets to stay in sync.
+    activePrompts.clear();
+    activeErrors.clear();
     const list = el('div');
     for (const op of items) {
       const shortId = op.id.slice(0, 12);
-      const cardFeedbackSlot = el('div', { className: 'card-feedback', 'aria-live': 'polite' });
+      const cardFeedbackSlot = el('div', { className: 'card-feedback' });
       const approveBtn = el('button', {
         type: 'button',
         className: 'btn small',
@@ -250,10 +282,11 @@ export async function renderWorkView(
         statusSlot.replaceChildren();
         cardFeedbackSlot.replaceChildren();
         activePrompts.delete(op.id);
+        activeErrors.delete(op.id);
         try {
-          await apiRequest(`/api/${op.id}/${DECISION_ACTION.APPROVE}`, { method: 'POST' });
+          await apiRequest(`/api/${encodeURIComponent(op.id)}/${DECISION_ACTION.APPROVE}`, { method: 'POST' });
           if (isStale()) return;
-          showToast(t('approveSuccess', { id: shortId }), 'success');
+          showToast(t('approveSuccess', { id: shortId }), ALERT_TONE.SUCCESS);
           await load();
         } catch (err) {
           if (!isStale()) {
@@ -265,10 +298,11 @@ export async function renderWorkView(
         statusSlot.replaceChildren();
         cardFeedbackSlot.replaceChildren();
         activePrompts.delete(op.id);
+        activeErrors.delete(op.id);
         try {
-          await apiRequest(`/api/${op.id}/${DECISION_ACTION.DENY}`, { method: 'POST' });
+          await apiRequest(`/api/${encodeURIComponent(op.id)}/${DECISION_ACTION.DENY}`, { method: 'POST' });
           if (isStale()) return;
-          showToast(t('denySuccess', { id: shortId }), 'warn');
+          showToast(t('denySuccess', { id: shortId }), ALERT_TONE.WARN);
           await load();
         } catch (err) {
           if (!isStale()) {
@@ -277,7 +311,7 @@ export async function renderWorkView(
         }
       }));
 
-      const srcBtn = op.kind === 'source' ? el('button', {
+      const srcBtn = op.kind === OPERATION_KIND.SOURCE ? el('button', {
         type: 'button',
         className: 'btn secondary small',
         textContent: t('inspectSource'),
@@ -287,7 +321,9 @@ export async function renderWorkView(
         srcBtn.addEventListener('click', () => void runLocked(srcBtn, () => inspectSource(op.id, srcBtn)));
       }
 
-      const payloadText = op.command || op.remotePath || op.fileName || op.id;
+      /** @type {{ command?: string, remotePath?: string, fileName?: string, id?: string }} */
+      const payloadOp = op;
+      const payloadText = payloadOp.command || payloadOp.remotePath || payloadOp.fileName || payloadOp.id;
       list.append(el('article', { className: 'card nested-card' },
         el('div', { className: 'row' },
           el('strong', { textContent: `${formatOpKind(op.kind)} · ${op.targetId}` }),
@@ -307,6 +343,13 @@ export async function renderWorkView(
     pendingSlot.replaceChildren(list);
   }
 
+  /**
+   * @param {string} opId
+   * @param {string} shortId
+   * @param {string} [action]
+   * @param {any} [feedbackSlot]
+   * @param {any[] | null} [lockButtons]
+   */
   async function showStepUpPrompt(opId, shortId, action = DECISION_ACTION.APPROVE, feedbackSlot = statusSlot, lockButtons = null) {
     activePrompts.add(opId);
     const decisionAction = action === DECISION_ACTION.DENY ? DECISION_ACTION.DENY : DECISION_ACTION.APPROVE;
@@ -316,14 +359,14 @@ export async function renderWorkView(
       probeSession,
       reauth: reauthWithToken,
       retryFn: async () => {
-        await apiRequest(`/api/${opId}/${decisionAction}`, { method: 'POST' });
+        await apiRequest(`/api/${encodeURIComponent(opId)}/${decisionAction}`, { method: 'POST' });
         if (isStale()) return;
         activePrompts.delete(opId);
         showToast(
           t(decisionAction === DECISION_ACTION.DENY ? 'denySuccess' : 'approveSuccess', { id: shortId }),
-          decisionAction === DECISION_ACTION.DENY ? 'warn' : 'success'
+          decisionAction === DECISION_ACTION.DENY ? ALERT_TONE.WARN : ALERT_TONE.SUCCESS
         );
-        statusSlot.replaceChildren(alertBox('success', t('stepUpVerified')));
+        statusSlot.replaceChildren(alertBox(ALERT_TONE.SUCCESS, t('stepUpVerified')));
         await load();
       },
       isStale,
@@ -370,8 +413,8 @@ export async function renderWorkView(
       await onRefreshBanner?.();
     } catch (err) {
       if (!isAbortError(err) && !isStale() && seq === loadSeq) {
-        statusSlot.replaceChildren(alertBox('error', err.message));
-        showToast(err.message, 'error', 4500);
+        statusSlot.replaceChildren(alertBox(ALERT_TONE.ERROR, err.message));
+        showToast(err.message, ALERT_TONE.ERROR, 4500);
       }
     } finally {
       linked.dispose();
@@ -383,6 +426,7 @@ export async function renderWorkView(
 
   targetSelect.addEventListener('change', () => {
     activePrompts.clear();
+    activeErrors.clear();
     void load();
   });
   await load();

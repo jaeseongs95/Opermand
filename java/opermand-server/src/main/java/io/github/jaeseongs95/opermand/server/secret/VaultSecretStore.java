@@ -4,6 +4,10 @@ import java.io.InputStream;
 import java.net.InetAddress;
 import java.net.URI;
 import java.net.http.HttpClient;
+import java.nio.ByteBuffer;
+import java.nio.CharBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Arrays;
@@ -22,6 +26,7 @@ import io.github.jaeseongs95.opermand.app.remote.SecretValue;
 import io.github.jaeseongs95.opermand.app.secret.SecretProvider;
 import io.github.jaeseongs95.opermand.app.secret.SecretResolutionException;
 import io.github.jaeseongs95.opermand.domain.target.SecretReference;
+import io.github.jaeseongs95.opermand.server.config.BridgeProperties;
 import tools.jackson.core.JacksonException;
 import tools.jackson.core.StreamReadFeature;
 import tools.jackson.databind.DeserializationFeature;
@@ -73,7 +78,7 @@ public class VaultSecretStore implements SecretProvider, AutoCloseable {
         boolean allowLoopbackHttp
     ) {
         this.vaultUrl = vaultUrl != null ? vaultUrl.trim() : "";
-        this.mount = (mount == null || mount.isBlank()) ? "secret" : trimSlashes(mount.trim());
+        this.mount = (mount == null || mount.isBlank()) ? "secret" : BridgeProperties.trimSlashes(mount.trim());
         this.tokenRef = tokenRef != null ? tokenRef.trim() : "";
         this.tokenStore = Objects.requireNonNull(tokenStore, "tokenStore");
         this.jsonMapper = strictJsonMapper(jsonMapper);
@@ -150,7 +155,7 @@ public class VaultSecretStore implements SecretProvider, AutoCloseable {
             responseBody = restClient.get()
                 .uri(requestUri, mount, reference.name())
                 .header("X-Vault-Token", String.valueOf(tokenChars))
-                .exchange((request, response) -> {
+                .exchange((_, response) -> {
                     int status = response.getStatusCode().value();
                     if (status >= 300 && status < 400) {
                         throw new SecretResolutionException(reference, "Vault HTTP redirect (" + status + ") is rejected");
@@ -160,15 +165,17 @@ public class VaultSecretStore implements SecretProvider, AutoCloseable {
                     }
                     try (InputStream bodyStream = response.getBody()) {
                         byte[] bytes = bodyStream.readNBytes(MAX_RESPONSE_BYTES + 1);
-                        if (bytes.length > MAX_RESPONSE_BYTES) {
-                            throw new SecretResolutionException(reference,
-                                "Vault response exceeds maximum allowed size (" + MAX_RESPONSE_BYTES + " bytes)");
+                        try {
+                            if (bytes.length > MAX_RESPONSE_BYTES) {
+                                throw new SecretResolutionException(reference,
+                                    "Vault response exceeds maximum allowed size (" + MAX_RESPONSE_BYTES + " bytes)");
+                            }
+                            return decodeUtf8Strict(bytes, reference);
+                        } finally {
+                            Arrays.fill(bytes, (byte) 0);
                         }
-                        return new String(bytes, StandardCharsets.UTF_8);
                     }
                 });
-        } catch (SecretResolutionException ex) {
-            throw ex;
         } catch (RestClientResponseException ex) {
             throw new SecretResolutionException(reference, "Vault returned HTTP " + ex.getStatusCode().value());
         } catch (RestClientException ex) {
@@ -220,6 +227,23 @@ public class VaultSecretStore implements SecretProvider, AutoCloseable {
         return SecretValue.of(candidate);
     }
 
+    private static String decodeUtf8Strict(byte[] bytes, SecretReference reference) {
+        CharBuffer decoded = null;
+        try {
+            decoded = StandardCharsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(bytes));
+            return decoded.toString();
+        } catch (CharacterCodingException ex) {
+            throw new SecretResolutionException(reference, "Vault response is not valid UTF-8", ex);
+        } finally {
+            if (decoded != null && decoded.hasArray()) {
+                Arrays.fill(decoded.array(), '\0');
+            }
+        }
+    }
+
     private static String trimTrailingSlash(String url) {
         int end = url.length();
         while (end > 0 && url.charAt(end - 1) == '/') {
@@ -260,17 +284,5 @@ public class VaultSecretStore implements SecretProvider, AutoCloseable {
         } catch (IllegalArgumentException ex) {
             return false;
         }
-    }
-
-    private static String trimSlashes(String value) {
-        int start = 0;
-        int end = value.length();
-        while (start < end && value.charAt(start) == '/') {
-            start++;
-        }
-        while (end > start && value.charAt(end - 1) == '/') {
-            end--;
-        }
-        return value.substring(start, end);
     }
 }

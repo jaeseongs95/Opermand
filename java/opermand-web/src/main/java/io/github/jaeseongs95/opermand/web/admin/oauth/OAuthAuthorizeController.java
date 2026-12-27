@@ -1,6 +1,9 @@
 package io.github.jaeseongs95.opermand.web.admin.oauth;
 
 import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 import jakarta.servlet.http.HttpServletRequest;
@@ -11,9 +14,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
-import org.springframework.util.MultiValueMap;
 import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import io.github.jaeseongs95.opermand.app.oauth.OAuthConsentService;
@@ -21,7 +22,9 @@ import io.github.jaeseongs95.opermand.app.oauth.OAuthConsentService.AuthorizeReq
 import io.github.jaeseongs95.opermand.app.oauth.OAuthConsentService.HandoffResult;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthServerSettings;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthProtocolError;
+import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 import io.github.jaeseongs95.opermand.web.security.BearerTokenAuthenticationProvider;
+import io.github.jaeseongs95.opermand.web.security.McpSecurityConfiguration;
 import io.github.jaeseongs95.opermand.web.security.OAuthDcrRateLimiter;
 import io.github.jaeseongs95.opermand.web.security.OAuthHandoffCookie;
 import io.github.jaeseongs95.opermand.web.security.SourceAddressKey;
@@ -37,7 +40,7 @@ import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
 public final class OAuthAuthorizeController {
 
     private static final String HEADER_CSP = "Content-Security-Policy";
-    private static final String CSP_NONE = "default-src 'none'";
+    private static final String CSP_NONE = "default-src 'none'; frame-ancestors 'none'";
     private static final MediaType HTML_UTF8 = new MediaType(MediaType.TEXT_HTML, StandardCharsets.UTF_8);
 
     private final OAuthServerSettings oauthSettings;
@@ -61,8 +64,7 @@ public final class OAuthAuthorizeController {
     public ResponseEntity<String> authorize(
         HttpServletRequest request,
         HttpServletResponse response,
-        Authentication authentication,
-        @RequestParam(required = false) MultiValueMap<String, String> params
+        Authentication authentication
     ) {
         if (!oauthSettings.adminOAuthEnabled()) {
             return ResponseEntity.status(HttpStatus.NOT_FOUND)
@@ -80,6 +82,28 @@ public final class OAuthAuthorizeController {
             );
         }
 
+        // Parse rawQuery strictly before Tomcat's parameter binding runs, so malformed percent-encoding fails with 400.
+        Map<String, List<String>> params;
+        try {
+            params = readStrictParams(request);
+        } catch (McpSecurityConfiguration.MalformedFormBodyException ex) {
+            return htmlErrorResponse(
+                HttpStatus.BAD_REQUEST,
+                "Authorization Request Rejected (" + OAuthProtocolError.INVALID_REQUEST.wire() + ")",
+                "Query parameters are malformed or contain disallowed characters.",
+                0L
+            );
+        }
+
+        if (hasDuplicateOrHiddenParam(params)) {
+            return htmlErrorResponse(
+                HttpStatus.BAD_REQUEST,
+                "Authorization Request Rejected (" + OAuthProtocolError.INVALID_REQUEST.wire() + ")",
+                "Duplicate or invalid query parameters are not permitted.",
+                0L
+            );
+        }
+
         HandoffResult result = consentService.createHandoff(new AuthorizeRequest(
             firstParam(params, "client_id"),
             firstParam(params, "redirect_uri"),
@@ -90,11 +114,11 @@ public final class OAuthAuthorizeController {
             firstParam(params, "scope"),
             firstParam(params, "state")
         ));
-        if (result instanceof HandoffResult.Rejected rejected) {
-            HttpStatus status = rejected.error() == OAuthProtocolError.TEMPORARILY_UNAVAILABLE
+        if (result instanceof HandoffResult.Rejected(OAuthProtocolError error, String message)) {
+            HttpStatus status = error == OAuthProtocolError.TEMPORARILY_UNAVAILABLE
                 ? HttpStatus.SERVICE_UNAVAILABLE
                 : HttpStatus.BAD_REQUEST;
-            return htmlErrorResponse(status, "Authorization Request Rejected (" + rejected.error().wire() + ")", rejected.message(), 0L);
+            return htmlErrorResponse(status, "Authorization Request Rejected (" + error.wire() + ")", message, 0L);
         }
 
         HandoffResult.Created created = (HandoffResult.Created) result;
@@ -123,8 +147,53 @@ public final class OAuthAuthorizeController {
         return builder.body(errorHtml(title, detail));
     }
 
-    private static String firstParam(MultiValueMap<String, String> params, String name) {
-        return params == null ? null : params.getFirst(name);
+    private static Map<String, List<String>> readStrictParams(HttpServletRequest request) {
+        String rawQuery = request.getQueryString();
+        if (rawQuery != null && !rawQuery.isEmpty()) {
+            return McpSecurityConfiguration.parseStrictQueryParameters(rawQuery);
+        }
+        Map<String, String[]> fallback = request.getParameterMap();
+        if (fallback == null || fallback.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, List<String>> copied = new LinkedHashMap<>(fallback.size());
+        for (Map.Entry<String, String[]> entry : fallback.entrySet()) {
+            copied.put(entry.getKey(), entry.getValue() == null ? List.of() : List.of(entry.getValue()));
+        }
+        return copied;
+    }
+
+    private static boolean hasDuplicateOrHiddenParam(Map<String, List<String>> params) {
+        if (params == null || params.isEmpty()) {
+            return false;
+        }
+        for (Map.Entry<String, List<String>> entry : params.entrySet()) {
+            String key = entry.getKey();
+            if (key == null || Utf8Text.hasInvalidOrHiddenCharacters(key)) {
+                return true;
+            }
+            List<String> values = entry.getValue();
+            if (values == null) {
+                continue;
+            }
+            if (values.size() > 1) {
+                return true;
+            }
+            for (String value : values) {
+                if (value != null && Utf8Text.hasInvalidOrHiddenCharacters(value)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static String firstParam(Map<String, List<String>> params, String name) {
+        if (params == null) {
+            return null;
+        }
+        List<String> values = params.get(name);
+        return values == null || values.isEmpty() ? null : values.getFirst();
     }
 
     private static String errorHtml(String title, String detail) {

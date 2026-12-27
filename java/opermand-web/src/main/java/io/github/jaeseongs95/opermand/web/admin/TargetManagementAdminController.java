@@ -1,8 +1,8 @@
 package io.github.jaeseongs95.opermand.web.admin;
 
-import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
@@ -34,6 +34,7 @@ import io.github.jaeseongs95.opermand.domain.target.TargetOs;
 import io.github.jaeseongs95.opermand.domain.target.Toggle;
 import io.github.jaeseongs95.opermand.web.error.AdminApiErrorCode;
 import io.github.jaeseongs95.opermand.web.presentation.AdminApiException;
+import io.github.jaeseongs95.opermand.web.security.WebLayerErrorCode;
 
 /**
  * Owner-only Admin Console API for dynamic target server attachment, editing, live hot-reload,
@@ -44,6 +45,7 @@ import io.github.jaeseongs95.opermand.web.presentation.AdminApiException;
 public class TargetManagementAdminController {
 
     private static final int MAX_BODY_BYTES = 65_536;
+    private static final Pattern POSITIVE_DECIMAL = Pattern.compile("^[1-9][0-9]{0,18}$");
 
     private static final Set<String> ATTACH_OPTIONAL_KEYS = Set.of(
         "displayName", "enabled", "profileMode",
@@ -91,21 +93,7 @@ public class TargetManagementAdminController {
         HttpServletRequest request,
         Authentication authentication
     ) {
-        helper.requireNoQueryString(request, AdminApiErrorCode.INVALID_TARGET_CONFIG.wireCode());
-        helper.requireStepUp(request, authentication);
-        helper.requireContentTypeAndEncoding(request, "application/json", false, AdminApiErrorCode.JSON_REQUIRED.wireCode());
-        JsonNode body = helper.readJsonObject(
-            request,
-            MAX_BODY_BYTES,
-            AdminApiErrorCode.TARGET_BODY_TOO_LARGE.wireCode(),
-            AdminApiErrorCode.INVALID_JSON.wireCode()
-        );
-        helper.requireExactOrAllowedKeys(
-            body,
-            ATTACH_REQUIRED_KEYS,
-            ATTACH_OPTIONAL_KEYS,
-            AdminApiErrorCode.INVALID_TARGET_CONFIG.wireCode()
-        );
+        JsonNode body = readTargetBody(request, authentication, ATTACH_REQUIRED_KEYS, ATTACH_OPTIONAL_KEYS);
 
         TargetManagementPort.AttachTargetCommand command = parseAttachCommand(body);
         String actor = helper.ownerIdOf(authentication).value();
@@ -123,21 +111,7 @@ public class TargetManagementAdminController {
         HttpServletRequest request,
         Authentication authentication
     ) {
-        helper.requireNoQueryString(request, AdminApiErrorCode.INVALID_TARGET_CONFIG.wireCode());
-        helper.requireStepUp(request, authentication);
-        helper.requireContentTypeAndEncoding(request, "application/json", false, AdminApiErrorCode.JSON_REQUIRED.wireCode());
-        JsonNode body = helper.readJsonObject(
-            request,
-            MAX_BODY_BYTES,
-            AdminApiErrorCode.TARGET_BODY_TOO_LARGE.wireCode(),
-            AdminApiErrorCode.INVALID_JSON.wireCode()
-        );
-        helper.requireExactOrAllowedKeys(
-            body,
-            UPDATE_REQUIRED_KEYS,
-            UPDATE_OPTIONAL_KEYS,
-            AdminApiErrorCode.INVALID_TARGET_CONFIG.wireCode()
-        );
+        JsonNode body = readTargetBody(request, authentication, UPDATE_REQUIRED_KEYS, UPDATE_OPTIONAL_KEYS);
 
         TargetId targetId = parsePathTargetId(id);
         TargetManagementPort.UpdateTargetCommand command = parseUpdateCommand(body);
@@ -147,6 +121,31 @@ public class TargetManagementAdminController {
         } catch (TargetManagementException ex) {
             throw translate(ex);
         }
+    }
+
+    private JsonNode readTargetBody(
+        HttpServletRequest request,
+        Authentication authentication,
+        Set<String> requiredKeys,
+        Set<String> optionalKeys
+    ) {
+        helper.requireNoQueryString(request, AdminApiErrorCode.INVALID_TARGET_CONFIG.wireCode());
+        helper.requireStepUp(request, authentication);
+        helper.requireContentTypeAndEncoding(request, "application/json", false, AdminApiErrorCode.JSON_REQUIRED.wireCode());
+        JsonNode body = helper.readJsonObject(
+            request,
+            MAX_BODY_BYTES,
+            AdminApiErrorCode.TARGET_BODY_TOO_LARGE.wireCode(),
+            AdminApiErrorCode.INVALID_JSON.wireCode()
+        );
+        helper.reverifyPrincipal(request, authentication, WebLayerErrorCode.UNAUTHENTICATED.name());
+        helper.requireExactOrAllowedKeys(
+            body,
+            requiredKeys,
+            optionalKeys,
+            AdminApiErrorCode.INVALID_TARGET_CONFIG.wireCode()
+        );
+        return body;
     }
 
     @DeleteMapping("/api/targets/manage/{id:[a-z][a-z0-9_-]{0,31}}")
@@ -160,6 +159,9 @@ public class TargetManagementAdminController {
         helper.requireStepUp(request, authentication);
 
         TargetId targetId = parsePathTargetId(id);
+        if (expectedVersionRaw == null || !POSITIVE_DECIMAL.matcher(expectedVersionRaw).matches()) {
+            throw invalidConfig("expectedVersion must be a positive integer");
+        }
         long expectedVersion;
         try {
             expectedVersion = Long.parseLong(expectedVersionRaw);
@@ -201,13 +203,13 @@ public class TargetManagementAdminController {
     }
 
     private static TargetManagementPort.AttachTargetCommand parseAttachCommand(JsonNode body) {
-        long expectedVersion = requireLong(body, "expectedVersion");
+        long expectedVersion = requireExpectedVersion(body);
         String targetId = requireString(body, "targetId");
         String displayName = optionalString(body, "displayName");
         TargetOs os = parseOs(requireString(body, "os"));
         boolean enabled = optionalBoolean(body, "enabled", true);
         ProfileMode profileMode = parseProfileMode(optionalString(body, "profileMode"));
-        int port = optionalInt(body, "port", 22);
+        int port = optionalPort(body);
         AuthMethod auth = parseAuthMethod(optionalString(body, "auth"));
         boolean cert = optionalBoolean(body, "cert", false);
         boolean tty = optionalBoolean(body, "tty", false);
@@ -246,12 +248,12 @@ public class TargetManagementAdminController {
     }
 
     private static TargetManagementPort.UpdateTargetCommand parseUpdateCommand(JsonNode body) {
-        long expectedVersion = requireLong(body, "expectedVersion");
+        long expectedVersion = requireExpectedVersion(body);
         String displayName = optionalString(body, "displayName");
         TargetOs os = parseOs(requireString(body, "os"));
         boolean enabled = optionalBoolean(body, "enabled", true);
         ProfileMode profileMode = parseNullableProfileMode(optionalString(body, "profileMode"));
-        int port = optionalInt(body, "port", 22);
+        int port = optionalPort(body);
         AuthMethod auth = parseAuthMethod(optionalString(body, "auth"));
         boolean cert = optionalBoolean(body, "cert", false);
         boolean tty = optionalBoolean(body, "tty", false);
@@ -290,12 +292,9 @@ public class TargetManagementAdminController {
         );
     }
 
-    private static long requireLong(JsonNode body, String field) {
-        JsonNode node = body.get(field);
-        if (node == null || !node.canConvertToLong() || node.isBoolean() || node.isString()) {
-            throw invalidConfig(field + " must be an integer");
-        }
-        return node.asLong();
+    private static long requireExpectedVersion(JsonNode body) {
+        return AdminRequestHelper.exactLong(body.get("expectedVersion"))
+            .orElseThrow(() -> invalidConfig("expectedVersion must be an integer"));
     }
 
     private static String requireString(JsonNode body, String field) {
@@ -340,7 +339,7 @@ public class TargetManagementAdminController {
             geometry = width != null ? new DesktopGeometry(width, height) : DesktopGeometry.standard();
             return switch (backend) {
                 case NONE -> {
-                    if (port != null || (credentialRef != null && !credentialRef.isBlank()) || width != null || height != null) {
+                    if (port != null || (credentialRef != null && !credentialRef.isBlank()) || width != null) {
                         throw invalidConfig("desktop backend 'none' does not accept port, credentialRef, or geometry");
                     }
                     yield new DesktopSettings.NoDesktop();
@@ -397,9 +396,9 @@ public class TargetManagementAdminController {
         return node.asBoolean();
     }
 
-    private static int optionalInt(JsonNode body, String field, int defaultValue) {
-        Integer value = optionalInteger(body, field);
-        return value != null ? value : defaultValue;
+    private static int optionalPort(JsonNode body) {
+        Integer value = optionalInteger(body, "port");
+        return value != null ? value : 22;
     }
 
     private static Integer optionalInteger(JsonNode body, String field) {
@@ -407,10 +406,8 @@ public class TargetManagementAdminController {
         if (node == null || node.isNull()) {
             return null;
         }
-        if (!node.isIntegralNumber() || !node.canConvertToInt()) {
-            throw invalidConfig(field + " must be an integer");
-        }
-        return node.asInt();
+        return AdminRequestHelper.exactInt(node)
+            .orElseThrow(() -> invalidConfig(field + " must be an integer"));
     }
 
     private static SecretValue optionalSecret(JsonNode body, String field) {
@@ -422,11 +419,8 @@ public class TargetManagementAdminController {
     }
 
     private static TargetOs parseOs(String raw) {
-        return switch (raw.trim().toLowerCase(Locale.ROOT)) {
-            case "linux" -> TargetOs.LINUX;
-            case "windows" -> TargetOs.WINDOWS;
-            default -> throw invalidConfig("os must be linux or windows");
-        };
+        return TargetOs.fromWire(raw.trim())
+            .orElseThrow(() -> invalidConfig("os must be linux or windows"));
     }
 
     private static ProfileMode parseProfileMode(String raw) {
@@ -440,36 +434,24 @@ public class TargetManagementAdminController {
         if (raw == null || raw.isBlank()) {
             return null;
         }
-        return switch (raw.trim().toLowerCase(Locale.ROOT)) {
-            case "direct" -> ProfileMode.DIRECT;
-            case "existing", "existing_profiles" -> ProfileMode.EXISTING_PROFILES;
-            default -> throw invalidConfig("profileMode must be direct or existing");
-        };
+        return ProfileMode.fromWire(raw)
+            .orElseThrow(() -> invalidConfig("profileMode must be direct or existing"));
     }
 
     private static AuthMethod parseAuthMethod(String raw) {
         if (raw == null || raw.isBlank()) {
             return AuthMethod.KEY;
         }
-        return switch (raw.trim().toLowerCase(Locale.ROOT)) {
-            case "agent" -> AuthMethod.AGENT;
-            case "key" -> AuthMethod.KEY;
-            case "password" -> AuthMethod.PASSWORD;
-            case "keychain" -> AuthMethod.KEYCHAIN;
-            default -> throw invalidConfig("auth must be agent, key, password, or keychain");
-        };
+        return AuthMethod.fromWireIgnoreCase(raw)
+            .orElseThrow(() -> invalidConfig("auth must be agent, key, password, or keychain"));
     }
 
     private static SecretUpdateAction parseSecretAction(String raw) {
         if (raw == null || raw.isBlank()) {
             return SecretUpdateAction.KEEP;
         }
-        return switch (raw.trim().toLowerCase(Locale.ROOT)) {
-            case "keep" -> SecretUpdateAction.KEEP;
-            case "replace" -> SecretUpdateAction.REPLACE;
-            case "clear" -> SecretUpdateAction.CLEAR;
-            default -> throw invalidConfig("secret action must be keep, replace, or clear");
-        };
+        return SecretUpdateAction.fromWire(raw)
+            .orElseThrow(() -> invalidConfig("secret action must be keep, replace, or clear"));
     }
 
     private static AdminApiException invalidConfig(String detail) {
@@ -488,7 +470,7 @@ public class TargetManagementAdminController {
             case BUSY -> new AdminApiException(HttpStatus.CONFLICT, AdminApiErrorCode.TARGET_BUSY.wireCode(), ex.getMessage(), ex);
             case REVISION_CONFLICT -> new AdminApiException(HttpStatus.CONFLICT, RequestErrorCode.TARGET_REVISION_CONFLICT.name(), ex.getMessage(), ex);
             case PROFILE_IN_USE -> new AdminApiException(HttpStatus.CONFLICT, AdminApiErrorCode.PROFILE_IN_USE.wireCode(), ex.getMessage(), ex);
-            case SECRET_ERROR -> new AdminApiException(HttpStatus.INTERNAL_SERVER_ERROR, AdminApiErrorCode.TARGET_SECRET_ERROR.wireCode(), ex.getMessage(), ex);
+            case SECRET_ERROR -> new AdminApiException(HttpStatus.INTERNAL_SERVER_ERROR, AdminApiErrorCode.TARGET_SECRET_ERROR.wireCode(), "Secret storage operation failed", ex);
         };
     }
 }

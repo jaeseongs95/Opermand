@@ -15,7 +15,6 @@ import java.util.TreeSet;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.domain.target.ProfileAlias;
 import jakarta.validation.ConstraintViolation;
@@ -45,7 +44,6 @@ import tools.jackson.dataformat.toml.TomlMapper;
  * environment variables.
  * </ul>
  */
-@Component
 public final class TomlProfileLoader {
 
     private static final String VALIDATION_HEADER = "Config validation error:";
@@ -56,7 +54,7 @@ public final class TomlProfileLoader {
 
     public TomlProfileLoader(Validator validator) {
         this.validator = Objects.requireNonNull(validator, "validator");
-        // A mapper of its own (an exception of the rule "one JsonMapper bean" of Principles 2.2 category 2): that bean reads JSON, and Jackson's TOML module has no Boot bean.
+        // A mapper of its own (an exception to the rule "one JsonMapper bean" of Principles 2.2 category 2): that bean reads JSON, and Jackson's TOML module has no Boot bean.
         this.mapper = TomlMapper.builder()
             .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
             .disable(DeserializationFeature.ACCEPT_FLOAT_AS_INT)
@@ -96,7 +94,12 @@ public final class TomlProfileLoader {
 
     private String readText(Path path) {
         try {
-            return Files.readString(path, StandardCharsets.UTF_8);
+            byte[] raw = Files.readAllBytes(path);
+            return StandardCharsets.UTF_8.newDecoder()
+                .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+                .decode(java.nio.ByteBuffer.wrap(raw))
+                .toString();
         } catch (NoSuchFileException e) {
             throw new ConfigNotFoundException(path.toString(), e);
         } catch (IOException e) {

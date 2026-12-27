@@ -28,13 +28,16 @@ public record DeviceToken(
         Objects.requireNonNull(secretSha256, "secretSha256");
         Objects.requireNonNull(createdAt, "createdAt");
         Objects.requireNonNull(createdBy, "createdBy");
-        String trimmed = name.trim();
-        if (trimmed.isEmpty() || trimmed.length() > MAX_NAME_CHARS || new Utf8Text(trimmed).hasHiddenCharacters()) {
+        if (Utf8Text.hasInvalidOrHiddenCharacters(name)) {
+            throw new IllegalArgumentException("Device token name must be 1.." + MAX_NAME_CHARS + " visible characters");
+        }
+        String trimmed = new Utf8Text(name).trimmed().value();
+        if (trimmed.isEmpty() || trimmed.length() > MAX_NAME_CHARS) {
             throw new IllegalArgumentException("Device token name must be 1.." + MAX_NAME_CHARS + " visible characters");
         }
         name = trimmed;
-        if (createdBy.isBlank() || createdBy.length() > MAX_ACTOR_CHARS) {
-            throw new IllegalArgumentException("createdBy must be 1.." + MAX_ACTOR_CHARS + " characters");
+        if (createdBy.length() > MAX_ACTOR_CHARS || Utf8Text.hasInvalidOrHiddenCharacters(createdBy) || new Utf8Text(createdBy).isBlank()) {
+            throw new IllegalArgumentException("createdBy must be 1.." + MAX_ACTOR_CHARS + " visible characters");
         }
         if ((revokedAt == null) != (revokedBy == null)) {
             throw new IllegalArgumentException("revokedAt and revokedBy must either both be set or both be null");
@@ -43,8 +46,8 @@ public record DeviceToken(
             if (revokedAt.isBefore(createdAt)) {
                 throw new IllegalArgumentException("revokedAt must not precede createdAt");
             }
-            if (revokedBy.isBlank() || revokedBy.length() > MAX_ACTOR_CHARS) {
-                throw new IllegalArgumentException("revokedBy must be 1.." + MAX_ACTOR_CHARS + " characters");
+            if (revokedBy.length() > MAX_ACTOR_CHARS || Utf8Text.hasInvalidOrHiddenCharacters(revokedBy) || new Utf8Text(revokedBy).isBlank()) {
+                throw new IllegalArgumentException("revokedBy must be 1.." + MAX_ACTOR_CHARS + " visible characters");
             }
         }
     }

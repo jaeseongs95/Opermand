@@ -3,6 +3,22 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { FakeElement as BaseFakeElement, installUnrefSetTimeout } from './helpers/fake-dom.mjs';
+import { assertAbortsOnRouteLeave } from './helpers/test-fixtures.mjs';
+
+import { veridgerKind, veridgerCase } from '@jaeseongs95/veridger-test-adapter/veridger-sdk.js';
+
+veridgerKind('UI');
+
+
+function commonAppGetResponse(url, version = '4.5.2') {
+  if (url === '/api/version') return jsonResponse({ currentVersion: version, status: 'up_to_date' });
+  if (url === '/api/targets') return jsonResponse({ targets: [] });
+  if (url.startsWith('/api/automation-metrics')) return jsonResponse({ pending: 0 });
+  if (url.startsWith('/api/pending')) return jsonResponse([]);
+  if (url === '/api/operations/reconciliation') return jsonResponse({ unknownCount: 0, budget: 32 });
+  return null;
+}
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const STATIC_ROOT = path.resolve(__dirname, '../../main/resources/static');
@@ -25,64 +41,17 @@ class FakeClassList {
   contains(c) { return this.set.has(c); }
 }
 
-class FakeElement {
+class FakeElement extends BaseFakeElement {
   constructor(tag) {
-    this.tagName = tag.toUpperCase();
-    this.children = [];
-    this.attributes = new Map();
-    this.dataset = {};
+    super(tag);
     this.classList = new FakeClassList();
-    this.disabled = false;
-    this.hidden = false;
-    this.isConnected = true;
-    this.listeners = new Map();
-    this.value = '';
-    this.textContent = '';
-    this.className = '';
-    this.href = '';
-    this.type = '';
-    this.id = '';
   }
-
-  get childElementCount() { return this.children.length; }
-  get lastElementChild() { return this.children.filter(c => c instanceof FakeElement).at(-1) ?? null; }
-  remove() { this.isConnected = false; }
-  setAttribute(k, v) {
-    this.attributes.set(k, String(v));
-    if (k === 'id') this.id = String(v);
-    if (k === 'value') this.value = String(v);
-    if (k === 'href') this.href = String(v);
-    if (k === 'type') this.type = String(v);
-    if (k === 'hidden') this.hidden = true;
+  get childElementCount() {
+    return this.children.length;
   }
-  getAttribute(k) { return this.attributes.get(k) ?? null; }
   removeAttribute(k) {
-    this.attributes.delete(k);
+    super.removeAttribute(k);
     if (k === 'hidden') this.hidden = false;
-  }
-  addEventListener(type, fn) {
-    if (!this.listeners.has(type)) this.listeners.set(type, []);
-    this.listeners.get(type).push(fn);
-  }
-  async click() {
-    if (this.disabled) return;
-    for (const fn of this.listeners.get('click') || []) {
-      await fn({ preventDefault: () => {} });
-    }
-  }
-  focus() {}
-  scrollIntoView() {}
-  append(...nodes) { this.children.push(...nodes); }
-  replaceChildren(...nodes) { this.children = [...nodes]; }
-  queryAll(pred) {
-    const out = [];
-    const walk = node => {
-      if (!(node instanceof FakeElement)) return;
-      if (pred(node)) out.push(node);
-      for (const ch of node.children) walk(ch);
-    };
-    walk(this);
-    return out;
   }
 }
 
@@ -106,12 +75,7 @@ function htmlResponse(html, status = 200) {
   };
 }
 
-const rawSetTimeout = globalThis.setTimeout;
-globalThis.setTimeout = (fn, ms, ...args) => {
-  const handle = rawSetTimeout(fn, ms, ...args);
-  if (typeof ms === 'number' && ms >= 1000) handle.unref?.();
-  return handle;
-};
+installUnrefSetTimeout(test);
 const flush = (ms = 20) => new Promise(resolve => setTimeout(resolve, ms));
 
 const elementsById = new Map();
@@ -166,11 +130,6 @@ globalThis.history = {
     globalThis.location.pathname = parsed.pathname;
     globalThis.location.search = parsed.search;
   },
-  replaceState: (_state, _title, url) => {
-    const parsed = new URL(url, 'https://example.test');
-    globalThis.location.pathname = parsed.pathname;
-    globalThis.location.search = parsed.search;
-  },
 };
 
 function dispatchDoc(type, ev = {}) {
@@ -182,7 +141,7 @@ function dispatchWin(type, ev = {}) {
 
 const api = await import('../../main/resources/static/assets/api.js');
 
-test('probeSession deduplicates concurrent callers and signOut invalidates in-flight probes against ABA', async () => {
+test('probeSession deduplicates concurrent callers and signOut invalidates in-flight probes against ABA', veridgerCase('SSH_PORTAL-TC-UI-0210', async () => {
   let resolveFirst;
   let sessionCalls = 0;
   globalThis.fetch = async url => {
@@ -205,6 +164,7 @@ test('probeSession deduplicates concurrent callers and signOut invalidates in-fl
   const seqBefore = api.getSessionSeq();
 
   // Two simultaneous probeSession calls coalesce into a single GET /api/session
+  api.setCsrfToken('active-csrf');
   const p1 = api.probeSession();
   const p2 = api.probeSession();
   assert.equal(p1, p2, 'Concurrent probeSession calls must share one in-flight request');
@@ -224,11 +184,12 @@ test('probeSession deduplicates concurrent callers and signOut invalidates in-fl
   const fresh = await api.probeSession({ force: true });
   assert.equal(fresh.authenticated, false);
   assert.equal(sessionCalls, 2);
-});
+}));
 
-test('app lifecycle coalesces pageshow+visibilitychange, blocks stale probe after signOut, and preserves OIDC/reload recovery', async () => {
+test('app lifecycle coalesces pageshow+visibilitychange, blocks stale probe after signOut, and preserves OIDC/reload recovery', veridgerCase('SSH_PORTAL-TC-UI-0211', async () => {
   api.invalidateSessionState();
   let sessionFetchCount = 0;
+  /** @type {() => any} */
   let sessionResponder = () => jsonResponse({ mode: 'oidc', authenticated: true, csrfToken: 'oidc-csrf-1' });
   globalThis.fetch = async url => {
     if (url === '/api/session') {
@@ -266,7 +227,7 @@ test('app lifecycle coalesces pageshow+visibilitychange, blocks stale probe afte
     await flush(30);
     assert.equal(sessionFetchCount - beforeWake, 1, 'pageshow(persisted) + visibilitychange must coalesce to 1 /api/session');
 
-    // 2. Stale visibility probe resolving AFTER signOut must NOT restore authenticated chrome on /signed-out
+    // 2. Stale visibility probe resolving AFTER signOut must NOT restore authenticated chrome when signed out
     globalThis.document.hidden = true;
     dispatchDoc('visibilitychange');
     now += 60_000;
@@ -289,12 +250,12 @@ test('app lifecycle coalesces pageshow+visibilitychange, blocks stale probe afte
     resolveStaleProbe();
     await flush(20);
     assert.equal(globalThis.location.pathname, '/signed-out');
-    assert.equal(bodyEl.classList.contains('is-unauthenticated'), true, 'Stale probe must not re-authenticate signed-out chrome');
+    assert.equal(bodyEl.classList.contains('is-unauthenticated'), true, 'Stale probe must not re-authenticate signed out chrome');
     assert.equal(api.getCsrfToken(), null);
 
     // 3. bootstrap() receiving 200 text/html (SESSION_RELOAD_REQUIRED) renders Reload page CTA, never Token password login
     globalThis.location.pathname = '/';
-    sessionResponder = () => htmlResponse('<!doctype html><html><body>Access Login</body></html>', 200);
+    sessionResponder = () => htmlResponse('<!doctype html><html lang="en"><body>Access Login</body></html>', 200);
     dispatchWin('pageshow', { persisted: true });
     await flush(30);
     const viewRoot = elementsById.get('view-root');
@@ -314,9 +275,9 @@ test('app lifecycle coalesces pageshow+visibilitychange, blocks stale probe afte
   } finally {
     Date.now = origDateNow;
   }
-});
+}));
 
-test('styles.css mobile breakpoint enforces >= 44px touch targets for inline card-feedback and step-up controls', () => {
+test('styles.css mobile breakpoint enforces >= 44px touch targets for inline card-feedback and step-up controls', veridgerCase('SSH_PORTAL-TC-UI-0212', () => {
   const css = fs.readFileSync(path.join(STATIC_ROOT, 'assets', 'styles.css'), 'utf8');
   const mediaIdx = css.indexOf('@media (max-width: 780px)');
   assert.ok(mediaIdx >= 0, 'Expected @media (max-width: 780px) rule in styles.css');
@@ -334,15 +295,22 @@ test('styles.css mobile breakpoint enforces >= 44px touch targets for inline car
     assert.ok(mobileBlock.includes(selector), `Expected mobile 44px touch target selector ${selector} in styles.css`);
   }
   assert.match(mobileBlock, /min-height:\s*44px/);
+  assert.match(mobileBlock, /\.toast-region\s*\{[^}]*position:\s*static[^}]*width:\s*100%/);
+  assert.match(mobileBlock, /\.toast-region:empty\s*\{[^}]*display:\s*none/);
+  assert.match(css, /\.toast-region\s*\{[^}]*position:\s*static/);
+  assert.match(css, /\.toast-dismiss\s*\{/);
+  assert.match(mobileBlock, /\.toast-dismiss\s*\{[^}]*min-width:\s*44px[^}]*min-height:\s*44px/);
+  assert.match(css, /\.toast\s*\{[^}]*overflow-wrap:\s*anywhere/);
+  assert.match(css, /\.input-with-action\s+\.btn\s*\{[^}]*white-space:\s*nowrap/);
 
   // Every var(--token) referenced in styles.css must be defined in styles.css
   const declared = new Set([...css.matchAll(/(--[A-Za-z0-9_-]+)\s*:/g)].map(m => m[1]));
   const referenced = [...css.matchAll(/var\(\s*(--[A-Za-z0-9_-]+)\s*[,)]/g)].map(m => m[1]);
   const undefinedVars = referenced.filter(v => !declared.has(v));
   assert.deepEqual(undefinedVars, [], 'styles.css must not reference undefined CSS variables');
-});
+}));
 
-test('reconciliation view replaces blocking confirm() with inline confirmation and mutually locks row buttons', async () => {
+test('reconciliation view replaces blocking confirm() with inline confirmation and mutually locks row buttons', veridgerCase('SSH_PORTAL-TC-UI-0213', async () => {
   const { renderReconciliationView } = await import('../../main/resources/static/assets/views.js');
   const origConfirm = globalThis.confirm;
   let nativeConfirmCalled = false;
@@ -371,6 +339,23 @@ test('reconciliation view replaces blocking confirm() with inline confirmation a
     const btnNever = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Mark never ran')[0];
     assert.ok(btnCompleted && btnFailed && btnNever);
 
+    // Destructive FAILED outcome must focus Cancel initially rather than Confirm
+    const origFocus = FakeElement.prototype.focus;
+    const focusedLabels = [];
+    FakeElement.prototype.focus = function () {
+      focusedLabels.push(/** @type {any} */ (this).textContent);
+      return origFocus?.call(this);
+    };
+    try {
+      await btnFailed.click();
+      assert.equal(focusedLabels.at(-1), 'Cancel', 'Destructive FAILED reconcile prompt must initially focus Cancel');
+      const cancelBtnForFailed = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Cancel')[0];
+      assert.ok(cancelBtnForFailed);
+      await cancelBtnForFailed.click();
+    } finally {
+      FakeElement.prototype.focus = origFocus;
+    }
+
     await btnCompleted.click();
     assert.equal(nativeConfirmCalled, false, 'Reconcile must not call blocking globalThis.confirm()');
     assert.equal(btnCompleted.disabled, true);
@@ -385,9 +370,9 @@ test('reconciliation view replaces blocking confirm() with inline confirmation a
   } finally {
     globalThis.confirm = origConfirm;
   }
-});
+}));
 
-test('handleSignOut failure restores logout button and renders error toast cleanly', async () => {
+test('handleSignOut failure restores logout button and renders error toast cleanly', veridgerCase('SSH_PORTAL-TC-UI-0214', async () => {
   const logoutBtn = elementsById.get('logout-btn');
   const toastRegion = elementsById.get('toast-region');
   toastRegion.replaceChildren();
@@ -399,9 +384,9 @@ test('handleSignOut failure restores logout button and renders error toast clean
   await flush(15);
   assert.equal(logoutBtn.disabled, false);
   assert.ok(toastRegion.children.some(n => (n.className || '').includes('error')));
-});
+}));
 
-test('devices, sessions, and reconciliation views propagate route AbortSignal and abort cleanly on navigation', async () => {
+test('devices, sessions, and reconciliation views propagate route AbortSignal and abort cleanly on navigation', veridgerCase('SSH_PORTAL-TC-UI-0215', async () => {
   const { renderDevicesView, renderReconciliationView, renderSessionsView } = await import('../../main/resources/static/assets/views.js');
 
   for (const [label, renderFn] of [
@@ -409,30 +394,11 @@ test('devices, sessions, and reconciliation views propagate route AbortSignal an
     ['sessions', renderSessionsView],
     ['reconciliation', renderReconciliationView],
   ]) {
-    let capturedSignal = null;
-    const ctrl = new AbortController();
-    globalThis.fetch = async (url, opts = {}) => {
-      capturedSignal = opts.signal;
-      return new Promise((_, reject) => {
-        opts.signal.addEventListener('abort', () => {
-          const err = new Error('aborted');
-          err.name = 'AbortError';
-          reject(err);
-        });
-      });
-    };
-    const root = new FakeElement('div');
-    const pending = renderFn(root, { isStale: () => ctrl.signal.aborted, signal: ctrl.signal });
-    await flush(5);
-    assert.ok(capturedSignal && !capturedSignal.aborted, `Expected active signal for ${label}`);
-    ctrl.abort();
-    await pending;
-    assert.equal(capturedSignal.aborted, true, `Expected aborted signal on route leave for ${label}`);
-    assert.equal(root.queryAll(n => n.getAttribute('role') === 'alert').length, 0, `No error alert after abort in ${label}`);
+    await assertAbortsOnRouteLeave(label, renderFn);
   }
-});
+}));
 
-test('app routes directly to /oauth and post-login onAuthenticated redirects to /oauth when hasPendingOAuthConsent is true', async () => {
+test('app routes directly to /oauth and post-login onAuthenticated redirects to /oauth when hasPendingOAuthConsent is true', veridgerCase('SSH_PORTAL-TC-UI-0216', async () => {
   for (const [pendingConsent, expectedPath] of [[true, '/oauth'], [false, '/']]) {
     api.invalidateSessionState();
     let authenticated = false;
@@ -455,9 +421,9 @@ test('app routes directly to /oauth and post-login onAuthenticated redirects to 
       if (url === '/api/oauth/consent/current') return jsonResponse({ pending: false });
       if (url === '/api/oauth/policy') {
         return jsonResponse({
-          oauthEnabled: true, adminOAuthEnabled: true,
-          issuer: 'https://mcp.example', authorizationEndpoint: 'https://admin.example/oauth/authorize',
-          mcpResourceUrl: 'https://mcp.example/mcp',
+          mcpOAuthEnabled: true, adminOAuthEnabled: true,
+          publicUrl: 'https://mcp.example/mcp', authorizationUrl: 'https://admin.example/oauth/authorize',
+          adminMcpResourceUrl: 'https://mcp.example/mcp',
           accessTokenTtlSeconds: 900, refreshTokenTtlSeconds: 604800, authCodeTtlSeconds: 60,
           handoffTtlSeconds: 300, dcrEnabled: false, dcrMaxClients: 32, pruneRetentionSeconds: 604800,
         });
@@ -486,9 +452,9 @@ test('app routes directly to /oauth and post-login onAuthenticated redirects to 
       assert.ok(globalThis.document.title.includes('OAuth'), 'Route title for /oauth must include OAuth');
     }
   }
-});
+}));
 
-test('token login preserves ?tab=keys query string on /oauth and redirects /login?error=1 cleanly to /', async () => {
+test('token login preserves ?tab=keys query string on /oauth and redirects /login?error=1 cleanly to /', veridgerCase('SSH_PORTAL-TC-UI-0217', async () => {
   const oauthControlStub = {
     mode: 'ON', forceOff: false, publicUrl: 'https://mcp.example/mcp',
     authorizationUrl: 'https://admin.example/oauth/authorize', adminMcpResourceUrl: 'https://mcp.example/mcp',
@@ -522,11 +488,8 @@ test('token login preserves ?tab=keys query string on /oauth and redirects /logi
         authenticated = true;
         return jsonResponse({ ok: true });
       }
-      if (url === '/api/version') return jsonResponse({ currentVersion: '4.5.2', status: 'up_to_date' });
-      if (url === '/api/targets') return jsonResponse({ targets: [] });
-      if (url.startsWith('/api/automation-metrics')) return jsonResponse({ pending: 0 });
-      if (url.startsWith('/api/pending')) return jsonResponse([]);
-      if (url === '/api/operations/reconciliation') return jsonResponse({ unknownCount: 0, budget: 32 });
+      const common = commonAppGetResponse(url, '4.5.2');
+      if (common) return common;
       if (url === '/api/oauth/control') return jsonResponse(oauthControlStub);
       if (url === '/api/oauth/policy') return jsonResponse(oauthPolicyStub);
       if (url === '/api/oauth/consent/current') return jsonResponse({ pending: false });
@@ -559,9 +522,9 @@ test('token login preserves ?tab=keys query string on /oauth and redirects /logi
       assert.equal(keysPanel.hidden, false, 'Expected keys tab panel active after token login');
     }
   }
-});
+}));
 
-test('app chrome routes all SPA pages, updates badges/banners/language/theme, and handles nav clicks and popstate', async () => {
+test('app chrome routes all SPA pages, updates badges/banners/language/theme, and handles nav clicks and popstate', veridgerCase('SSH_PORTAL-TC-UI-0218', async () => {
   api.invalidateSessionState();
   const storage = new Map([['opermand.lang', 'auto'], ['opermand.theme', 'dark']]);
   const prevLocalStorage = globalThis.localStorage;
@@ -587,7 +550,7 @@ test('app chrome routes all SPA pages, updates badges/banners/language/theme, an
     if (sel.includes('data-nav-path="/"')) return navLinks.find(a => a.getAttribute('data-nav-path') === '/') ?? null;
     return null;
   };
-  globalThis.document.querySelectorAll = sel => {
+  /** @type {any} */ (globalThis.document).querySelectorAll = sel => {
     if (sel.includes('data-nav-path')) return navLinks;
     if (sel === '[data-i18n]') return [i18nNode];
     if (sel === '[data-i18n-aria-label]') return [ariaNode];
@@ -612,16 +575,15 @@ test('app chrome routes all SPA pages, updates badges/banners/language/theme, an
       return jsonResponse({ unknownCount: 0, budget: 32, saturated: false, operations: [] });
     }
     if (url === '/api/targets') return jsonResponse({ targets: [] });
-    if (url === '/api/targets/manage') return jsonResponse({ revision: 1, profiles: [], targets: [] });
-    if (url === '/api/capacity') return jsonResponse({ globalMaxConcurrency: 4, globalQueueCapacity: 20, targets: [] });
-    if (url === '/api/command-policy') return jsonResponse({ revision: 1, rules: [] });
+    if (url === '/api/targets/manage') return jsonResponse({ version: 1, profiles: [], targets: [] });
+    if (url === '/api/capacity') return jsonResponse({ version: 1, maxConcurrency: 4, queueCapacity: 20, targets: [] });
+    if (url === '/api/command-policy') return jsonResponse({ version: 1, policy: { targets: [] } });
     if (url.startsWith('/api/automation-metrics')) return jsonResponse({ pending: 3 });
-    if (url.startsWith('/api/pending')) return jsonResponse([{ id: 'a'.repeat(48), kind: 'command', command: 'ls', target: 't1', status: 'pending', createdAt: '2026-12-01T00:00:00Z' }]);
-    if (url.startsWith('/api/history')) return jsonResponse({ items: [], total: 0 });
+    if (url.startsWith('/api/pending')) return jsonResponse([{ id: 'a'.repeat(48), kind: 'command', command: 'ls', targetId: 't1', state: 'pending', createdAt: '2026-12-01T00:00:00Z' }]);
+    if (url.startsWith('/api/history')) return jsonResponse({ entries: [], nextCursor: null });
     if (url === '/api/devices') return jsonResponse({ devices: [] });
     if (url === '/api/session/policy') return jsonResponse({ ttlMinutes: 1440, minTtlMinutes: 60, maxTtlMinutes: 43200, defaultTtlMinutes: 1440, activeSessions: [] });
     if (url === '/api/environment') return jsonResponse({ revision: 'rev1', entries: [] });
-    if (url === '/api/updates/status') return jsonResponse({ supported: false });
     return jsonResponse({});
   };
 
@@ -675,9 +637,9 @@ test('app chrome routes all SPA pages, updates badges/banners/language/theme, an
     globalThis.document.querySelector = prevQS;
     globalThis.document.querySelectorAll = prevQSA;
   }
-});
+}));
 
-test('views.js covers login toggle/error/IME, signed-out navigation, preferences controls, devices edges, and reconciliation cancel/error', async () => {
+test('views.js covers login toggle/error/IME, signed-out navigation, preferences controls, devices edges, and reconciliation cancel/error', veridgerCase('SSH_PORTAL-TC-UI-0219', async () => {
   const views = await import('../../main/resources/static/assets/views.js');
   const storage = new Map([['opermand.lang', 'en'], ['opermand.theme', 'light']]);
   const prevLocalStorage = globalThis.localStorage;
@@ -746,6 +708,26 @@ test('views.js covers login toggle/error/IME, signed-out navigation, preferences
     await views.renderPreferencesView(prefsRoot, {});
     storage.set('opermand.lang', 'en');
 
+    // Preferences view degrades cleanly when localStorage throws SecurityError
+    const savedStorage = globalThis.localStorage;
+    globalThis.localStorage = {
+      getItem: () => { throw new Error('SecurityError: storage blocked'); },
+      setItem: () => { throw new Error('SecurityError: storage blocked'); },
+      removeItem: () => { throw new Error('SecurityError: storage blocked'); },
+    };
+    try {
+      const blockedPrefsRoot = new FakeElement('div');
+      await assert.doesNotReject(() => views.renderPreferencesView(blockedPrefsRoot, {}));
+      const blockedThemeSel = blockedPrefsRoot.queryAll(n => n.id === 'pref-theme')[0];
+      assert.equal(blockedThemeSel.value, 'system');
+      blockedThemeSel.value = 'dark';
+      assert.doesNotThrow(() => {
+        for (const fn of blockedThemeSel.listeners.get('change') || []) fn({});
+      });
+    } finally {
+      globalThis.localStorage = savedStorage;
+    }
+
     // 4. Devices view: empty name validation, empty table, revoked row, and load error
     const devRoot = new FakeElement('div');
     let devPosts = 0;
@@ -764,7 +746,13 @@ test('views.js covers login toggle/error/IME, signed-out navigation, preferences
     devInput.value = '   ';
     for (const fn of devForm.listeners.get('submit') || []) await fn({ preventDefault: () => {} });
     assert.equal(devPosts, 0, 'blank device name must not POST');
-    assert.ok(devRoot.queryAll(n => n.className.includes('status-pill')).length >= 1, 'revoked device pill rendered');
+    assert.ok(devRoot.queryAll(n => n.className.includes('status-pill danger')).length === 1, 'revoked device danger pill rendered');
+    assert.equal(devRoot.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Revoke').length, 0, 'revoked device must not render Revoke button');
+    assert.ok(
+      devRoot.queryAll(n => n.tagName === 'TD' && n.className.includes('cell-action'))
+        .some(td => td.children.some(ch => ch.textContent === '—')),
+      'revoked device action cell shows em-dash'
+    );
 
     globalThis.fetch = async () => jsonResponse({ code: 'ERR', detail: 'device list failed' }, 500);
     await views.renderDevicesView(devRoot, {});
@@ -807,9 +795,9 @@ test('views.js covers login toggle/error/IME, signed-out navigation, preferences
   } finally {
     globalThis.localStorage = prevLocalStorage;
   }
-});
+}));
 
-test('visibilitychange session refresh probe logs a warning instead of silently swallowing errors', async () => {
+test('visibilitychange session refresh probe logs a warning instead of silently swallowing errors', veridgerCase('SSH_PORTAL-TC-UI-0220', async () => {
   api.invalidateSessionState();
   const prevWarn = console.warn;
   const origDateNow = Date.now;
@@ -825,11 +813,8 @@ test('visibilitychange session refresh probe logs a warning instead of silently 
         return jsonResponse({ mode: 'token', authenticated: true, csrfToken: 'vis-csrf' });
       }
       if (url === '/api/source-offer') return jsonResponse({ url: 'https://github.com/jaeseongs95/Opermand' });
-      if (url === '/api/version') return jsonResponse({ currentVersion: '4.5.2', status: 'up_to_date' });
-      if (url === '/api/targets') return jsonResponse({ targets: [] });
-      if (url.startsWith('/api/automation-metrics')) return jsonResponse({ pending: 0 });
-      if (url.startsWith('/api/pending')) return jsonResponse([]);
-      if (url === '/api/operations/reconciliation') return jsonResponse({ unknownCount: 0, budget: 32 });
+      const common = commonAppGetResponse(url, '4.5.2');
+      if (common) return common;
       return jsonResponse({});
     };
 
@@ -852,4 +837,67 @@ test('visibilitychange session refresh probe logs a warning instead of silently 
     Date.now = origDateNow;
     globalThis.document.hidden = false;
   }
-});
+}));
+
+test('signOut preserves CSRF on network failure, retries once on 403, refuses false sign-out on 403/500, and styles meet WCAG 1.4.11 border contrast', veridgerCase('SSH_PORTAL-TC-UI-0262', async () => {
+  api.invalidateSessionState();
+  api.setCsrfToken('live-csrf-1');
+  const seenCsrf = [];
+  let logoutAttempts = 0;
+  globalThis.fetch = async (url, opts = {}) => {
+    if (url === '/logout') {
+      logoutAttempts += 1;
+      seenCsrf.push(opts.headers?.['X-CSRF-TOKEN'] ?? null);
+      if (logoutAttempts === 1) throw new Error('network blip');
+      if (logoutAttempts === 2) return jsonResponse({ code: 'CSRF' }, 403);
+      return { ok: true, status: 200, type: 'basic', json: async () => ({}) };
+    }
+    if (url === '/api/session') {
+      return jsonResponse({ mode: 'token', authenticated: true, csrfToken: 'refreshed-csrf-2' });
+    }
+    return jsonResponse({});
+  };
+
+  await assert.rejects(() => api.signOut(), /network blip/);
+  assert.equal(seenCsrf[0], 'live-csrf-1');
+  // Retry after network error still carries original CSRF, then 403 triggers probe + retry with refreshed CSRF
+  const okRes = await api.signOut();
+  assert.equal(okRes.status, 200);
+  assert.deepEqual(seenCsrf, ['live-csrf-1', 'live-csrf-1', 'refreshed-csrf-2']);
+
+  // Persistent 403 throws and preserves CSRF
+  api.setCsrfToken('sticky-csrf');
+  globalThis.fetch = async url => {
+    if (url === '/logout') return jsonResponse({ code: 'FORBIDDEN' }, 403);
+    if (url === '/api/session') return jsonResponse({ mode: 'token', authenticated: true, csrfToken: 'sticky-csrf' });
+    return jsonResponse({});
+  };
+  await assert.rejects(() => api.signOut(), err => err.status === 403 && err.code === 'FORBIDDEN');
+
+  // Persistent 500 throws
+  api.setCsrfToken('csrf-500');
+  globalThis.fetch = async url => {
+    if (url === '/logout') return jsonResponse({ code: 'ERR' }, 500);
+    return jsonResponse({});
+  };
+  await assert.rejects(() => api.signOut(), err => err.status === 500);
+
+  // Admin UI styles.css WCAG 2.2 SC 1.4.11 non-text border contrast >= 3.0:1
+  const fs = await import('node:fs');
+  const css = fs.readFileSync(new URL('../../main/resources/static/assets/styles.css', import.meta.url), 'utf8');
+  const m = css.match(/--line-strong:\s*light-dark\((#[0-9a-fA-F]{6}),\s*(#[0-9a-fA-F]{6})\)/);
+  assert.ok(m, '--line-strong light-dark token must exist');
+  const lum = hex => {
+    const rgb = [1, 3, 5].map(i => Number.parseInt(hex.slice(i, i + 2), 16) / 255)
+      .map(c => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+  };
+  const ratio = (a, b) => {
+    const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
+    return (hi + 0.05) / (lo + 0.05);
+  };
+  assert.ok(ratio(m[1], '#ffffff') >= 3.0);
+  assert.ok(ratio(m[1], '#f8fafc') >= 3.0);
+  assert.ok(ratio(m[2], '#131c2b') >= 3.0);
+  assert.ok(ratio(m[2], '#192437') >= 3.0);
+}));

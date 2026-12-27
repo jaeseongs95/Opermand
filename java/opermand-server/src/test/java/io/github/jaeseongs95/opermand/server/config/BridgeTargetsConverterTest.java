@@ -3,6 +3,8 @@ package io.github.jaeseongs95.opermand.server.config;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.util.Objects;
+
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -19,16 +21,20 @@ import io.github.jaeseongs95.opermand.domain.target.TargetOs;
 import io.github.jaeseongs95.opermand.domain.target.Toggle;
 import io.github.jaeseongs95.opermand.domain.target.WindowsDirectory;
 import io.github.jaeseongs95.opermand.domain.target.WindowsPythonExecutable;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class BridgeTargetsConverterTest {
 
     private final BridgeTargetsConverter converter = new BridgeTargetsConverter();
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4329")
     @Test
     @DisplayName("parses empty input, Linux targets with POSIX python and capacity overrides, and Windows targets")
     void parsesValidTargets() {
-        assertThat(converter.convert(null).isEmpty()).isTrue();
-        assertThat(converter.convert("   ").isEmpty()).isTrue();
+        assertThat(Objects.requireNonNull(converter.convert(null)).isEmpty()).isTrue();
+        assertThat(Objects.requireNonNull(converter.convert("   ")).isEmpty()).isTrue();
 
         String json = """
             [
@@ -58,10 +64,10 @@ class BridgeTargetsConverterTest {
             ]
             """;
 
-        ConfiguredTargetList list = converter.convert(json);
+        ConfiguredTargetList list = Objects.requireNonNull(converter.convert(json));
         assertThat(list.targets()).hasSize(2);
 
-        Target linux = list.targets().get(0);
+        Target linux = list.targets().getFirst();
         assertThat(linux.id().value()).isEqualTo("prod-linux");
         assertThat(linux.displayName().value()).isEqualTo("Production Linux");
         assertThat(linux.os()).isEqualTo(TargetOs.LINUX);
@@ -79,6 +85,7 @@ class BridgeTargetsConverterTest {
         assertThat(windows.queueCapacity()).isEqualTo(new CapacityOverride.Inherited());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4330")
     @Test
     @DisplayName("rejects malformed JSON, duplicate target IDs, unknown fields, and invalid platform blocks")
     void rejectsMalformedOrInvalidTargets() {
@@ -119,14 +126,15 @@ class BridgeTargetsConverterTest {
         assertThatThrownBy(() -> converter.convert("[{\"id\":\"a\",\"queueCapacity\":\"bad\",\"readProfile\":\"ro\",\"writeProfile\":\"rw\"}]"))
             .isInstanceOf(IllegalArgumentException.class);
 
-        ConfiguredTargetList withNulls = converter.convert("""
+        ConfiguredTargetList withNulls = Objects.requireNonNull(converter.convert("""
             [{"id":"win2","displayName":null,"readProfile":"w_ro","writeProfile":"w_rw","os":"windows","windows":null,"pythonExecutable":"C:\\\\Python312\\\\python.exe","queueCapacity":null,"desktop":{"enabled":false}}]
-            """);
+            """));
         assertThat(withNulls.targets()).hasSize(1);
-        assertThat(withNulls.targets().get(0).windows().python()).isEqualTo(Setting.given(new WindowsPythonExecutable("C:\\Python312\\python.exe")));
-        assertThat(withNulls.targets().get(0).desktop()).isEqualTo(new DesktopSettings.NoDesktop());
+        assertThat(withNulls.targets().getFirst().windows().python()).isEqualTo(Setting.given(new WindowsPythonExecutable("C:\\Python312\\python.exe")));
+        assertThat(withNulls.targets().getFirst().desktop()).isEqualTo(new DesktopSettings.NoDesktop());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4331")
     @Test
     @DisplayName("strictly binds desktop blocks for rfb, xvnc, rdp, none, and null, and rejects invalid desktop configurations")
     void bindsAndValidatesDesktopSettings() {
@@ -167,7 +175,7 @@ class BridgeTargetsConverterTest {
               }
             ]
             """);
-        assertThat(parsed.targets().get(0).desktop())
+        assertThat(Objects.requireNonNull(parsed).targets().getFirst().desktop())
             .isEqualTo(new DesktopSettings.AttachedRfb(Toggle.ON, 5901, new DesktopGeometry(1280, 720)));
         assertThat(parsed.targets().get(1).desktop())
             .isEqualTo(new DesktopSettings.ManagedXvnc(Toggle.OFF, new DesktopGeometry(1920, 1080)));
@@ -193,6 +201,7 @@ class BridgeTargetsConverterTest {
             .hasMessageContaining("Unknown field");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4332")
     @Test
     @DisplayName("validates allowedRoot boundaries and every desktop backend field constraint (none, rfb, xvnc, rdp, omitted backend, null/non-int numbers)")
     void validatesAllowedRootAndDesktopBackendConstraints() {
@@ -230,8 +239,8 @@ class BridgeTargetsConverterTest {
               }
             ]
             """);
-        assertThat(parsed.targets().get(0).allowedRoot()).isEqualTo(Setting.given(new PosixRemotePath("/srv/app")));
-        assertThat(parsed.targets().get(0).desktop()).isEqualTo(new DesktopSettings.NoDesktop());
+        assertThat(Objects.requireNonNull(parsed).targets().getFirst().allowedRoot()).isEqualTo(Setting.given(new PosixRemotePath("/srv/app")));
+        assertThat(parsed.targets().getFirst().desktop()).isEqualTo(new DesktopSettings.NoDesktop());
         assertThat(parsed.targets().get(1).allowedRoot()).isEqualTo(Setting.unset());
         assertThat(parsed.targets().get(1).desktop()).isEqualTo(new DesktopSettings.NoDesktop());
         assertThat(parsed.targets().get(2).desktop())
@@ -244,7 +253,7 @@ class BridgeTargetsConverterTest {
             "[{\"id\":\"w\",\"readProfile\":\"ro\",\"writeProfile\":\"rw\",\"os\":\"windows\",\"allowedRoot\":\"/srv\"}]"
         )).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("allowedRoot");
 
-        // Missing/blank backend requires enabled=false with all other fields unset
+        // Missing/blank backend expects enabled to be false with all other fields unset
         for (String badDesktop : java.util.List.of(
             "{\"enabled\":true}",
             "{\"enabled\":false,\"port\":5900}",
@@ -296,6 +305,7 @@ class BridgeTargetsConverterTest {
         )).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("requires credentialRef");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4333")
     @Test
     @DisplayName("rejects duplicate JSON keys at top-level, aliased fields, and nested windows/desktop objects")
     void rejectsDuplicateJsonKeysAtAllLevels() {

@@ -1,7 +1,7 @@
 {
   "name": "show-ui-probe",
   "description": "Show an optional owner UI probe. Text reports availability, not proof that the host rendered a card.",
-  "descriptionSha256": "c5cd979826832caf5fbf1fdcffe4290de02a4ad701e94eeeb12369da14e2fb02",
+  "descriptionSha256": "eae1d67cc91c167c8523c96428987331351be18981af2b7184957533bb530441",
   "inputSchema": {
     "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",

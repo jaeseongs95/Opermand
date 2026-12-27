@@ -12,37 +12,49 @@ import java.util.Map;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.springframework.boot.Banner;
+import org.springframework.boot.WebApplicationType;
+import org.springframework.boot.builder.SpringApplicationBuilder;
+import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.context.support.GenericApplicationContext;
 
 import io.github.jaeseongs95.opermand.domain.operation.OperationEvent;
 import io.github.jaeseongs95.opermand.domain.operation.OperationState;
 import io.github.jaeseongs95.opermand.migrate.MigrationKit.Run;
 import io.github.jaeseongs95.opermand.migrate.MigrationKit.Store;
+import io.github.jaeseongs95.opermand.migrate.target.MigrationTarget;
+import io.github.jaeseongs95.opermand.migrate.target.ReadOnlyTargetConfiguration;
+import io.github.jaeseongs95.opermand.migrate.target.WritableTargetConfiguration;
+import io.github.jaeseongs95.opermand.store.attachment.AttachmentKeyring;
+import io.github.jaeseongs95.opermand.store.attachment.AttachmentRowRepository;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /** Requirement 4 (rerun) and the dry run of requirement 9; and the 2.x files are never changed by any of them. */
+@VeridgerKind("MIG")
 class MigrateRerunAndDryRunTest {
 
     private static final String EXECUTE = "{\"decision\":\"execute\",\"reasonCode\":\"command_set\",\"policyRevision\":1}";
 
     private final MigrationKit kit = new MigrationKit();
 
-    private static String id(int number) {
-        return String.format("%048x", number);
-    }
+    private static final String FIRST_ID = String.format("%048x", 1);
 
     private static LegacyJob done(int number) {
-        return job(number).state("completed").times(T0, T0 + 1000, T0 + 2000).exited(0).decision(EXECUTE);
+        return job(number).state("completed").times(T0 + 1000, T0 + 2000).exited(0).decision(EXECUTE);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0167")
     @Test
     void theSameFolderRunAgainMovesNothingAndTouchesNothing(@TempDir Path root) {
-        LegacyFixture legacy = new LegacyFixture(root.resolve("legacy")).operations(List.of(done(1), done(2), job(3).state("running").times(T0, T0 + 5, null).decision(EXECUTE)));
+        LegacyFixture legacy = new LegacyFixture(root.resolve("legacy")).operations(List.of(done(1), done(2), job(3).state("running").times(T0 + 5, null).decision(EXECUTE)));
         Path target = root.resolve("v3");
         assertThat(kit.run(kit.importArgs(legacy.folder(), target)).exitCode()).isZero();
         Map<OperationState, Integer> countsBefore;
         List<OperationEvent> eventsBefore;
         try (Store store = kit.open(target)) {
             countsBefore = store.counts();
-            eventsBefore = store.events(id(1));
+            eventsBefore = store.events(FIRST_ID);
         }
 
         Run again = kit.run(kit.importArgs(legacy.folder(), target));
@@ -51,10 +63,11 @@ class MigrateRerunAndDryRunTest {
         assertThat(again.output()).contains("already moved 3").contains("moved now: 0");
         try (Store store = kit.open(target)) {
             assertThat(store.counts()).as("no operation was moved twice").isEqualTo(countsBefore);
-            assertThat(store.events(id(1))).as("no transition was added to a moved operation").isEqualTo(eventsBefore);
+            assertThat(store.events(FIRST_ID)).as("no transition was added to a moved operation").isEqualTo(eventsBefore);
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0168")
     @Test
     void aLaterRunWithMoreHistoryMovesOnlyTheNewOperations(@TempDir Path root) {
         Path target = root.resolve("v3");
@@ -71,9 +84,10 @@ class MigrateRerunAndDryRunTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0169")
     @Test
     void aDryRunWritesNothingAndDoesNotEvenCreateAStore(@TempDir Path root) {
-        LegacyFixture legacy = new LegacyFixture(root.resolve("legacy")).operations(List.of(done(1), done(2), job(3).state("running").times(T0, T0 + 5, null).decision(EXECUTE)))
+        LegacyFixture legacy = new LegacyFixture(root.resolve("legacy")).operations(List.of(done(1), done(2), job(3).state("running").times(T0 + 5, null).decision(EXECUTE)))
             .otherFiles();
         Map<String, String> sourceBefore = kit.fingerprint(legacy.folder());
         Path target = root.resolve("v3");
@@ -86,6 +100,7 @@ class MigrateRerunAndDryRunTest {
         assertThat(kit.fingerprint(legacy.folder())).isEqualTo(sourceBefore);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0170")
     @Test
     void aDryRunAgainstAnExistingStoreChangesNoByteOfIt(@TempDir Path root) {
         LegacyFixture legacy = new LegacyFixture(root.resolve("legacy")).operations(List.of(done(1), done(2)));
@@ -106,12 +121,13 @@ class MigrateRerunAndDryRunTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0171")
     @Test
     void aDryRunReportsAConflictAndExitsWithTwo(@TempDir Path root) {
         LegacyFixture legacy = new LegacyFixture(root.resolve("legacy")).operations(List.of(done(1)));
         Path target = root.resolve("v3");
         assertThat(kit.run(kit.importArgs(legacy.folder(), target)).exitCode()).isZero();
-        LegacyFixture clash = new LegacyFixture(root.resolve("legacy-2")).operations(List.of(done(2).key("key-" + id(1))));
+        LegacyFixture clash = new LegacyFixture(root.resolve("legacy-2")).operations(List.of(done(2).key("key-" + FIRST_ID)));
         Map<String, String> storeBefore = kit.fingerprint(target);
 
         Run run = kit.run(kit.dryRunArgs(clash.folder(), target));
@@ -121,6 +137,7 @@ class MigrateRerunAndDryRunTest {
         assertThat(kit.fingerprint(target)).isEqualTo(storeBefore);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0172")
     @Test
     void aRealRunLeavesTheTwoXFilesByteForByteAndWithoutAJournalFile(@TempDir Path root) {
         LegacyFixture legacy = new LegacyFixture(root.resolve("legacy")).operations(List.of(done(1))).commandJournal(List.of(done(2))).agentCliJournal(List.of(done(3)
@@ -134,6 +151,7 @@ class MigrateRerunAndDryRunTest {
         assertThat(run.output()).contains("sha256: " + sourceBefore.get("operations.sqlite"));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0173")
     @Test
     void aDryRunChecksMetadataOnlyAndNeverCreatesOrReadsAKeyring(@TempDir Path root) throws IOException {
         LegacyFixture legacy = new LegacyFixture(root.resolve("legacy")).operations(List.of(done(1), done(2)));
@@ -143,8 +161,12 @@ class MigrateRerunAndDryRunTest {
         Path keyFile = keyringDir.resolve("attachment.keys");
         assertThat(keyFile).as("real import creates the attachment keyring").isRegularFile();
 
-        // Remove the keyring completely; a metadata-only dry-run must neither need nor recreate it.
-        Files.delete(keyFile);
+        // Remove the keyring directory completely (including any persistent lock file); a metadata-only dry-run must neither need nor recreate it.
+        try (var entries = Files.list(keyringDir)) {
+            for (Path entry : entries.toList()) {
+                Files.delete(entry);
+            }
+        }
         Files.delete(keyringDir);
         assertThat(keyringDir).doesNotExist();
 
@@ -159,5 +181,37 @@ class MigrateRerunAndDryRunTest {
         assertThat(dryConflict.exitCode()).as(dryConflict.output()).isEqualTo(2);
         assertThat(dryConflict.output()).contains("CONFLICT REQUEST_KEY_IN_TARGET");
         assertThat(keyringDir).as("conflicting dry-run must never create a keyring folder or file").doesNotExist();
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0174")
+    @Test
+    void dryRunAndMigrationContextsExcludeForbiddenBeans(@TempDir Path root) {
+        String dryDb = "jdbc:h2:mem:dry_wiring_" + System.nanoTime() + ";DB_CLOSE_DELAY=-1";
+        try (ConfigurableApplicationContext dryCtx = new SpringApplicationBuilder(ReadOnlyTargetConfiguration.class)
+            .web(WebApplicationType.NONE)
+            .bannerMode(Banner.Mode.OFF)
+            .properties("spring.datasource.url=" + dryDb, "spring.datasource.username=sa", "spring.datasource.password=",
+                "spring.sql.init.mode=never", "logging.level.root=WARN")
+            .run()) {
+            assertThat(dryCtx.getBeansOfType(AttachmentKeyring.class)).isEmpty();
+            assertThat(dryCtx.getBeansOfType(AttachmentRowRepository.class)).isEmpty();
+            assertThat(dryCtx.getBeanNamesForType(Object.class))
+                .noneMatch(name -> name.toLowerCase(java.util.Locale.ROOT).contains("attachmentstore"));
+        }
+
+        String writeDb = "jdbc:h2:mem:write_wiring_" + System.nanoTime() + ";DB_CLOSE_DELAY=-1";
+        try (ConfigurableApplicationContext writeCtx = new SpringApplicationBuilder(WritableTargetConfiguration.class)
+            .web(WebApplicationType.NONE)
+            .bannerMode(Banner.Mode.OFF)
+            .initializers(ctx -> ((GenericApplicationContext) ctx)
+                .registerBean(MigrationTarget.class, () -> new MigrationTarget(root.resolve("v3"))))
+            .properties("spring.datasource.url=" + writeDb, "spring.datasource.username=sa", "spring.datasource.password=",
+                "spring.sql.init.mode=never", "logging.level.root=WARN")
+            .run()) {
+            assertThat(writeCtx.getBeansOfType(AttachmentKeyring.class)).hasSize(1);
+            assertThat(writeCtx.getBeanDefinitionNames())
+                .contains("jdbcAttachmentStore", "operationAttachmentPreparer")
+                .noneMatch(name -> name.toLowerCase(java.util.Locale.ROOT).contains("attachmentreaper"));
+        }
     }
 }

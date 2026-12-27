@@ -1,6 +1,5 @@
 package io.github.jaeseongs95.opermand.app.admission;
 
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.domain.approval.AdmissionDecision;
 import io.github.jaeseongs95.opermand.domain.error.CapacityErrorCode;
@@ -11,17 +10,16 @@ import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
 import io.github.jaeseongs95.opermand.domain.schedule.SaturationReason;
 
 /**
- * Turns the answers of the queue's judgements into the contract errors, so that a full request store, a full execution queue, an exhausted reconciliation budget, a
- * closed window of maintenance and a lost transport are five different answers (2.x answered the first with the code-less text "Queue full").
- * Every refusal here is given before anything was sent to a target ({@link ExecutionAttempt#NOT_ATTEMPTED}), and the ones that a later try can overcome say so.
+ * Turns the answers of the queue's judgments into the contract errors. This keeps five cases distinct: a full request store, a full execution queue, an exhausted
+ * reconciliation budget, a closed window of maintenance, and a lost transport (2.x answered the first with the code-less text "Queue full").
+ * Every refusal here is given before anything is sent to a target ({@link ExecutionAttempt#NOT_ATTEMPTED}), and the ones that a later try can overcome say so.
  */
-@Component
 public class AdmissionGate {
 
     /** Lets an admitted request pass and refuses the others with the code of the limit that stopped them. */
     public void require(AdmissionDecision decision) {
         switch (decision) {
-            case AdmissionDecision.Admit admit -> {
+            case AdmissionDecision.Admit _ -> {
             }
             case AdmissionDecision.RejectedMaintenance rejected -> throw refused(rejected.errorCode());
             case AdmissionDecision.RejectedCapacity rejected -> throw refused(rejected.errorCode());

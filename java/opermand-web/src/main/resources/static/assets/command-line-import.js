@@ -22,6 +22,22 @@ const SHELL_WRAPPERS = new Set(['sh', 'bash', 'dash', 'zsh']);
 const SHELL_SHORT_FLAG = /^[+-][abefhiklmnprstuvxBCEHPT]*(?:c[abefhiklmnprstuvxBCEHPT]*)?$/;
 const SHELL_VAR_AT = /\$(?:[A-Za-z_][A-Za-z0-9_]*|[0-9@*#?$!-])/y;
 const FD_REDIRECT_AT = /[0-9]+(?=[<>])/y;
+const CURVED_QUOTE = /[\u2018\u2019\u201c\u201d]/;
+const HIDDEN_OR_CONTROL_CHAR = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\u034f\u115f\u1160\u17b4\u17b5\u180e\u2800\u3164\ufe00-\ufe0f\uffa0\ufff0-\ufffc\u{e0000}-\u{e007f}\u{e0100}-\u{e01ef}]/u;
+
+function hasInvalidOrHiddenChars(text) {
+  if (typeof text.isWellFormed === 'function' && !text.isWellFormed()) {
+    return true;
+  }
+  return HIDDEN_OR_CONTROL_CHAR.test(text);
+}
+
+function hasInvalidOrHiddenCharsAllowingTab(text) {
+  if (typeof text.isWellFormed === 'function' && !text.isWellFormed()) {
+    return true;
+  }
+  return HIDDEN_OR_CONTROL_CHAR.test(text.replace(/\t/g, ''));
+}
 
 export function commandLineNames(source, nesting = 0) {
   const names = new Set();
@@ -217,7 +233,7 @@ export function commandLineNames(source, nesting = 0) {
     return true;
   }
 
-  if (!utf8WithinLimit(source, COMMAND_MAX_BYTES) || !source.length || nesting > 16 || /[\r\n\0]/.test(source)) {
+  if (!utf8WithinLimit(source, COMMAND_MAX_BYTES) || !source.length || nesting > 16 || /[\r\n\0]/.test(source) || hasInvalidOrHiddenCharsAllowingTab(source)) {
     markIncomplete();
   } else {
     readLine(0);
@@ -228,7 +244,6 @@ export function commandLineNames(source, nesting = 0) {
 const WIN_MODULE_COMMAND = /^[a-z0-9_][a-z0-9_.-]*\\[a-z][a-z0-9]*-[a-z][a-z0-9]*$/i;
 const WIN_EXECUTABLE = /^[a-z0-9_][a-z0-9_.+-]*\.(?:exe|com|cmd|bat)$/i;
 const WIN_ABS_EXECUTABLE = /^[a-z]:[\\/].+\.(?:exe|com|cmd|bat|ps1)$/i;
-const CURVED_QUOTE = /[\u2018\u2019\u201c\u201d]/;
 
 export function windowsPolicyName(value) {
   if (
@@ -236,7 +251,7 @@ export function windowsPolicyName(value) {
     || !utf8WithinLimit(value, 512)
     || value !== value.trim()
     || CURVED_QUOTE.test(value)
-    || /[\u0000-\u001f\u007f-\u009f\u061c\u200b\u200e\u200f\u2028-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/.test(value)
+    || hasInvalidOrHiddenChars(value)
   ) {
     return null;
   }
@@ -296,7 +311,7 @@ export function windowsCommandLineNames(source) {
     return { text, quoted: Boolean(quote) };
   }
 
-  if (!utf8WithinLimit(source, COMMAND_MAX_BYTES) || !source.trim() || CURVED_QUOTE.test(source) || /[\u0000-\u001f\u007f-\u009f]/.test(source)) {
+  if (!utf8WithinLimit(source, COMMAND_MAX_BYTES) || !source.trim() || CURVED_QUOTE.test(source) || hasInvalidOrHiddenChars(source)) {
     return { names: [...names], complete: false, usesSudo: false };
   }
   while (i < source.length) {
@@ -336,13 +351,20 @@ export function windowsCommandLineNames(source) {
   return { names: [...names], complete: !incomplete && names.size > 0, usesSudo: false };
 }
 
+export const IMPORT_ERROR_CODE = Object.freeze({
+  EMPTY: 'empty',
+  LENGTH: 'length',
+  UNSUPPORTED: 'unsupported',
+  NAME_LENGTH: 'name_length',
+});
+
 export function parseCommandImport(source, platform = TARGET_OS.LINUX) {
   const fail = reason => ({ complete: false, names: [], usesSudo: false, reason });
-  if (typeof source !== 'string' || !source.trim()) return fail('empty');
-  if (!utf8WithinLimit(source, COMMAND_MAX_BYTES)) return fail('length');
+  if (typeof source !== 'string' || !source.trim()) return fail(IMPORT_ERROR_CODE.EMPTY);
+  if (!utf8WithinLimit(source, COMMAND_MAX_BYTES)) return fail(IMPORT_ERROR_CODE.LENGTH);
   const result = platform === TARGET_OS.WINDOWS ? windowsCommandLineNames(source) : commandLineNames(source);
-  if (!result.complete) return fail('unsupported');
-  if (platform !== TARGET_OS.WINDOWS && result.names.some(name => name.length > 80)) return fail('name_length');
+  if (!result.complete) return fail(IMPORT_ERROR_CODE.UNSUPPORTED);
+  if (platform !== TARGET_OS.WINDOWS && result.names.some(name => name.length > 80)) return fail(IMPORT_ERROR_CODE.NAME_LENGTH);
   return { complete: true, names: result.names, usesSudo: result.usesSudo };
 }
 
@@ -454,9 +476,9 @@ export function createCommandLineImport({ document = globalThis.document, comman
     clearResults();
     const parsed = parseCommandImport(source.value, getPlatform());
     if (!parsed.complete) {
-      status.textContent = parsed.reason === 'length'
+      status.textContent = parsed.reason === IMPORT_ERROR_CODE.LENGTH
         ? t('cmdImportErrLength')
-        : parsed.reason === 'name_length'
+        : parsed.reason === IMPORT_ERROR_CODE.NAME_LENGTH
           ? t('cmdImportErrNameLen')
           : t('cmdImportErrUnsupported');
       source.setAttribute('aria-invalid', 'true');

@@ -24,7 +24,10 @@ import io.github.jaeseongs95.opermand.domain.target.ConnectionProfile;
 import io.github.jaeseongs95.opermand.domain.target.ProfileAlias;
 import io.github.jaeseongs95.opermand.domain.target.Setting;
 import io.github.jaeseongs95.opermand.domain.target.TtyMode;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
+@VeridgerKind("SEC")
 class CompositeSshCredentialSourceTest {
 
     private static final Instant NOW = Instant.parse("2026-12-03T00:00:00Z");
@@ -58,6 +61,7 @@ class CompositeSshCredentialSourceTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0486")
     @Test
     @DisplayName("resolves stored password, private key + passphrase, combined keyRef + passphrase, and AGENT modes; fails closed when blob missing")
     void resolvesAndFailsClosed() {
@@ -72,7 +76,7 @@ class CompositeSshCredentialSourceTest {
         LiveTargetRegistry registry = new LiveTargetRegistry(
             new ManagedTargetSnapshot(1L, NOW, List.of(pwRec), List.of()), new Sha256Digester());
 
-        SshCredentialSource fallback = (a, p) -> new CredentialLookup.Resolved(new SshCredential.PrivateKey(
+        SshCredentialSource fallback = (_, _) -> new CredentialLookup.Resolved(new SshCredential.PrivateKey(
             SecretValue.of("fallback-pem"), Setting.unset(), Setting.given("cert-pub")));
         CompositeSshCredentialSource source = new CompositeSshCredentialSource(registry, fallback, secrets);
 
@@ -172,16 +176,42 @@ class CompositeSshCredentialSourceTest {
             .isEqualTo(new CredentialLookup.Resolved(new SshCredential.PrivateKey(
                 SecretValue.of("fallback-pem"), Setting.given(SecretValue.of("phrase-2")), Setting.given("cert-pub"))));
 
-        // KEY & AGENT with stored passphrase when fallback returns Missing -> preserves Missing
+        // KEY & AGENT with stored passphrase when fallback returns Missing -> preserves Missing without double fallback call
         CredentialLookup expectedMissing = new CredentialLookup.Missing(List.of(
             new io.github.jaeseongs95.opermand.app.remote.CredentialMiss(CredentialPart.PRIVATE_KEY, "fallback-empty")));
-        SshCredentialSource missingFallback = (a, p) -> expectedMissing;
+        AtomicInteger fallbackCalls = new AtomicInteger();
+        SshCredentialSource missingFallback = (_, _) -> {
+            fallbackCalls.incrementAndGet();
+            return expectedMissing;
+        };
         CompositeSshCredentialSource missingSource = new CompositeSshCredentialSource(registry, missingFallback, secrets);
         assertThat(missingSource.resolve(alias, agentPhraseOnly.connection())).isEqualTo(expectedMissing);
+        assertThat(fallbackCalls.get()).isEqualTo(1);
 
         ManagedProfileRecord keyPhraseFallbackMissing = new ManagedProfileRecord(alias, new TargetId("alpha"), TargetOrigin.MANAGED,
             profile(AuthMethod.KEY, Setting.given("~/.ssh/id")), false, Setting.unset(), null, null, phrase2, NOW);
         registry.publish(new ManagedTargetSnapshot(12L, NOW, List.of(keyPhraseFallbackMissing), List.of()));
         assertThat(missingSource.resolve(alias, keyPhraseFallbackMissing.connection())).isEqualTo(expectedMissing);
+
+        // AGENT with stored passphrase (and no stored key) fails closed when passphrase secret is missing,
+        // never falling through to stored password or fallback source
+        String pw3 = secrets.store(alias, TargetSecretKind.PASSWORD, SecretValue.of("pw-3"));
+        secrets.deleteIfExists(phrase2);
+        ManagedProfileRecord agentMissingPhraseNoPw = new ManagedProfileRecord(alias, new TargetId("alpha"), TargetOrigin.MANAGED,
+            profile(AuthMethod.AGENT, Setting.given("~/.ssh/id")), false, Setting.unset(), null, null, phrase2, NOW);
+        registry.publish(new ManagedTargetSnapshot(13L, NOW, List.of(agentMissingPhraseNoPw), List.of()));
+        fallbackCalls.set(0);
+        assertThat(missingSource.resolve(alias, agentMissingPhraseNoPw.connection()))
+            .isEqualTo(new CredentialLookup.Missing(List.of(new io.github.jaeseongs95.opermand.app.remote.CredentialMiss(
+                CredentialPart.PASSPHRASE, "stored passphrase for profile alpha_rw"))));
+        assertThat(fallbackCalls.get()).isZero();
+
+        ManagedProfileRecord agentMissingPhraseWithPw = new ManagedProfileRecord(alias, new TargetId("alpha"), TargetOrigin.MANAGED,
+            profile(AuthMethod.AGENT, Setting.given("~/.ssh/id")), false, Setting.unset(), null, pw3, phrase2, NOW);
+        registry.publish(new ManagedTargetSnapshot(14L, NOW, List.of(agentMissingPhraseWithPw), List.of()));
+        assertThat(missingSource.resolve(alias, agentMissingPhraseWithPw.connection()))
+            .isEqualTo(new CredentialLookup.Missing(List.of(new io.github.jaeseongs95.opermand.app.remote.CredentialMiss(
+                CredentialPart.PASSPHRASE, "stored passphrase for profile alpha_rw"))));
+        assertThat(fallbackCalls.get()).isZero();
     }
 }

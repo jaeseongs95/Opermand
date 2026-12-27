@@ -6,7 +6,6 @@ import java.util.Optional;
 
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.jdbc.core.JdbcAggregateOperations;
-import org.springframework.stereotype.Repository;
 
 import io.github.jaeseongs95.opermand.app.maintenance.MaintenanceStore;
 import io.github.jaeseongs95.opermand.domain.error.RequestErrorCode;
@@ -16,7 +15,6 @@ import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
  * {@link MaintenanceStore} over the single-row table {@code maintenance_reservation}.
  * The row id is always 1: the primary key and CHECK constraint guarantee at most one active reservation.
  */
-@Repository
 public class JdbcMaintenanceStore implements MaintenanceStore {
 
     private static final int THE_ROW = 1;

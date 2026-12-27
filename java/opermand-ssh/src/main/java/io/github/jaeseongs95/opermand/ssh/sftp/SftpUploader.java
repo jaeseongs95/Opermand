@@ -23,8 +23,6 @@ import java.util.Optional;
 import org.apache.sshd.sftp.client.SftpClient;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Component;
 
 /**
  * The upload over an open SFTP channel (stage 3 design 4.2 steps 1 to 3; the replacement is {@link AtomicReplacer}'s). The order is what makes the result honest:
@@ -43,14 +41,13 @@ import org.springframework.stereotype.Component;
  * {@code NotDispatched} when that is confirmed, and as {@code Unconfirmed(CleanupUnconfirmed)} when it is not. A lost connection after the temporary file was created is
  * {@code Unconfirmed(TransportLost)} and the session is discarded: nothing is sent again.
  */
-@Component
 public class SftpUploader {
 
     private static final Logger LOG = LoggerFactory.getLogger(SftpUploader.class);
     /** 32 KiB per SFTP packet: fits every SFTP v3 server's maximum packet payload while streaming directly over an open handle. */
     private static final int BLOCK_BYTES = 32 * 1024;
     /** {@code 0600}: read and write for the owner, nothing for anybody else. */
-    private static final int OWNER_ONLY = 0_600;
+    private static final int OWNER_ONLY = 0x180;
 
     private final RemotePathChecker checker;
     private final AtomicReplacer replacer;
@@ -63,7 +60,7 @@ public class SftpUploader {
      * @param checker looks at the path before anything is written
      * @param replacer puts the temporary file in place
      * @param classifier the meaning of an SFTP failure
-     * @param channels opens a channel of its own for the clean-up after a stop
+     * @param channels opens a channel of its own for the cleanup after a stop
      * @param spaceProbe tells a full disk from a plain failure
      */
     public SftpUploader(RemotePathChecker checker, AtomicReplacer replacer, SftpFailureClassifier classifier, SftpChannels channels, SpaceProbe spaceProbe) {
@@ -74,11 +71,10 @@ public class SftpUploader {
      * @param checker looks at the path before anything is written
      * @param replacer puts the temporary file in place
      * @param classifier the meaning of an SFTP failure
-     * @param channels opens a channel of its own for the clean-up after a stop
+     * @param channels opens a channel of its own for the cleanup after a stop
      * @param spaceProbe tells a full disk from a plain failure
      * @param sudoChannels opens an elevated cleanup channel when the upload itself ran with sudo
      */
-    @Autowired
     public SftpUploader(RemotePathChecker checker, AtomicReplacer replacer, SftpFailureClassifier classifier, SftpChannels channels, SpaceProbe spaceProbe,
                         SudoSftpChannels sudoChannels) {
         this.checker = Objects.requireNonNull(checker, "checker");
@@ -124,6 +120,10 @@ public class SftpUploader {
         PathInspection original = checker.inspect(client, location);
         return switch (original) {
             case PathInspection.Lost lost -> watch.fired().<UploadResult>map(UploadResult.NotDispatched::new).orElseGet(() -> {
+                if (TransferWatch.restoreIfInterrupted(lost.cause()) && lease.session().isOpen()) {
+                    LOG.debug("An upload path inspection was interrupted before anything was written while the session remained open", lost.cause());
+                    return new UploadResult.NotDispatched(TransferFailureCause.CANCELLED);
+                }
                 // Nothing was written yet. A time limit or a cancel that fires while the channel is opened or the path is first looked at closes the channel, and the look
                 // then fails as a lost connection: the cause stays what stopped the upload and the live session is kept. Only a loss that nobody caused is a lost connection
                 //.
@@ -132,8 +132,8 @@ public class SftpUploader {
                 return new UploadResult.NotDispatched(TransferFailureCause.TRANSPORT_LOST);
             });
             case PathInspection.Refused refused -> new UploadResult.Refused(refused.code(), refused.diagnostic(), CleanupState.COMPLETE);
-            case PathInspection.Absent absent -> write(client, lease, watch, request, source, location, original);
-            case PathInspection.Present present -> request.overwrite() == OverwriteMode.FAIL_IF_EXISTS
+            case PathInspection.Absent _ -> write(client, lease, watch, request, source, location, original);
+            case PathInspection.Present _ -> request.overwrite() == OverwriteMode.FAIL_IF_EXISTS
                 ? new UploadResult.Refused(TransferErrorCode.DESTINATION_EXISTS, new FileDiagnostic.None(), CleanupState.COMPLETE)
                 : write(client, lease, watch, request, source, location, original);
         };
@@ -160,7 +160,7 @@ public class SftpUploader {
         String tempPath = location.sibling(tempName);
         Staging staged = stageOverSingleHandle(client, watch, request, source, tempPath, original);
         switch (staged) {
-            case Staging.Ready ready -> {
+            case Staging.Ready _ -> {
                 // Handle is closed (required before rename on Windows) and every temporary-file step ran on that one FD.
             }
             case Staging.CopyIssue issue -> {
@@ -177,7 +177,7 @@ public class SftpUploader {
             return stopped(lease, request, tempName, tempPath, firedBeforeDisarm.orElseThrow());
         }
         return replacer.replace(new ReplaceJob(client, location, tempName, original, request.overwrite(), request.sizeBytes(), request.sha256(),
-            request.target(), request.limits()));
+            request.target(), request.limits(), lease::discard));
     }
 
     // ---- the temporary file ----
@@ -193,6 +193,7 @@ public class SftpUploader {
             handle = client.open(tempPath,
                 EnumSet.of(SftpClient.OpenMode.Read, SftpClient.OpenMode.Write, SftpClient.OpenMode.Create, SftpClient.OpenMode.Exclusive));
         } catch (IOException e) {
+            TransferWatch.restoreIfInterrupted(e);
             return new Staging.RemoteError(e, SftpFailureClassifier.Site.NEW_FILE);
         }
         try {
@@ -200,15 +201,16 @@ public class SftpUploader {
                 try {
                     protect(client, handle);
                 } catch (IOException e) {
+                    TransferWatch.restoreIfInterrupted(e);
                     return new Staging.RemoteError(e, SftpFailureClassifier.Site.NEW_FILE);
                 }
             }
             Copy written = copy(client, handle, watch, source, request);
-            if (!matchesExpected(written, request)) {
+            if (mismatchesExpected(written, request)) {
                 return new Staging.CopyIssue(written);
             }
             Copy verified = readBack(client, handle, watch);
-            if (!matchesExpected(verified, request)) {
+            if (mismatchesExpected(verified, request)) {
                 return new Staging.CopyIssue(verified);
             }
             if (inheritMode(client, handle, request, original) instanceof ModeOutcome.Failed(IOException modeFailure)) {
@@ -228,15 +230,14 @@ public class SftpUploader {
         }
     }
 
-    private boolean matchesExpected(Copy copy, UploadRequest request) {
-        return copy instanceof Copy.Copied copied && copied.bytes() == request.sizeBytes() && copied.sha256().equals(request.sha256());
+    private boolean mismatchesExpected(Copy copy, UploadRequest request) {
+        return !(copy instanceof Copy.Copied(Digest sha256, long bytes) && bytes == request.sizeBytes() && sha256.equals(request.sha256()));
     }
 
     /**
-     * Sets the mode of a new temporary file to {@code 0600}. Every failure ends the upload: a file that other accounts may read must not
-     * receive the content, and a server that could not set the mode of the file it just made gives no proof that the file is private. (This method used to go on after the
-     * plain failure and the unknown status, with the mode the umask of the server gives, and only a debug line said so.) The temporary file is removed by the caller's
-     * clean-up and the result is a refusal that names the cause of the server's answer.
+     * Sets the mode of a new temporary file to {@code 0600}. Every failure ends the upload, because a file readable by other accounts must not receive the content.
+     * A server that cannot set the mode gives no proof that the file is private. (Earlier code continued with the server umask mode and only logged at debug.)
+     * The caller's cleanup removes the temporary file, and the result refuses with the server's cause.
      */
     private void protect(SftpClient client, SftpClient.Handle handle) throws IOException {
         client.setStat(handle, new SftpClient.Attributes().perms(OWNER_ONLY));
@@ -247,18 +248,19 @@ public class SftpUploader {
      * before the file goes in place. A path in Windows syntax has no POSIX mode.
      */
     private ModeOutcome inheritMode(SftpClient client, SftpClient.Handle handle, UploadRequest request, PathInspection original) {
-        if (!(original instanceof PathInspection.Present present) || request.path() instanceof WindowsRemotePath) {
+        if (!(original instanceof PathInspection.Present(LeafState state)) || request.path() instanceof WindowsRemotePath) {
             return new ModeOutcome.Applied();
         }
         try {
-            SftpClient.Attributes attributes = new SftpClient.Attributes().perms(present.state().permissions() & 0_777);
+            SftpClient.Attributes attributes = new SftpClient.Attributes().perms(state.permissions() & 0x1FF);
             if (request.access() instanceof io.github.jaeseongs95.opermand.app.remote.FileAccess.Elevated) {
                 // An elevated server (sudo sftp-server) is root, whose new file belongs to root: the owner and group the file had are given back on the handle (only root may).
-                attributes.owner(present.state().userId(), present.state().groupId());
+                attributes.owner(state.userId(), state.groupId());
             }
             client.setStat(handle, attributes);
             return new ModeOutcome.Applied();
         } catch (IOException e) {
+            TransferWatch.restoreIfInterrupted(e);
             SftpFailure.Kind kind = classifier.classify(e).kind();
             if (kind == SftpFailure.Kind.PLAIN_FAILURE || kind == SftpFailure.Kind.OTHER) {
                 // The new file is already private (protect ran first), so what is lost is that the replaced file's wider mode is not given back; the cause is logged, not hidden.
@@ -308,6 +310,7 @@ public class SftpUploader {
             long bytes = digest.count();
             return new Copy.Copied(digest.finishSha256(), bytes);
         } catch (IOException e) {
+            TransferWatch.restoreIfInterrupted(e);
             return new Copy.RemoteFailure(e);
         }
     }
@@ -334,6 +337,7 @@ public class SftpUploader {
             long bytes = digest.count();
             return new Copy.Copied(digest.finishSha256(), bytes);
         } catch (IOException e) {
+            TransferWatch.restoreIfInterrupted(e);
             return new Copy.RemoteFailure(e);
         }
     }
@@ -346,10 +350,10 @@ public class SftpUploader {
         return switch (copy) {
             case Copy.Copied copied -> copied.bytes() == request.sizeBytes() && copied.sha256().equals(request.sha256())
                 ? Optional.empty()
-                : Optional.of(cleanedRefusal(client, tempName, tempPath, TransferErrorCode.FILE_CHANGED, new FileDiagnostic.None()));
-            case Copy.Mismatch mismatch -> Optional.of(cleanedRefusal(client, tempName, tempPath, TransferErrorCode.FILE_CHANGED, new FileDiagnostic.None()));
+                : Optional.of(cleanedRefusal(client, lease, tempName, tempPath, TransferErrorCode.FILE_CHANGED, new FileDiagnostic.None()));
+            case Copy.Mismatch _ -> Optional.of(cleanedRefusal(client, lease, tempName, tempPath, TransferErrorCode.FILE_CHANGED, new FileDiagnostic.None()));
             case Copy.Stopped stopped -> Optional.of(stopped(lease, request, tempName, tempPath, stopped.cause()));
-            case Copy.LocalFailure local -> Optional.of(cleanedStopOnOpenClient(client, tempName, tempPath, TransferFailureCause.LOCAL_IO_FAILED));
+            case Copy.LocalFailure _ -> Optional.of(cleanedStopOnOpenClient(client, lease, tempName, tempPath));
             case Copy.RemoteFailure remote -> Optional.of(failedRemotely(client, lease, watch, location, tempName, tempPath, request, remote.cause(), SftpFailureClassifier.Site.OWN_FILE));
         };
     }
@@ -362,13 +366,18 @@ public class SftpUploader {
      */
     private UploadResult failedRemotely(SftpClient client, SessionLease lease, TransferWatch watch, SftpLocation location, String tempName, String tempPath,
                                         UploadRequest request, IOException cause, SftpFailureClassifier.Site site) {
+        boolean interrupted = TransferWatch.restoreIfInterrupted(cause);
         return watch.fired().map(firedCause -> {
             LOG.debug("The upload was stopped while its temporary file was being made or written", cause);
             return stopped(lease, request, tempName, tempPath, firedCause);
         }).orElseGet(() -> {
+            if (interrupted && lease.session().isOpen()) {
+                LOG.debug("The upload thread was interrupted while the session remained open; keeping the live session", cause);
+                return new UploadResult.Unconfirmed(new UnconfirmedCause.CleanupUnconfirmed(tempName), CleanupState.INCOMPLETE);
+            }
             SftpFailure failure = classifier.classify(cause);
             return switch (classifier.verdict(failure, site)) {
-                case SftpFailureClassifier.Verdict.Lost lost -> {
+                case SftpFailureClassifier.Verdict.Lost _ -> {
                     LOG.warn("An upload was judged a lost connection after its temporary file was begun (TRANSPORT_LOST, outcome unconfirmed); the session is discarded", cause);
                     lease.discard();
                     yield new UploadResult.Unconfirmed(new UnconfirmedCause.TransportLost(), CleanupState.INCOMPLETE);
@@ -376,26 +385,26 @@ public class SftpUploader {
                 case SftpFailureClassifier.Verdict.Refusal refusal -> {
                     boolean noSpace = failure.kind() == SftpFailure.Kind.PLAIN_FAILURE && spaceProbe.exhausted(client, location.directory());
                     yield noSpace
-                        ? cleanedRefusal(client, tempName, tempPath, TransferErrorCode.STAGING_UNAVAILABLE, new FileDiagnostic.NoSpace())
-                        : cleanedRefusal(client, tempName, tempPath, refusal.code(), refusal.diagnostic());
+                        ? cleanedRefusal(client, lease, tempName, tempPath, TransferErrorCode.STAGING_UNAVAILABLE, new FileDiagnostic.NoSpace())
+                        : cleanedRefusal(client, lease, tempName, tempPath, refusal.code(), refusal.diagnostic());
                 }
             };
         });
     }
 
     /** The upload is refused and the target is unchanged: the temporary file is removed, and the result says whether that is confirmed. */
-    private UploadResult cleanedRefusal(SftpClient client, String tempName, String tempPath, TransferErrorCode code, FileDiagnostic diagnostic) {
-        if (replacer.remove(client, tempPath) == CleanupState.COMPLETE) {
+    private UploadResult cleanedRefusal(SftpClient client, SessionLease lease, String tempName, String tempPath, TransferErrorCode code, FileDiagnostic diagnostic) {
+        if (replacer.remove(client, tempPath, lease::discard) == CleanupState.COMPLETE) {
             return new UploadResult.Refused(code, diagnostic, CleanupState.COMPLETE);
         }
         return new UploadResult.Unconfirmed(new UnconfirmedCause.CleanupUnconfirmed(tempName), CleanupState.INCOMPLETE);
     }
 
     /** Local artifact failure keeps the active channel open, so clean up on that existing channel without opening another. */
-    private UploadResult cleanedStopOnOpenClient(SftpClient client, String tempName, String tempPath, TransferFailureCause cause) {
-        CleanupState cleanup = replacer.remove(client, tempPath);
+    private UploadResult cleanedStopOnOpenClient(SftpClient client, SessionLease lease, String tempName, String tempPath) {
+        CleanupState cleanup = replacer.remove(client, tempPath, lease::discard);
         return cleanup == CleanupState.COMPLETE
-            ? new UploadResult.NotDispatched(cause)
+            ? new UploadResult.NotDispatched(TransferFailureCause.LOCAL_IO_FAILED)
             : new UploadResult.Unconfirmed(new UnconfirmedCause.CleanupUnconfirmed(tempName), CleanupState.INCOMPLETE);
     }
 
@@ -408,16 +417,16 @@ public class SftpUploader {
     }
 
     private CleanupState removeWithFreshChannel(SessionLease lease, UploadRequest request, String tempPath) {
-        if (request.access() instanceof FileAccess.Elevated elevated && elevated.plan() instanceof ElevationPlan.SudoNonInteractive) {
+        if (request.access() instanceof FileAccess.Elevated(ElevationPlan plan) && plan instanceof ElevationPlan.SudoNonInteractive) {
             return switch (sudoChannels.open(lease.session(), request.target())) {
                 case SudoSftpChannels.Opening.Opened opened -> {
                     try {
-                        yield replacer.remove(opened.client(), tempPath);
+                        yield replacer.remove(opened.client(), tempPath, lease::discard);
                     } finally {
                         channels.closeQuietly(opened.client());
                     }
                 }
-                case SudoSftpChannels.Opening.Lost lost -> {
+                case SudoSftpChannels.Opening.Lost _ -> {
                     lease.discard();
                     yield CleanupState.INCOMPLETE;
                 }
@@ -434,11 +443,13 @@ public class SftpUploader {
         try {
             fresh = channels.open(lease.session());
         } catch (IOException e) {
-            LOG.warn("A channel for removing the temporary file of a stopped upload could not be opened; the file may remain", e);
+            TransferWatch.restoreIfInterrupted(e);
+            LOG.warn("A channel for removing the temporary file of a stopped upload could not be opened; the session is discarded and the file may remain", e);
+            lease.discard();
             return CleanupState.INCOMPLETE;
         }
         try {
-            return replacer.remove(fresh, tempPath);
+            return replacer.remove(fresh, tempPath, lease::discard);
         } finally {
             channels.closeQuietly(fresh);
         }

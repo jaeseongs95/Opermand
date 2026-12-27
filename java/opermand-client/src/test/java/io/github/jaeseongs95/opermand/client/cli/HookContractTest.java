@@ -13,7 +13,10 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
+@VeridgerKind("CLI")
 class HookContractTest {
 
     private static final JsonMapper JSON = new JsonMapper();
@@ -26,6 +29,7 @@ class HookContractTest {
         "codex-plugin.json"
     );
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0096")
     @Test
     @DisplayName("Shipped hook and plugin manifests use Java opermand-client.jar, preserve Contract 3.0 fields, and stay synced")
     void shippedHooksPreserveContractAndEliminateNodeScripts() throws IOException {
@@ -74,9 +78,10 @@ class HookContractTest {
         assertThat(agyPostTool.path("hooks").get(0).path("command").stringValue())
             .contains("opermand-client.jar", "--host antigravity --event PostToolUse");
 
-        assertThat(JSON.readTree(readResource("/hooks/claude-plugin.json")).path("version").stringValue()).isEqualTo("4.5.3");
+        String expectedVersion = readGradleVersion();
+        assertThat(JSON.readTree(readResource("/hooks/claude-plugin.json")).path("version").stringValue()).isEqualTo(expectedVersion);
         JsonNode codexPlugin = JSON.readTree(readResource("/hooks/codex-plugin.json"));
-        assertThat(codexPlugin.path("version").stringValue()).isEqualTo("4.5.3");
+        assertThat(codexPlugin.path("version").stringValue()).isEqualTo(expectedVersion);
         assertThat(codexPlugin.path("extensions").path("com.openai").path("hooks").stringValue()).isEqualTo("./hooks/codex.json");
 
         JsonNode agySidecar = JSON.readTree(readResource("/hooks/antigravity-sidecar.json"));
@@ -87,6 +92,7 @@ class HookContractTest {
         assertThat(agySidecar.path("agent_permissions").path("allows_user_interactions").booleanValue()).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0097")
     @Test
     @DisplayName("selectBackgroundJavaBinary prefers sibling javaw.exe on Windows while preserving java.exe/java fallback")
     void selectBackgroundJavaBinaryPrefersJavawWhenPresent(@org.junit.jupiter.api.io.TempDir Path dir) throws Exception {
@@ -119,14 +125,25 @@ class HookContractTest {
         }
     }
 
+    private static String readGradleVersion() throws IOException {
+        Path props = findRepoRoot().resolve("java/gradle.properties");
+        for (String line : Files.readAllLines(props, StandardCharsets.UTF_8)) {
+            if (line.startsWith("version=")) {
+                return line.substring("version=".length()).trim();
+            }
+        }
+        throw new IllegalStateException("version missing from " + props);
+    }
+
     private static Path findRepoRoot() {
-        Path current = Path.of("").toAbsolutePath().normalize();
+        Path start = Path.of("").toAbsolutePath().normalize();
+        Path current = start;
         while (current != null) {
             if (Files.isRegularFile(current.resolve("packaging/debian/control"))) {
                 return current;
             }
             current = current.getParent();
         }
-        throw new IllegalStateException("Repo root not found from " + Path.of("").toAbsolutePath().normalize());
+        throw new IllegalStateException("Repo root not found from " + start);
     }
 }

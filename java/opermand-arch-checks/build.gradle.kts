@@ -1,7 +1,21 @@
 // The machine checks of the design rules. Test sources only: nothing depends on this module and it ships
 // nothing. It is its own module because the checks read every product module's compiled classes, sources and build files.
 // Run one check class alone: ./gradlew :opermand-arch-checks:test --tests '*ArchitectureRulesTest'
-val productModules = rootProject.subprojects.map { it.name }.filter { it != project.name }.sorted()
+plugins {
+    id("opermand.java-conventions")
+}
+
+val productModules = listOf(
+    "opermand-app",
+    "opermand-client",
+    "opermand-desktop",
+    "opermand-domain",
+    "opermand-migrate",
+    "opermand-server",
+    "opermand-ssh",
+    "opermand-store",
+    "opermand-web",
+)
 
 // The one source of the MINA SSHD version is opermand-ssh/build.gradle.kts. The A-MINA fixture imports a MINA class, so this module needs the same artifact on its test
 // classpath; the version is read from that file (tracked as a build input) so the two can never differ, and the build fails if the line cannot be found.
@@ -18,7 +32,7 @@ val vernacularVersion: String = Regex("""io\.xpipe:vernacular:([\w.\-]+)""")
 val springAiVersion = property("springAiVersion")
 
 dependencies {
-    // Bytecode rules. Not in the Spring Boot BOM (spring-boot-dependencies-4.1.2.pom has no com.tngtech entry), so the version is pinned here: 1.5.1 is the
+    // Bytecode rules. Not in the Spring Boot BOM (spring-boot-dependencies-4.1.4.pom has no com.tngtech entry), so the version is pinned here: 1.5.1 is the
     // newest release on Maven Central (maven-metadata.xml, 2026-11-12) and lists Java 25 class files as supported since 1.4.1 (ArchUnit release notes, 1.4.1).
     testImplementation("com.tngtech.archunit:archunit:1.5.1")
     // The rule fixtures are classes that break a rule on purpose; they need the types the rules name (@Value, the two Jackson generations).
@@ -39,8 +53,19 @@ dependencies {
 }
 
 tasks.named<Test>("test") {
-    // Compiled classes of the product modules are read by ArchUnit; sources and build files are read as text.
-    productModules.forEach { dependsOn(":$it:classes") }
+    val nonMainSourceSets = listOf("test", "testFixtures", "uiPlaywright", "realOpenSsh", "externalDbmsTest")
+    // Compiled classes of the product modules (main and non-main source sets) are read by ArchUnit; sources and build files are read as text.
+    productModules.forEach { mod ->
+        dependsOn(":$mod:classes")
+        dependsOn(":$mod:testClasses")
+    }
+    dependsOn(
+        ":opermand-domain:testFixturesClasses",
+        ":opermand-ssh:testFixturesClasses",
+        ":opermand-ssh:realOpenSshClasses",
+        ":opermand-server:uiPlaywrightClasses",
+        ":opermand-store:externalDbmsTestClasses"
+    )
     inputs.files(fileTree(rootDir) {
         include(
             "opermand-*/src/main/**",
@@ -48,7 +73,10 @@ tasks.named<Test>("test") {
             "opermand-*/src/testFixtures/**",
             "opermand-*/src/uiPlaywright/**",
             "opermand-*/src/realOpenSsh/**",
+            "opermand-*/src/externalDbmsTest/**",
             "opermand-*/build.gradle.kts",
+            "build-logic/*.gradle.kts",
+            "build-logic/src/main/**",
             "build.gradle.kts",
             "settings.gradle.kts"
         )
@@ -56,5 +84,16 @@ tasks.named<Test>("test") {
     }).withPathSensitivity(PathSensitivity.RELATIVE)
     systemProperty("portal.arch.root", rootDir.absolutePath)
     systemProperty("portal.arch.modules", productModules.joinToString(","))
-    systemProperty("portal.arch.classes", productModules.joinToString(",") { project(":$it").layout.buildDirectory.dir("classes/java/main").get().asFile.absolutePath })
+    systemProperty(
+        "portal.arch.classes",
+        (productModules.map { rootDir.resolve("$it/build/classes/java/main").absolutePath }
+            + rootDir.resolve("build-logic/build/classes/java/main").absolutePath)
+            .joinToString(",")
+    )
+    systemProperty(
+        "portal.arch.nonMainClasses",
+        productModules.flatMap { mod ->
+            nonMainSourceSets.map { ss -> rootDir.resolve("$mod/build/classes/java/$ss").absolutePath }
+        }.joinToString(",")
+    )
 }

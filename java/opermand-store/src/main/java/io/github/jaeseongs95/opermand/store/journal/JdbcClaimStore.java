@@ -6,7 +6,6 @@ import java.util.Optional;
 import java.util.function.Supplier;
 
 import org.springframework.data.jdbc.core.JdbcAggregateOperations;
-import org.springframework.stereotype.Repository;
 
 import io.github.jaeseongs95.opermand.app.journal.ClaimResult;
 import io.github.jaeseongs95.opermand.app.journal.ClaimStore;
@@ -26,7 +25,6 @@ import io.github.jaeseongs95.opermand.domain.schedule.SaturationReason;
  * directly with zero follow-up SQL so the caller's transaction rolls back all inserted slot/fence rows cleanly (PostgreSQL-safe, no {@code 25P02}), and the caller translates
  * the rollback outside the transaction into {@link ClaimResult.Contended} or {@link ClaimResult.NotQueued}.
  */
-@Repository
 public class JdbcClaimStore implements ClaimStore {
 
     private static final String GLOBAL_SCOPE = "GLOBAL";
@@ -38,8 +36,8 @@ public class JdbcClaimStore implements ClaimStore {
     private final JdbcAggregateOperations aggregates;
     private final Digester digester;
 
-    public JdbcClaimStore(OperationRowRepository operations, OperationSlotRowRepository slots, OperationStorage storage, JdbcAggregateOperations aggregates,
-                          Digester digester) {
+    JdbcClaimStore(OperationRowRepository operations, OperationSlotRowRepository slots, OperationStorage storage, JdbcAggregateOperations aggregates,
+                   Digester digester) {
         this.operations = operations;
         this.slots = slots;
         this.storage = storage;
@@ -55,7 +53,34 @@ public class JdbcClaimStore implements ClaimStore {
     /** Claims a migrated operation and returns the updated domain {@link Operation}, or empty when refused. */
     public Optional<Operation> claimForImport(OperationId id, long expectedVersion, ConcurrencyLimits limits, Instant at) {
         ClaimResult result = claim(id, expectedVersion, limits, at);
-        return result instanceof ClaimResult.Claimed claimed ? Optional.of(claimed.operation()) : Optional.empty();
+        return result instanceof ClaimResult.Claimed(Operation operation) ? Optional.of(operation) : Optional.empty();
+    }
+
+    /**
+     * Claims a migrated operation using the already-known in-memory {@code current} operation, skipping attachment fetch and decryption inside the import transaction.
+     */
+    public Optional<Operation> claimForImport(OperationId id, long expectedVersion, ConcurrencyLimits limits, Instant at, Operation current) {
+        Optional<OperationRow> found = operations.findById(id.value())
+            .filter(stored -> stored.state() == OperationState.QUEUED && stored.version() == expectedVersion);
+        if (found.isEmpty()) {
+            return Optional.empty();
+        }
+        OperationRow row = found.orElseThrow();
+        TargetId target = new TargetId(row.targetId());
+        String targetScope = TARGET_SCOPE_PREFIX + target.value();
+        int globalSlot = freeSlot(GLOBAL_SCOPE, limits.globalConcurrency().value());
+        if (globalSlot == 0) {
+            return Optional.empty();
+        }
+        int targetSlot = freeSlot(targetScope, limits.concurrencyOf(target).value());
+        if (targetSlot == 0) {
+            return Optional.empty();
+        }
+        if (operations.countLiveUnknown() >= limits.unknownBudgetLimit().value()) {
+            return Optional.empty();
+        }
+        OperationRow updatedRow = recordClaim(row, targetScope, globalSlot, targetSlot, at, expectedVersion);
+        return Optional.of(current.claim(updatedRow.updatedAt()));
     }
 
     @Override
@@ -79,17 +104,21 @@ public class JdbcClaimStore implements ClaimStore {
             return () -> new ClaimResult.Saturated(SaturationReason.UNKNOWN_BUDGET);
         }
         OperationStorage.LoadedOperation raw = storage.fetchRaw(row);
+        OperationRow updatedRow = recordClaim(row, targetScope, globalSlot, targetSlot, at, expectedVersion);
+        OperationStorage.LoadedOperation updatedRaw = new OperationStorage.LoadedOperation(
+            updatedRow, raw.command(), raw.source(), raw.upload(), raw.download(),
+            raw.decision(), raw.result(), raw.reconciliation(), raw.metadata());
+        return () -> new ClaimResult.Claimed(storage.hydrate(updatedRaw));
+    }
+
+    private OperationRow recordClaim(OperationRow row, String targetScope, int globalSlot, int targetSlot, Instant at, long expectedVersion) {
         Instant effective = at.isBefore(row.updatedAt()) ? row.updatedAt() : at;
         aggregates.insert(new OperationSlotRow(GLOBAL_SCOPE, globalSlot, row.id()));
         aggregates.insert(new OperationSlotRow(targetScope, targetSlot, row.id()));
         if (row.conflictKey() != null) {
             aggregates.insert(new OperationFenceRow(row.targetId(), row.targetRevision(), digester.digestUtf8(row.conflictKey()).hex(), row.id()));
         }
-        OperationRow updatedRow = storage.persistClaim(row, effective, expectedVersion);
-        OperationStorage.LoadedOperation updatedRaw = new OperationStorage.LoadedOperation(
-            updatedRow, raw.command(), raw.source(), raw.upload(), raw.download(),
-            raw.decision(), raw.result(), raw.reconciliation(), raw.metadata());
-        return () -> new ClaimResult.Claimed(storage.hydrate(updatedRaw));
+        return storage.persistClaim(row, effective, expectedVersion);
     }
 
     /** The smallest slot number from 1 to {@code limit} that is not taken in the scope, or 0 when every slot of the limit is taken. */

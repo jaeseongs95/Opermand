@@ -91,10 +91,12 @@ public final class TestSummary {
             Element suite = parse(report);
             String where = folder.toString().replace('\\', '/') + " (" + report.getParent().getFileName() + ")";
             Counts folderCounts = counts.computeIfAbsent(where, key -> new Counts());
+            int suiteSkipped = number(suite, "skipped");
             folderCounts.tests += number(suite, "tests");
-            folderCounts.skipped += number(suite, "skipped");
+            folderCounts.skipped += suiteSkipped;
             folderCounts.failures += number(suite, "failures");
             folderCounts.errors += number(suite, "errors");
+            int caseSkipped = 0;
             NodeList cases = suite.getElementsByTagName("testcase");
             for (int index = 0; index < cases.getLength(); index++) {
                 Element testCase = (Element) cases.item(index);
@@ -102,12 +104,19 @@ public final class TestSummary {
                 if (skips.getLength() == 0) {
                     continue;
                 }
+                caseSkipped++;
                 String reason = ((Element) skips.item(0)).getAttribute("message");
                 String line = testCase.getAttribute("classname") + "." + testCase.getAttribute("name") + " - " + reason;
                 skippedTests.add(line);
                 if (allowed.stream().noneMatch(reason::contains)) {
                     unexpected.add(line);
                 }
+            }
+            if (suiteSkipped > caseSkipped) {
+                int missingDetail = suiteSkipped - caseSkipped;
+                String line = suite.getAttribute("name") + " - <suite-level skip without testcase detail> (count=" + missingDetail + ")";
+                skippedTests.add(line);
+                unexpected.add(line);
             }
         }
     }

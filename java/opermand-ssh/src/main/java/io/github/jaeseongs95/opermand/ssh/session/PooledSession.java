@@ -53,10 +53,10 @@ final class PooledSession {
         return tty;
     }
 
-    /** True while the session is not retired and MINA says it is open. */
-    boolean isOpen() {
+    /** True once the session is retired or MINA reports it closed. */
+    boolean isClosedOrRetired() {
         synchronized (stateLock) {
-            return !retired && session.isOpen();
+            return retired || !session.isOpen();
         }
     }
 

@@ -49,14 +49,18 @@ import io.github.jaeseongs95.opermand.domain.id.Sha256Digester;
 import io.github.jaeseongs95.opermand.store.StorageRoots;
 import io.github.jaeseongs95.opermand.store.StoreTest;
 import io.github.jaeseongs95.opermand.store.TestStorage;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * through encrypted single-blob PAT1 attachment storage, schema invariants (no old body columns, no foreign keys on/to attachment, column bounds),
  * key rotation with permanent retired-key retention, tamper/missing detection, rollback orphan cleanup, and AttachmentReaper safety.
  */
+@VeridgerKind("INT")
 @StoreTest
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
-@Import({AttachmentStoreTest.Beans.class, AttachmentKeyring.class, Pat1Envelope.class, AttachmentFiles.class, JdbcAttachmentStore.class})
+@Import({AttachmentStoreTest.Beans.class, AttachmentStoreConfiguration.class})
+@org.junit.jupiter.api.parallel.ResourceLock("store-db")
 class AttachmentStoreTest {
 
     private static final Instant T0 = Instant.parse("2026-11-26T00:00:00Z");
@@ -90,9 +94,26 @@ class AttachmentStoreTest {
         }
 
         @Bean
-        StorageRoots storageRoots() throws IOException {
-            Path base = Files.createTempDirectory("portal-attachment-test");
-            return new StorageRoots(base.resolve("artifacts"), base.resolve("outputs"));
+        TempRoot tempRoot() throws IOException {
+            return new TempRoot(Files.createTempDirectory("portal-attachment-test"));
+        }
+
+        @Bean
+        StorageRoots storageRoots(TempRoot tempRoot) {
+            return new StorageRoots(tempRoot.root.resolve("artifacts"), tempRoot.root.resolve("outputs"));
+        }
+    }
+
+    private static final class TempRoot implements org.springframework.beans.factory.DisposableBean {
+        private final Path root;
+
+        private TempRoot(Path root) {
+            this.root = root;
+        }
+
+        @Override
+        public void destroy() throws IOException {
+            FileSystemUtils.deleteRecursively(root);
         }
     }
 
@@ -117,8 +138,10 @@ class AttachmentStoreTest {
     void cleanUp() throws IOException {
         jdbc.update("DELETE FROM attachment");
         FileSystemUtils.deleteRecursively(roots.attachments());
+        FileSystemUtils.deleteRecursively(roots.outputs());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0637")
     @Test
     @DisplayName("all six AttachmentRole values round-trip encrypted on disk as PAT1, owner-only, and remain decryptable after key rotation (RETIRED key retained)")
     void allSixRolesRoundTripAndSurviveKeyRotation() throws IOException {
@@ -135,7 +158,7 @@ class AttachmentStoreTest {
         AttachmentMetadata[] stored = new AttachmentMetadata[roles.length];
         for (int i = 0; i < roles.length; i++) {
             PreparedAttachment prepared = store.prepare(roles[i], payloads.get(i).getBytes(StandardCharsets.UTF_8));
-            tx.executeWithoutResult(status -> store.recordMetadata(prepared.metadata()));
+            tx.executeWithoutResult(_ -> store.recordMetadata(prepared.metadata()));
             stored[i] = store.findMetadata(prepared.metadata().id()).orElseThrow();
 
             Path blob = files.pathOf(stored[i].id());
@@ -159,10 +182,11 @@ class AttachmentStoreTest {
             assertThat(store.readUtf8(stored[i], roles[i])).as("old attachment decrypts via retired key for " + roles[i]).isEqualTo(payloads.get(i));
         }
         PreparedAttachment afterRotate = store.prepare(AttachmentRole.COMMAND_TEXT, "after rotation".getBytes(StandardCharsets.UTF_8));
-        tx.executeWithoutResult(status -> store.recordMetadata(afterRotate.metadata()));
+        tx.executeWithoutResult(_ -> store.recordMetadata(afterRotate.metadata()));
         assertThat(store.readUtf8(afterRotate.metadata(), AttachmentRole.COMMAND_TEXT)).isEqualTo("after rotation");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0638")
     @Test
     @DisplayName("explicit AttachmentKeyLocation override stores and loads keys outside the default keyring folder")
     void explicitKeyLocationOverrideWorks(@TempDir Path customDir) throws IOException {
@@ -177,6 +201,7 @@ class AttachmentStoreTest {
         assertThat(new String(customEnvelope.decrypt(id, AttachmentRole.COMMAND_TEXT, ciphertext), StandardCharsets.UTF_8)).isEqualTo("secret");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0639")
     @Test
     @DisplayName("after V1..V8 none of the 10 old long-text columns exist, all 10 *_attachment_id CHAR(48) NOT NULL exist, and attachment has no path column")
     void schemaMatchesAttachmentContract() {
@@ -210,6 +235,7 @@ class AttachmentStoreTest {
         assertThat(attachmentCols).containsExactly("id", "role", "size_bytes", "sha256", "created_at");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0640")
     @Test
     @DisplayName("attachment table has zero outgoing foreign keys and zero incoming foreign keys from any other table")
     void attachmentHasZeroForeignKeys() {
@@ -224,12 +250,13 @@ class AttachmentStoreTest {
         assertThat(incoming).isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0641")
     @Test
     @DisplayName("mid-write DB failure rolls back metadata leaving only an orphan file on disk until quarantined after grace window")
     void midWriteFailureLeavesNoMetadataAndOrphanIsQuarantinedAfterGrace() throws IOException {
         PreparedAttachment prepared = store.prepare(AttachmentRole.COMMAND_TEXT, "orphan body".getBytes(StandardCharsets.UTF_8));
         AttachmentId orphanId = prepared.metadata().id();
-        assertThatThrownBy(() -> tx.executeWithoutResult(status -> {
+        assertThatThrownBy(() -> tx.executeWithoutResult(_ -> {
             store.recordMetadata(prepared.metadata());
             throw new IllegalStateException("simulated mid-transaction crash");
         })).isInstanceOf(IllegalStateException.class);
@@ -246,12 +273,13 @@ class AttachmentStoreTest {
         assertThat(files.quarantinePathOf(orphanId)).isRegularFile();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0642")
     @Test
     @DisplayName("tampered ciphertext, swapped file (AAD mismatch), wrong role, wrong metadata sha256, missing file, and unknown key all throw AttachmentUnreadableException")
     void unreadableAndTamperedAttachmentsFailClosed() throws IOException {
         PreparedAttachment first = store.prepare(AttachmentRole.COMMAND_TEXT, "alpha command".getBytes(StandardCharsets.UTF_8));
         PreparedAttachment second = store.prepare(AttachmentRole.CALLER_CONTEXT, "beta context".getBytes(StandardCharsets.UTF_8));
-        tx.executeWithoutResult(status -> {
+        tx.executeWithoutResult(_ -> {
             store.recordMetadata(first.metadata());
             store.recordMetadata(second.metadata());
         });
@@ -293,6 +321,7 @@ class AttachmentStoreTest {
             .isInstanceOfSatisfying(AttachmentUnreadableException.class, e -> assertThat(e.reason()).isEqualTo(AttachmentUnreadableException.Reason.MISSING_FILE));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0643")
     @Test
     @DisplayName("AttachmentStore rejects bodies exceeding AttachmentLimits.maxBytes without writing a file")
     void bodyExceedingMaxBytesIsRefused() {
@@ -303,11 +332,12 @@ class AttachmentStoreTest {
         assertThat(files.storedFilesOlderThan(T0.plus(Duration.ofDays(1)))).isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0644")
     @Test
     @DisplayName("AttachmentReaper never deletes or quarantines files that have a row in attachment, protects <1h orphans, and quarantines >1h orphans")
     void reaperNeverTouchesReferencedAttachmentsAndProtectsGraceWindow() throws IOException {
         PreparedAttachment referenced = store.prepare(AttachmentRole.COMMAND_TEXT, "keep forever".getBytes(StandardCharsets.UTF_8));
-        tx.executeWithoutResult(status -> store.recordMetadata(referenced.metadata()));
+        tx.executeWithoutResult(_ -> store.recordMetadata(referenced.metadata()));
         PreparedAttachment recentOrphan = store.prepare(AttachmentRole.CALLER_CONTEXT, "in-flight orphan".getBytes(StandardCharsets.UTF_8));
         PreparedAttachment staleOrphan = store.prepare(AttachmentRole.DISPLAY_CONTEXT, "stale orphan".getBytes(StandardCharsets.UTF_8));
 
@@ -323,6 +353,30 @@ class AttachmentStoreTest {
         assertThat(files.pathOf(recentOrphan.metadata().id())).as("in-flight file under 1h grace window is preserved").isRegularFile();
         assertThat(files.pathOf(staleOrphan.metadata().id())).as("stale orphan moved out of active bucket").doesNotExist();
         assertThat(files.quarantinePathOf(staleOrphan.metadata().id())).as("stale orphan preserved in quarantine").isRegularFile();
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-INT-0645")
+    @Test
+    @DisplayName("findMetadata and existingMetadataIds chunk batches exceeding 500 keys cleanly")
+    void batchMetadataLookupsChunkBeyondFiveHundredKeys() {
+        List<AttachmentId> allIds = new java.util.ArrayList<>(505);
+        PreparedAttachment first = store.prepare(AttachmentRole.COMMAND_TEXT, "first".getBytes(StandardCharsets.UTF_8));
+        PreparedAttachment last = store.prepare(AttachmentRole.COMMAND_TEXT, "last".getBytes(StandardCharsets.UTF_8));
+        tx.executeWithoutResult(_ -> {
+            store.recordMetadata(first.metadata());
+            store.recordMetadata(last.metadata());
+        });
+        allIds.add(first.metadata().id());
+        for (int i = 0; i < 503; i++) {
+            allIds.add(new AttachmentId(String.format("%048x", i + 1)));
+        }
+        allIds.add(last.metadata().id());
+
+        var found = store.findMetadata(allIds);
+        assertThat(found).containsOnlyKeys(first.metadata().id(), last.metadata().id());
+
+        var existing = store.existingMetadataIds(allIds);
+        assertThat(existing).containsExactlyInAnyOrder(first.metadata().id(), last.metadata().id());
     }
 
     private static final class FreeMaintenance implements MaintenanceStore {

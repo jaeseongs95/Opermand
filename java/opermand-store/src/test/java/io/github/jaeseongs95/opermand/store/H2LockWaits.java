@@ -12,7 +12,7 @@ import java.util.concurrent.TimeUnit;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 /**
- * Deterministic H2 2.4.240 lock-wait observation helpers using {@code INFORMATION_SCHEMA.SESSIONS} and Awaitility
+ * Deterministic H2 2.6.260 lock-wait observation helpers using {@code INFORMATION_SCHEMA.SESSIONS} and Awaitility
  * (zero {@code Thread.sleep}), matching {@code MigrationConcurrencyTest}.
  */
 public final class H2LockWaits {

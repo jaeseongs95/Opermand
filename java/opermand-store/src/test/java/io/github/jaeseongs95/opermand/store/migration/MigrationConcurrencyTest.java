@@ -33,14 +33,17 @@ import org.springframework.jdbc.core.JdbcTemplate;
 
 import io.github.jaeseongs95.opermand.store.migration.MigrationException.Reason;
 import io.github.jaeseongs95.opermand.store.migration.MigrationRunner.Phase;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * two runners that apply the same number at the same time (common format, 3 and 6). The overlap is not assumed from a start barrier: a
  * <em>holder</em> connection of the test keeps the claim row of the number uncommitted, so both runners are blocked on that one statement, and the test waits until the
  * database itself reports the two waiting sessions (H2: {@code INFORMATION_SCHEMA.SESSIONS}, columns {@code BLOCKER_ID}, {@code SESSION_STATE} and {@code EXECUTING_STATEMENT},
- * https://h2database.com/html/systemtables.html#sessions; the id of a session is {@code SESSION_ID()}; see {@link #sessionsWaitingFor} for what H2 shows for an INSERT wait).
+ * <a href="https://h2database.com/html/systemtables.html#sessions">H2 system tables</a>; the id of a session is {@code SESSION_ID()}; see {@link #sessionsWaitingFor} for what H2 shows for an INSERT wait).
  * The wait is on that condition with a deadline (Awaitility {@code atMost}), not on time. The runner itself has no sleep and no poll: the database makes it wait.
  */
+@VeridgerKind("MIG")
 class MigrationConcurrencyTest {
 
     private static final Duration DEADLINE = Duration.ofSeconds(30);
@@ -64,12 +67,26 @@ class MigrationConcurrencyTest {
     @AfterEach
     void closeEverything() throws SQLException {
         try {
-            if (!holder.isClosed()) {
-                holder.rollback();
+            if (holder != null) {
+                try {
+                    if (!holder.isClosed()) {
+                        holder.rollback();
+                    }
+                } finally {
+                    holder.close();
+                }
             }
         } finally {
-            holder.close();
-            executor.shutdownNow();
+            if (executor != null) {
+                executor.shutdownNow();
+                try {
+                    if (!executor.awaitTermination(10, TimeUnit.SECONDS)) {
+                        throw new AssertionError("MigrationConcurrencyTest executor did not terminate within 10s");
+                    }
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
         }
     }
 
@@ -81,13 +98,13 @@ class MigrationConcurrencyTest {
         return script(2, "INSERT INTO marker (n) VALUES (2)");
     }
 
-    /** The holder's claim row of number 2, attempt 1, written but not committed; returns the id of the holder's session. */
-    private long holdTheClaimOfNumberTwo(String outcome) throws SQLException {
+    /** The holder's claim row of number 2, attempt 1, written as FAILED but not committed; returns the id of the holder's session. */
+    private long holdTheClaimOfNumberTwo() throws SQLException {
         try (PreparedStatement claim = holder.prepareStatement("INSERT INTO " + Phase.EXPAND.table() + " (version, attempt, script, digest, applied_at, outcome) VALUES (2, 1, ?, ?, ?, ?)")) {
             claim.setString(1, numberTwo().file());
             claim.setString(2, numberTwo().digest());
             claim.setObject(3, LocalDateTime.ofInstant(NOW, ZoneOffset.UTC));
-            claim.setString(4, outcome);
+            claim.setString(4, "FAILED");
             claim.executeUpdate();
         }
         return holderSessionId();
@@ -116,10 +133,11 @@ class MigrationConcurrencyTest {
         return executor.submit(() -> new MigrationRunner(CLOCK, database).run(Phase.EXPAND, List.of(numberOne(), numberTwo())));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0214")
     @Test
     @DisplayName("two runners on the same number both wait on the database's lock; afterwards there is one SUCCEEDED row, one application, and the other runner skips")
     void twoRunnersApplyTheNumberOnce() throws Exception {
-        long holderSession = holdTheClaimOfNumberTwo("FAILED");
+        long holderSession = holdTheClaimOfNumberTwo();
         Future<Integer> first = startRunner();
         Future<Integer> second = startRunner();
 
@@ -133,10 +151,11 @@ class MigrationConcurrencyTest {
         assertThat(count(jdbc, "SELECT COUNT(*) FROM marker WHERE n = 2")).as("the script ran once").isEqualTo(1);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0215")
     @Test
     @DisplayName("a runner that waited for a peer whose attempt failed stops with MIGRATION_FAILED, applies nothing and adds no row")
     void aRunnerStopsWhenThePeerFailed() throws Exception {
-        long holderSession = holdTheClaimOfNumberTwo("FAILED");
+        long holderSession = holdTheClaimOfNumberTwo();
         Future<Integer> waiting = startRunner();
 
         await().atMost(DEADLINE).untilAsserted(() -> assertThat(sessionsWaitingFor(holderSession)).isEqualTo(1));

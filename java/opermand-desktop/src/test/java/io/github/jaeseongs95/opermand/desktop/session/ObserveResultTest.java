@@ -10,7 +10,10 @@ import org.junit.jupiter.api.Test;
 
 import io.github.jaeseongs95.opermand.app.desktop.DesktopLeaseBackend;
 import io.github.jaeseongs95.opermand.domain.desktop.DesktopReadiness;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class ObserveResultTest {
 
     private static final Instant T0 = Instant.parse("2026-11-30T10:00:00Z");
@@ -31,6 +34,7 @@ class ObserveResultTest {
         );
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3566")
     @Test
     @DisplayName("Rejects null components and empty PNG payload")
     void rejectsNullAndEmptyArguments() {
@@ -51,6 +55,7 @@ class ObserveResultTest {
             .hasMessage("pngBytes must not be empty");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3567")
     @Test
     @DisplayName("Defensively copies PNG bytes on construction and accessor")
     void defensivelyCopiesPngBytesOnConstructionAndAccess() {
@@ -65,6 +70,7 @@ class ObserveResultTest {
         assertThat(result.pngBytes()).containsExactly((byte) 0x89, 0x50, 0x4e, 0x47);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3568")
     @Test
     @DisplayName("Implements value equality, hashCode, and byte-length summary toString")
     void implementsValueEqualityHashCodeAndSummaryToString() {
@@ -76,10 +82,8 @@ class ObserveResultTest {
         ObserveResult base = new ObserveResult(snap1, "sess-1:1", 800, 600, 1L, pngA);
         ObserveResult equalCopy = new ObserveResult(snap1, "sess-1:1", 800, 600, 1L, pngA.clone());
 
-        Object sameRef = base;
-        boolean reflexive = base.equals(sameRef);
-        assertThat(reflexive).isTrue();
         assertThat(base)
+            .isEqualTo(base)
             .isEqualTo(equalCopy)
             .hasSameHashCodeAs(equalCopy)
             .isNotEqualTo(null)

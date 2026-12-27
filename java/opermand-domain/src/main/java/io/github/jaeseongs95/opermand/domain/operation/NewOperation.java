@@ -56,11 +56,11 @@ public record NewOperation(RequestKey requestKey, OwnerId owner, TargetId target
             .field("profile", profile.value()).field("kind", input.kind().name());
         input.describeTo(form);
         switch (conflictKey) {
-            case ConflictKey.None none -> form.absent("conflictKey");
+            case ConflictKey.None _ -> form.absent("conflictKey");
             case ConflictKey.Of of -> form.field("conflictKey", of.value());
         }
         switch (requestedExpiry) {
-            case Deadline.None none -> form.absent("expiry");
+            case Deadline.None _ -> form.absent("expiry");
             case Deadline.At at -> form.field("expiry", at.instant().toString());
         }
         return new NewOperation(requestKey, owner, targetId, targetRevision, profile, input, conflictKey, requestedExpiry, form.digest(digester));

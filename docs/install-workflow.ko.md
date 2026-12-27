@@ -2,7 +2,7 @@
 
 [English](install-workflow.md) | **한국어** · [README](../README.ko.md)
 
-Opermand 3.x는 Java 25 기반 실행 JAR, Debian/Ubuntu(`.deb`), RPM(`.rpm`) 패키지 및 systemd 서비스를 통해 설치할 수 있습니다.
+Opermand 4.x는 Java 25 기반 실행 JAR, Debian/Ubuntu(`.deb`), RPM(`.rpm`) 패키지 및 systemd 서비스를 통해 설치할 수 있습니다.
 
 ## 1. 사전 요구 사항
 
@@ -29,7 +29,13 @@ sudo dnf install build/packages/opermand-*.rpm
 ### C. 일반 Linux 배포판용 통합 설치 스크립트
 
 ```bash
-SHA256_EXPECTED="<64자리-sha256>" sudo bash packaging/linux/install-server.sh java/opermand-server/build/libs/opermand-server.jar
+sudo SHA256_EXPECTED="<64자리-sha256>" bash packaging/linux/install-server.sh java/opermand-server/build/libs/opermand-server.jar
+```
+
+`SETENV` 권한이 없는 제한된 `sudoers` 환경에서는 인라인 환경 변수 지정이 거부될 수 있으므로 `env` 명령을 통해 전달합니다.
+
+```bash
+sudo env SHA256_EXPECTED="<64자리-sha256>" bash packaging/linux/install-server.sh java/opermand-server/build/libs/opermand-server.jar
 ```
 
 사전 검증만 실행하려면 `DRY_RUN=true`를 지정합니다.
@@ -69,5 +75,11 @@ sudo systemctl status opermand.service
 로컬 헬스 확인:
 
 ```bash
-curl -s http://127.0.0.1:39125/api/session
+curl -fsS http://127.0.0.1:39124/health
+```
+
+정상 응답 예시:
+
+```json
+{"status":"UP"}
 ```

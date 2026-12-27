@@ -39,10 +39,13 @@ import io.github.jaeseongs95.opermand.domain.operation.OverwriteMode;
 import io.github.jaeseongs95.opermand.domain.operation.UploadProtocol;
 import io.github.jaeseongs95.opermand.store.StoreTest;
 import io.github.jaeseongs95.opermand.store.TestSavepoints;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /** Store-level verification for {@link JdbcStagedRemoveStore} and unified staging features in {@link JdbcArtifactRegistry}. */
+@VeridgerKind("INT")
 @StoreTest
-@Import({JdbcArtifactRegistry.class, JdbcStagedRemoveStore.class, ArtifactMapper.class, FileArtifactPayloadStore.class, ArtifactTestStorage.class})
+@Import({JdbcArtifactRegistry.class, JdbcStagedRemoveStore.class, ArtifactMapper.class, ArtifactTestStorage.class})
 class JdbcStagedRemoveAndUnifiedStagingTest {
 
     @TestConfiguration(proxyBeanMethods = false)
@@ -65,6 +68,7 @@ class JdbcStagedRemoveAndUnifiedStagingTest {
         this.savepoints = savepoints;
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0635")
     @Test
     @DisplayName("declared expectedSha256 is verified on markReady, duplicate chunks are idempotent, and chunk uploads extend expiresAt")
     void unifiedStagingChecksExpectedHashAndReplaysChunks() {
@@ -100,6 +104,7 @@ class JdbcStagedRemoveAndUnifiedStagingTest {
         assertThat(ready.content()).isEqualTo(new ContentDigest.Sealed(actualDigest));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0636")
     @Test
     @DisplayName("staged_remove records reserve/settle lifecycle and cleans up on artifact release")
     void stagedRemoveLifecycleAndReleaseCleanup() {
@@ -120,7 +125,7 @@ class JdbcStagedRemoveAndUnifiedStagingTest {
         registry.completeConsume(id, ConsumeReason.REMOVED);
         registry.release(id, ReleaseReason.EXPIRED);
         assertThat(removes.find(id, "remove-op-key-00001")).isEmpty();
-        assertThat(List.of(id)).hasSize(1);
+        assertThat(registry.find(id)).isEmpty();
     }
 
     private ArtifactSpec stagedSpec(String operationKey, long size, Digest expectedSha256) {

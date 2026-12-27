@@ -1,38 +1,42 @@
 package io.github.jaeseongs95.opermand.migrate;
 
-import static org.assertj.core.api.Assertions.assertThat;
-
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.FileSystems;
-import java.nio.file.Files;
+import java.io.InputStream;
 import java.nio.file.Path;
-import java.util.concurrent.TimeUnit;
+
+import io.github.jaeseongs95.opermand.testing.TestFsLinks;
 
 /**
- * OS-neutral EAFP directory-link test fixture for {@code opermand-migrate}.
+ * Compatibility facade delegating directory-link and NTFS junction helpers to {@link TestFsLinks}.
  */
 public final class TestMigrateFsLinks {
+
+    static final int MAX_MKLINK_OUTPUT_BYTES = TestFsLinks.MAX_MKLINK_OUTPUT_BYTES;
 
     private TestMigrateFsLinks() {
     }
 
     public static Path createDirectoryLink(Path link, Path target) throws IOException, InterruptedException {
+        return TestFsLinks.createDirectoryLink(link, target);
+    }
+
+    public static Path createNtfsJunction(Path link, Path target) throws IOException, InterruptedException {
+        return TestFsLinks.createNtfsJunction(link, target);
+    }
+
+    static Path resolveCmdExe(String systemRoot) throws IOException {
         try {
-            Files.createSymbolicLink(link, target);
-            return link;
-        } catch (UnsupportedOperationException | IOException e) {
-            if (!Files.getFileStore(target).supportsFileAttributeView("acl")
-                || FileSystems.getDefault().supportedFileAttributeViews().contains("posix")) {
-                throw e;
-            }
-            Process p = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", link.toAbsolutePath().toString(), target.toAbsolutePath().toString())
-                .redirectErrorStream(true)
-                .start();
-            String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-            assertThat(p.waitFor(10, TimeUnit.SECONDS)).isTrue();
-            assertThat(p.exitValue()).as("mklink /J output: %s", out).isZero();
-            return link;
+            return TestFsLinks.resolveWindowsCmdExe(systemRoot);
+        } catch (IllegalArgumentException ex) {
+            throw new IOException(ex.getMessage(), ex);
         }
+    }
+
+    static String validateMklinkLinkPath(Path path) {
+        return TestFsLinks.validateJunctionPath(path, "link");
+    }
+
+    static String readBoundedStream(InputStream in) throws IOException {
+        return TestFsLinks.readBoundedUtf8(in);
     }
 }

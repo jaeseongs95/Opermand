@@ -28,60 +28,74 @@ import org.springframework.transaction.support.TransactionTemplate;
 import com.zaxxer.hikari.HikariDataSource;
 
 import io.github.jaeseongs95.opermand.store.sql.DatabaseProductException.Reason;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * S-SQLB-03 to S-SQLB-06. Verifies concurrent metadata resolution and connection-handling behavior, plus the
  * failed probe (S-SQLB-06). The data source delegates to a real in-memory H2 pool and only observes or, for the two refusal cases, disturbs the metadata read.
  */
+@VeridgerKind("INT")
 class SqlBuilderConnectionTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0761")
     @Test
     @DisplayName("S-SQLB-03: eight threads at once resolve the actual H2 metadata once")
     void concurrentCallsResolveActualH2MetadataOnce() throws Exception {
         try (HikariDataSource pool = pool(8); var executor = Executors.newFixedThreadPool(8)) {
-            CountingDataSource source = new CountingDataSource(pool, Probe.REAL);
-            SqlBuilder builder = new SqlBuilder(source);
-            CountDownLatch start = new CountDownLatch(1);
-            List<Future<String>> results = new ArrayList<>();
-            for (int i = 0; i < 8; i++) {
-                results.add(executor.submit(() -> {
-                    start.await();
-                    return builder.generateLimit("?");
-                }));
+            try {
+                CountingDataSource source = new CountingDataSource(pool, Probe.REAL);
+                SqlBuilder builder = new SqlBuilder(source);
+                CountDownLatch start = new CountDownLatch(1);
+                List<Future<String>> results = new ArrayList<>();
+                for (int i = 0; i < 8; i++) {
+                    results.add(executor.submit(() -> {
+                        start.await();
+                        return builder.generateLimit("?");
+                    }));
+                }
+                start.countDown();
+                for (Future<String> result : results) {
+                    assertThat(result.get(10, TimeUnit.SECONDS)).isEqualTo("FETCH FIRST ? ROWS ONLY");
+                }
+                assertThat(source.metadataCalls.get()).isEqualTo(1);
+            } finally {
+                executor.shutdownNow();
             }
-            start.countDown();
-            for (Future<String> result : results) {
-                assertThat(result.get(10, TimeUnit.SECONDS)).isEqualTo("FETCH FIRST ? ROWS ONLY");
-            }
-            assertThat(source.metadataCalls.get()).isEqualTo(1);
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0762")
     @Test
     @DisplayName("S-SQLB-04: a transaction that holds the only pool connection resolves the product while another thread waits")
     void transactionHoldingOnlyConnectionCanResolveWhileAnotherThreadWaits() throws Exception {
         try (HikariDataSource pool = pool(1); var executor = Executors.newSingleThreadExecutor()) {
-            CountingDataSource source = new CountingDataSource(pool, Probe.REAL);
-            SqlBuilder builder = new SqlBuilder(source);
-            var tx = new TransactionTemplate(new DataSourceTransactionManager(source));
-            var waitingRef = new AtomicReference<Future<String>>();
-            tx.executeWithoutResult(status -> {
-                var waiting = executor.submit(() -> builder.generateLimit("?"));
-                waitingRef.set(waiting);
-                try {
-                    assertThat(source.secondAcquisition.await(5, TimeUnit.SECONDS)).isTrue();
-                    assertThat(builder.generateLimit("?")).isEqualTo("FETCH FIRST ? ROWS ONLY");
-                    assertThat(waiting.isDone()).isFalse();
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    throw new AssertionError(e);
-                }
-            });
-            assertThat(waitingRef.get().get(10, TimeUnit.SECONDS)).isEqualTo("FETCH FIRST ? ROWS ONLY");
-            assertThat(source.metadataCalls.get()).isEqualTo(1);
+            try {
+                CountingDataSource source = new CountingDataSource(pool, Probe.REAL);
+                SqlBuilder builder = new SqlBuilder(source);
+                var tx = new TransactionTemplate(new DataSourceTransactionManager(source));
+                var waitingRef = new AtomicReference<Future<String>>();
+                tx.executeWithoutResult(status -> {
+                    var waiting = executor.submit(() -> builder.generateLimit("?"));
+                    waitingRef.set(waiting);
+                    try {
+                        assertThat(source.secondAcquisition.await(5, TimeUnit.SECONDS)).isTrue();
+                        assertThat(builder.generateLimit("?")).isEqualTo("FETCH FIRST ? ROWS ONLY");
+                        assertThat(waiting.isDone()).isFalse();
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        throw new AssertionError(e);
+                    }
+                });
+                assertThat(waitingRef.get().get(10, TimeUnit.SECONDS)).isEqualTo("FETCH FIRST ? ROWS ONLY");
+                assertThat(source.metadataCalls.get()).isEqualTo(1);
+            } finally {
+                executor.shutdownNow();
+            }
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0763")
     @Test
     @DisplayName("S-SQLB-05: a product with no SQL is refused with UNSUPPORTED_DATABASE_PRODUCT and the refusal is not cached")
     void unsupportedProductDoesNotCacheAResult() {
@@ -99,6 +113,7 @@ class SqlBuilderConnectionTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0764")
     @Test
     @DisplayName("S-SQLB-06: a metadata read that fails is refused with STORE_UNREACHABLE and the SQLException as cause, and the next call probes again")
     void failedProbeIsRefusedAndNotCached() {
@@ -117,7 +132,7 @@ class SqlBuilderConnectionTest {
 
     private static HikariDataSource pool(int size) {
         HikariDataSource pool = new HikariDataSource();
-        pool.setJdbcUrl("jdbc:h2:mem:sqlBuilderConnections");
+        pool.setJdbcUrl("jdbc:h2:mem:sqlBuilderConnections_" + java.util.UUID.randomUUID().toString().replace("-", ""));
         pool.setUsername("sa");
         pool.setMaximumPoolSize(size);
         return pool;

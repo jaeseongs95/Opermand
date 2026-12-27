@@ -88,7 +88,7 @@ public sealed interface Step {
         }
     }
 
-    /** It was cancelled before it was dispatched. */
+    /** It was canceled before it was dispatched. */
     record Cancel(Instant at) implements Step {
 
         @Override

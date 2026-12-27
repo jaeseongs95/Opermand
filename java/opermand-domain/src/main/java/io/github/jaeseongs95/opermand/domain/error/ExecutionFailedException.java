@@ -8,7 +8,7 @@ import java.util.Objects;
  * the message is a fixed sentence and the caught exception is the {@code cause} only (execution-failure.mjs:1-6). An automatic replay is never allowed, so
  * there is no field for it.
  *
- * <p>The failure is {@code transient}: it is a diagnostic value of this process and is not part of a serialised exception.
+ * <p>The failure is {@code transient}: it is a diagnostic value of this process and is not part of a serialized exception.
  */
 public final class ExecutionFailedException extends PortalException {
 

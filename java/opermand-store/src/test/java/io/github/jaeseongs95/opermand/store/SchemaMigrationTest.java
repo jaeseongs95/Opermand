@@ -14,15 +14,18 @@ import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import io.github.jaeseongs95.opermand.store.migration.Migrations;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
- * S2-DB-01: the real migration of the product (the runner of {@code ...store.migration}, the scripts of {@code db/expand}) on an empty embedded H2 database (no compatibility
- * mode): the 28 tables of design 8.2 and 13.2 exist, the history holds the seven scripts as attempt 1, and a second run changes nothing.
+ * Verifies the real product migration runner ({@code ...store.migration}, {@code db/expand} V1 through V22) on an empty
+ * embedded H2 database: all 43 schema tables exist, the history records V1 through V22 as attempt 1, and a second run changes nothing.
  */
+@VeridgerKind("MIG")
 @StoreTest
 class SchemaMigrationTest {
 
-    /** The 38 tables after V1..V18 (V17 drops agent_cli_request; V18 adds managed_target_state/managed_profile/managed_target). */
+    /** All 43 tables present after applying V1 through V22. */
     static final Set<String> TABLES = Set.of("operation", "operation_event", "attachment", "operation_command", "operation_source", "operation_upload", "operation_download",
         "operation_decision", "operation_result", "operation_reconciliation", "operation_execution_timeline", "operation_slot", "operation_fence",
         "artifact", "artifact_chunk", "staged_action", "staged_remove", "command_output", "command_output_format", "command_output_page", "command_policy", "command_policy_rule",
@@ -40,9 +43,10 @@ class SchemaMigrationTest {
         this.dataSource = dataSource;
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0208")
     @Test
-    @DisplayName("S2-DB-01: the migration of an empty database creates the 38 tables")
-    void createsTheThirtyThreeTables() {
+    @DisplayName("Migration of an empty database creates all 43 tables")
+    void createsAllSchemaTables() {
         List<String> names = jdbc.queryForList(
             "SELECT LOWER(TABLE_NAME) FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = CURRENT_SCHEMA AND TABLE_TYPE = 'BASE TABLE'", String.class);
         Set<String> product = new TreeSet<>(names);
@@ -51,11 +55,12 @@ class SchemaMigrationTest {
         assertThat(product).isEqualTo(new TreeSet<>(TABLES));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0209")
     @Test
-    @DisplayName("S2-DB-01 / B-2: the applied scripts are V1 to V19, each once as attempt 1, and a second migration runs nothing")
+    @DisplayName("Applied scripts are V1 to V22, each once as attempt 1, and a second migration runs nothing")
     void aSecondRunChangesNothing() {
         List<String> applied = jdbc.query("SELECT version, attempt, outcome FROM portal_meta.expand_history ORDER BY version, attempt",
-            (rows, number) -> rows.getLong("version") + "/" + rows.getInt("attempt") + "/" + rows.getString("outcome"));
+            (rows, _) -> rows.getLong("version") + "/" + rows.getInt("attempt") + "/" + rows.getString("outcome"));
         assertThat(applied).containsExactly("1/1/SUCCEEDED", "2/1/SUCCEEDED", "3/1/SUCCEEDED", "4/1/SUCCEEDED", "5/1/SUCCEEDED", "6/1/SUCCEEDED", "7/1/SUCCEEDED", "8/1/SUCCEEDED",
             "9/1/SUCCEEDED", "10/1/SUCCEEDED", "11/1/SUCCEEDED", "12/1/SUCCEEDED", "13/1/SUCCEEDED", "14/1/SUCCEEDED", "15/1/SUCCEEDED", "16/1/SUCCEEDED", "17/1/SUCCEEDED",
             "18/1/SUCCEEDED", "19/1/SUCCEEDED", "20/1/SUCCEEDED", "21/1/SUCCEEDED", "22/1/SUCCEEDED");
@@ -64,12 +69,14 @@ class SchemaMigrationTest {
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM portal_meta.expand_history", Long.class)).isEqualTo(22L);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0210")
     @Test
     @DisplayName("S2-DB-01: the command policy exists after the migration at revision 0")
     void thePolicySeedRowExists() {
         assertThat(jdbc.queryForObject("SELECT revision FROM command_policy WHERE id = 1", Long.class)).isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0211")
     @Test
     @DisplayName("S2-DB-01: every table of the schema is empty except the policy seed and the two rows of the budget gate (V8)")
     void theTablesAreEmpty() {

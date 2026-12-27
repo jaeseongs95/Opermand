@@ -1,5 +1,6 @@
 package io.github.jaeseongs95.opermand.app.remote;
 
+import java.util.Objects;
 import java.util.concurrent.CompletionStage;
 
 /**
@@ -9,9 +10,26 @@ import java.util.concurrent.CompletionStage;
  */
 public interface CancelToken {
 
+    /** Handle returned by {@link #onCancel(Runnable)} to detach a listener without throwing checked exceptions. */
+    interface Registration extends AutoCloseable {
+        @Override
+        void close();
+    }
+
     /** True once the owner asked to stop. */
     boolean requested();
 
     /** A stage that completes (with no value) when the owner asks to stop, at once if it already did. */
     CompletionStage<Void> whenRequested();
+
+    /**
+     * Registers a listener invoked when cancellation is requested, or immediately if already canceled.
+     * Closing the returned {@link Registration} detaches the listener so reused tokens do not retain completed waiters.
+     * The default implementation attaches at most one completion callback per token instance; implementations may override
+     * this method to avoid attaching any {@link CompletionStage} callback when unnecessary.
+     */
+    default Registration onCancel(Runnable listener) {
+        Objects.requireNonNull(listener, "listener");
+        return DefaultCancelRegistry.INSTANCE.register(this, listener);
+    }
 }

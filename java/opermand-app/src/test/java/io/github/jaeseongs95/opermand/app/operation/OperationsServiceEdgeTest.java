@@ -43,7 +43,10 @@ import io.github.jaeseongs95.opermand.domain.target.ProfileAlias;
 import io.github.jaeseongs95.opermand.domain.target.TargetRevision;
 import io.github.jaeseongs95.opermand.domain.text.CommandText;
 import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class OperationsServiceEdgeTest {
 
     private static final Instant NOW = Instant.parse("2026-11-17T00:00:00Z");
@@ -54,7 +57,6 @@ class OperationsServiceEdgeTest {
     private static final TargetRevision REV = new TargetRevision(DIGESTER.digestUtf8("rev"));
 
     private OperationJournal journal;
-    private CurrentTargets targets;
     private ChangeWaiters waiters;
     private RunningExecutions running;
     private OperationWrites writes;
@@ -64,7 +66,7 @@ class OperationsServiceEdgeTest {
     @BeforeEach
     void setUp() {
         journal = mock(OperationJournal.class);
-        targets = mock(CurrentTargets.class);
+        CurrentTargets targets = mock(CurrentTargets.class);
         waiters = mock(ChangeWaiters.class);
         running = mock(RunningExecutions.class);
         writes = mock(OperationWrites.class);
@@ -72,6 +74,7 @@ class OperationsServiceEdgeTest {
         service = new OperationsService(journal, targets, waiters, running, writes, outcomes, CLOCK);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4054")
     @Test
     @DisplayName("observe handles negative wait, terminal state, concurrent version advance during waiter registration, and unchanged non-terminal wake")
     void observeCoversRaceNegativeWaitAndTimedOutFlag() {
@@ -109,6 +112,7 @@ class OperationsServiceEdgeTest {
         assertThat(timedOut.waitTimedOut()).isTrue();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4055")
     @Test
     @DisplayName("cancel returns unchanged operation when already terminal and signals running executions when transitioning to TERMINATING")
     void cancelCoversAlreadyTerminalAndTerminatingSignal() {

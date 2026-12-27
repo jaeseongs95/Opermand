@@ -9,7 +9,6 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.regex.Pattern;
 
-import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import io.github.jaeseongs95.opermand.app.audit.AuditAction;
@@ -28,7 +27,6 @@ import io.github.jaeseongs95.opermand.domain.id.Digester;
  * Use cases for scoped device tokens ({@code pdt1.<id>.<secret>}): issuing, listing, idempotent revoking, and constant-time verification
  *. Owns all transaction boundaries above {@link DeviceTokenStore} (Principles 4.4).
  */
-@Service
 public class DeviceTokenService {
 
     public static final String PREFIX = "pdt1.";
@@ -41,13 +39,14 @@ public class DeviceTokenService {
     private final AuditLog auditLog;
     private final Digester digester;
     private final Clock clock;
-    private final SecureRandom random = new SecureRandom();
+    private final SecureRandom random;
 
-    public DeviceTokenService(DeviceTokenStore store, AuditLog auditLog, Digester digester, Clock clock) {
+    public DeviceTokenService(DeviceTokenStore store, AuditLog auditLog, Digester digester, Clock clock, SecureRandom random) {
         this.store = Objects.requireNonNull(store, "store");
         this.auditLog = Objects.requireNonNull(auditLog, "auditLog");
         this.digester = Objects.requireNonNull(digester, "digester");
         this.clock = Objects.requireNonNull(clock, "clock");
+        this.random = Objects.requireNonNull(random, "random");
     }
 
     /** Issues a new device token, persists only its SHA-256 digest, and appends {@code DEVICE_TOKEN_ISSUED} in one transaction. */

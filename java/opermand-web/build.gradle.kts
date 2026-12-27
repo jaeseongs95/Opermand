@@ -1,6 +1,13 @@
-// Web adapter: the MCP server (Spring AI, Streamable HTTP), the admin MVC API, the MCP Apps card resources. spring-security, the device tokens and the
-// static admin UI arrive with the web module's own step (plan step 4); a security starter on the classpath now would lock /mcp behind a generated password
-// before any authentication design exists.
+// Web adapter: the MCP server (Spring AI, Streamable HTTP), the admin MVC API, Spring Security/OAuth 2.1, and the MCP Apps card resources.
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.charset.CodingErrorAction
+import java.nio.charset.StandardCharsets
+
+plugins {
+    id("opermand.product-module")
+}
+
 val springAiVersion = property("springAiVersion")
 
 dependencies {
@@ -40,6 +47,47 @@ val webProjectDir = projectDir
 extensions.configure<org.sonarqube.gradle.SonarExtension> {
     properties {
         property("sonar.javascript.lcov.reportPaths", jsLcovFile.absolutePath)
+        property(
+            "sonar.coverage.jacoco.xmlReportPaths",
+            layout.projectDirectory.file("../build/reports/jacoco/root/jacocoRootReport.xml").asFile.absolutePath
+        )
+    }
+}
+
+val cardAppFile = layout.projectDirectory.file("src/main/js/card-app.mjs").asFile
+tasks.named<ProcessResources>("processResources") {
+    inputs.file(cardAppFile)
+    doLast {
+        val cardHtmlOut = destinationDir.resolve("mcp/card.html")
+        if (!cardHtmlOut.isFile) {
+            throw GradleException("Missing processed resource mcp/card.html")
+        }
+        fun readUtf8Strict(file: File): String =
+            StandardCharsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(file.readBytes()))
+                .toString()
+        val moduleSource = readUtf8Strict(cardAppFile).replace("\r\n", "\n")
+        if (Regex("</script", RegexOption.IGNORE_CASE).containsMatchIn(moduleSource)) {
+            throw GradleException("src/main/js/card-app.mjs must not contain a closing script tag sequence")
+        }
+        val marker = "export function initCard("
+        if (!moduleSource.startsWith(marker)) {
+            throw GradleException("src/main/js/card-app.mjs must start with '$marker'")
+        }
+        val body = "function initCard(" + moduleSource.removePrefix(marker).trimEnd()
+        val inlineScript = "(() => {\n$body\ninitCard(globalThis);\n})();"
+        val html = readUtf8Strict(cardHtmlOut).replace("\r\n", "\n")
+        val openTag = "<script>"
+        val closeTag = "</script>"
+        val openIdx = html.indexOf(openTag)
+        val closeIdx = if (openIdx >= 0) html.indexOf(closeTag, openIdx + openTag.length) else -1
+        if (openIdx < 0 || closeIdx < 0) {
+            throw GradleException("mcp/card.html must contain a <script>...</script> block")
+        }
+        val updated = html.substring(0, openIdx + openTag.length) + "\n" + inlineScript + "\n  " + html.substring(closeIdx)
+        cardHtmlOut.writeText(updated, Charsets.UTF_8)
     }
 }
 
@@ -47,14 +95,22 @@ val jsTest = tasks.register<Exec>("jsTest") {
     group = "verification"
     description = "Runs Admin UI JavaScript unit tests (including oauth-view.test.mjs) via node --test and emits LCOV on Node 20+."
     workingDir = webProjectDir
+    val jsConcurrency = providers.gradleProperty("portal.test.cpus").orNull ?: "2"
     inputs.files(fileTree("src/main/resources/static/assets") { include("*.js") })
+    inputs.file("src/main/resources/static/app.js")
+    inputs.file("src/main/resources/static/index.html")
+    inputs.file("src/main/resources/static/assets/styles.css")
+    inputs.files(fileTree("src/main/js") { include("*.mjs") })
+    inputs.file("src/main/resources/mcp/card.html")
     inputs.files(fileTree("src/test/js") { include("*.mjs") })
-    outputs.upToDateWhen { false }
+    inputs.files(fileTree("src/test/js/helpers") { include("*.mjs") })
+    outputs.file(jsLcovFile)
     val testFiles = fileTree("src/test/js") { include("*.mjs") }.files.sortedBy { it.name }
+    val nodeVersionText = providers.exec {
+        commandLine("node", "-v")
+    }.standardOutput.asText
     doFirst {
-        val nodeCheck = ProcessBuilder("node", "-v").redirectErrorStream(true).start()
-        val versionOut = nodeCheck.inputStream.bufferedReader().readText().trim()
-        nodeCheck.waitFor()
+        val versionOut = nodeVersionText.get().trim()
         val major = Regex("^v(\\d+)").find(versionOut)?.groupValues?.get(1)?.toIntOrNull() ?: 0
         if (major >= 20) {
             jsLcovFile.parentFile.mkdirs()
@@ -62,6 +118,7 @@ val jsTest = tasks.register<Exec>("jsTest") {
                 listOf(
                     "node",
                     "--test",
+                    "--test-concurrency=$jsConcurrency",
                     "--experimental-test-coverage",
                     "--test-reporter=spec",
                     "--test-reporter-destination=stdout",
@@ -70,9 +127,7 @@ val jsTest = tasks.register<Exec>("jsTest") {
                 ) + testFiles.map { it.absolutePath }
             )
         } else {
-            // card-html.test.mjs uses import.meta.dirname (Node 20.11+); run all other ESM tests including oauth-view.test.mjs.
-            val selected = testFiles.filter { it.name != "card-html.test.mjs" }
-            commandLine(listOf("node", "--test") + selected.map { it.absolutePath })
+            commandLine(listOf("node", "--test", "--test-concurrency=$jsConcurrency") + testFiles.map { it.absolutePath })
         }
     }
     doLast {

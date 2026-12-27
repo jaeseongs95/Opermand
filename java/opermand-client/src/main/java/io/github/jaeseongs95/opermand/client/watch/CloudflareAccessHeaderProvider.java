@@ -14,6 +14,10 @@ import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import io.github.jaeseongs95.opermand.client.BearerTokens;
 import io.github.jaeseongs95.opermand.client.autostart.CommandRunner;
 import io.github.jaeseongs95.opermand.client.fs.SafeFilesystem;
 
@@ -24,7 +28,9 @@ import io.github.jaeseongs95.opermand.client.fs.SafeFilesystem;
  */
 public final class CloudflareAccessHeaderProvider implements Function<URI, Map<String, String>> {
 
-    public static final int MAX_TOKEN_BYTES = 16_386;
+    private static final Logger LOG = LoggerFactory.getLogger(CloudflareAccessHeaderProvider.class);
+    public static final int MAX_TOKEN_BYTES = 16_384;
+    static final int MAX_CACHE_ENTRIES = 256;
     public static final Duration CACHE_TTL = Duration.ofMinutes(5);
 
     private final Path cloudflaredPath;
@@ -60,6 +66,10 @@ public final class CloudflareAccessHeaderProvider implements Function<URI, Map<S
         if (origin != null) {
             cache.remove(normalizeOriginKey(origin));
         }
+    }
+
+    int cacheSize() {
+        return cache.size();
     }
 
     @Override
@@ -98,28 +108,49 @@ public final class CloudflareAccessHeaderProvider implements Function<URI, Map<S
                 key
             ));
         } catch (UncheckedIOException | IllegalStateException ex) {
+            LOG.debug("Failed acquiring Cloudflare Access token for origin '{}': {}", key, ex.getClass().getSimpleName());
             return null;
         }
         if (result.exitCode() != 0) {
+            LOG.debug("cloudflared access token exited with status {} for origin '{}'", result.exitCode(), key);
             return null;
         }
         String raw = result.stdout();
         if (raw == null) {
+            LOG.debug("cloudflared access token returned null output for origin '{}'", key);
             return null;
         }
-        String trimmed = raw.trim();
-        if (trimmed.isEmpty() || trimmed.getBytes(StandardCharsets.UTF_8).length > MAX_TOKEN_BYTES) {
+        String stripped = BearerTokens.stripTrailingLineEndings(raw);
+        String safe = sanitizeHeaderValue(stripped);
+        if (safe == null || safe.getBytes(StandardCharsets.UTF_8).length > MAX_TOKEN_BYTES) {
+            LOG.debug("cloudflared access token output was empty, disallowed, or exceeded size limit for origin '{}'", key);
             return null;
         }
-        String safe = sanitizeHeaderValue(trimmed);
-        if (safe == null) {
-            return null;
-        }
-        cache.put(key, new CachedToken(safe, now.plus(CACHE_TTL)));
+        putCachedToken(key, new CachedToken(safe, now.plus(CACHE_TTL)), now);
         return safe;
     }
 
-    private static final SafeFilesystem SAFE_FS = new SafeFilesystem();
+    private synchronized void putCachedToken(String key, CachedToken token, Instant now) {
+        cache.entrySet().removeIf(entry -> !now.isBefore(entry.getValue().expiresAt()));
+        while (cache.size() >= MAX_CACHE_ENTRIES && !cache.containsKey(key)) {
+            String earliestKey = null;
+            Instant earliestExpiry = null;
+            for (Map.Entry<String, CachedToken> entry : cache.entrySet()) {
+                Instant exp = entry.getValue().expiresAt();
+                if (earliestExpiry == null || exp.isBefore(earliestExpiry)) {
+                    earliestExpiry = exp;
+                    earliestKey = entry.getKey();
+                }
+            }
+            if (earliestKey == null) {
+                break;
+            }
+            cache.remove(earliestKey);
+        }
+        cache.put(key, token);
+    }
+
+    private static final SafeFilesystem SAFE_FS = SafeFilesystem.INSTANCE;
 
     public static Path validateCloudflaredBinary(Path path) {
         return SAFE_FS.validateExecutableFile(Objects.requireNonNull(path, "cloudflaredPath"));
@@ -139,17 +170,17 @@ public final class CloudflareAccessHeaderProvider implements Function<URI, Map<S
         if (value == null) {
             return null;
         }
-        String trimmed = value.trim();
-        if (trimmed.isEmpty()) {
+        String stripped = BearerTokens.stripAsciiSpaces(value);
+        if (stripped.isEmpty()) {
             return null;
         }
-        for (int i = 0; i < trimmed.length(); i++) {
-            char ch = trimmed.charAt(i);
-            if (ch < 0x20 || ch == 0x7F) {
+        for (int i = 0; i < stripped.length(); i++) {
+            char ch = stripped.charAt(i);
+            if (ch < 0x20 || ch > 0x7E) {
                 return null;
             }
         }
-        return trimmed;
+        return stripped;
     }
 
     private record CachedToken(String token, Instant expiresAt) {

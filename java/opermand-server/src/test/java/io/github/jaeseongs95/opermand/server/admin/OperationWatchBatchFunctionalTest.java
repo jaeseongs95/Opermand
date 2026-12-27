@@ -8,6 +8,8 @@ import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
 
@@ -40,7 +42,10 @@ import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 import io.github.jaeseongs95.opermand.server.AdminWebConfiguration;
 import io.github.jaeseongs95.opermand.server.McpWebConfiguration;
 import io.github.jaeseongs95.opermand.server.PortalServerApplication;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
+@VeridgerKind("INT")
 class OperationWatchBatchFunctionalTest {
 
     private static final String MCP_TOKEN = "mcp-watch-func-token";
@@ -77,6 +82,7 @@ class OperationWatchBatchFunctionalTest {
     private record Reply(int status, HttpHeaders headers, String body) {
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1013")
     @Test
     @DisplayName("POST /api/operations/watch wakes asynchronously on deny, enforces Cache-Control: no-store, and blocks revoked device tokens on wake")
     void batchWatchWakesOnDenyAndEnforcesRevocation(@TempDir Path root) throws Exception {
@@ -118,17 +124,21 @@ class OperationWatchBatchFunctionalTest {
                 }
                 """.formatted(op1.id().value(), op1.version());
 
-            CompletableFuture<Reply> watchFuture = CompletableFuture.supplyAsync(() ->
-                postJson(http, "/api/operations/watch", deviceAuth, watchReq1)
-            );
+            ChangeWaiters waiters;
+            Reply watchReply;
+            try (ExecutorService watchExec = Executors.newVirtualThreadPerTaskExecutor()) {
+                CompletableFuture<Reply> watchFuture = CompletableFuture.supplyAsync(() ->
+                    postJson(http, "/api/operations/watch", deviceAuth, watchReq1), watchExec
+                );
 
-            // Deterministic wait until DeferredResult registers in ChangeWaiters, then deny op1.
-            ChangeWaiters waiters = portal.parent().getBean(ChangeWaiters.class);
-            awaitWaiterCount(waiters, 1);
-            Reply deny1 = postJson(http, "/api/" + op1.id().value() + "/deny", ownerAuth, "{\"reason\":\"rejected\"}");
-            assertThat(deny1.status()).isEqualTo(200);
+                // Deterministic wait until DeferredResult registers in ChangeWaiters, then deny op1.
+                waiters = portal.parent().getBean(ChangeWaiters.class);
+                awaitWaiterCount(waiters, 1);
+                Reply deny1 = postJson(http, "/api/" + op1.id().value() + "/deny", ownerAuth, "{\"reason\":\"rejected\"}");
+                assertThat(deny1.status()).isEqualTo(200);
 
-            Reply watchReply = watchFuture.get(5, TimeUnit.SECONDS);
+                watchReply = watchFuture.get(5, TimeUnit.SECONDS);
+            }
             assertThat(watchReply.status()).isEqualTo(200);
             assertThat(watchReply.headers().getFirst(HttpHeaders.CACHE_CONTROL)).contains("no-store");
             JsonNode watchJson = MAPPER.readTree(watchReply.body());
@@ -150,17 +160,20 @@ class OperationWatchBatchFunctionalTest {
 
             awaitWaiterCount(waiters, 0);
 
-            CompletableFuture<Reply> revokedWatch = CompletableFuture.supplyAsync(() ->
-                postJson(http, "/api/operations/watch", deviceAuth, watchReq2)
-            );
-            awaitWaiterCount(waiters, 1);
-            Reply revokeReply = postJson(http, "/api/devices/" + deviceId + "/revoke", ownerAuth, "{}");
-            assertThat(revokeReply.status()).isEqualTo(200);
+            Reply revokedReply;
+            try (ExecutorService watchExec = Executors.newVirtualThreadPerTaskExecutor()) {
+                CompletableFuture<Reply> revokedWatch = CompletableFuture.supplyAsync(() ->
+                    postJson(http, "/api/operations/watch", deviceAuth, watchReq2), watchExec
+                );
+                awaitWaiterCount(waiters, 1);
+                Reply revokeReply = postJson(http, "/api/devices/" + deviceId + "/revoke", ownerAuth, "{}");
+                assertThat(revokeReply.status()).isEqualTo(200);
 
-            Reply deny2 = postJson(http, "/api/" + op2.id().value() + "/deny", ownerAuth, "{\"reason\":\"post-revoke\"}");
-            assertThat(deny2.status()).isEqualTo(200);
+                Reply deny2 = postJson(http, "/api/" + op2.id().value() + "/deny", ownerAuth, "{\"reason\":\"post-revoke\"}");
+                assertThat(deny2.status()).isEqualTo(200);
 
-            Reply revokedReply = revokedWatch.get(5, TimeUnit.SECONDS);
+                revokedReply = revokedWatch.get(5, TimeUnit.SECONDS);
+            }
             assertThat(revokedReply.status()).isIn(401, 403);
             assertThat(revokedReply.body()).doesNotContain("post-revoke");
 
@@ -198,7 +211,7 @@ class OperationWatchBatchFunctionalTest {
             .contentType(MediaType.APPLICATION_JSON)
             .header(HttpHeaders.AUTHORIZATION, authorization)
             .body(body)
-            .exchange((req, res) -> new Reply(
+            .exchange((_, res) -> new Reply(
                 res.getStatusCode().value(),
                 res.getHeaders(),
                 new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)

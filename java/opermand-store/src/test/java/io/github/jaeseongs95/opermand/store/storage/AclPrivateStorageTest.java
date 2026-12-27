@@ -28,12 +28,15 @@ import org.junit.jupiter.api.io.TempDir;
 import io.github.jaeseongs95.opermand.app.storage.AclPrivateStorage;
 import io.github.jaeseongs95.opermand.app.storage.UnsafeStorageException;
 import io.github.jaeseongs95.opermand.store.TestStorage;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
- *, what the rule makes on a file store with an access control list (an NTFS volume), and that it leaves what exists as it is. The tests change real
- * ACLs of real folders and files, no mock: what Windows does with inherited entries, with the account names and with the entries that are added afterwards is what is
- * asserted. Java SE API: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/attribute/AclFileAttributeView.html
+ * Tests what the rule makes on a file store with an access control list (an NTFS volume), and that it leaves what exists as it is. The tests change real
+ * ACLs of real folders and files, no mock: what Windows does with inherited entries, with the account names and with the entries that are added afterward is what is
+ * asserted. Java SE API: <a href="https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/attribute/AclFileAttributeView.html">AclFileAttributeView</a>
  */
+@VeridgerKind("SEC")
 @Tag("fs-acl")
 class AclPrivateStorageTest {
 
@@ -44,7 +47,7 @@ class AclPrivateStorageTest {
 
     @BeforeEach
     void onlyWhereTheFileStoreHasAnAcl() throws IOException {
-        TestStorage.requireOrSkip("acl", rule.supports(Files.getFileStore(directory)),
+        TestStorage.requireAbility("acl", rule.supports(Files.getFileStore(directory)),
             "the file store of the test folder has no acl view (it is a posix store); a run on a machine with ACLs states -Pportal.test.require=acl and fails instead of skipping");
     }
 
@@ -72,10 +75,14 @@ class AclPrivateStorageTest {
 
     private void write(Path file, String text) throws IOException {
         try (FileChannel channel = rule.open(file, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
-            channel.write(ByteBuffer.wrap(text.getBytes(StandardCharsets.UTF_8)));
+            ByteBuffer buffer = ByteBuffer.wrap(text.getBytes(StandardCharsets.UTF_8));
+            while (buffer.hasRemaining()) {
+                assertThat(channel.write(buffer)).isPositive();
+            }
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0550")
     @Test
     @DisplayName("a folder made by the rule is private: its list allows the owner and the system account and nobody else")
     void aNewFolderIsOwnerOnly() throws IOException {
@@ -88,6 +95,7 @@ class AclPrivateStorageTest {
         assertThat(allowedPrincipals(folder)).doesNotContain(TestStorage.outsider(folder));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0551")
     @Test
     @DisplayName("the missing parents of a folder are private too, even below a folder whose rights let others in")
     void newParentsAreOwnerOnlyBelowAnOpenFolder() throws IOException {
@@ -106,6 +114,7 @@ class AclPrivateStorageTest {
         TestStorage.assertNoEntryForOthers(folder.getParent());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0552")
     @Test
     @DisplayName("a folder that exists is left as it is by createFolder, whoever may use it")
     void anExistingFolderIsNotChanged() throws IOException {
@@ -118,6 +127,7 @@ class AclPrivateStorageTest {
         assertThat(view(existing).getAcl()).isEqualTo(before);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0553")
     @Test
     @DisplayName("a file made by the rule is private even in a folder whose rights let others in; its bytes are written and read by the owner")
     void aNewFileIsOwnerOnlyEvenWhereTheFolderIsOpen() throws IOException {
@@ -134,6 +144,7 @@ class AclPrivateStorageTest {
         assertThat(Files.readAllBytes(file)).isEqualTo("payload".getBytes(StandardCharsets.UTF_8));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0554")
     @Test
     @DisplayName("what is made in a folder of the rule inherits a private list (the inherited entries are the owner's)")
     void whatIsMadeInAPrivateFolderInheritsItsList() throws IOException {
@@ -156,6 +167,7 @@ class AclPrivateStorageTest {
         return parent;
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0555")
     @Test
     @DisplayName("when the list of a new folder cannot be set, every folder that the call created is removed and the answer is UnsafeStorageException (a real denial of the right to change the list); the denial is not undone and the account still deletes the folder it made")
     void aFolderWhoseListCannotBeSetIsRemoved() throws IOException {
@@ -171,6 +183,7 @@ class AclPrivateStorageTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0556")
     @Test
     @DisplayName("when the list of a new file cannot be set, the file is closed and removed and the answer is UnsafeStorageException (a real denial of the right to change the list)")
     void aFileWhoseListCannotBeSetIsRemoved() throws IOException {
@@ -178,7 +191,11 @@ class AclPrivateStorageTest {
         try {
             Path file = parent.resolve("payload.part");
 
-            assertThatThrownBy(() -> rule.open(file, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))).isInstanceOf(UnsafeStorageException.class);
+            assertThatThrownBy(() -> {
+                try (FileChannel opened = rule.open(file, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
+                    throw new AssertionError("expected open() to fail" + ", got " + opened);
+                }
+            }).isInstanceOf(UnsafeStorageException.class);
 
             assertThat(Files.exists(file, LinkOption.NOFOLLOW_LINKS)).isFalse();
         } finally {
@@ -186,6 +203,7 @@ class AclPrivateStorageTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0557")
     @Test
     @Tag("fs-acl-delete-blocked")
     @DisplayName("a folder and a file that cannot be removed again are named in the message and stay (nothing is claimed to be removed that was not); the owner gives the rights back and deletes them afterwards")
@@ -200,7 +218,11 @@ class AclPrivateStorageTest {
             assertThat(Files.exists(outer, LinkOption.NOFOLLOW_LINKS)).as("the folder that could not be removed stays").isTrue();
 
             Path file = parent.resolve("payload.part");
-            assertThatThrownBy(() -> rule.open(file, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))).isInstanceOfSatisfying(UnsafeStorageException.class,
+            assertThatThrownBy(() -> {
+                try (FileChannel opened = rule.open(file, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
+                    throw new AssertionError("expected open() to fail" + ", got " + opened);
+                }
+            }).isInstanceOfSatisfying(UnsafeStorageException.class,
                 e -> assertThat(e).hasMessageContaining(file.toString()).hasMessageContaining("could not be removed again"));
             assertThat(Files.exists(file, LinkOption.NOFOLLOW_LINKS)).isTrue();
         } finally {
@@ -209,6 +231,7 @@ class AclPrivateStorageTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0558")
     @Test
     @DisplayName("the folder that forbids changing the list is never locked itself: with the denial still in place, the account deletes it with what was made below it (the proof for a test that dies before its cleanup)")
     void theAccountDeletesAFolderThatStillHasTheDenial() throws IOException {
@@ -222,6 +245,7 @@ class AclPrivateStorageTest {
         assertThat(Files.exists(parent, LinkOption.NOFOLLOW_LINKS)).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0559")
     @Test
     @DisplayName("when the denial is undone the same call makes the folder private, and the folder and what is below it are deleted afterwards (the control of the denial tests)")
     void theCallWorksWhenTheDenialIsUndone() throws IOException {
@@ -238,6 +262,7 @@ class AclPrivateStorageTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0560")
     @Test
     @DisplayName("an entry for Everyone (or Users) on an existing file is left as it is and the file is opened, written and read")
     void anExistingFileThatOthersCanUseIsOpenedAsItIs() throws IOException {
@@ -249,7 +274,10 @@ class AclPrivateStorageTest {
         List<AclEntry> before = view(file).getAcl();
 
         try (FileChannel channel = rule.open(file, Set.of(StandardOpenOption.WRITE, StandardOpenOption.APPEND))) {
-            channel.write(ByteBuffer.wrap("+more".getBytes(StandardCharsets.UTF_8)));
+            ByteBuffer buffer = ByteBuffer.wrap("+more".getBytes(StandardCharsets.UTF_8));
+            while (buffer.hasRemaining()) {
+                assertThat(channel.write(buffer)).isPositive();
+            }
         }
 
         assertThat(view(file).getAcl()).isEqualTo(before);

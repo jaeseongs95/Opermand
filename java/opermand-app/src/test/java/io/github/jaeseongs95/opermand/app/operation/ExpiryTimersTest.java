@@ -2,12 +2,15 @@ package io.github.jaeseongs95.opermand.app.operation;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.ScheduledFuture;
-import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -30,11 +33,15 @@ import io.github.jaeseongs95.opermand.domain.operation.StartAuthority;
 import io.github.jaeseongs95.opermand.domain.target.TargetRevision;
 import io.github.jaeseongs95.opermand.domain.text.CommandText;
 import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class ExpiryTimersTest {
 
     private static final Instant T0 = Instant.parse("2026-12-01T10:00:00Z");
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4049")
     @Test
     @DisplayName("re-arming supersedes previous timer and cancel clears active timer")
     void rearmCancelsPreviousAndExplicitCancelClearsTimer() {
@@ -42,14 +49,14 @@ class ExpiryTimersTest {
         OperationExpiry expiry = mock(OperationExpiry.class);
         ScheduledFuture<?> f1 = mock();
         ScheduledFuture<?> f2 = mock();
-        AtomicReference<Runnable> capturedTask = new AtomicReference<>();
+        List<Runnable> capturedTasks = new ArrayList<>();
         when(scheduler.schedule(any(Runnable.class), any(Instant.class)))
             .thenAnswer(inv -> {
-                capturedTask.set(inv.getArgument(0));
+                capturedTasks.add(inv.getArgument(0));
                 return f1;
             })
             .thenAnswer(inv -> {
-                capturedTask.set(inv.getArgument(0));
+                capturedTasks.add(inv.getArgument(0));
                 return f2;
             });
 
@@ -73,11 +80,16 @@ class ExpiryTimersTest {
         timers.arm(queued);
         verify(f1).cancel(false);
 
+        // Late invocation of the superseded first callback must not remove the newly armed timer slot
+        capturedTasks.getFirst().run();
+        verify(expiry).expireIfDue(queued.id());
+        verify(f2, never()).cancel(false);
+
         timers.cancel(queued.id());
         verify(f2).cancel(false);
 
-        // Deadline runnable triggers OperationExpiry cleanly when invoked directly
-        capturedTask.get().run();
-        verify(expiry).expireIfDue(queued.id());
+        // Second deadline runnable also invokes expiry cleanly when fired
+        capturedTasks.get(1).run();
+        verify(expiry, times(2)).expireIfDue(queued.id());
     }
 }

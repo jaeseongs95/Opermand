@@ -8,9 +8,9 @@
     "files": [
       {
         "path": "native/freerdp-input/agni.c",
-        "digest": "sha256:ee976fc85892fc444a586cf1a9530b4148aae6d54dc7faa48cb23187aa2f6fef",
-        "size": 19704,
-        "lineCount": 672
+        "digest": "sha256:51f008aad2b44cd0ca9cb2bfe77306e59f942b6b84fc94abac10b5c292a33e43",
+        "size": 19748,
+        "lineCount": 673
       },
       {
         "path": "native/freerdp-input/agni.h",
@@ -20,12 +20,12 @@
       },
       {
         "path": "native/freerdp-input/test_agni.c",
-        "digest": "sha256:6b0071c9d56fdf91b6baa09eede029fcf0ec02d560e79c1239dea2d090dbf8d9",
-        "size": 12560,
-        "lineCount": 455
+        "digest": "sha256:4055c2f1382c4da36978ecf4bd9197ad4e542e34b929df213e05186726fba7e7",
+        "size": 13261,
+        "lineCount": 478
       }
     ],
-    "digest": "sha256:df3cdd0b095791e0ef4adb99ee24a5751a4ad88d7b225f29828eb04875a41fba"
+    "digest": "sha256:7b8b22756d8c38c179a3725c29b8cf75f2b749638277225ff94f3ddf25ea36a0"
   },
   "proofs": [
     {
@@ -33,11 +33,11 @@
       "status": "DEMONSTRATED",
       "red": {
         "path": "native/freerdp-input/proof/red.json",
-        "digest": "sha256:c14e3ddc217cd88002162a384d63f3202b8dc6917802b5721e33d8f23261d8ff"
+        "digest": "sha256:af8308714a1b9852f97ae415182e40fcf5748fedaed461a581366a3cedb37d4e"
       },
       "green": {
         "path": "native/freerdp-input/proof/green.json",
-        "digest": "sha256:935a2a72f6d91f8761fad8b53276d492323923c9d8f2d2222443b04c148cfe8e"
+        "digest": "sha256:08b03a046bd7bc01e9ac523d4a520d2d1540bb33136abbec4c155a3c71af3dea"
       },
       "mutationPaths": [
         "native/freerdp-input/agni.c"

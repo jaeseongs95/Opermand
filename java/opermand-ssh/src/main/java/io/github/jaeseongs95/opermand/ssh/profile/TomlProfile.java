@@ -1,6 +1,5 @@
 package io.github.jaeseongs95.opermand.ssh.profile;
 
-import java.util.Locale;
 import java.util.Objects;
 import java.util.stream.Stream;
 
@@ -86,7 +85,7 @@ record TomlProfile(
             user,
             trustedHostKey != null ? Setting.given(trustedHostKey.strip()) : Setting.unset(),
             via != null ? Setting.given(new ProfileAlias(via)) : Setting.unset(),
-            auth != null ? AuthMethod.valueOf(auth.toUpperCase(Locale.ROOT)) : AuthMethod.AGENT,
+            auth != null ? AuthMethod.fromWire(auth).orElseThrow(() -> new IllegalArgumentException("Unknown auth method: " + auth)) : AuthMethod.AGENT,
             keyRef != null ? Setting.given(keyRef) : Setting.unset(),
             workdir != null ? Setting.given(workdir) : Setting.unset(),
             Boolean.TRUE.equals(readOnly) ? AccessMode.READ_ONLY : AccessMode.READ_WRITE,

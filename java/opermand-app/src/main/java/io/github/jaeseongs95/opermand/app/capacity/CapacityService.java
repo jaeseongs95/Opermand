@@ -10,13 +10,9 @@ import java.util.function.IntSupplier;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.core.annotation.Order;
 import org.springframework.dao.DuplicateKeyException;
-import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionOperations;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -38,8 +34,6 @@ import io.github.jaeseongs95.opermand.domain.target.Target;
  * {@code version} the administrator saw. It is refused while a maintenance reservation holds the installation ({@code MAINTENANCE_ACTIVE}), for a stale
  * version ({@code CAPACITY_REVISION_CONFLICT}), or for a duplicate/unknown target, and no refusal changes the stored value.
  */
-@Service
-@Order(StartupStep.CAPACITY)
 public class CapacityService implements ConcurrencyLimitsSource, StartupStep {
 
     private static final Logger LOG = LoggerFactory.getLogger(CapacityService.class);
@@ -58,7 +52,6 @@ public class CapacityService implements ConcurrencyLimitsSource, StartupStep {
     private final AtomicReference<CachedRuntime> cachedRuntimeState = new AtomicReference<>();
     private volatile ConcurrencyLimits baseLimits = ConcurrencyLimits.defaults();
 
-    @Autowired
     public CapacityService(RuntimeCapacityStore store, MaintenanceStore maintenance, ConfiguredTargets configuredTargets, IntSupplier availableCpus,
                            PlatformTransactionManager transactionManager) {
         this(store, maintenance, configuredTargets, availableCpus, repeatableReadOnly(transactionManager), new TransactionTemplate(transactionManager));
@@ -87,8 +80,8 @@ public class CapacityService implements ConcurrencyLimitsSource, StartupStep {
 
     @Override
     public void run() {
-        CapacityState persisted = readTx.execute(status -> store.read().orElse(null));
-        cachedRuntimeState.set(cacheEntry(persisted));
+        CapacityState persisted = readTx.execute(_ -> store.read().orElse(null));
+        updateCacheMonotonically(cacheEntry(persisted));
     }
 
     /** Binds startup defaults (observer/unknown budget and bootstrap fallback) before serving requests. */
@@ -104,9 +97,8 @@ public class CapacityService implements ConcurrencyLimitsSource, StartupStep {
     public ConcurrencyLimits currentLimits() {
         CachedRuntime cached = cachedRuntimeState.get();
         if (cached == null) {
-            CapacityState loaded = readTx.execute(status -> store.read().orElse(null));
-            CachedRuntime candidate = cacheEntry(loaded);
-            cached = cachedRuntimeState.compareAndSet(null, candidate) ? candidate : cachedRuntimeState.get();
+            CapacityState loaded = readTx.execute(_ -> store.read().orElse(null));
+            cached = updateCacheMonotonically(cacheEntry(loaded));
         }
         return buildEffectiveLimits(baseLimits, configuredTargets.entries(), cached.state());
     }
@@ -123,11 +115,11 @@ public class CapacityService implements ConcurrencyLimitsSource, StartupStep {
     ) {
         ConcurrencyLimits effective = baseLimits;
         for (Target target : targetEntries) {
-            if (target.maxConcurrency() instanceof CapacityOverride.Explicit explicit) {
-                effective = effective.withTargetConcurrency(target.id(), explicit.capacity());
+            if (target.maxConcurrency() instanceof CapacityOverride.Explicit(var capacity)) {
+                effective = effective.withTargetConcurrency(target.id(), capacity);
             }
-            if (target.queueCapacity() instanceof CapacityOverride.Explicit explicit) {
-                effective = effective.withTargetQueueCapacity(target.id(), explicit.capacity());
+            if (target.queueCapacity() instanceof CapacityOverride.Explicit(var capacity)) {
+                effective = effective.withTargetQueueCapacity(target.id(), capacity);
             }
         }
         if (runtime != null) {
@@ -149,23 +141,23 @@ public class CapacityService implements ConcurrencyLimitsSource, StartupStep {
 
     /** The stored limits; the first call of a new installation stores the defaults (two first writers: the loser rolls back and reads the winner in a fresh read-only TX). */
     public CapacityState current() {
-        CapacityState existing = readTx.execute(status -> store.read().orElse(null));
+        CapacityState existing = readTx.execute(_ -> store.read().orElse(null));
         if (existing != null) {
-            cachedRuntimeState.set(cacheEntry(existing));
+            updateCacheMonotonically(cacheEntry(existing));
             return existing;
         }
         CapacityState initial = defaults();
         try {
-            CapacityState created = Objects.requireNonNull(writeTx.execute(status -> store.initialize(initial)), "capacity");
-            cachedRuntimeState.set(cacheEntry(created));
+            CapacityState created = Objects.requireNonNull(writeTx.execute(_ -> store.initialize(initial)), "capacity");
+            updateCacheMonotonically(cacheEntry(created));
             return created;
         } catch (DuplicateKeyException e) {
             LOG.info("Another writer initialized the runtime capacity first; reading the stored state in a fresh transaction", e);
-            CapacityState winner = readTx.execute(status -> store.read().orElse(null));
+            CapacityState winner = readTx.execute(_ -> store.read().orElse(null));
             if (winner == null) {
                 throw new IllegalStateException("The runtime capacity row vanished after a duplicate insert", e);
             }
-            cachedRuntimeState.set(cacheEntry(winner));
+            updateCacheMonotonically(cacheEntry(winner));
             return winner;
         }
     }
@@ -175,28 +167,29 @@ public class CapacityService implements ConcurrencyLimitsSource, StartupStep {
      * Runs inside one transaction: maintenance, version, and target validation are checked against read-only state before any write or default initialization, so a refusal
      * never mutates or initializes the database.
      */
-    @Transactional
     public CapacityState update(long expectedVersion, CapacityState proposed) {
         Objects.requireNonNull(proposed, "proposed");
-        if (maintenance.occupied()) {
-            throw new RequestRefusedException(RequestErrorCode.MAINTENANCE_ACTIVE);
-        }
-        Optional<CapacityState> existing = store.read();
-        CapacityState current = existing.orElseGet(this::defaults);
-        if (current.version() != expectedVersion) {
-            throw new RequestRefusedException(CapacityErrorCode.CAPACITY_REVISION_CONFLICT);
-        }
-        requireKnownTargets(current, proposed.targets());
-        if (existing.isEmpty()) {
-            try {
-                store.initialize(current);
-            } catch (DuplicateKeyException e) {
-                throw new RequestRefusedException(CapacityErrorCode.CAPACITY_REVISION_CONFLICT, e);
+        return Objects.requireNonNull(writeTx.execute(_ -> {
+            if (maintenance.occupied()) {
+                throw new RequestRefusedException(RequestErrorCode.MAINTENANCE_ACTIVE);
             }
-        }
-        CapacityState updated = store.compareAndSet(expectedVersion, proposed);
-        publishAfterCommit(updated);
-        return updated;
+            Optional<CapacityState> existing = store.read();
+            CapacityState current = existing.orElseGet(this::defaults);
+            if (current.version() != expectedVersion) {
+                throw new RequestRefusedException(CapacityErrorCode.CAPACITY_REVISION_CONFLICT);
+            }
+            requireKnownTargets(current, proposed.targets());
+            if (existing.isEmpty()) {
+                try {
+                    store.initialize(current);
+                } catch (DuplicateKeyException e) {
+                    throw new RequestRefusedException(CapacityErrorCode.CAPACITY_REVISION_CONFLICT, e);
+                }
+            }
+            CapacityState updated = store.compareAndSet(expectedVersion, proposed);
+            publishAfterCommit(updated);
+            return updated;
+        }), "updated");
     }
 
     private void publishAfterCommit(CapacityState updated) {
@@ -205,12 +198,29 @@ public class CapacityService implements ConcurrencyLimitsSource, StartupStep {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                 @Override
                 public void afterCommit() {
-                    cachedRuntimeState.set(next);
+                    updateCacheMonotonically(next);
                 }
             });
         } else {
-            cachedRuntimeState.set(next);
+            updateCacheMonotonically(next);
         }
+    }
+
+    private CachedRuntime updateCacheMonotonically(CachedRuntime candidate) {
+        return cachedRuntimeState.updateAndGet(current -> shouldReplace(current, candidate) ? candidate : current);
+    }
+
+    private static boolean shouldReplace(CachedRuntime current, CachedRuntime candidate) {
+        if (current == null) {
+            return true;
+        }
+        if (candidate.state() == null) {
+            return current.state() == null;
+        }
+        if (current.state() == null) {
+            return true;
+        }
+        return candidate.state().version() > current.state().version();
     }
 
     private static CachedRuntime cacheEntry(CapacityState state) {

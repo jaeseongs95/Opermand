@@ -2,12 +2,14 @@ package io.github.jaeseongs95.opermand.server.config;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
+import org.jspecify.annotations.NonNull;
 import org.springframework.boot.EnvironmentPostProcessor;
 import org.springframework.boot.SpringApplication;
 import org.springframework.core.Ordered;
@@ -47,7 +49,7 @@ public class LegacyKeyGuard implements EnvironmentPostProcessor, Ordered {
     }
 
     @Override
-    public void postProcessEnvironment(ConfigurableEnvironment environment, SpringApplication application) {
+    public void postProcessEnvironment(@NonNull ConfigurableEnvironment environment, @NonNull SpringApplication application) {
         validate(environment);
         applyDefaultDataSource(environment);
     }
@@ -58,9 +60,7 @@ public class LegacyKeyGuard implements EnvironmentPostProcessor, Ordered {
         Set<String> seenKeys = new LinkedHashSet<>();
         for (PropertySource<?> source : environment.getPropertySources()) {
             if (source instanceof EnumerablePropertySource<?> enumerable) {
-                for (String name : enumerable.getPropertyNames()) {
-                    seenKeys.add(name);
-                }
+                Collections.addAll(seenKeys, enumerable.getPropertyNames());
             }
         }
 
@@ -75,7 +75,7 @@ public class LegacyKeyGuard implements EnvironmentPostProcessor, Ordered {
             }
             boolean hasPrefix = normalized.startsWith(catalog.keyPrefix())
                 || rawName.toLowerCase(java.util.Locale.ROOT).startsWith(lowerPrefix);
-            if (hasPrefix && !catalog.isAllowed(normalized)) {
+            if (hasPrefix && catalog.isDisallowed(normalized)) {
                 problems.add(rawName + " (unknown key outside allowedKeys; see " + UPGRADE_GUIDE_SECTION + ")");
             }
         }
@@ -107,7 +107,14 @@ public class LegacyKeyGuard implements EnvironmentPostProcessor, Ordered {
         }
         PrivateFileVault.requireLocalPath(trimmedDir);
         Path dbBase = Path.of(trimmedDir).toAbsolutePath().normalize().resolve("portal");
-        String jdbcUrl = "jdbc:h2:file:" + dbBase.toString().replace('\\', '/');
+        String dbBaseText = dbBase.toString();
+        for (int i = 0; i < dbBaseText.length(); i++) {
+            char c = dbBaseText.charAt(i);
+            if (c == ';' || c == '\r' || c == '\n' || c == '\0') {
+                throw new IllegalArgumentException("Resolved JDBC database path contains forbidden delimiter or control character");
+            }
+        }
+        String jdbcUrl = "jdbc:h2:file:" + dbBaseText.replace('\\', '/');
         environment.getPropertySources().addLast(new MapPropertySource(DEFAULT_DATASOURCE_SOURCE, Map.of("spring.datasource.url", jdbcUrl)));
     }
 }

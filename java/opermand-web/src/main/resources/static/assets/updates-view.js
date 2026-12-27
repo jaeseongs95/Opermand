@@ -9,10 +9,13 @@ import {
   reauthWithToken,
 } from './api.js';
 import {
+  ALERT_TONE,
+  READINESS_POLL_STATE,
   alertBox,
   createLoadingState,
   createReadinessPoller,
   el,
+  isSafeHttpOrRelativeUrl,
   makePageHeader,
   makeStatusPill,
   mountLiveStepUp,
@@ -21,15 +24,7 @@ import {
 } from './dom.js';
 import { formatDateTime, t } from './i18n.js';
 
-function isSafeReleaseUrl(url) {
-  if (typeof url !== 'string' || !url.trim()) return false;
-  try {
-    const parsed = new URL(url);
-    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
-  } catch {
-    return false;
-  }
-}
+const isSafeReleaseUrl = url => typeof url === 'string' && !url.startsWith('/') && isSafeHttpOrRelativeUrl(url);
 
 function unsupportedReasonText(reason) {
   switch (reason) {
@@ -44,13 +39,24 @@ function unsupportedReasonText(reason) {
   }
 }
 
+/**
+ * @param {any} root
+ * @param {{
+ *   registerCleanup?: (fn: () => void) => void,
+ *   isStale?: () => boolean,
+ *   signal?: AbortSignal,
+ *   session?: any,
+ *   onSessionUpdated?: ((session: any) => void) | null,
+ *   onVersionUpdated?: ((version: any) => void) | null,
+ * }} [options]
+ */
 export async function renderUpdatesView(
   root,
   { registerCleanup, isStale = () => false, signal = undefined, session = null, onSessionUpdated = null, onVersionUpdated = null } = {}
 ) {
   let loadSeq = 0;
   let loadAbort = null;
-  const feedbackSlot = el('div', { 'aria-live': 'polite' });
+  const feedbackSlot = el('div', { className: 'card-feedback' });
   const statusCardSlot = el('div', {}, createLoadingState());
   const poller = createReadinessPoller({
     root,
@@ -116,6 +122,18 @@ export async function renderUpdatesView(
     const linked = createLinkedAbortController(signal);
     loadAbort = linked;
     try {
+      /**
+       * @type {{
+       *   updateAvailable?: boolean,
+       *   latestVersion?: string,
+       *   currentVersion?: string,
+       *   status?: string,
+       *   selfUpdateSupported?: boolean,
+       *   selfUpdateReason?: string,
+       *   releaseUrl?: string,
+       *   checkedAt?: string,
+       * }}
+       */
       const v = await apiRequest(`/api/version${refresh ? '?refresh=1' : ''}`, { signal: linked.signal });
       if (isStale() || seq !== loadSeq) return;
       onVersionUpdated?.(v);
@@ -151,8 +169,9 @@ export async function renderUpdatesView(
           });
           async function performUpdate() {
             cancelBtn.disabled = true;
-            feedbackSlot.replaceChildren(alertBox('info', t('versionUpdating')));
+            feedbackSlot.replaceChildren(alertBox(ALERT_TONE.INFO, t('versionUpdating')));
             try {
+              /** @type {{ restartScheduled?: boolean, toVersion?: string, message?: string }} */
               const res = await apiRequest('/api/version/update', {
                 method: 'POST',
                 body: { acknowledged: true, expectedTag },
@@ -173,17 +192,17 @@ export async function renderUpdatesView(
                   verifyReady: async () => {
                     const ver = await apiRequest('/api/version?refresh=1', { signal });
                     if (ver?.currentVersion === targetVersion) {
-                      return { state: 'ready' };
+                      return { state: READINESS_POLL_STATE.READY };
                     }
                     const actualVersion = ver?.currentVersion || v.currentVersion || '';
                     if (sawDowntime && actualVersion) {
                       return {
-                        state: OPERATION_STATE.FAILED,
+                        state: READINESS_POLL_STATE.FAILED,
                         message: t('versionUpdateRollback', { expected: targetVersion, actual: actualVersion }),
                       };
                     }
                     return {
-                      state: OPERATION_STATE.PENDING,
+                      state: READINESS_POLL_STATE.PENDING,
                       timeoutMessage: actualVersion
                         ? t('versionUpdateRollback', { expected: targetVersion, actual: actualVersion })
                         : null,
@@ -191,13 +210,13 @@ export async function renderUpdatesView(
                   },
                 });
               } else {
-                feedbackSlot.replaceChildren(alertBox('info', res?.message || t('versionUpdating')));
+                feedbackSlot.replaceChildren(alertBox(ALERT_TONE.INFO, res?.message || t('versionUpdating')));
               }
             } catch (err) {
               if (isStale()) return;
               if (err.code === API_ERROR_CODE.OWNER_REAUTH_REQUIRED) {
                 await showStepUpPrompt(performUpdate, [updateBtn, cancelBtn]);
-              } else if (err.code === 'RESTART_BUSY') {
+              } else if (err.code === API_ERROR_CODE.RESTART_BUSY) {
                 showErrorFeedback(feedbackSlot, t('versionUpdateBusy'));
               } else {
                 showErrorFeedback(feedbackSlot, t('versionUpdateFailed', { error: err.message }));
@@ -223,7 +242,7 @@ export async function renderUpdatesView(
           });
           updateControls = [updateBtn, cancelBtn];
         } else {
-          updateHint = alertBox('info', unsupportedReasonText(v.selfUpdateReason));
+          updateHint = alertBox(ALERT_TONE.INFO, unsupportedReasonText(v.selfUpdateReason));
         }
       }
 
@@ -268,7 +287,7 @@ export async function renderUpdatesView(
       if (!isAbortError(err) && !isStale() && seq === loadSeq) {
         onVersionUpdated?.({ __error: true });
         statusCardSlot.replaceChildren(
-          el('section', { className: 'card' }, alertBox('error', t('versionUnavailable')))
+          el('section', { className: 'card' }, alertBox(ALERT_TONE.ERROR, t('versionUnavailable')))
         );
       }
     } finally {

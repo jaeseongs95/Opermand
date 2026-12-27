@@ -56,11 +56,14 @@ import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 import io.github.jaeseongs95.opermand.server.AdminWebConfiguration;
 import io.github.jaeseongs95.opermand.server.McpWebConfiguration;
 import io.github.jaeseongs95.opermand.server.PortalServerApplication;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * end-to-end Streamable HTTP verification of the 24 MCP tools
  * and MCP Apps card resource running inside the real two-port {@link PortalServerApplication}.
  */
+@VeridgerKind("INT")
 class McpToolsBehaviorTest {
 
     private static final String MCP_TOKEN = "mcp-behavior-test-token-1234567890";
@@ -77,6 +80,7 @@ class McpToolsBehaviorTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1046")
     @Test
     @DisplayName("exercises live MCP tools, idempotency, strict schemas, and card resource over HTTP")
     void fullMcpToolLifecycleAndContracts(@TempDir Path root) throws Exception {
@@ -148,7 +152,7 @@ class McpToolsBehaviorTest {
             new Class<?>[] {DesktopStubConfig.class},
             new Class<?>[0]
         )) {
-            McpSession session = new McpSession("http://127.0.0.1:" + portal.mcpPort(), MCP_TOKEN);
+            McpSession session = new McpSession("http://127.0.0.1:" + portal.mcpPort());
             JsonNode initResult = session.initialize();
             assertThat(initResult.path("serverInfo").path("name").asString()).isEqualTo("Opermand");
             assertThat(initResult.path("instructions").asString())
@@ -336,10 +340,9 @@ class McpToolsBehaviorTest {
                     new ConflictKey.None(),
                     new Deadline.None()
                 );
-                Operation queued = ((io.github.jaeseongs95.opermand.app.journal.JournalInsert.Inserted)
-                    opJournal.accept(spec, new Admission.Queue(
+                Operation queued = opJournal.accept(spec, new Admission.Queue(
                         new StartAuthority.Policy(StartAuthority.PolicyScope.COMMAND),
-                        new DecisionRecord.Decided(DecisionKind.EXECUTE, DecisionReason.COMMAND_SET, ReviewReason.NONE, 1L)))).operation();
+                        new DecisionRecord.Decided(DecisionKind.EXECUTE, DecisionReason.COMMAND_SET, ReviewReason.NONE, 1L))).operation();
                 Operation starting = ((io.github.jaeseongs95.opermand.app.journal.ClaimResult.Claimed)
                     claimStore.claim(queued.id(), queued.version(), limits, clock.instant())).operation();
                 Operation running = opJournal.save(starting.markRunning(clock.instant()), starting.version());
@@ -370,19 +373,17 @@ class McpToolsBehaviorTest {
 
     private static final class McpSession {
         private final RestClient client;
-        private final String token;
         private String sessionId;
         private int nextId = 1;
 
-        McpSession(String baseUrl, String token) {
+        McpSession(String baseUrl) {
             this.client = RestClient.create(baseUrl);
-            this.token = token;
         }
 
         JsonNode initialize() {
             var response = client.post()
                 .uri("/mcp")
-                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + MCP_TOKEN)
                 .contentType(MediaType.APPLICATION_JSON)
                 .accept(MediaType.APPLICATION_JSON, MediaType.TEXT_EVENT_STREAM)
                 .body(Map.of(
@@ -404,7 +405,7 @@ class McpToolsBehaviorTest {
 
             client.post()
                 .uri("/mcp")
-                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + MCP_TOKEN)
                 .header("Mcp-Session-Id", sessionId)
                 .header("MCP-Protocol-Version", PROTOCOL_VERSION)
                 .contentType(MediaType.APPLICATION_JSON)
@@ -418,7 +419,7 @@ class McpToolsBehaviorTest {
         JsonNode call(String method, Map<String, Object> params) {
             var response = client.post()
                 .uri("/mcp")
-                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + MCP_TOKEN)
                 .header("Mcp-Session-Id", sessionId)
                 .header("MCP-Protocol-Version", PROTOCOL_VERSION)
                 .contentType(MediaType.APPLICATION_JSON)

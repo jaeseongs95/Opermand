@@ -28,7 +28,7 @@ final class ForbiddenRules {
         Pattern.compile("mkfs\\."),
         Pattern.compile(">" + ShellText.SPACE + "*/dev/sd"),
         Pattern.compile(":" + ShellText.SPACE + "*\\(" + ShellText.SPACE + "*\\)" + ShellText.SPACE + "*\\{" + ShellText.SPACE + "*:" + ShellText.SPACE + "*\\|"
-            + ShellText.SPACE + "*:" + ShellText.SPACE + "*&" + ShellText.SPACE + "*\\}" + ShellText.SPACE + "*;" + ShellText.SPACE + "*:"),
+            + ShellText.SPACE + "*:" + ShellText.SPACE + "*&" + ShellText.SPACE + "*}" + ShellText.SPACE + "*;" + ShellText.SPACE + "*:"),
         Pattern.compile(">" + ShellText.SPACE + "*/etc/cron"),
         Pattern.compile(">" + ShellText.SPACE + "*/etc/systemd"),
         Pattern.compile(">" + ShellText.SPACE + "*~/" + ShellText.ANY_CHAR + "ssh/authorized_keys"),
@@ -85,7 +85,7 @@ final class ForbiddenRules {
         return false;
     }
 
-    /** Tests the raw command and its normalized form (CL-T08): a quoted word that holds a separator cannot join its neighbours into a match, and a quoted word that is a path can still match. */
+    /** Tests the raw command and its normalized form (CL-T08): a quoted word that holds a separator cannot join its neighbors into a match, and a quoted word that is a path can still match. */
     private boolean matchesEitherForm(String command, Predicate<String> test, Dialect dialect) {
         return test.test(command) || test.test(tokenizer.normalized(command, dialect));
     }

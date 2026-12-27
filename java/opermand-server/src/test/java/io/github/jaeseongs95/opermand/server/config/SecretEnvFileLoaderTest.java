@@ -22,11 +22,15 @@ import org.springframework.core.env.StandardEnvironment;
 import io.github.jaeseongs95.opermand.app.remote.SecretValue;
 import io.github.jaeseongs95.opermand.app.storage.UnsafeStorageException;
 import io.github.jaeseongs95.opermand.store.storage.PrivateFileVault;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class SecretEnvFileLoaderTest {
 
     private final SecretEnvFileLoader loader = new SecretEnvFileLoader();
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4268")
     @Test
     @DisplayName("Parses KEY=VALUE, export prefix, comments, blank lines, and single/double quotes into Spring Environment")
     void parsesEnvFileAndRegistersPropertySource(@TempDir Path dir) throws Exception {
@@ -41,7 +45,7 @@ class SecretEnvFileLoaderTest {
         StandardEnvironment env = new StandardEnvironment();
         env.getPropertySources().addFirst(new MapPropertySource("test", Map.of(SecretEnvFileLoader.FILE_PROPERTY, envFile.toString())));
 
-        loader.postProcessEnvironment(env, null);
+        loader.postProcessEnvironment(env, new org.springframework.boot.SpringApplication());
 
         assertThat(env.getProperty("BRIDGE_MCP_PORT")).isEqualTo("39124");
         assertThat(env.getProperty("BRIDGE_ADMIN_TOKEN")).isEqualTo("single-quoted-secret");
@@ -57,11 +61,12 @@ class SecretEnvFileLoaderTest {
         assertThat(bound.display().name()).isEqualTo("Opermand\tLine\r\n\"Quoted\"\\End\\x");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4269")
     @Test
     @DisplayName("Skips cleanly when opermand.secret-env-file is unset and fails fast on missing or malformed files without leaking values")
     void skipsWhenUnsetAndFailsOnMalformedEntries(@TempDir Path dir) throws Exception {
         StandardEnvironment emptyEnv = new StandardEnvironment();
-        loader.postProcessEnvironment(emptyEnv, null);
+        loader.postProcessEnvironment(emptyEnv, new org.springframework.boot.SpringApplication());
         assertThat(emptyEnv.getPropertySources().contains(SecretEnvFileLoader.PROPERTY_SOURCE_NAME)).isFalse();
 
         Path missing = dir.resolve("does-not-exist.env");
@@ -104,6 +109,7 @@ class SecretEnvFileLoaderTest {
             .hasMessageContaining("owner-only");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4270")
     @Test
     @Tag("windows-only")
     @DisplayName("Rejects unprivileged Windows NTFS junctions on ancestor directory")
@@ -124,6 +130,7 @@ class SecretEnvFileLoaderTest {
             .hasMessageContaining("unsafe");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4271")
     @Test
     @DisplayName("Rejects UNC, mixed-slash UNC, Win32 device, drive-relative, and reserved device opermand.secret-env-file paths before any OS I/O")
     void rejectsUncMixedSlashAndDevicePathsBeforeIo() {
@@ -139,7 +146,7 @@ class SecretEnvFileLoaderTest {
         )) {
             StandardEnvironment env = new StandardEnvironment();
             env.getPropertySources().addFirst(new MapPropertySource("test", Map.of(SecretEnvFileLoader.FILE_PROPERTY, unsafeFile)));
-            assertThatThrownBy(() -> loader.postProcessEnvironment(env, null))
+            assertThatThrownBy(() -> loader.postProcessEnvironment(env, new org.springframework.boot.SpringApplication()))
                 .as("postProcessEnvironment for %s", unsafeFile)
                 .isInstanceOf(IllegalStateException.class)
                 .hasCauseInstanceOf(UnsafeStorageException.class);
@@ -149,5 +156,17 @@ class SecretEnvFileLoaderTest {
         assertThatThrownBy(() -> loader.loadInto(env, Path.of("\\\\127.0.0.1\\share\\secret.env")))
             .isInstanceOf(IllegalStateException.class)
             .hasCauseInstanceOf(UnsafeStorageException.class);
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4272")
+    @Test
+    @DisplayName("Rejects malformed UTF-8 bytes fail-closed instead of substituting replacement characters")
+    void rejectsMalformedUtf8Bytes(@TempDir Path dir) throws Exception {
+        Path malformed = dir.resolve("malformed.env");
+        Files.write(malformed, new byte[] {'A', '=', (byte) 0xC3, (byte) 0x28, '\n'});
+
+        assertThatThrownBy(() -> loader.parseFile(malformed))
+            .isInstanceOf(java.io.UncheckedIOException.class)
+            .hasCauseInstanceOf(java.nio.charset.CharacterCodingException.class);
     }
 }

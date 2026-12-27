@@ -34,7 +34,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.env.StandardEnvironment;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
+@VeridgerKind("SEC")
 class ProfileBoundaryTest {
 
     @TempDir
@@ -88,6 +91,7 @@ class ProfileBoundaryTest {
         return new ProfileCatalog(List.of(new ProfileEntry(alias, profile, options)));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0856")
     @Test
     @DisplayName("EnvironmentCredentialSource covers 3-arg ctor, IO/encoding unreadable files, certificate errors, tilde expansion, and keychain entry formats")
     void environmentCredentialSourceBoundaries() throws Exception {
@@ -100,12 +104,12 @@ class ProfileBoundaryTest {
         ProfileCatalog certCatalog = catalogWith(alias, keyProfile, true, Setting.unset());
         EnvironmentCredentialSource unsafeSrc = new EnvironmentCredentialSource(env(Map.of()), certCatalog, unsafeStorages());
         assertThat(unsafeSrc.resolve(alias, keyProfile)).isInstanceOfSatisfying(CredentialLookup.Missing.class, missing ->
-            assertThat(missing.misses().get(0).place()).contains("owner-only"));
+            assertThat(missing.misses().getFirst().place()).contains("owner-only"));
 
         // 2. PrivateStorages throws IOException -> FileRead.Unreadable -> Missing(cannot be read)
         EnvironmentCredentialSource ioErrSrc = new EnvironmentCredentialSource(env(Map.of()), certCatalog, ioFailingStorages());
         assertThat(ioErrSrc.resolve(alias, keyProfile)).isInstanceOfSatisfying(CredentialLookup.Missing.class, missing ->
-            assertThat(missing.misses().get(0).place()).contains("cannot be read"));
+            assertThat(missing.misses().getFirst().place()).contains("cannot be read"));
 
         // 3. Key file with malformed UTF-8 bytes -> Files.readString throws IOException -> Unreadable
         Path badUtf8Key = tempDir.resolve("bad_utf8_key");
@@ -113,40 +117,40 @@ class ProfileBoundaryTest {
         ConnectionProfile badKeyProfile = profile(AuthMethod.KEY, Setting.given(badUtf8Key.toString()));
         EnvironmentCredentialSource okSrc = new EnvironmentCredentialSource(env(Map.of()), certCatalog, permissiveStorages());
         assertThat(okSrc.resolve(alias, badKeyProfile)).isInstanceOfSatisfying(CredentialLookup.Missing.class, missing ->
-            assertThat(missing.misses().get(0).place()).contains("cannot be read"));
+            assertThat(missing.misses().getFirst().place()).contains("cannot be read"));
 
         // 4. Certificate edge cases: invalid path (NUL), unreadable UTF-8, directory, empty file
         StandardEnvironment badCertPathEnv = env(Map.of("SSH_MCP_APP_CERT", "bad\0cert"));
         EnvironmentCredentialSource badCertPathSrc = new EnvironmentCredentialSource(badCertPathEnv, certCatalog, permissiveStorages());
         assertThat(badCertPathSrc.resolve(alias, keyProfile)).isInstanceOfSatisfying(CredentialLookup.Missing.class, missing ->
-            assertThat(missing.misses().get(0).part()).isEqualTo(CredentialPart.CERTIFICATE));
+            assertThat(missing.misses().getFirst().part()).isEqualTo(CredentialPart.CERTIFICATE));
 
         Path badUtf8Cert = tempDir.resolve("bad_cert.pub");
         Files.write(badUtf8Cert, new byte[] {(byte) 0xFF, (byte) 0xFE});
         StandardEnvironment badUtf8CertEnv = env(Map.of("SSH_MCP_APP_CERT", badUtf8Cert.toString()));
         assertThat(new EnvironmentCredentialSource(badUtf8CertEnv, certCatalog, permissiveStorages()).resolve(alias, keyProfile))
             .isInstanceOfSatisfying(CredentialLookup.Missing.class, missing ->
-                assertThat(missing.misses().get(0).place()).contains("cannot be read"));
+                assertThat(missing.misses().getFirst().place()).contains("cannot be read"));
 
         Path certDir = Files.createDirectory(tempDir.resolve("cert-dir"));
         StandardEnvironment dirCertEnv = env(Map.of("SSH_MCP_APP_CERT", certDir.toString()));
         assertThat(new EnvironmentCredentialSource(dirCertEnv, certCatalog, permissiveStorages()).resolve(alias, keyProfile))
             .isInstanceOfSatisfying(CredentialLookup.Missing.class, missing ->
-                assertThat(missing.misses().get(0).place()).contains("not a regular file"));
+                assertThat(missing.misses().getFirst().place()).contains("not a regular file"));
 
         Path emptyCert = tempDir.resolve("empty-cert.pub");
         Files.writeString(emptyCert, "", StandardCharsets.UTF_8);
         StandardEnvironment emptyCertEnv = env(Map.of("SSH_MCP_APP_CERT", emptyCert.toString()));
         assertThat(new EnvironmentCredentialSource(emptyCertEnv, certCatalog, permissiveStorages()).resolve(alias, keyProfile))
             .isInstanceOfSatisfying(CredentialLookup.Missing.class, missing ->
-                assertThat(missing.misses().get(0).place()).contains("is empty"));
+                assertThat(missing.misses().getFirst().place()).contains("is empty"));
 
         // 5. Tilde expansion edge cases: bare "~" and leading backslash / non-tilde relative path
         StandardEnvironment homeEnv = env(Map.of("HOME", tempDir.toString()));
         ConnectionProfile tildeOnly = profile(AuthMethod.KEY, Setting.given("~"));
         assertThat(new EnvironmentCredentialSource(homeEnv, catalogWith(alias, tildeOnly, false, Setting.unset()), permissiveStorages()).resolve(alias, tildeOnly))
             .isInstanceOfSatisfying(CredentialLookup.Missing.class, missing ->
-                assertThat(missing.misses().get(0).place()).contains("not a regular file"));
+                assertThat(missing.misses().getFirst().place()).contains("not a regular file"));
 
         ConnectionProfile leadingSlash = profile(AuthMethod.KEY, Setting.given("\\nonexistent-relative-key"));
         assertThat(new EnvironmentCredentialSource(homeEnv, catalogWith(alias, leadingSlash, false, Setting.unset()), permissiveStorages()).resolve(alias, leadingSlash))
@@ -165,19 +169,20 @@ class ProfileBoundaryTest {
         // 7. Keychain entry parsing: blank service ("/custom-acct"), blank account ("custom-svc/"), NotFound with keyRef -> PRIVATE_KEY
         ConnectionProfile kcWithKey = profile(AuthMethod.KEYCHAIN, Setting.given("some-key-ref"));
         ProfileCatalog kcCat1 = catalogWith(alias, kcWithKey, false, Setting.given("/custom-acct"));
-        KeychainCredentialProvider notFoundKc = (svc, acct) -> new KeychainLookupResult.NotFound();
+        KeychainCredentialProvider notFoundKc = (_, _) -> new KeychainLookupResult.NotFound();
         assertThat(new EnvironmentCredentialSource(env(Map.of()), kcCat1, permissiveStorages(), notFoundKc).resolve(alias, kcWithKey))
             .isInstanceOfSatisfying(CredentialLookup.Missing.class, m -> {
-                assertThat(m.misses().get(0).part()).isEqualTo(CredentialPart.PRIVATE_KEY);
-                assertThat(m.misses().get(0).place()).contains("ssh-mcp/custom-acct");
+                assertThat(m.misses().getFirst().part()).isEqualTo(CredentialPart.PRIVATE_KEY);
+                assertThat(m.misses().getFirst().place()).contains("ssh-mcp/custom-acct");
             });
 
         ProfileCatalog kcCat2 = catalogWith(alias, kcWithKey, false, Setting.given("custom-svc/"));
         assertThat(new EnvironmentCredentialSource(env(Map.of()), kcCat2, permissiveStorages(), notFoundKc).resolve(alias, kcWithKey))
             .isInstanceOfSatisfying(CredentialLookup.Missing.class, m ->
-                assertThat(m.misses().get(0).place()).contains("custom-svc/app"));
+                assertThat(m.misses().getFirst().place()).contains("custom-svc/app"));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0857")
     @Test
     @DisplayName("TomlProfileLoader reports unreadable malformed UTF-8 files cleanly")
     void tomlProfileLoaderUnreadableFile() throws Exception {

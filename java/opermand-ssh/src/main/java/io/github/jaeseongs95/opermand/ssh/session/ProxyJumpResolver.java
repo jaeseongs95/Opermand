@@ -15,7 +15,6 @@ import java.util.Set;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Component;
 
 /**
  * Follows the {@code via} of a connection profile to its jump hosts (stage 3 design 3.6, 2.x CR-03 and CR-05) and asks the credential source for the credential of every
@@ -28,7 +27,6 @@ import org.springframework.stereotype.Component;
  * ({@code createLocalPortForwardingTracker(127.0.0.1:0)} in {@code SshClient.doConnect}) is not a difference between the chain and an explicit forwarding: both open it, so it
  * is not a reason to choose either.
  */
-@Component
 public final class ProxyJumpResolver {
 
     private static final Logger LOG = LoggerFactory.getLogger(ProxyJumpResolver.class);
@@ -54,27 +52,26 @@ public final class ProxyJumpResolver {
                 return failed(ConnectFailureCause.PROFILE_LOOP, current);
             }
             ProfileLookup lookup = profiles.lookup(current);
-            if (!(lookup instanceof ProfileLookup.Found found)) {
+            if (!(lookup instanceof ProfileLookup.Found(ConnectionProfile profile))) {
                 return failed(ConnectFailureCause.PROFILE_NOT_CONFIGURED, current);
             }
-            ConnectionProfile profile = found.profile();
             CredentialLookup credential = credentials.resolve(current, profile);
-            if (credential instanceof CredentialLookup.Missing missing) {
-                String searched = missing.misses().stream()
+            if (credential instanceof CredentialLookup.Missing(var misses)) {
+                String searched = misses.stream()
                     .map(miss -> miss.part() + "@" + miss.place())
                     .collect(Collectors.joining(", "));
                 LOG.warn("No SSH credential resolved for profile {}; searched: {}", current.value(), searched);
                 return failed(ConnectFailureCause.CREDENTIAL_MISSING, current);
             }
-            if (!(credential instanceof CredentialLookup.Resolved resolved)) {
+            if (!(credential instanceof CredentialLookup.Resolved(SshCredential resolvedCredential))) {
                 return failed(ConnectFailureCause.CREDENTIAL_UNSUPPORTED, current);
             }
-            if (resolved.credential() instanceof SshCredential.Agent) {
+            if (resolvedCredential instanceof SshCredential.Agent) {
                 return failed(ConnectFailureCause.AGENT_UNSUPPORTED, current);
             }
-            chain.addFirst(new Hop(current, profile, resolved.credential()));
-            if (profile.via() instanceof Setting.Given<ProfileAlias> via) {
-                current = via.value();
+            chain.addFirst(new Hop(current, profile, resolvedCredential));
+            if (profile.via() instanceof Setting.Given<ProfileAlias>(ProfileAlias via)) {
+                current = via;
             } else {
                 return new JumpResolution.Resolved(chain.stream().toList());
             }

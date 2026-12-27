@@ -27,7 +27,10 @@ import io.github.jaeseongs95.opermand.domain.operation.OperationState;
 import io.github.jaeseongs95.opermand.domain.operation.StateCounts;
 import io.github.jaeseongs95.opermand.domain.schedule.ConcurrencyLimits;
 import io.github.jaeseongs95.opermand.domain.schedule.SchedulingView;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class MaintenanceServiceTest {
 
     private static final Instant T0 = Instant.parse("2026-12-01T00:00:00Z");
@@ -112,12 +115,13 @@ class MaintenanceServiceTest {
         }
     }
 
-    private static StateCounts countsOf(OperationState state, int count) {
+    private static StateCounts countsOf(OperationState state) {
         Map<OperationState, Integer> map = new EnumMap<>(OperationState.class);
-        map.put(state, count);
+        map.put(state, 1);
         return new StateCounts(map);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4042")
     @Test
     @DisplayName("Exercises MaintenanceService ownership, preservation capture/compare, active-work refusal, and guarded release")
     void exercisesFullMaintenanceLifecycleAndRefusals() {
@@ -139,6 +143,10 @@ class MaintenanceServiceTest {
             e -> assertThat(e.code()).isEqualTo(RequestErrorCode.INVALID_OPERATION_INPUT));
         assertThatThrownBy(() -> service.reserve("o".repeat(129))).isInstanceOfSatisfying(RequestRefusedException.class,
             e -> assertThat(e.code()).isEqualTo(RequestErrorCode.INVALID_OPERATION_INPUT));
+        for (String hiddenOwner : List.of("\0alice\n", "alice" + (char) 0x3164, "alice\u202E", "alice\uD800")) {
+            assertThatThrownBy(() -> service.reserve(hiddenOwner)).isInstanceOfSatisfying(RequestRefusedException.class,
+                e -> assertThat(e.code()).isEqualTo(RequestErrorCode.INVALID_OPERATION_INPUT));
+        }
         assertThatThrownBy(() -> service.capturePreservation("alice")).isInstanceOfSatisfying(RequestRefusedException.class,
             e -> assertThat(e.code()).isEqualTo(RequestErrorCode.REQUEST_REFUSED));
         assertThatThrownBy(() -> service.comparePreservation("alice", "bad-contract")).isInstanceOfSatisfying(RequestRefusedException.class,
@@ -162,7 +170,7 @@ class MaintenanceServiceTest {
                 e -> assertThat(e.code()).isEqualTo(RequestErrorCode.REQUEST_REFUSED));
 
         // Active operations prevent preservation capture
-        queue.setCounts(countsOf(OperationState.RUNNING, 1));
+        queue.setCounts(countsOf(OperationState.RUNNING));
         assertThatThrownBy(() -> service.capturePreservation("alice")).isInstanceOfSatisfying(RequestRefusedException.class,
             e -> assertThat(e.code()).isEqualTo(OperationErrorCode.OPERATION_PRESERVATION_NOT_IDLE));
 
@@ -171,7 +179,7 @@ class MaintenanceServiceTest {
         assertThat(service.capturePreservation("alice").captured()).isTrue();
         assertThat(service.comparePreservation("alice", MaintenanceService.BASELINE_PRESERVATION_CONTRACT).matched()).isTrue();
 
-        queue.setCounts(countsOf(OperationState.PENDING, 1));
+        queue.setCounts(countsOf(OperationState.PENDING));
         assertThat(service.comparePreservation("alice", MaintenanceService.BASELINE_PRESERVATION_CONTRACT).matched()).isFalse();
         assertThatThrownBy(() -> service.release("alice", false, MaintenanceService.BASELINE_PRESERVATION_CONTRACT))
             .isInstanceOfSatisfying(RequestRefusedException.class,
@@ -188,7 +196,7 @@ class MaintenanceServiceTest {
         assertThat(service.status("alice").status()).isEqualTo("idle");
 
         // Null queueView fallback + plain release without compareRequired
-        MaintenanceService nullQueueService = new MaintenanceService(store, (OperationQueueView) null, CLOCK);
+        MaintenanceService nullQueueService = new MaintenanceService(store, null, CLOCK);
         nullQueueService.reserve("carol");
         assertThat(nullQueueService.capturePreservation("carol").captured()).isTrue();
         // Simulated restart with a new MaintenanceService instance retains persisted owner & baseline
@@ -203,6 +211,7 @@ class MaintenanceServiceTest {
         assertThat(plainRelease.comparisonContract()).isNull();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4043")
     @Test
     @DisplayName("Handles nullable reservation timestamps, missing baseline fields on compare/release, invalid release contracts, and malformed baseline JSON")
     void handlesNullableReservationFieldsInvalidReleaseContractsAndMalformedBaselinePayloads() {
@@ -274,6 +283,7 @@ class MaintenanceServiceTest {
             .isInstanceOf(IllegalStateException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4044")
     @Test
     @DisplayName("MaintenanceStore default methods delegate reservation/reserve/release and guard saveBaseline")
     void maintenanceStoreDefaultMethodsDelegateAndGuardBaseline() {

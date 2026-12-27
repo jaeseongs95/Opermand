@@ -59,13 +59,15 @@ import io.github.jaeseongs95.opermand.domain.operation.OperationState;
 import io.github.jaeseongs95.opermand.domain.operation.OverwriteMode;
 import io.github.jaeseongs95.opermand.domain.operation.ReconciliationEvidence;
 import io.github.jaeseongs95.opermand.domain.path.PathSyntax;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
- * What a copy or a move of a staged file leaves behind when it is cut off, and how the same key and the next start settle it (cases
- * in the form this product has them: the journal is the queue). The real journal, artifact registry, payload stores, intake and dispatcher run; the SFTP
- * boundary is a plain test class. A cut-off is made by wrapping the admission (it admits and then fails, or fails before it admits) and by a journal that cannot be asked for
- * the key for a while, which is what a stop between two steps looks like to the use case.
+ * Tests how a cut-off copy or move of a staged file behaves when the same key is retried or the server restarts.
+ * The real journal (acting as the queue), artifact registry, payload stores, intake, and dispatcher run; only the SFTP boundary is a plain test class.
+ * A cut-off is simulated by wrapping admission (admitting then failing, or failing before admitting) and using a journal whose key lookup fails temporarily.
  */
+@VeridgerKind("INT")
 @UseCaseTest
 class StagedPlacementRecoveryTest {
 
@@ -134,6 +136,7 @@ class StagedPlacementRecoveryTest {
 
     // an action whose outcome is not known stops a move ----
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1117")
     @Test
     @DisplayName("after a copy whose operation is UNKNOWN a move with another key is OPAQUE_ACTION_RECONCILIATION_REQUIRED, remove is busy, the same copy answers the same operation; once the owner reconciled, the move is accepted")
     void anUnknownCopyStopsANewMoveUntilTheOwnerReconciles() throws Exception {
@@ -158,6 +161,7 @@ class StagedPlacementRecoveryTest {
         intake.deny(move);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1118")
     @Test
     @DisplayName("a submitted copy that is not in the journal stops a move as well; a copy that is only pending does not (each action has a copy of its own)")
     void aMissingCopyStopsAMoveAndAPendingCopyDoesNot() {
@@ -181,6 +185,7 @@ class StagedPlacementRecoveryTest {
 
     // the order, and a key that is sent again ----
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1119")
     @Test
     @DisplayName("a call cut off after the admission leaves the action reserved; the same key again is the same operation, the action is submitted and the copy is pinned by it, and no second operation exists")
     void theSameKeyAfterACutOffCallConvergesOnTheSameOperation() {
@@ -206,6 +211,7 @@ class StagedPlacementRecoveryTest {
         intake.deny(reserved.requestId());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1120")
     @Test
     @DisplayName("the start settles a reserved action by the journal: the one whose operation is there is submitted and pins its copy, the one whose operation never reached the journal is refused and nothing is sent")
     void theStartSettlesReservedActionsByTheJournal() {
@@ -237,6 +243,7 @@ class StagedPlacementRecoveryTest {
 
     // the settlement does not depend on the call in memory ----
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1121")
     @Test
     @DisplayName("an operation that ended while nobody told the listeners leaves its copy pinned and its action submitted; the settlement finds both in the stored state and gives the copy back and settles the action")
     void anEndedOperationWhoseListenersWereNotToldIsSettledFromTheStoredState() {
@@ -257,6 +264,7 @@ class StagedPlacementRecoveryTest {
         assertThat(onlyAction(uuid).state()).isEqualTo(StagedActionState.SETTLED);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1122")
     @Test
     @DisplayName("the sweep of every minute leaves an operation that ended a moment ago to the call that ended it; the settlement of the start does not wait")
     void aYoungEndIsLeftToTheCallThatMadeIt() {
@@ -272,6 +280,7 @@ class StagedPlacementRecoveryTest {
         assertThat(copyOf(id).spec().retention()).isEqualTo(ArtifactRetention.RELEASABLE);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1123")
     @Test
     @DisplayName("a copy whose operation is still pending stays pinned and its action submitted whatever the settlement does")
     void aPendingOperationKeepsItsCopyPinned() {
@@ -313,7 +322,7 @@ class StagedPlacementRecoveryTest {
     private StagedAction onlyAction(ArtifactUuid uuid) {
         List<StagedAction> actions = staged.stat(OWNER, uuid).actions();
         assertThat(actions).hasSize(1);
-        return actions.get(0);
+        return actions.getFirst();
     }
 
     /** The copy that the upload of the operation was made for. */
@@ -338,7 +347,7 @@ class StagedPlacementRecoveryTest {
     /** An admission that fails before anything is written, like a call that is cut off before the journal got the row. */
     private UploadAdmission failsBeforeAdmitting() {
         AtomicInteger calls = new AtomicInteger();
-        return (NewOperation operation, OperationId id) -> {
+        return (NewOperation _, OperationId _) -> {
             calls.incrementAndGet();
             throw new IllegalStateException("cut off before the admission");
         };
@@ -346,7 +355,7 @@ class StagedPlacementRecoveryTest {
 
     /** The real journal, except that it cannot say whether a key was accepted while {@code blind} is set: the use case then cannot tell what its cut-off call did. */
     private OperationJournal blindJournal(AtomicBoolean blind) {
-        return (OperationJournal) Proxy.newProxyInstance(OperationJournal.class.getClassLoader(), new Class<?>[] {OperationJournal.class}, (proxy, method, args) -> {
+        return (OperationJournal) Proxy.newProxyInstance(OperationJournal.class.getClassLoader(), new Class<?>[] {OperationJournal.class}, (_, method, args) -> {
             if (blind.get() && method.getName().equals("findByRequestKey")) {
                 throw new IllegalStateException("the journal cannot be read now");
             }

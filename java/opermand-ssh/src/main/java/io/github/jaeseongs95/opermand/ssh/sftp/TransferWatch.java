@@ -2,6 +2,8 @@ package io.github.jaeseongs95.opermand.ssh.sftp;
 
 import io.github.jaeseongs95.opermand.app.remote.CancelToken;
 import io.github.jaeseongs95.opermand.app.remote.TransferFailureCause;
+import java.io.InterruptedIOException;
+import java.net.SocketTimeoutException;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -21,8 +23,9 @@ import org.springframework.scheduling.TaskScheduler;
  * <p>The watch can be disarmed. The adapter does that when the replacement of a file begins: a few steps that must run to their end, so that an owner's cancel does not
  * leave a half-replaced file. A cancel is a request, and the result of the transfer says what became of it.
  *
- * <p>One watch serves one transfer and is closed with it. It is thread safe: the scheduler's thread and the cancelling thread call into it while the transfer thread
- * reads it.
+ * <p>One watch serves one transfer and is closed with it. Because {@link CancelToken#whenRequested()} returns a {@code CompletionStage} without an unregister hook,
+ * callers must supply a single-request {@link CancelToken} (never a long-lived shared token reused across unrelated transfers) so completed-stage callbacks cannot accumulate.
+ * It is thread safe: the scheduler's thread and the cancelling thread call into it while the transfer thread reads it.
  */
 public final class TransferWatch implements AutoCloseable {
 
@@ -54,16 +57,25 @@ public final class TransferWatch implements AutoCloseable {
 
     /**
      * Schedules a local forced close of {@code channel} after {@code grace} if the server has not completed the graceful close by then (the same grace-then-force rule
-     * {@code ChannelOpening} uses for abandoned channels). The scheduled task is cancelled as soon as the channel closes.
+     * {@code ChannelOpening} uses for abandoned channels). The scheduled task is canceled as soon as the channel closes.
      */
     void forceCloseAfterGrace(ClientChannel channel, Duration grace) {
+        forceCloseAfterGrace(channel, grace, () -> channel.close(true));
+    }
+
+    /**
+     * Schedules a local forced close action after {@code grace} if the server has not completed the graceful close by then.
+     * The scheduled task is canceled as soon as {@code channel} closes.
+     */
+    void forceCloseAfterGrace(ClientChannel channel, Duration grace, Runnable forceClose) {
         Objects.requireNonNull(channel, "channel");
         Objects.requireNonNull(grace, "grace");
+        Objects.requireNonNull(forceClose, "forceClose");
         if (channel.isClosed()) {
             return;
         }
-        ScheduledFuture<?> force = scheduler.schedule(() -> channel.close(true), clock.instant().plus(grace));
-        channel.addCloseFutureListener(closed -> force.cancel(false));
+        ScheduledFuture<?> force = scheduler.schedule(forceClose, clock.instant().plus(grace));
+        channel.addCloseFutureListener(_ -> force.cancel(false));
         if (channel.isClosed()) {
             force.cancel(false);
         }
@@ -145,5 +157,23 @@ public final class TransferWatch implements AutoCloseable {
                 interrupt.run();
             }
         }
+    }
+
+    /**
+     * Restores the current thread's interrupt status when {@code error} represents thread interruption surfaced as a
+     * non-timeout {@link InterruptedIOException} or wrapping an {@link InterruptedException}.
+     *
+     * @return {@code true} if the interrupt flag was restored
+     */
+    public static boolean restoreIfInterrupted(Throwable error) {
+        int depth = 0;
+        for (Throwable cur = error; cur != null && depth < 32; cur = cur.getCause(), depth++) {
+            if (cur instanceof InterruptedException
+                || (cur instanceof InterruptedIOException && !(cur instanceof SocketTimeoutException))) {
+                Thread.currentThread().interrupt();
+                return true;
+            }
+        }
+        return false;
     }
 }

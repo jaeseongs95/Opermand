@@ -1,6 +1,7 @@
 // The 2.x SQLite -> 3.0 migration command, a jar of its own. The only module that reads SQLite: the driver stays out of the server and the client,
 // and nothing else depends on this module (the server does not know 2.x data formats; rule A-DIR lets migrate use only opermand-store and opermand-domain).
 plugins {
+    id("opermand.product-module")
     id("org.springframework.boot")
 }
 
@@ -15,9 +16,22 @@ dependencies {
     implementation("org.xerial:sqlite-jdbc")
 }
 
+tasks.withType<Test>().configureEach {
+    jvmArgs("--enable-native-access=ALL-UNNAMED")
+}
+
 tasks.named<org.springframework.boot.gradle.tasks.bundling.BootJar>("bootJar") {
     archiveFileName = "opermand-migrate.jar"
     manifest {
         attributes("Implementation-Version" to project.version)
+    }
+}
+
+extensions.configure<org.sonarqube.gradle.SonarExtension> {
+    properties {
+        property(
+            "sonar.coverage.jacoco.xmlReportPaths",
+            layout.projectDirectory.file("../build/reports/jacoco/root/jacocoRootReport.xml").asFile.absolutePath
+        )
     }
 }

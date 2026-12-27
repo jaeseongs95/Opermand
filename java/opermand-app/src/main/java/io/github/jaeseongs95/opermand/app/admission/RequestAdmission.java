@@ -9,9 +9,9 @@ import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.springframework.scheduling.TaskScheduler;
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.app.remote.CancelToken;
 import io.github.jaeseongs95.opermand.domain.error.CapacityErrorCode;
@@ -22,7 +22,7 @@ import io.github.jaeseongs95.opermand.domain.schedule.AdmissionLimits;
 /**
  * The entrance of the requests, the first of the three layers (2.x {@code request-admission.mjs}, cases B-372 to B-378): at most {@code maxActive} requests hold a place,
  * at most {@code maxQueued} wait for one in the order they came, a waiter gives up after {@code maxWait}, and at most {@code maxDetached} requests run on after they
- * gave their place back. A request that is granted a place keeps it even if it is cancelled at that moment; it gives the place back by {@link AdmissionTicket#release}.
+ * gave their place back. A request that is granted a place keeps it even if it is canceled at that moment; it gives the place back by {@link AdmissionTicket#release}.
  * Time comes from the injected clock and the timers from the injected scheduler, so nothing sleeps.
  *
  * <p>Why {@code TaskScheduler} + {@code Clock} FIFO queue rather than {@link java.util.concurrent.Semaphore#tryAcquire}:
@@ -33,7 +33,6 @@ import io.github.jaeseongs95.opermand.domain.schedule.AdmissionLimits;
  * <p>Every refusal is a {@link RequestRefusedException} with a {@link CapacityErrorCode}: {@code REQUEST_QUEUE_FULL}, {@code REQUEST_QUEUE_TIMEOUT},
  * {@code REQUEST_ABORTED}, {@code REQUEST_QUEUE_CLOSED}, {@code REQUEST_WAIT_LIMIT}.
  */
-@Component
 public class RequestAdmission {
 
     private final AdmissionLimits limits;
@@ -96,10 +95,25 @@ public class RequestAdmission {
             waiter.timer = scheduled;
             cancelNow = waiter.done;
         }
-        if (cancelNow && scheduled != null) {
+        if (cancelNow) {
             scheduled.cancel(false);
         }
-        cancel.whenRequested().thenRun(() -> leave(waiter, CapacityErrorCode.REQUEST_ABORTED));
+        // Register a removable cancel subscription so a reused CancelToken retains zero nodes once this request settles.
+        AtomicReference<CancelToken.Registration> registrationRef = new AtomicReference<>();
+        waiter.future.whenComplete((_, _) -> {
+            CancelToken.Registration reg = registrationRef.getAndSet(null);
+            if (reg != null) {
+                reg.close();
+            }
+        });
+        CancelToken.Registration registration = cancel.onCancel(() -> leave(waiter, CapacityErrorCode.REQUEST_ABORTED));
+        registrationRef.set(registration);
+        if (waiter.future.isDone()) {
+            CancelToken.Registration reg = registrationRef.getAndSet(null);
+            if (reg != null) {
+                reg.close();
+            }
+        }
         return waiter.future;
     }
 

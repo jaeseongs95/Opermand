@@ -1,25 +1,32 @@
 package io.github.jaeseongs95.opermand.client.autostart;
 
 import java.io.ByteArrayOutputStream;
+import java.io.Closeable;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.function.Consumer;
+import java.util.function.LongConsumer;
+import java.util.function.Supplier;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.core.task.SimpleAsyncTaskExecutor;
 import org.springframework.core.task.TaskExecutor;
+
+import io.github.jaeseongs95.opermand.client.ClientEnvPolicy;
 
 /**
  * Default {@link CommandRunner} executing OS service, token-helper, and host-wake commands with
@@ -31,53 +38,45 @@ public final class ProcessCommandRunner implements CommandRunner {
     private static final long TIMEOUT_SECONDS = 15L;
     private static final int MAX_CAPTURE_BYTES = 1_048_576;
 
-    /**
-     * Sensitive environment variable names (upper-cased for Windows case-insensitivity) that must never
-     * leak into unrelated child processes unless explicitly preserved for a trusted host binary.
-     */
-    private static final Set<String> SCRUBBED_ENV_KEYS = Set.of(
-        "BRIDGE_ADMIN_TOKEN",
-        "BRIDGE_OPERATOR_TOKEN",
-        "BRIDGE_VIEWER_TOKEN",
-        "BRIDGE_MCP_TOKEN",
-        "BRIDGE_MCP_AGENT_TOKENS",
-        "OPERMAND_DEVICE_TOKEN",
-        "BRIDGE_DEVICE_TOKEN",
-        "CF_ACCESS_CLIENT_SECRET",
-        "ANTIGRAVITY_CSRF_TOKEN",
-        "ANTIGRAVITY_LS_ADDRESS",
-        "ANTIGRAVITY_SIDECAR_UI_TOKEN",
-        "NODE_OPTIONS",
-        "JAVA_TOOL_OPTIONS",
-        "JDK_JAVA_OPTIONS",
-        "_JAVA_OPTIONS",
-        "LD_PRELOAD",
-        "LD_LIBRARY_PATH",
-        "DYLD_INSERT_LIBRARIES",
-        "DYLD_LIBRARY_PATH",
-        "ELECTRON_RUN_AS_NODE",
-        "GIT_SSH_COMMAND",
-        "COMSPEC",
-        "PATHEXT",
-        "SSL_CERT_FILE",
-        "BASH_ENV",
-        "ENV"
-    );
-
     private final TaskExecutor streamExecutor;
     private final long timeoutMillis;
+    private final LongConsumer cleanupWaiter;
+    private final Consumer<Process> processTerminator;
 
     public ProcessCommandRunner() {
-        this(defaultStreamExecutor(), TIMEOUT_SECONDS * 1_000L);
+        this(defaultStreamExecutor(), TIMEOUT_SECONDS * 1_000L, ProcessCommandRunner::defaultCleanupWait, null);
     }
 
     public ProcessCommandRunner(TaskExecutor streamExecutor) {
-        this(streamExecutor, TIMEOUT_SECONDS * 1_000L);
+        this(streamExecutor, TIMEOUT_SECONDS * 1_000L, ProcessCommandRunner::defaultCleanupWait, null);
     }
 
     ProcessCommandRunner(TaskExecutor streamExecutor, long timeoutMillis) {
+        this(streamExecutor, timeoutMillis, ProcessCommandRunner::defaultCleanupWait, null);
+    }
+
+    ProcessCommandRunner(TaskExecutor streamExecutor, long timeoutMillis, LongConsumer cleanupWaiter) {
+        this(streamExecutor, timeoutMillis, cleanupWaiter, null);
+    }
+
+    ProcessCommandRunner(TaskExecutor streamExecutor, long timeoutMillis, LongConsumer cleanupWaiter, Consumer<Process> processTerminator) {
         this.streamExecutor = Objects.requireNonNull(streamExecutor, "streamExecutor");
+        if (timeoutMillis <= 0L) {
+            throw new IllegalArgumentException("timeoutMillis must be positive");
+        }
         this.timeoutMillis = timeoutMillis;
+        this.cleanupWaiter = Objects.requireNonNull(cleanupWaiter, "cleanupWaiter");
+        this.processTerminator = processTerminator != null ? processTerminator : this::destroyAndAwaitTermination;
+    }
+
+    private static void defaultCleanupWait(long millis) {
+        try {
+            if (new CountDownLatch(1).await(millis, TimeUnit.MILLISECONDS)) {
+                throw new IllegalStateException("Unexpected latch release during process cleanup");
+            }
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     @Override
@@ -92,37 +91,166 @@ public final class ProcessCommandRunner implements CommandRunner {
     public CommandResult run(List<String> command, Set<String> preserveEnvKeys) {
         Objects.requireNonNull(command, "command");
         Objects.requireNonNull(preserveEnvKeys, "preserveEnvKeys");
+        return runWithEnvScrubber(command, env -> scrubEnvironment(env, preserveEnvKeys));
+    }
+
+    @Override
+    public CommandResult runForAntigravityWake(List<String> command) {
+        Objects.requireNonNull(command, "command");
+        return runWithEnvScrubber(command, ProcessCommandRunner::scrubEnvironmentForAntigravityWake);
+    }
+
+    private CommandResult runWithEnvScrubber(List<String> command, Consumer<Map<String, String>> envScrubber) {
         if (command.isEmpty()) {
             throw new IllegalArgumentException("command must not be empty");
         }
-        try {
-            ProcessBuilder pb = new ProcessBuilder(command);
-            scrubEnvironment(pb.environment(), preserveEnvKeys);
-            Process process = pb.start();
+        ProcessBuilder pb = new ProcessBuilder(command);
+        envScrubber.accept(pb.environment());
+        return runStartedProcess(() -> {
+            try {
+                return pb.start();
+            } catch (IOException ex) {
+                throw new UncheckedIOException("Failed running command: " + command.getFirst(), ex);
+            }
+        }, command.getFirst());
+    }
 
-            CompletableFuture<String> stdoutFuture = CompletableFuture.supplyAsync(
-                () -> readBoundedUtf8(process.getInputStream()),
+    CommandResult runStartedProcess(Supplier<Process> starter, String commandLabel) {
+        Process process = null;
+        boolean cleanupAttempted = false;
+        CompletableFuture<String> stdoutFuture = null;
+        CompletableFuture<String> stderrFuture = null;
+        try {
+            process = starter.get();
+            closeQuietly(process.getOutputStream());
+
+            Process started = process;
+            stdoutFuture = CompletableFuture.supplyAsync(
+                () -> readBoundedUtf8(started.getInputStream()),
                 streamExecutor
             );
-            CompletableFuture<String> stderrFuture = CompletableFuture.supplyAsync(
-                () -> readBoundedUtf8(process.getErrorStream()),
+            stderrFuture = CompletableFuture.supplyAsync(
+                () -> readBoundedUtf8(started.getErrorStream()),
                 streamExecutor
             );
 
             boolean finished = process.waitFor(timeoutMillis, TimeUnit.MILLISECONDS);
             if (!finished) {
-                process.destroyForcibly();
-                process.waitFor(2, TimeUnit.SECONDS);
-                throw new CommandTimeoutException("Command timed out after " + timeoutMillis + "ms: " + command.getFirst());
+                processTerminator.accept(process);
+                cleanupAttempted = true;
+                closeQuietly(process.getInputStream());
+                closeQuietly(process.getErrorStream());
+                stdoutFuture.cancel(true);
+                stderrFuture.cancel(true);
+                throw new CommandTimeoutException("Command timed out after " + timeoutMillis + "ms: " + commandLabel);
             }
             String stdout = awaitStream(stdoutFuture, "stdout");
             String stderr = awaitStream(stderrFuture, "stderr");
             return new CommandResult(process.exitValue(), stdout, stderr);
-        } catch (IOException ex) {
-            throw new UncheckedIOException("Failed running command: " + command.getFirst(), ex);
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
-            throw new IllegalStateException("Interrupted running command: " + command.getFirst(), ex);
+            throw new IllegalStateException("Interrupted running command: " + commandLabel, ex);
+        } finally {
+            if (process != null) {
+                if (!cleanupAttempted && (process.isAlive() || hasAliveDescendant(process))) {
+                    processTerminator.accept(process);
+                }
+                closeQuietly(process.getOutputStream());
+                closeQuietly(process.getInputStream());
+                closeQuietly(process.getErrorStream());
+            }
+            if (stdoutFuture != null && !stdoutFuture.isDone()) {
+                stdoutFuture.cancel(true);
+            }
+            if (stderrFuture != null && !stderrFuture.isDone()) {
+                stderrFuture.cancel(true);
+            }
+        }
+    }
+
+    private static boolean hasAliveDescendant(Process process) {
+        return process.descendants().anyMatch(ProcessHandle::isAlive);
+    }
+
+    private void destroyAndAwaitTermination(Process process) {
+        long deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+        Set<ProcessHandle> tracked = new LinkedHashSet<>();
+        boolean interrupted = Thread.interrupted();
+        try {
+            while (true) {
+                List<ProcessHandle> current = process.descendants().toList();
+                tracked.addAll(current);
+                for (int i = current.size() - 1; i >= 0; i--) {
+                    ProcessHandle handle = current.get(i);
+                    if (handle.isAlive()) {
+                        handle.destroyForcibly();
+                    }
+                }
+                for (ProcessHandle handle : tracked) {
+                    if (handle.isAlive()) {
+                        handle.destroyForcibly();
+                    }
+                }
+                if (process.isAlive()) {
+                    process.destroyForcibly();
+                }
+                long remainingNanos = deadlineNanos - System.nanoTime();
+                if (process.isAlive() && remainingNanos > 0L) {
+                    try {
+                        process.waitFor(Math.min(remainingNanos, TimeUnit.MILLISECONDS.toNanos(100)), TimeUnit.NANOSECONDS);
+                    } catch (InterruptedException ex) {
+                        interrupted = true;
+                    }
+                }
+                boolean anyTrackedAlive = false;
+                for (ProcessHandle handle : tracked) {
+                    if (handle.isAlive()) {
+                        long remMs = TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime());
+                        if (remMs > 0L) {
+                            handle.onExit().orTimeout(Math.min(remMs, 100L), TimeUnit.MILLISECONDS)
+                                .exceptionally(ignored -> handle)
+                                .join();
+                        }
+                        if (handle.isAlive()) {
+                            anyTrackedAlive = true;
+                        }
+                    }
+                }
+                if (!process.isAlive() && !anyTrackedAlive && !hasAliveDescendant(process)) {
+                    break;
+                }
+                if (System.nanoTime() >= deadlineNanos) {
+                    process.descendants().forEach(ProcessHandle::destroyForcibly);
+                    tracked.forEach(h -> {
+                        if (h.isAlive()) {
+                            h.destroyForcibly();
+                        }
+                    });
+                    if (process.isAlive()) {
+                        process.destroyForcibly();
+                    }
+                    break;
+                }
+                cleanupWaiter.accept(20L);
+                if (Thread.currentThread().isInterrupted()) {
+                    interrupted = true;
+                }
+            }
+        } finally {
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    private static void closeQuietly(Closeable closeable) {
+        if (closeable == null) {
+            return;
+        }
+        try {
+            closeable.close();
+        } catch (IOException ex) {
+            LOG.debug("Ignoring child process stream close error", ex);
         }
     }
 
@@ -154,15 +282,21 @@ public final class ProcessCommandRunner implements CommandRunner {
         }
     }
 
+    /**
+     * Returns {@code true} when {@code key} is blank, contains control characters, or identifies a
+     * dangerous runtime-injection variable or privileged server secret that must never be preserved
+     * into child process environments.
+     */
+    public static boolean isForbiddenPreservedEnvKey(String key) {
+        return ClientEnvPolicy.defaultPolicy().isForbiddenPreservedEnvKey(key);
+    }
+
     static void scrubEnvironment(Map<String, String> env, Set<String> preserveEnvKeys) {
-        Set<String> preservedUpper = preserveEnvKeys.stream()
-            .filter(Objects::nonNull)
-            .map(k -> k.toUpperCase(Locale.ROOT))
-            .collect(java.util.stream.Collectors.toSet());
-        env.keySet().removeIf(key -> {
-            String upper = key.toUpperCase(Locale.ROOT);
-            return SCRUBBED_ENV_KEYS.contains(upper) && !preservedUpper.contains(upper);
-        });
+        ClientEnvPolicy.defaultPolicy().scrubEnvironment(env, preserveEnvKeys);
+    }
+
+    static void scrubEnvironmentForAntigravityWake(Map<String, String> env) {
+        ClientEnvPolicy.defaultPolicy().scrubEnvironmentForAntigravityWake(env);
     }
 
     static String readBoundedUtf8(InputStream in) {

@@ -1,5 +1,6 @@
 package io.github.jaeseongs95.opermand.web.admin.oauth;
 
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
@@ -19,6 +20,7 @@ import io.github.jaeseongs95.opermand.app.oauth.OAuthControlService.ControlStatu
 import io.github.jaeseongs95.opermand.app.oauth.OAuthOperatingMode;
 import io.github.jaeseongs95.opermand.domain.error.OperationErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestErrorCode;
+import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 import io.github.jaeseongs95.opermand.web.admin.AdminRequestHelper;
 import io.github.jaeseongs95.opermand.web.error.AdminApiErrorCode;
 import io.github.jaeseongs95.opermand.web.presentation.AdminApiException;
@@ -46,6 +48,11 @@ public final class OAuthControlController {
     private static final String FIELD_ADMIN_MCP_RESOURCE_URL = "adminMcpResourceUrl";
     private static final String FIELD_REASON = "reason";
     private static final int MAX_URL_LENGTH = 1000;
+    private static final Map<String, OAuthOperatingMode> WRITABLE_MODES = Map.of(
+        OAuthOperatingMode.OFF.name(), OAuthOperatingMode.OFF,
+        OAuthOperatingMode.PAUSED.name(), OAuthOperatingMode.PAUSED,
+        OAuthOperatingMode.ON.name(), OAuthOperatingMode.ON
+    );
 
     private final OAuthControlService controlService;
     private final AdminRequestHelper helper;
@@ -68,6 +75,7 @@ public final class OAuthControlController {
         helper.requireNoQueryString(request, ERR_INVALID_INPUT);
         helper.requireStepUp(request, authentication);
         JsonNode body = readValidatedJsonBody(request, Set.of(FIELD_MODE), Set.of());
+        helper.reverifyPrincipal(request, authentication, AdminApiErrorCode.OWNER_REAUTH_REQUIRED.wireCode());
         OAuthOperatingMode target = parseMode(body.get(FIELD_MODE));
         try {
             return toChangeView(controlService.changeMode(target, principal.ownerIdentity()));
@@ -86,6 +94,7 @@ public final class OAuthControlController {
             Set.of(FIELD_PUBLIC_URL, FIELD_AUTHORIZATION_URL, FIELD_ADMIN_MCP_RESOURCE_URL),
             Set.of()
         );
+        helper.reverifyPrincipal(request, authentication, AdminApiErrorCode.OWNER_REAUTH_REQUIRED.wireCode());
         String publicUrl = readUrl(body.get(FIELD_PUBLIC_URL));
         String authorizationUrl = readUrl(body.get(FIELD_AUTHORIZATION_URL));
         String resourceUrl = readUrl(body.get(FIELD_ADMIN_MCP_RESOURCE_URL));
@@ -102,6 +111,7 @@ public final class OAuthControlController {
         helper.requireNoQueryString(request, ERR_INVALID_INPUT);
         helper.requireStepUp(request, authentication);
         JsonNode body = readValidatedJsonBody(request, Set.of(FIELD_REASON), Set.of());
+        helper.reverifyPrincipal(request, authentication, AdminApiErrorCode.OWNER_REAUTH_REQUIRED.wireCode());
         JsonNode reasonNode = body.get(FIELD_REASON);
         if (reasonNode == null || !reasonNode.isString()) {
             throw new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT);
@@ -141,19 +151,22 @@ public final class OAuthControlController {
         if (node == null || !node.isString()) {
             throw new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT);
         }
-        return switch (node.asString("")) {
-            case "OFF" -> OAuthOperatingMode.OFF;
-            case "PAUSED" -> OAuthOperatingMode.PAUSED;
-            case "ON" -> OAuthOperatingMode.ON;
-            default -> throw new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT);
-        };
+        OAuthOperatingMode parsed = WRITABLE_MODES.get(node.asString(""));
+        if (parsed == null) {
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT);
+        }
+        return parsed;
     }
 
     private static String readUrl(JsonNode node) {
         if (node == null || !node.isString()) {
             throw new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT);
         }
-        String value = node.asString("").trim();
+        String raw = node.asString("");
+        if (Utf8Text.hasInvalidOrHiddenCharacters(raw)) {
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, AdminApiErrorCode.OAUTH_INVALID_URL.wireCode());
+        }
+        String value = raw.trim();
         if (value.length() > MAX_URL_LENGTH) {
             throw new AdminApiException(HttpStatus.BAD_REQUEST, AdminApiErrorCode.OAUTH_INVALID_URL.wireCode());
         }

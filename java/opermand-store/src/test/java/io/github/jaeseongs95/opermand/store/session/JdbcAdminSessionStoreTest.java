@@ -7,6 +7,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
+import org.jspecify.annotations.NonNull;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -24,13 +25,17 @@ import io.github.jaeseongs95.opermand.app.session.AdminSessionRevocationReason;
 import io.github.jaeseongs95.opermand.app.session.AdminSessionToken;
 import io.github.jaeseongs95.opermand.store.StoreTest;
 import io.github.jaeseongs95.opermand.store.UtcTimestamps;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * Verifies {@link JdbcAdminSessionStore} persistence against V15 tables
  * ({@code admin_session_policy}, {@code admin_session_family}, {@code admin_session_token}).
  */
+@VeridgerKind("INT")
 @StoreTest
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
+@org.junit.jupiter.api.parallel.ResourceLock("store-db")
 class JdbcAdminSessionStoreTest {
 
     private static final String FAM_1 = "11111111-1111-4111-8111-111111111111";
@@ -59,6 +64,7 @@ class JdbcAdminSessionStoreTest {
         jdbc.update("DELETE FROM admin_session_policy");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0756")
     @Test
     @DisplayName("persists families and hashed tokens, enforces atomic rotation CAS, supports live listing and revocation")
     void fullSessionLifecycleAndPolicyPersistence() throws Exception {
@@ -140,27 +146,28 @@ class JdbcAdminSessionStoreTest {
         ));
         store.insertToken(new AdminSessionToken(hashRace, famRace, t0, null));
         java.util.concurrent.CountDownLatch raceReady = new java.util.concurrent.CountDownLatch(2);
-        var exec = java.util.concurrent.Executors.newFixedThreadPool(2);
-        try {
-            var revokeFuture = exec.submit(() -> {
-                raceReady.countDown();
-                raceReady.await();
-                return store.revokeFamily(famRace, t0.plusSeconds(550), AdminSessionRevocationReason.REVOKED);
-            });
-            var rotateFuture = exec.submit(() -> {
-                raceReady.countDown();
-                raceReady.await();
-                return store.markTokenRotated(hashRace, t0.plusSeconds(551));
-            });
-            boolean revokedOk = revokeFuture.get(5, java.util.concurrent.TimeUnit.SECONDS);
-            boolean rotatedOk = rotateFuture.get(5, java.util.concurrent.TimeUnit.SECONDS);
-            assertThat(revokedOk).isTrue();
-            if (!rotatedOk) {
-                assertThat(store.findToken(hashRace).orElseThrow().rotatedAt()).isNull();
+        try (var exec = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            try {
+                var revokeFuture = exec.submit(() -> {
+                    raceReady.countDown();
+                    raceReady.await();
+                    return store.revokeFamily(famRace, t0.plusSeconds(550), AdminSessionRevocationReason.REVOKED);
+                });
+                var rotateFuture = exec.submit(() -> {
+                    raceReady.countDown();
+                    raceReady.await();
+                    return store.markTokenRotated(hashRace, t0.plusSeconds(551));
+                });
+                boolean revokedOk = revokeFuture.get(5, java.util.concurrent.TimeUnit.SECONDS);
+                boolean rotatedOk = rotateFuture.get(5, java.util.concurrent.TimeUnit.SECONDS);
+                assertThat(revokedOk).isTrue();
+                if (!rotatedOk) {
+                    assertThat(store.findToken(hashRace).orElseThrow().rotatedAt()).isNull();
+                }
+                assertThat(store.markTokenRotated(hashRace, t0.plusSeconds(552))).isFalse();
+            } finally {
+                exec.shutdownNow();
             }
-            assertThat(store.markTokenRotated(hashRace, t0.plusSeconds(552))).isFalse();
-        } finally {
-            exec.shutdownNow();
         }
         assertThat(store.revokeAllLive(t0.plusSeconds(600), AdminSessionRevocationReason.REVOKED_ALL)).isEqualTo(1);
         assertThat(store.findLiveFamilies(t0.plusSeconds(601))).isEmpty();
@@ -170,6 +177,7 @@ class JdbcAdminSessionStoreTest {
         assertThat(store.findToken(HASH_1)).isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0757")
     @Test
     @DisplayName("accepts every AdminSessionRevocationReason against V16 CHECK constraint and rejects unknown reasons")
     void allRevocationReasonsAcceptedAndUnknownRejected() {
@@ -200,11 +208,11 @@ class JdbcAdminSessionStoreTest {
         )).isInstanceOf(DataIntegrityViolationException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0758")
     @Test
     @DisplayName("savePolicy survives DuplicateKeyException inside an active transaction via Savepoint under PgAbortedTransactionDataSource and enforces V19 token FK")
     void savePolicyUsesSavepointInsideTransactionAndTokenForeignKeyEnforced(
-        @org.springframework.beans.factory.annotation.Autowired org.springframework.transaction.PlatformTransactionManager txManager,
-        @org.springframework.beans.factory.annotation.Autowired javax.sql.DataSource rawDataSource
+        @org.springframework.beans.factory.annotation.Autowired org.springframework.transaction.PlatformTransactionManager txManager
     ) {
         org.springframework.transaction.support.TransactionTemplate tx = new org.springframework.transaction.support.TransactionTemplate(txManager);
         Instant t0 = Instant.parse("2026-12-02T03:00:00Z");
@@ -214,8 +222,12 @@ class JdbcAdminSessionStoreTest {
         directStore.savePolicy(120, "seed-owner", t0);
 
         JdbcClient simulatedRaceClient = new SimulatedEmptyPolicyUpdateJdbcClient(jdbcClient);
-        JdbcAdminSessionStore store = new JdbcAdminSessionStore(simulatedRaceClient, jdbc, timestamps);
-        AdminSessionPolicy updated = tx.execute(status -> {
+        java.util.concurrent.atomic.AtomicInteger savepointsCreated = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.atomic.AtomicInteger savepointsRolledBack = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.atomic.AtomicInteger savepointsReleased = new java.util.concurrent.atomic.AtomicInteger();
+        JdbcOperations countingOps = countingSavepoints(jdbc, savepointsCreated, savepointsRolledBack, savepointsReleased);
+        JdbcAdminSessionStore store = new JdbcAdminSessionStore(simulatedRaceClient, countingOps, timestamps);
+        AdminSessionPolicy updated = tx.execute(_ -> {
             AdminSessionPolicy res = store.savePolicy(360, "race-winner", t0.plusSeconds(10));
             // Follow-up read/write in same TX must NOT fail with PostgreSQL 25P02 aborted transaction
             assertThat(store.readPolicy()).isPresent();
@@ -223,6 +235,9 @@ class JdbcAdminSessionStoreTest {
         });
         assertThat(updated).isNotNull();
         assertThat(updated.ttlMinutes()).isEqualTo(360);
+        assertThat(savepointsCreated.get()).isGreaterThanOrEqualTo(1);
+        assertThat(savepointsRolledBack.get()).isGreaterThanOrEqualTo(1);
+        assertThat(savepointsReleased.get()).isGreaterThanOrEqualTo(1);
 
         // V19 FK constraint blocks orphan admin_session_token inserts
         assertThatThrownBy(() -> jdbc.update(
@@ -231,24 +246,26 @@ class JdbcAdminSessionStoreTest {
         )).isInstanceOf(DataIntegrityViolationException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0759")
     @Test
-    @DisplayName("two-arg constructor savePolicy inserts fresh row and recovers via fallback UPDATE on DuplicateKeyException")
-    void savePolicyViaTwoArgConstructorPersistsAndRecoversFromDuplicateKey() {
+    @DisplayName("savePolicy inserts fresh row and recovers via savepoint-guarded UPDATE on concurrent insert race")
+    void savePolicyViaThreeArgConstructorPersistsAndRecoversFromDuplicateKey() {
         Instant t0 = Instant.parse("2026-12-02T04:00:00Z");
-        JdbcAdminSessionStore twoArgStore = new JdbcAdminSessionStore(jdbcClient, timestamps);
+        JdbcAdminSessionStore store = new JdbcAdminSessionStore(jdbcClient, jdbc, timestamps);
 
-        AdminSessionPolicy inserted = twoArgStore.savePolicy(480, "owner-a", t0);
+        AdminSessionPolicy inserted = store.savePolicy(480, "owner-a", t0);
         assertThat(inserted.ttlMinutes()).isEqualTo(480);
         assertThat(inserted.updatedBy()).isEqualTo("owner-a");
-        assertThat(twoArgStore.readPolicy()).contains(inserted);
+        assertThat(store.readPolicy()).contains(inserted);
 
-        JdbcAdminSessionStore racingStore = new JdbcAdminSessionStore(new SimulatedEmptyPolicyUpdateJdbcClient(jdbcClient), timestamps);
+        JdbcAdminSessionStore racingStore = new JdbcAdminSessionStore(new SimulatedEmptyPolicyUpdateJdbcClient(jdbcClient), jdbc, timestamps);
         AdminSessionPolicy recovered = racingStore.savePolicy(240, "owner-b", t0.plusSeconds(30));
         assertThat(recovered.ttlMinutes()).isEqualTo(240);
         assertThat(recovered.updatedBy()).isEqualTo("owner-b");
-        assertThat(twoArgStore.readPolicy()).contains(recovered);
+        assertThat(store.readPolicy()).contains(recovered);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0760")
     @Test
     @DisplayName("savePolicy releases savepoint on transactional insert, tolerates unsupported releaseSavepoint, and recovers outside transactions")
     void savePolicyReleasesSavepointToleratesUnsupportedReleaseAndHandlesAutoCommitRace(
@@ -259,7 +276,7 @@ class JdbcAdminSessionStoreTest {
 
         // 1. Fresh insert inside transaction takes savepoint and releases it cleanly
         JdbcAdminSessionStore store = new JdbcAdminSessionStore(jdbcClient, jdbc, timestamps);
-        AdminSessionPolicy createdInTx = tx.execute(status -> {
+        AdminSessionPolicy createdInTx = tx.execute(_ -> {
             AdminSessionPolicy policy = store.savePolicy(180, "tx-owner", t0);
             assertThat(store.readPolicy()).contains(policy);
             return policy;
@@ -270,7 +287,7 @@ class JdbcAdminSessionStoreTest {
         // 2. Fresh insert inside transaction when JDBC driver throws SQLFeatureNotSupportedException on releaseSavepoint
         jdbc.update("DELETE FROM admin_session_policy");
         JdbcAdminSessionStore unsupportedReleaseStore = new JdbcAdminSessionStore(jdbcClient, withUnsupportedSavepointRelease(jdbc), timestamps);
-        AdminSessionPolicy createdWithUnsupportedRelease = tx.execute(status -> unsupportedReleaseStore.savePolicy(300, "driver-compat", t0.plusSeconds(10)));
+        AdminSessionPolicy createdWithUnsupportedRelease = tx.execute(_ -> unsupportedReleaseStore.savePolicy(300, "driver-compat", t0.plusSeconds(10)));
         assertThat(createdWithUnsupportedRelease).isNotNull();
         assertThat(createdWithUnsupportedRelease.ttlMinutes()).isEqualTo(300);
         assertThat(store.readPolicy()).contains(createdWithUnsupportedRelease);
@@ -282,11 +299,92 @@ class JdbcAdminSessionStoreTest {
         assertThat(store.readPolicy()).contains(recoveredAutoCommit);
     }
 
+    private static JdbcOperations countingSavepoints(
+        JdbcOperations delegate,
+        java.util.concurrent.atomic.AtomicInteger created,
+        java.util.concurrent.atomic.AtomicInteger rolledBack,
+        java.util.concurrent.atomic.AtomicInteger released
+    ) {
+        java.util.concurrent.atomic.AtomicBoolean forceFirstUpdateZero = new java.util.concurrent.atomic.AtomicBoolean(true);
+        return (JdbcOperations) java.lang.reflect.Proxy.newProxyInstance(
+            JdbcOperations.class.getClassLoader(),
+            new Class<?>[] {JdbcOperations.class},
+            (_, method, args) -> {
+                if ("execute".equals(method.getName()) && args != null && args.length == 1 && args[0] instanceof ConnectionCallback<?> callback) {
+                    return delegate.execute((ConnectionCallback<Object>) conn ->
+                        callback.doInConnection(countingSavepointConnection(conn, created, rolledBack, released, forceFirstUpdateZero)));
+                }
+                try {
+                    return method.invoke(delegate, args);
+                } catch (java.lang.reflect.InvocationTargetException ex) {
+                    throw ex.getTargetException();
+                }
+            }
+        );
+    }
+
+    private static java.sql.Connection countingSavepointConnection(
+        java.sql.Connection delegate,
+        java.util.concurrent.atomic.AtomicInteger created,
+        java.util.concurrent.atomic.AtomicInteger rolledBack,
+        java.util.concurrent.atomic.AtomicInteger released,
+        java.util.concurrent.atomic.AtomicBoolean forceFirstUpdateZero
+    ) {
+        return (java.sql.Connection) java.lang.reflect.Proxy.newProxyInstance(
+            java.sql.Connection.class.getClassLoader(),
+            new Class<?>[] {java.sql.Connection.class},
+            (_, method, args) -> {
+                if ("prepareStatement".equals(method.getName())
+                    && args != null && args.length == 1 && args[0] instanceof String sql
+                    && sql.contains("UPDATE admin_session_policy")
+                    && forceFirstUpdateZero.compareAndSet(true, false)) {
+                    java.sql.PreparedStatement ps;
+                    try {
+                        ps = (java.sql.PreparedStatement) method.invoke(delegate, args);
+                    } catch (java.lang.reflect.InvocationTargetException ex) {
+                        throw ex.getTargetException();
+                    }
+                    return java.lang.reflect.Proxy.newProxyInstance(
+                        java.sql.PreparedStatement.class.getClassLoader(),
+                        new Class<?>[] {java.sql.PreparedStatement.class},
+                        (_, psMethod, psArgs) -> {
+                            if ("executeUpdate".equals(psMethod.getName())) {
+                                return 0;
+                            }
+                            try {
+                                return psMethod.invoke(ps, psArgs);
+                            } catch (java.lang.reflect.InvocationTargetException ex) {
+                                throw ex.getTargetException();
+                            }
+                        }
+                    );
+                }
+                switch (method.getName()) {
+                    case "setSavepoint" -> created.incrementAndGet();
+                    case "rollback" -> {
+                        if (args != null && args.length == 1 && args[0] instanceof java.sql.Savepoint) {
+                            rolledBack.incrementAndGet();
+                        }
+                    }
+                    case "releaseSavepoint" -> released.incrementAndGet();
+                    default -> {
+                        // Delegate unchanged.
+                    }
+                }
+                try {
+                    return method.invoke(delegate, args);
+                } catch (java.lang.reflect.InvocationTargetException ex) {
+                    throw ex.getTargetException();
+                }
+            }
+        );
+    }
+
     private static JdbcOperations withUnsupportedSavepointRelease(JdbcOperations delegate) {
         return (JdbcOperations) java.lang.reflect.Proxy.newProxyInstance(
             JdbcOperations.class.getClassLoader(),
             new Class<?>[] {JdbcOperations.class},
-            (proxy, method, args) -> {
+            (_, method, args) -> {
                 if ("execute".equals(method.getName()) && args != null && args.length == 1 && args[0] instanceof ConnectionCallback<?> callback) {
                     return delegate.execute((ConnectionCallback<Object>) conn -> callback.doInConnection(unsupportedSavepointReleaseConnection(conn)));
                 }
@@ -303,7 +401,7 @@ class JdbcAdminSessionStoreTest {
         return (java.sql.Connection) java.lang.reflect.Proxy.newProxyInstance(
             java.sql.Connection.class.getClassLoader(),
             new Class<?>[] {java.sql.Connection.class},
-            (proxy, method, args) -> {
+            (_, method, args) -> {
                 if ("releaseSavepoint".equals(method.getName())) {
                     throw new java.sql.SQLFeatureNotSupportedException("Simulated driver without releaseSavepoint");
                 }
@@ -316,6 +414,70 @@ class JdbcAdminSessionStoreTest {
         );
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1175")
+    @Test
+    @DisplayName("pruneExpired removes expired-only, revoked-only, and expired+revoked families exactly once while preserving live families and keeping revoked_at leading predicate in EXPLAIN")
+    void pruneExpiredCoversMutuallyExclusiveBranchesWithoutDoubleCounting() {
+        JdbcAdminSessionStore store = new JdbcAdminSessionStore(jdbcClient, jdbc, timestamps);
+        Instant t0 = Instant.parse("2026-12-03T00:00:00Z");
+        Instant past = t0.plusSeconds(60);
+        Instant cutoff = t0.plusSeconds(3600);
+        Instant future = t0.plusSeconds(7200);
+
+        String expiredOnly = UUID.randomUUID().toString();
+        String revokedOnly = UUID.randomUUID().toString();
+        String both = UUID.randomUUID().toString();
+        String expiredRecentlyRevoked = UUID.randomUUID().toString();
+        String live = UUID.randomUUID().toString();
+
+        store.insertFamily(new AdminSessionFamily(expiredOnly, "owner", "token", CFG, CSRF_1, "Chrome", CLIENT_HASH, t0, t0, t0, past, null, null));
+        store.insertToken(new AdminSessionToken("1".repeat(64), expiredOnly, t0, null));
+
+        store.insertFamily(new AdminSessionFamily(revokedOnly, "owner", "token", CFG, CSRF_1, "Chrome", CLIENT_HASH, t0, t0, t0, future, null, null));
+        store.revokeFamily(revokedOnly, past, AdminSessionRevocationReason.LOGOUT);
+        store.insertToken(new AdminSessionToken("2".repeat(64), revokedOnly, t0, null));
+
+        store.insertFamily(new AdminSessionFamily(both, "owner", "token", CFG, CSRF_1, "Chrome", CLIENT_HASH, t0, t0, t0, past, null, null));
+        store.revokeFamily(both, past, AdminSessionRevocationReason.REVOKED);
+        store.insertToken(new AdminSessionToken("3".repeat(64), both, t0, null));
+
+        // Expired (expires_at <= cutoff) AND recently revoked (revoked_at > cutoff): must match InMemoryAdminSessionStore
+        store.insertFamily(new AdminSessionFamily(expiredRecentlyRevoked, "owner", "token", CFG, CSRF_1, "Chrome", CLIENT_HASH, t0, t0, t0, past, null, null));
+        store.revokeFamily(expiredRecentlyRevoked, future, AdminSessionRevocationReason.EXPIRED);
+        store.insertToken(new AdminSessionToken("5".repeat(64), expiredRecentlyRevoked, t0, null));
+
+        store.insertFamily(new AdminSessionFamily(live, "owner", "token", CFG, CSRF_2, "Chrome", CLIENT_HASH, t0, t0, t0, future, null, null));
+        store.insertToken(new AdminSessionToken("4".repeat(64), live, t0, null));
+
+        // Seed 250 active live rows so EXPLAIN evaluates realistic high-selectivity plans rather than tiny-table scans.
+        for (int i = 0; i < 250; i++) {
+            String bulkId = UUID.randomUUID().toString();
+            store.insertFamily(new AdminSessionFamily(bulkId, "owner", "token", CFG, CSRF_2, "Chrome", CLIENT_HASH, t0, t0, t0, future, null, null));
+        }
+
+        org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate named =
+            new org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate(jdbc);
+        for (String sql : List.of(
+            JdbcAdminSessionStore.PRUNE_EXPIRED_FAMILIES_SQL,
+            JdbcAdminSessionStore.PRUNE_REVOKED_FAMILIES_SQL,
+            JdbcAdminSessionStore.PRUNE_EXPIRED_RECENTLY_REVOKED_FAMILIES_SQL
+        )) {
+            String plan = String.join("\n", named.queryForList("EXPLAIN " + sql, java.util.Map.of("cutoff", timestamps.write(cutoff)), String.class));
+            assertThat(plan).as("EXPLAIN for %s", sql)
+                .doesNotContain("tableScan")
+                .containsIgnoringCase("IX_ADMIN_SESS_FAM_REV_EXP");
+        }
+
+        assertThat(store.pruneExpired(cutoff)).isEqualTo(4);
+        assertThat(store.findFamily(expiredOnly)).isEmpty();
+        assertThat(store.findFamily(revokedOnly)).isEmpty();
+        assertThat(store.findFamily(both)).isEmpty();
+        assertThat(store.findFamily(expiredRecentlyRevoked)).isEmpty();
+        assertThat(store.findToken("5".repeat(64))).isEmpty();
+        assertThat(store.findFamily(live)).isPresent();
+        assertThat(store.findToken("4".repeat(64))).isPresent();
+    }
+
     private static final class SimulatedEmptyPolicyUpdateJdbcClient implements JdbcClient {
         private final JdbcClient delegate;
         private int updatePolicyCalls;
@@ -325,7 +487,7 @@ class JdbcAdminSessionStoreTest {
         }
 
         @Override
-        public StatementSpec sql(String sql) {
+        public @NonNull StatementSpec sql(@NonNull String sql) {
             StatementSpec inner = delegate.sql(sql);
             boolean firstPolicyUpdate = sql.contains("UPDATE admin_session_policy") && updatePolicyCalls++ == 0;
             if (!firstPolicyUpdate) {
@@ -342,8 +504,12 @@ class JdbcAdminSessionStoreTest {
                     if ("update".equals(method.getName())) {
                         return 0;
                     }
-                    Object res = method.invoke(inner, args);
-                    return res == inner ? proxy : res;
+                    try {
+                        Object res = method.invoke(inner, args);
+                        return res == inner ? proxy : res;
+                    } catch (java.lang.reflect.InvocationTargetException e) {
+                        throw e.getTargetException();
+                    }
                 }
             );
         }

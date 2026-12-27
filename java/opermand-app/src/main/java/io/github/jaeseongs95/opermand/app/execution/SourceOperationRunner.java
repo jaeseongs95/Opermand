@@ -5,7 +5,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.app.remote.ExecutionControl;
 import io.github.jaeseongs95.opermand.app.remote.ExecutionLimits;
@@ -44,7 +43,6 @@ import tools.jackson.databind.json.JsonMapper;
  * plan is absent (such as for a queued {@code SOURCE} operation after a restart) or its digest does not match, dispatch is refused before any remote
  * attempt with {@link DispatchReason#PRIVATE_PLAN} at {@link DispatchStage#SOURCE_PLAN}.
  */
-@Component
 public class SourceOperationRunner implements OperationRunner {
 
     private final RemoteCommandRun run;
@@ -105,14 +103,14 @@ public class SourceOperationRunner implements OperationRunner {
 
     private static PreparedCommand prepare(TargetPlatform platform, ResolvedTarget resolved, ConnectionProfile profile, SourceInput input, SourceText source,
                                            SourceArguments args, String executionTag) {
-        if (!(resolved.target().sourceRuntime() instanceof Setting.Given<SourceRuntime> runtime)) {
+        if (!(resolved.target().sourceRuntime() instanceof Setting.Given<SourceRuntime>(SourceRuntime runtime))) {
             throw new DispatchRefusedException(DispatchFailure.refused(DispatchReason.TARGET_CHANGED, DispatchStage.TARGET_GUARD));
         }
         try {
             WorkingDirectory workdir = input.cwd().value().isEmpty()
                 ? RemoteCommandRun.defaultWorkdirOf(platform.pathSyntax(), resolved, profile)
                 : RemoteCommandRun.parseWorkdir(platform.pathSyntax(), input.cwd().value());
-            return platform.prepareSource(source, args, workdir, runtime.value(), input.elevation(), executionTag);
+            return platform.prepareSource(source, args, workdir, runtime, input.elevation(), executionTag);
         } catch (PortalException | IllegalArgumentException e) {
             throw invalidCommand(e);
         }

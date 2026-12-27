@@ -1,123 +1,28 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { FakeElement as BaseFakeElement, installUnrefSetTimeout } from './helpers/fake-dom.mjs';
 
-const rawSetTimeout = globalThis.setTimeout;
-globalThis.setTimeout = (fn, ms, ...args) => {
-  const handle = rawSetTimeout(fn, ms, ...args);
-  if (typeof ms === 'number' && ms >= 1000) handle.unref?.();
-  return handle;
-};
+import { veridgerKind, veridgerCase } from '@jaeseongs95/veridger-test-adapter/veridger-sdk.js';
 
-class FakeElement {
-  constructor(tag) {
-    this.tagName = tag.toUpperCase();
-    this.children = [];
-    this.attributes = new Map();
-    this.dataset = {};
-    this.disabled = false;
-    this.isConnected = true;
-    this.listeners = new Map();
-    this.value = '';
-    this.textContent = '';
-    this.className = '';
-    this.type = '';
-    this.id = '';
-    this.focused = false;
-    this.focusCount = 0;
-    this.scrollCalls = [];
-  }
+veridgerKind('UI');
 
+installUnrefSetTimeout(test);
+
+class FakeElement extends BaseFakeElement {
   setAttribute(k, v) {
-    this.attributes.set(k, String(v));
-    if (k === 'id') this.id = String(v);
-    if (k === 'value') this.value = String(v);
-    if (k === 'type') this.type = String(v);
+    super.setAttribute(k, v);
+    if (k === 'disabled') this.disabled = true;
   }
-  getAttribute(k) { return this.attributes.get(k) ?? null; }
-  removeAttribute(k) { this.attributes.delete(k); }
-  addEventListener(type, fn) {
-    if (!this.listeners.has(type)) this.listeners.set(type, []);
-    this.listeners.get(type).push(fn);
-  }
-  async click() {
-    if (this.disabled) return;
-    for (const fn of this.listeners.get('click') || []) {
-      await fn({ preventDefault: () => {} });
-    }
-  }
-  async dispatch(type, ev = {}) {
-    for (const fn of this.listeners.get(type) || []) {
-      await fn({ preventDefault: () => {}, ...ev });
-    }
+  removeAttribute(k) {
+    super.removeAttribute(k);
+    if (k === 'disabled') this.disabled = false;
   }
   focus() {
-    this.focused = true;
-    this.focusCount += 1;
+    super.focus();
     if (globalThis.document) {
-      globalThis.document.activeElement = this;
+      const activeDoc = /** @type {any} */ (globalThis.document);
+      activeDoc.activeElement = this;
     }
-  }
-  scrollIntoView(opts) { this.scrollCalls.push(opts ?? {}); }
-  remove() { this.isConnected = false; }
-  append(...nodes) { this.children.push(...nodes); }
-  matchesSelector(selector) {
-    const attrMatch = selector.match(/^([a-z0-9-]*)\[([^=\]]+)(?:="([^"]*)")?\]$/i);
-    if (attrMatch) {
-      const [, tag, attr, val] = attrMatch;
-      if (tag && this.tagName !== tag.toUpperCase()) return false;
-      const actual = this.getAttribute(attr);
-      return val === undefined ? actual !== null : actual === val;
-    }
-    const parts = selector.split('.');
-    const tag = parts[0];
-    const classes = parts.slice(1).filter(Boolean);
-    if (tag && this.tagName !== tag.toUpperCase()) return false;
-    const myClasses = String(this.className || '').split(/\s+/).filter(Boolean);
-    return classes.every((c) => myClasses.includes(c));
-  }
-
-  querySelector(selector) {
-    for (const child of this.children) {
-      if (!(child instanceof FakeElement)) continue;
-      if (child.matchesSelector(selector)) return child;
-      const nested = child.querySelector(selector);
-      if (nested) return nested;
-    }
-    return null;
-  }
-
-  querySelectorAll(selector) {
-    const out = [];
-    for (const child of this.children) {
-      if (!(child instanceof FakeElement)) continue;
-      if (child.matchesSelector(selector)) out.push(child);
-      out.push(...child.querySelectorAll(selector));
-    }
-    return out;
-  }
-
-  replaceChildren(...nodes) { this.children = [...nodes]; }
-  queryAll(pred) {
-    const out = [];
-    const walk = node => {
-      if (!(node instanceof FakeElement)) return;
-      if (pred(node)) out.push(node);
-      for (const ch of node.children) walk(ch);
-    };
-    walk(this);
-    return out;
-  }
-  allText() {
-    const parts = [];
-    const walk = node => {
-      if (!node) return;
-      if (node.textContent) parts.push(node.textContent);
-      if (Array.isArray(node.children)) {
-        for (const ch of node.children) walk(ch);
-      }
-    };
-    walk(this);
-    return parts.join(' ');
   }
 }
 
@@ -202,7 +107,7 @@ function basePolicy(adminOAuthEnabled = true) {
   };
 }
 
-test('renderOAuthView preserves one-time client_secret across reload and allows multi-URI text input', async () => {
+test('renderOAuthView preserves one-time client_secret across reload and allows multi-URI text input', veridgerCase('SSH_PORTAL-TC-UI-0179', async () => {
   toastRegion.replaceChildren();
   setCsrfToken('oauth-csrf-1');
   let clients = [];
@@ -260,9 +165,9 @@ test('renderOAuthView preserves one-time client_secret across reload and allows 
   assert.match(fullText, /oc_new_1/, 'newly created client must appear in reloaded table');
 
   cleanupFn?.();
-});
+}));
 
-test('renderOAuthView mutually locks approve/deny buttons during consent submission and awaits step-up prompt', async () => {
+test('renderOAuthView mutually locks approve/deny buttons during consent submission and awaits step-up prompt', veridgerCase('SSH_PORTAL-TC-UI-0180', async () => {
   toastRegion.replaceChildren();
   setCsrfToken('oauth-csrf-2');
   let resolveConsentPost = null;
@@ -289,9 +194,8 @@ test('renderOAuthView mutually locks approve/deny buttons during consent submiss
         expiresAt: '2026-12-09T01:00:00Z',
       });
     }
-    if (url === '/api/oauth/clients' && method === 'GET') return jsonResponse({ clients: [] });
-    if (url === '/api/oauth/connections' && method === 'GET') return jsonResponse({ connections: [] });
-    if (url === '/api/oauth/keys' && method === 'GET') return jsonResponse({ keys: [] });
+    const common = commonOAuthGetResponse(url, method);
+    if (common) return common;
     if (url === '/api/oauth/consent/current' && method === 'POST') {
       consentCalls += 1;
       return await new Promise(resolve => { resolveConsentPost = resolve; });
@@ -325,9 +229,9 @@ test('renderOAuthView mutually locks approve/deny buttons during consent submiss
   assert.equal(denyBtn.disabled, false);
 
   cleanupFn?.();
-});
+}));
 
-test('renderOAuthView sends consentId, labels DCR name as unverified, names host on approve, and reloads on 409 OAUTH_CONSENT_CHANGED', async () => {
+test('renderOAuthView sends consentId, labels DCR name as unverified, names host on approve, and reloads on 409 OAUTH_CONSENT_CHANGED', veridgerCase('SSH_PORTAL-TC-UI-0181', async () => {
   toastRegion.replaceChildren();
   setCsrfToken('oauth-csrf-consent-id');
   const postedBodies = [];
@@ -354,9 +258,8 @@ test('renderOAuthView sends consentId, labels DCR name as unverified, names host
         expiresAt: '2026-12-09T01:00:00Z',
       });
     }
-    if (url === '/api/oauth/clients' && method === 'GET') return jsonResponse({ clients: [] });
-    if (url === '/api/oauth/connections' && method === 'GET') return jsonResponse({ connections: [] });
-    if (url === '/api/oauth/keys' && method === 'GET') return jsonResponse({ keys: [] });
+    const common = commonOAuthGetResponse(url, method);
+    if (common) return common;
     if (url === '/api/oauth/consent/current' && method === 'POST') {
       postedBodies.push(JSON.parse(opts.body));
       return jsonResponse({ code: 'OAUTH_CONSENT_CHANGED', detail: 'changed' }, 409);
@@ -384,9 +287,9 @@ test('renderOAuthView sends consentId, labels DCR name as unverified, names host
   assert.ok(toastRegion.children.some(n => String(n.className).includes('warn')), 'a warning toast must explain the change');
 
   cleanupFn?.();
-});
+}));
 
-test('renderOAuthView renders disabled notice when adminOAuthEnabled is false', async () => {
+test('renderOAuthView renders disabled notice when adminOAuthEnabled is false', veridgerCase('SSH_PORTAL-TC-UI-0182', async () => {
   toastRegion.replaceChildren();
   setCsrfToken('oauth-csrf-3');
   let fetchedClients = false;
@@ -404,9 +307,9 @@ test('renderOAuthView renders disabled notice when adminOAuthEnabled is false', 
   const root = new FakeElement('div');
   await renderOAuthView(root, {});
   assert.equal(fetchedClients, false, 'should not fetch clients when admin OAuth is disabled');
-});
+}));
 
-test('renderOAuthView step-up reauth automatically retries consent POST without lock deadlock', async () => {
+test('renderOAuthView step-up reauth automatically retries consent POST without lock deadlock', veridgerCase('SSH_PORTAL-TC-UI-0183', async () => {
   toastRegion.replaceChildren();
   setCsrfToken('oauth-csrf-4');
   let consentPostCount = 0;
@@ -433,9 +336,8 @@ test('renderOAuthView step-up reauth automatically retries consent POST without 
         expiresAt: '2026-12-09T01:00:00Z',
       });
     }
-    if (url === '/api/oauth/clients' && method === 'GET') return jsonResponse({ clients: [] });
-    if (url === '/api/oauth/connections' && method === 'GET') return jsonResponse({ connections: [] });
-    if (url === '/api/oauth/keys' && method === 'GET') return jsonResponse({ keys: [] });
+    const common = commonOAuthGetResponse(url, method);
+    if (common) return common;
     if (url === '/api/session' && method === 'GET') return jsonResponse({ authenticated: true, mode: 'token' });
     if (url === '/api/session/reauth' && method === 'POST') {
       reauthCount += 1;
@@ -477,9 +379,9 @@ test('renderOAuthView step-up reauth automatically retries consent POST without 
   assert.equal(assignedUrl, 'http://127.0.0.1:4567/cb?code=after_stepup');
 
   cleanupFn?.();
-});
+}));
 
-test('renderOAuthView follows dom.js contracts for createEmptyState, makeCopyButton, closePanel, and makeStatusPill', async () => {
+test('renderOAuthView follows dom.js contracts for createEmptyState, makeCopyButton, closePanel, and makeStatusPill', veridgerCase('SSH_PORTAL-TC-UI-0184', async () => {
   toastRegion.replaceChildren();
   setCsrfToken('oauth-csrf-5');
 
@@ -548,9 +450,9 @@ test('renderOAuthView follows dom.js contracts for createEmptyState, makeCopyBut
   // Clicking Close must clear the one-time secret banner from DOM
   await secretBtns[1].click();
   assert.equal(secretSlot.children.length, 0, 'dismissing secret banner must clear secretSlot');
-});
+}));
 
-test('renderOAuthView places consent card before status card when pending, and status card first when idle', async () => {
+test('renderOAuthView places consent card before status card when pending, and status card first when idle', veridgerCase('SSH_PORTAL-TC-UI-0185', async () => {
   const runCase = async (pending) => {
     const prevFetch = globalThis.fetch;
     globalThis.fetch = async (url) => {
@@ -572,7 +474,7 @@ test('renderOAuthView places consent card before status card when pending, and s
     try {
       const root = document.createElement('div');
       await renderOAuthView(root, { registerCleanup: () => {}, isStale: () => false });
-      const contentSlot = root.children[1];
+      const contentSlot = /** @type {any} */ (root.children[1]);
       return {
         sectionOrder: contentSlot.children
           .map((c) => c.getAttribute('data-oauth-section'))
@@ -600,9 +502,9 @@ test('renderOAuthView places consent card before status card when pending, and s
   assert.equal(withoutConsent.tablistIndex, 0);
   assert.equal(withoutConsent.hasConsentKv, false);
   assert.equal(withoutConsent.hasStatusCard, true);
-});
+}));
 
-test('renderOAuthView enforces policy TTL invariant, saves policy, revokes client/connection, rotates/force-retires keys, and handles consent deny without redirectUrl', async () => {
+test('renderOAuthView enforces policy TTL invariant, saves policy, revokes client/connection, rotates/force-retires keys, and handles consent deny without redirectUrl', veridgerCase('SSH_PORTAL-TC-UI-0186', async () => {
   toastRegion.replaceChildren();
   setCsrfToken('oauth-csrf-6');
   const calls = [];
@@ -780,9 +682,9 @@ test('renderOAuthView enforces policy TTL invariant, saves policy, revokes clien
   }
   assert.ok(toastRegion.children.some(n => String(n.className).includes('toast success')), 'OAuth success toasts must use .toast.success');
   assert.equal(toastRegion.children.some(n => String(n.className).split(/\s+/).includes('ok')), false, 'OAuth toasts must never emit unstyled .toast.ok');
-});
+}));
 
-test('renderOAuthView surfaces initial load failure and action failure cleanly and falls back when consent probe rejects', async () => {
+test('renderOAuthView surfaces initial load failure and action failure cleanly and falls back when consent probe rejects', veridgerCase('SSH_PORTAL-TC-UI-0187', async () => {
   toastRegion.replaceChildren();
   setCsrfToken('oauth-csrf-7');
 
@@ -821,9 +723,9 @@ test('renderOAuthView surfaces initial load failure and action failure cleanly a
   await revokeBtn.click();
   await flush();
   assert.match(rootActionFail.children[0].allText(), /Client already removed/);
-});
+}));
 
-test('renderOAuthView control card switches mode, locks URLs while on, needs a reason for revoke-all, and maps refusals', async () => {
+test('renderOAuthView control card switches mode, locks URLs while on, needs a reason for revoke-all, and maps refusals', veridgerCase('SSH_PORTAL-TC-UI-0188', async () => {
   toastRegion.replaceChildren();
   setCsrfToken('oauth-csrf-control');
   let control = baseControl('ON');
@@ -907,8 +809,22 @@ test('renderOAuthView control card switches mode, locks URLs while on, needs a r
   const forcedOn = forcedCard.queryAll(n => n.getAttribute('data-oauth-control-action') === 'mode-ON')[0];
   assert.notEqual(forcedOn.getAttribute('disabled'), null, 'force-off disables turning on');
   assert.match(forcedCard.allText(), /forced off/);
-});
+}));
 
+function commonOAuthGetResponse(url, method, { control = null, policy = null, consent = null } = {}) {
+  if (method !== 'GET') return null;
+  if (url === '/api/oauth/control' && control) return jsonResponse(control);
+  if (url === '/api/oauth/policy' && policy) return jsonResponse(policy);
+  if (url === '/api/oauth/consent/current' && consent) return jsonResponse(consent);
+  if (url === '/api/oauth/clients') return jsonResponse({ clients: [] });
+  if (url === '/api/oauth/connections') return jsonResponse({ connections: [] });
+  if (url === '/api/oauth/keys') return jsonResponse({ keys: [] });
+  return null;
+}
+
+/**
+ * @param {{ adminOAuthEnabled?: boolean, onControl?: (() => void) | null }} [options]
+ */
 function tabFetch({ adminOAuthEnabled = true, onControl = null } = {}) {
   return async (url, init = {}) => {
     if (url === '/api/oauth/control' && (init.method || 'GET') === 'GET') {
@@ -936,7 +852,7 @@ function tabState(root) {
   };
 }
 
-test('renderOAuthView groups OAuth sections into pill tabs that reuse the shared tab styles', async () => {
+test('renderOAuthView groups OAuth sections into pill tabs that reuse the shared tab styles', veridgerCase('SSH_PORTAL-TC-UI-0189', async () => {
   const prevFetch = globalThis.fetch;
   globalThis.fetch = tabFetch();
   try {
@@ -965,9 +881,9 @@ test('renderOAuthView groups OAuth sections into pill tabs that reuse the shared
   } finally {
     globalThis.fetch = prevFetch;
   }
-});
+}));
 
-test('renderOAuthView opens the tab named by initialTab and ignores unknown names', async () => {
+test('renderOAuthView opens the tab named by initialTab and ignores unknown names', veridgerCase('SSH_PORTAL-TC-UI-0190', async () => {
   const prevFetch = globalThis.fetch;
   globalThis.fetch = tabFetch();
   try {
@@ -981,9 +897,9 @@ test('renderOAuthView opens the tab named by initialTab and ignores unknown name
   } finally {
     globalThis.fetch = prevFetch;
   }
-});
+}));
 
-test('renderOAuthView moves between OAuth tabs with arrow, Home and End keys and focuses the selected tab', async () => {
+test('renderOAuthView moves between OAuth tabs with arrow, Home and End keys and focuses the selected tab', veridgerCase('SSH_PORTAL-TC-UI-0191', async () => {
   const prevFetch = globalThis.fetch;
   globalThis.fetch = tabFetch();
   globalThis.document.activeElement = null;
@@ -1020,9 +936,9 @@ test('renderOAuthView moves between OAuth tabs with arrow, Home and End keys and
   } finally {
     globalThis.fetch = prevFetch;
   }
-});
+}));
 
-test('renderOAuthView keeps the open tab after an action reloads the page data', async () => {
+test('renderOAuthView keeps the open tab after an action reloads the page data', veridgerCase('SSH_PORTAL-TC-UI-0192', async () => {
   const prevFetch = globalThis.fetch;
   let controlLoads = 0;
   globalThis.fetch = tabFetch({ onControl: () => { controlLoads += 1; } });
@@ -1040,9 +956,9 @@ test('renderOAuthView keeps the open tab after an action reloads the page data',
   } finally {
     globalThis.fetch = prevFetch;
   }
-});
+}));
 
-test('renderOAuthView shows only control and policy tabs, with the notice above them, when admin OAuth is off', async () => {
+test('renderOAuthView shows only control and policy tabs, with the notice above them, when admin OAuth is off', veridgerCase('SSH_PORTAL-TC-UI-0193', async () => {
   const prevFetch = globalThis.fetch;
   globalThis.fetch = tabFetch({ adminOAuthEnabled: false });
   try {
@@ -1058,9 +974,9 @@ test('renderOAuthView shows only control and policy tabs, with the notice above 
   } finally {
     globalThis.fetch = prevFetch;
   }
-});
+}));
 
-test('renderOAuthView covers capacity cleanup actions, control notices, unmapped control errors, and memory-only saves', async () => {
+test('renderOAuthView covers capacity cleanup actions, control notices, unmapped control errors, and memory-only saves', veridgerCase('SSH_PORTAL-TC-UI-0194', async () => {
   toastRegion.replaceChildren();
   setCsrfToken('oauth-csrf-cap');
   const calls = [];
@@ -1087,9 +1003,8 @@ test('renderOAuthView covers capacity cleanup actions, control notices, unmapped
     if (url === '/api/oauth/control' && method === 'GET') return jsonResponse(controlState);
     if (url === '/api/oauth/policy' && method === 'GET') return jsonResponse(basePolicy(true));
     if (url === '/api/oauth/consent/current' && method === 'GET') return jsonResponse({ pending: false });
-    if (url === '/api/oauth/clients' && method === 'GET') return jsonResponse({ clients: [] });
-    if (url === '/api/oauth/connections' && method === 'GET') return jsonResponse({ connections: [] });
-    if (url === '/api/oauth/keys' && method === 'GET') return jsonResponse({ keys: [] });
+    const common = commonOAuthGetResponse(url, method);
+    if (common) return common;
     if (url === '/api/oauth/control/pending-consents/clear' && method === 'POST') {
       if (failPendingClear) return jsonResponse({ code: 'INTERNAL_ERROR', message: 'unexpected backend error' }, 500);
       controlState = { ...controlState, capacity: { ...controlState.capacity, pendingConsents: 0 } };
@@ -1150,4 +1065,132 @@ test('renderOAuthView covers capacity cleanup actions, control notices, unmapped
   await offBtn.click();
   await flush();
   assert.ok(calls.includes('PUT /api/oauth/control/mode'));
-});
+}));
+
+test('renderOAuthView preserves disabled mode buttons after error, resists prototype error codes, and surfaces consent fetch failures', veridgerCase('SSH_PORTAL-TC-UI-0195', async () => {
+  toastRegion.replaceChildren();
+  setCsrfToken('oauth-csrf-preserve');
+  const origWarn = console.warn;
+  const warned = [];
+  console.warn = (...args) => warned.push(args);
+  try {
+    globalThis.fetch = async (url, opts = {}) => {
+      const method = opts.method || 'GET';
+      if (url === '/api/oauth/control' && method === 'GET') {
+        return jsonResponse({ ...baseControl('MIXED'), forceOff: true });
+      }
+      if (url === '/api/oauth/policy' && method === 'GET') return jsonResponse(basePolicy(true));
+      if (url === '/api/oauth/consent/current' && method === 'GET') {
+        return jsonResponse({ code: 'CONSENT_STORE_DOWN', detail: 'Consent store unreachable' }, 500);
+      }
+      if (url === '/api/oauth/clients' && method === 'GET') return jsonResponse({ clients: [] });
+      if (url === '/api/oauth/connections' && method === 'GET') return jsonResponse({ connections: [] });
+      if (url === '/api/oauth/keys' && method === 'GET') return jsonResponse({ keys: [] });
+      if (url === '/api/oauth/control/mode' && method === 'PUT') {
+        return jsonResponse({ code: 'toString', detail: 'forced failure' }, 500);
+      }
+      throw new Error(`Unexpected fetch: ${method} ${url}`);
+    };
+
+    const root = new FakeElement('div');
+    await renderOAuthView(root, {});
+
+    // Consent load error must log warning and surface an error alert card above the tabs
+    assert.ok(warned.some(w => String(w[0]).includes('pending OAuth consent')));
+    const consentErrSection = root.querySelector('section[data-oauth-section="consent-error"]');
+    assert.ok(consentErrSection, 'Expected visible consent error section on /api/oauth/consent/current 500');
+    assert.match(consentErrSection.allText(), /Consent store unreachable/);
+
+    // forceOff=true, mode=MIXED -> ON and PAUSED start disabled, OFF is enabled
+    const card = root.querySelector('section[data-oauth-section="control"]');
+    const onBtn = card.queryAll(n => n.getAttribute('data-oauth-control-action') === 'mode-ON')[0];
+    const pausedBtn = card.queryAll(n => n.getAttribute('data-oauth-control-action') === 'mode-PAUSED')[0];
+    const offBtn = card.queryAll(n => n.getAttribute('data-oauth-control-action') === 'mode-OFF')[0];
+    assert.equal(onBtn.disabled, true);
+    assert.equal(pausedBtn.disabled, true);
+    assert.equal(offBtn.disabled, false);
+
+    // Clicking OFF when backend fails with code='toString' must NOT crash and MUST keep ON/PAUSED disabled
+    await offBtn.click();
+    await flush();
+    assert.equal(onBtn.disabled, true, 'ON button must remain disabled when forceOff=true after OFF error');
+    assert.equal(pausedBtn.disabled, true, 'PAUSED button must remain disabled when forceOff=true after OFF error');
+    assert.equal(offBtn.disabled, false, 'OFF button should re-enable after its own failed click');
+    assert.match(root.children[0].allText(), /forced failure/);
+  } finally {
+    console.warn = origWarn;
+  }
+}));
+
+test('renderOAuthView mode switch step-up Verify & Retry succeeds even when current mode button is disabled', veridgerCase('SSH_PORTAL-TC-UI-0196', async () => {
+  toastRegion.replaceChildren();
+  setCsrfToken('oauth-csrf-mode-stepup');
+  let control = baseControl('ON');
+  let modePutCalls = 0;
+  let reauthCalls = 0;
+  let failReauthOnce = true;
+
+  globalThis.fetch = async (url, opts = {}) => {
+    const method = opts.method || 'GET';
+    if (url === '/api/oauth/control' && method === 'GET') return jsonResponse(control);
+    if (url === '/api/oauth/policy' && method === 'GET') return jsonResponse(basePolicy(true));
+    if (url === '/api/oauth/consent/current' && method === 'GET') return jsonResponse({ pending: false });
+    const common = commonOAuthGetResponse(url, method);
+    if (common) return common;
+    if (url === '/api/session' && method === 'GET') return jsonResponse({ authenticated: true, mode: 'token' });
+    if (url === '/api/session/reauth' && method === 'POST') {
+      reauthCalls += 1;
+      if (failReauthOnce) {
+        failReauthOnce = false;
+        return jsonResponse({ code: 'INVALID_TOKEN', message: 'Invalid token' }, 403);
+      }
+      return jsonResponse({ authenticated: true, mode: 'token' });
+    }
+    if (url === '/api/oauth/control/mode' && method === 'PUT') {
+      modePutCalls += 1;
+      if (modePutCalls === 1) {
+        return jsonResponse({ code: 'OWNER_REAUTH_REQUIRED', message: 'Step-up required' }, 403);
+      }
+      const mode = JSON.parse(opts.body).mode;
+      control = baseControl(mode);
+      return jsonResponse({ control, changed: true, persistedToEnv: true });
+    }
+    throw new Error(`Unexpected fetch: ${method} ${url}`);
+  };
+
+  const root = new FakeElement('div');
+  await renderOAuthView(root, { session: { authenticated: true, mode: 'token' } });
+
+  const card = () => root.querySelector('section[data-oauth-section="control"]');
+  const modeOnBtn = card().queryAll(n => n.getAttribute('data-oauth-control-action') === 'mode-ON')[0];
+  const modePausedBtn = card().queryAll(n => n.getAttribute('data-oauth-control-action') === 'mode-PAUSED')[0];
+  assert.equal(modeOnBtn.disabled, true, 'current mode button must start disabled');
+  assert.equal(modePausedBtn.disabled, false);
+
+  await modePausedBtn.click();
+  await flush();
+  await flush();
+
+  const tokenInput = root.queryAll(n => n.tagName === 'INPUT' && n.type === 'password')[0];
+  const verifyBtn = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Verify & Retry')[0];
+  assert.ok(tokenInput && verifyBtn, 'step-up prompt must be rendered');
+
+  // First verify fails -> mode-ON must remain disabled, mode-PAUSED remains enabled
+  tokenInput.value = 'wrong-token';
+  await verifyBtn.click();
+  await flush();
+  await flush();
+  assert.equal(reauthCalls, 1);
+  assert.equal(modePutCalls, 1);
+  assert.equal(modeOnBtn.disabled, true, 'mode-ON must stay disabled after failed step-up');
+  assert.equal(modePausedBtn.disabled, false);
+
+  // Second verify succeeds -> retries PUT /api/oauth/control/mode and switches to PAUSED
+  tokenInput.value = 'good-token';
+  await verifyBtn.click();
+  await flush();
+  await flush();
+  assert.equal(reauthCalls, 2);
+  assert.equal(modePutCalls, 2);
+  assert.equal(control.mode, 'PAUSED');
+}));

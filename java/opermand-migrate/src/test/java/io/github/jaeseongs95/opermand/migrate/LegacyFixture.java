@@ -16,7 +16,7 @@ import java.util.List;
  * {@code maintenance-state.mjs}, {@code runtime-capacity-state.mjs}, {@code command-output.mjs}) and rows in the shape 2.4.2 wrote. The test decides every value; nothing is
  * computed by the code under test.
  */
-final class LegacyFixture {
+record LegacyFixture(Path folder) {
 
     private static final String OPERATIONS_DDL = """
         CREATE TABLE operation_schema (version INTEGER NOT NULL);
@@ -40,10 +40,7 @@ final class LegacyFixture {
         CREATE TABLE requests (id TEXT PRIMARY KEY, request_key TEXT UNIQUE NOT NULL, digest TEXT NOT NULL, body TEXT NOT NULL, remote_status TEXT);
         """;
 
-    private final Path folder;
-
-    LegacyFixture(Path folder) {
-        this.folder = folder;
+    LegacyFixture {
         try {
             Files.createDirectories(folder);
         } catch (IOException e) {
@@ -51,18 +48,14 @@ final class LegacyFixture {
         }
     }
 
-    Path folder() {
-        return folder;
-    }
-
     /** {@code operations.sqlite} with the jobs as rows of the formal journal. */
     LegacyFixture operations(List<LegacyJob> jobs) {
         try (Connection connection = open("operations.sqlite")) {
             execute(connection, OPERATIONS_DDL);
             connection.setAutoCommit(false);
-            for (LegacyJob job : jobs) {
-                try (PreparedStatement insert = connection.prepareStatement(
-                    "INSERT INTO operations (id, request_key, digest, contract, version, state, target_id, target_revision, body) VALUES (?,?,?,?,?,?,?,?,?)")) {
+            try (PreparedStatement insert = connection.prepareStatement(
+                "INSERT INTO operations (id, request_key, digest, contract, version, state, target_id, target_revision, body) VALUES (?,?,?,?,?,?,?,?,?)")) {
+                for (LegacyJob job : jobs) {
                     insert.setString(1, job.id());
                     insert.setString(2, job.requestKey());
                     insert.setString(3, "d".repeat(64));
@@ -72,8 +65,9 @@ final class LegacyFixture {
                     insert.setString(7, job.targetId());
                     insert.setString(8, job.targetRevision());
                     insert.setString(9, job.operationBody());
-                    insert.executeUpdate();
+                    insert.addBatch();
                 }
+                insert.executeBatch();
             }
             connection.commit();
         } catch (SQLException e) {
@@ -86,7 +80,7 @@ final class LegacyFixture {
     LegacyFixture commandJournal(List<LegacyJob> jobs) {
         try (Connection connection = open("command-automation.sqlite")) {
             execute(connection, COMMAND_JOURNAL_DDL);
-            insertRequests(connection, jobs, true);
+            insertRequests(connection, jobs);
         } catch (SQLException e) {
             throw new IllegalStateException(e);
         }
@@ -97,7 +91,7 @@ final class LegacyFixture {
     LegacyFixture agentCliJournal(List<LegacyJob> jobs) {
         try (Connection connection = open("agent-cli.sqlite")) {
             execute(connection, AGENT_CLI_DDL);
-            insertRequests(connection, jobs, true);
+            insertRequests(connection, jobs);
         } catch (SQLException e) {
             throw new IllegalStateException(e);
         }
@@ -119,9 +113,9 @@ final class LegacyFixture {
         }
         try {
             Files.createDirectories(folder.resolve("command-outputs"));
-            Files.write(folder.resolve("command-outputs").resolve("a".repeat(48) + ".out"), "output".getBytes(StandardCharsets.UTF_8));
+            Files.writeString(folder.resolve("command-outputs").resolve("a".repeat(48) + ".out"), "output", StandardCharsets.UTF_8);
             Files.write(folder.resolve("b".repeat(48) + ".part"), new byte[] {1, 2, 3});
-            Files.write(folder.resolve("surprise.txt"), "unknown".getBytes(StandardCharsets.UTF_8));
+            Files.writeString(folder.resolve("surprise.txt"), "unknown", StandardCharsets.UTF_8);
         } catch (IOException e) {
             throw new IllegalStateException(e);
         }
@@ -129,8 +123,8 @@ final class LegacyFixture {
     }
 
     /** A request journal row whose body bytes are given as they are (for a body that is not well-formed UTF-8). */
-    LegacyFixture rawRequestRow(String file, String id, byte[] body) {
-        try (Connection connection = open(file)) {
+    LegacyFixture rawRequestRow(String id, byte[] body) {
+        try (Connection connection = open("agent-cli.sqlite")) {
             execute(connection, AGENT_CLI_DDL);
             try (PreparedStatement insert = connection.prepareStatement("INSERT INTO requests (id, request_key, digest, body) VALUES (?,?,?,?)")) {
                 insert.setString(1, id);
@@ -145,15 +139,24 @@ final class LegacyFixture {
         return this;
     }
 
-    private void insertRequests(Connection connection, List<LegacyJob> jobs, boolean withKey) throws SQLException {
-        for (LegacyJob job : jobs) {
-            try (PreparedStatement insert = connection.prepareStatement("INSERT INTO requests (id, request_key, digest, body) VALUES (?,?,?,?)")) {
+    private void insertRequests(Connection connection, List<LegacyJob> jobs) throws SQLException {
+        boolean priorAutoCommit = connection.getAutoCommit();
+        connection.setAutoCommit(false);
+        try (PreparedStatement insert = connection.prepareStatement("INSERT INTO requests (id, request_key, digest, body) VALUES (?,?,?,?)")) {
+            for (LegacyJob job : jobs) {
                 insert.setString(1, job.id());
-                insert.setString(2, withKey ? job.explicitKey() : null);
+                insert.setString(2, job.explicitKey());
                 insert.setString(3, "d".repeat(64));
                 insert.setString(4, job.journalBody());
-                insert.executeUpdate();
+                insert.addBatch();
             }
+            insert.executeBatch();
+            connection.commit();
+        } catch (SQLException ex) {
+            connection.rollback();
+            throw ex;
+        } finally {
+            connection.setAutoCommit(priorAutoCommit);
         }
     }
 

@@ -48,10 +48,6 @@ final class TestSessions implements SessionSource, AutoCloseable {
         return discards.get();
     }
 
-    int openAccepts() {
-        return openAccepts.get();
-    }
-
     int openRejections() {
         return openRejections.get();
     }

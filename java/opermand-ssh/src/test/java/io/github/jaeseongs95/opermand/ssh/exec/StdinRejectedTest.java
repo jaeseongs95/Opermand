@@ -27,12 +27,15 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.springframework.core.task.TaskExecutor;
 import org.springframework.util.unit.DataSize;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
- * An executor that refuses to run the writer of the standard input: the input is never written, so a command that waits for it waits for ever,
+ * An executor that refuses to run the writer of the standard input: the input is never written, so a command that waits for it waits forever,
  * and the run used to go on as if the input had been delivered. The real {@link MinaRemoteExecutor} over the MINA test server; the task executor of the command executor
  * accepts the two readers of the output and refuses the third task, the writer of the input.
  */
+@VeridgerKind("INT")
 @Timeout(120)
 class StdinRejectedTest {
 
@@ -54,22 +57,23 @@ class StdinRejectedTest {
         }
     }
 
-    /** Accepts {@code accepted} tasks and refuses every later one, as an executor does that is shut down or full. */
-    private static TaskExecutor refusingAfter(TaskExecutor real, int accepted) {
+    /** Accepts 2 tasks and refuses every later one, as an executor does that is shut down or full. */
+    private static TaskExecutor refusingAfterTwo(TaskExecutor real) {
         AtomicInteger count = new AtomicInteger();
         return task -> {
-            if (count.incrementAndGet() > accepted) {
+            if (count.incrementAndGet() > 2) {
                 throw new RejectedExecutionException("injected: the executor is full");
             }
             real.execute(task);
         };
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0813")
     @Test
     @DisplayName("an executor that refuses the writer of the standard input stops the run as INPUT_FAILED with the end of the command unknown; it is not a run whose input was delivered")
     void aRefusedInputWriterStopsTheRun() throws Exception {
         server = EmbeddedSshServer.builder().password(USER, PASSWORD).script("wait-for-input", ScriptedCommand.hangs()).start();
-        adapter = AdapterFixture.start(AdapterFixture.defaultSettings(), real -> refusingAfter(real, 2));
+        adapter = AdapterFixture.start(AdapterFixture.defaultSettings(), StdinRejectedTest::refusingAfterTwo);
         adapter.profiles().put(ALIAS, AdapterFixture.profileFor(server, USER));
         adapter.credentials().password(ALIAS, PASSWORD);
         PreparedCommand command = new PreparedCommand("wait-for-input", new StdinBytes("input".getBytes(java.nio.charset.StandardCharsets.UTF_8)), CommandKind.SOURCE);

@@ -54,6 +54,7 @@ public class DeviceTokenAdminController {
 
     @PostMapping("/api/devices")
     public ResponseEntity<IssuedDeviceResponse> issueDevice(HttpServletRequest request, Authentication authentication) {
+        helper.requireNoQueryString(request, RequestErrorCode.INVALID_OPERATION_INPUT.name());
         helper.requireStepUp(request, authentication);
         helper.requireContentTypeAndEncoding(request, "application/json", false, AdminApiErrorCode.JSON_REQUIRED.wireCode());
         JsonNode body = helper.readJsonObject(
@@ -62,6 +63,7 @@ public class DeviceTokenAdminController {
             OperationErrorCode.OPERATION_TOO_LARGE.name(),
             AdminApiErrorCode.INVALID_JSON.wireCode()
         );
+        helper.reverifyPrincipal(request, authentication, AdminApiErrorCode.OWNER_REAUTH_REQUIRED.wireCode());
         helper.requireExactOrAllowedKeys(body, Set.of("name"), Set.of(), RequestErrorCode.INVALID_OPERATION_INPUT.name());
         JsonNode nameNode = body.get("name");
         if (nameNode == null || !nameNode.isString() || nameNode.asString().isBlank()) {
@@ -85,6 +87,7 @@ public class DeviceTokenAdminController {
 
     @PostMapping("/api/devices/{id:[A-Za-z0-9_-]{22}}/revoke")
     public RevokedDeviceResponse revokeDevice(HttpServletRequest request, @PathVariable("id") String id, Authentication authentication) {
+        helper.requireNoQueryString(request, RequestErrorCode.INVALID_OPERATION_INPUT.name());
         helper.requireStepUp(request, authentication);
         String actor = helper.requirePrincipal(authentication).getName();
         DeviceTokenRevocationResult result = deviceTokens.revoke(new DeviceTokenId(id), actor);

@@ -8,9 +8,13 @@ import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 import io.github.jaeseongs95.opermand.domain.id.OwnerId;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
+@VeridgerKind("SEC")
 class OAuthDomainTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0258")
     @Test
     void ownerIdFormatEnforcesOAuthPrefixAndCharset() {
         OwnerId parsed = OAuthOwnerIdFormat.parse("oauth:claude-desktop_1");
@@ -24,6 +28,7 @@ class OAuthDomainTest {
         assertThatThrownBy(() -> OAuthOwnerIdFormat.parse("oauth:bad:colon")).isInstanceOf(IllegalArgumentException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0259")
     @Test
     void scopeParsingAndFormattingIsDeterministic() {
         Set<OAuthScope> scopes = OAuthScope.parseSpaceDelimited("offline_access mcp:tools");
@@ -32,8 +37,18 @@ class OAuthDomainTest {
 
         assertThatThrownBy(() -> OAuthScope.parseSpaceDelimited("unknown:scope"))
             .isInstanceOf(IllegalArgumentException.class);
+        for (String nonSp : new String[] {
+            "mcp:tools\toffline_access", "mcp:tools\noffline_access", "mcp:tools\roffline_access",
+            "mcp:tools\u00A0offline_access", "\t", "\n", "\u00A0",
+            "   ", " mcp:tools", "mcp:tools ", "mcp:tools  offline_access"
+        }) {
+            assertThatThrownBy(() -> OAuthScope.parseSpaceDelimited(nonSp))
+                .as("scope %s", nonSp)
+                .isInstanceOf(IllegalArgumentException.class);
+        }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0260")
     @Test
     void clientAuthMethodParsesWireValues() {
         assertThat(OAuthClientAuthMethod.fromWire("none")).isEqualTo(OAuthClientAuthMethod.NONE);
@@ -42,8 +57,13 @@ class OAuthDomainTest {
         assertThat(OAuthClientAuthMethod.fromWire("client_secret_basic").isConfidential()).isTrue();
         assertThatThrownBy(() -> OAuthClientAuthMethod.fromWire("private_key_jwt"))
             .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> OAuthClientAuthMethod.fromWire("NONE"))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> OAuthClientAuthMethod.fromWire("CLIENT_SECRET_POST"))
+            .isInstanceOf(IllegalArgumentException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0261")
     @Test
     void valueIdsValidateFormat() {
         assertThat(new OAuthClientId("oc_abc12345").value()).isEqualTo("oc_abc12345");
@@ -61,6 +81,7 @@ class OAuthDomainTest {
         assertThatThrownBy(() -> new OAuthClientId("bad id!")).isInstanceOf(IllegalArgumentException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0262")
     @Test
     void protocolErrorsRevocationReasonsAndKeyStatesExposeWireValues() {
         for (OAuthProtocolError err : OAuthProtocolError.values()) {
@@ -78,6 +99,8 @@ class OAuthDomainTest {
         assertThatThrownBy(() -> new OAuthAuthCodeId("550E8400-E29B-41D4-A716-446655440000")).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new OAuthKeyId("bad id")).isInstanceOf(IllegalArgumentException.class);
         assertThat(OAuthScope.parseSpaceDelimited(null)).isEmpty();
-        assertThat(OAuthScope.parseSpaceDelimited("   ")).isEmpty();
+        assertThat(OAuthScope.parseSpaceDelimited("")).isEmpty();
+        assertThatThrownBy(() -> OAuthScope.parseSpaceDelimited("   "))
+            .isInstanceOf(IllegalArgumentException.class);
     }
 }

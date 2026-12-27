@@ -79,6 +79,8 @@ import io.github.jaeseongs95.opermand.domain.path.PosixRemotePath;
 import io.github.jaeseongs95.opermand.domain.target.ResolvedTarget;
 import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 import io.github.jaeseongs95.opermand.store.StorageRoots;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * Why the artifact budget filled without the owner's knowledge and what keeps it from filling again: a row that a failed discard left {@code DELETING} is removed
@@ -87,7 +89,9 @@ import io.github.jaeseongs95.opermand.store.StorageRoots;
  * <p>The failed discard is made by a payload store that cannot delete: {@link DownloadService} then does what it does for a real disk error (the row is {@code DELETING}, the
  * failure is logged). No mock is used (Principles 7.1); the store is a plain class that stands for a locked or unreadable file.
  */
+@VeridgerKind("INT")
 @AssemblyTest
+@org.junit.jupiter.api.parallel.ResourceLock("logback")
 class ArtifactBudgetRecoveryTest {
 
     private static final ExecutionControl CONTROL = new ExecutionControl(new CancelSource(), () -> { });
@@ -153,10 +157,11 @@ class ArtifactBudgetRecoveryTest {
             appenders.forEach(reaperLog::detachAppender);
             appenders.clear();
         } finally {
-            Files.deleteIfExists(quarantined(LEGACY));
+            Files.deleteIfExists(quarantinedLegacy());
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1017")
     @Test
     @DisplayName("a download holds only the size its file announced: twelve downloads that overlap are all stored, although twelve full reservations (12 x 10,000) are more than the 100,000 byte budget")
     void overlappingDownloadsHoldOnlyTheSizeTheirFilesAnnounced() {
@@ -182,6 +187,7 @@ class ArtifactBudgetRecoveryTest {
         assertThat(registry.budget().chargedBytes()).as("and each is charged its real size when it is ready").isEqualTo(12_000L);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1018")
     @Test
     @DisplayName("bytes in quarantine do not charge the staging budget: with more of them than the whole budget an upload and a download are still accepted, and a reap keeps them")
     void quarantinedBytesNeitherBlockANewTransferNorGetDeleted() throws IOException {
@@ -189,7 +195,7 @@ class ArtifactBudgetRecoveryTest {
         Arrays.fill(held, (byte) 7);
         payloads.append(LEGACY, 0, held);
         payloads.quarantine(LEGACY);
-        byte[] rawQuarantined = Files.readAllBytes(quarantined(LEGACY));
+        byte[] rawQuarantined = Files.readAllBytes(quarantinedLegacy());
         assertThat(rawQuarantined.length).as("encrypted PAE1 quarantine file exceeds the 100,000 byte budget").isGreaterThan(150_000);
 
         ArtifactReservation upload = registry.reserve(uploadSpec(1_090), clock.instant(), DiskCheck.measure(payloads::usable));
@@ -202,10 +208,11 @@ class ArtifactBudgetRecoveryTest {
         assertThat(registry.budget().retainedBytes()).as("the quarantined bytes are shown apart, not charged").isEqualTo(150_000L);
         assertThat(registry.budget().retainedFiles()).isEqualTo(1L);
         assertThat(reaper.reap()).isInstanceOf(ReapReport.Reaped.class);
-        assertThat(Files.readAllBytes(quarantined(LEGACY))).as("nothing deletes the quarantined bytes").isEqualTo(rawQuarantined);
+        assertThat(Files.readAllBytes(quarantinedLegacy())).as("nothing deletes the quarantined bytes").isEqualTo(rawQuarantined);
         assertThat(registry.budget().retainedBytes()).as("and a reap leaves the figure as it was").isEqualTo(150_000L);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1019")
     @Test
     @DisplayName("a download whose discard failed leaves its row DELETING; the next reap removes the row although it has not expired")
     void aRowThatAFailedDiscardLeftDeletingIsRemovedByTheNextReap() {
@@ -227,6 +234,7 @@ class ArtifactBudgetRecoveryTest {
         assertThat(registry.budget().chargedBytes()).as("and the budget is free again").isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1020")
     @Test
     @DisplayName("a discard that finishes between the reap's list and its removal is not a failure: the row is gone, so the run counts it as removed, reports no failure and logs no warning")
     void aDiscardThatFinishesBetweenTheListAndTheRemovalIsNotAFailure() {
@@ -249,6 +257,7 @@ class ArtifactBudgetRecoveryTest {
         assertThat(registry.budget().chargedBytes()).isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1021")
     @Test
     @DisplayName("a refusal of the removal other than the lost race is still a failure with its warning")
     void anyOtherRefusalOfTheRemovalIsStillAFailure() {
@@ -268,6 +277,7 @@ class ArtifactBudgetRecoveryTest {
         assertThat(registry.find(discarding)).as("the row stays for the next run").isPresent();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1022")
     @Test
     @DisplayName("the reap learns that the row is gone from the answer of beginDeleteIfPresent, not from an exception: it counts the row as removed, and calls neither beginDelete nor release")
     void theLostRaceIsToldByTheAnswerAndNotByAnException() {
@@ -291,6 +301,7 @@ class ArtifactBudgetRecoveryTest {
         assertThat(registry.budget().chargedBytes()).isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1023")
     @Test
     @DisplayName("every refusal of beginDeleteIfPresent is a failure with its cause in the warning, ARTIFACT_NOT_FOUND included: only the answer 'absent' means the row is gone")
     void everyRefusalOfTheRemovalIsAFailureWithItsCause() {
@@ -312,6 +323,7 @@ class ArtifactBudgetRecoveryTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1024")
     @Test
     @DisplayName("the retry of a row left DELETING is released as ABANDONED, not as EXPIRED, because the row has not expired; a row that did expire is still EXPIRED")
     void aRowLeftDeletingIsNotReleasedAsExpired() {
@@ -327,9 +339,10 @@ class ArtifactBudgetRecoveryTest {
         assertThat(registry.holding()).isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1025")
     @Test
     @DisplayName("every reap run that happens tells the owner, in one INFO line, how many files are in quarantine and how many bytes they hold")
-    void everyReapRunLogsTheQuarantineFigures() throws IOException {
+    void everyReapRunLogsTheQuarantineFigures() {
         byte[] held = new byte[150_000];
         payloads.append(LEGACY, 0, held);
         payloads.quarantine(LEGACY);
@@ -348,6 +361,7 @@ class ArtifactBudgetRecoveryTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1026")
     @Test
     @DisplayName("a row that cannot be deleted for good charges nothing, so a new transfer is accepted; every reap tries it again, counts it as failed and logs the cause")
     void aRowThatCannotBeDeletedDoesNotEatTheBudget() {
@@ -367,6 +381,7 @@ class ArtifactBudgetRecoveryTest {
         assertThat(registry.reserve(uploadSpec(5_000), clock.instant(), DiskCheck.measure(payloads::usable))).as("the budget answers for the live rows, the disk check for the space").isInstanceOf(ArtifactReservation.Reserved.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1027")
     @Test
     @DisplayName("a CONSUMING row whose bytes cannot be deleted charges nothing, like a DELETING one: a new transfer is accepted while every reap fails on it, and the reap finishes it as soon as the file can be deleted")
     void aConsumptionThatCannotBeFinishedDoesNotEatTheBudget() {
@@ -388,6 +403,7 @@ class ArtifactBudgetRecoveryTest {
         assertThat(registry.budget().chargedBytes()).isEqualTo(95_000L + 5_000L + 1L);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1028")
     @Test
     @DisplayName("a reap finishes a use that began and did not finish, for the reason it recorded: the bytes go, the row is a one byte tombstone; an expired row is released in the same run")
     void aReapFinishesAnOpenConsumption() {
@@ -404,6 +420,7 @@ class ArtifactBudgetRecoveryTest {
         assertThat(registry.budget().chargedBytes()).isEqualTo(1L);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1029")
     @Test
     @DisplayName("a sink of a download takes no byte before the size was announced and none beyond it; after the announcement it takes the bytes; a refused size fails the sink and says why")
     void aDownloadSinkNeedsTheSizeFirst() {
@@ -460,7 +477,7 @@ class ArtifactBudgetRecoveryTest {
         final Map<ArtifactId, ReleaseReason> reasons = new LinkedHashMap<>();
         final List<String> calls = new ArrayList<>();
         final ArtifactRegistry registry = (ArtifactRegistry) Proxy.newProxyInstance(ArtifactRegistry.class.getClassLoader(), new Class<?>[] {ArtifactRegistry.class},
-            (proxy, method, args) -> {
+            (_, method, args) -> {
                 calls.add(method.getName());
                 if ("beginDeleteIfPresent".equals(method.getName()) && beginDeleteRefusal != null) {
                     throw beginDeleteRefusal;
@@ -491,8 +508,8 @@ class ArtifactBudgetRecoveryTest {
         return appender.list;
     }
 
-    private Path quarantined(ArtifactId id) {
-        return roots.artifacts().resolve("orphans").resolve(id.value());
+    private Path quarantinedLegacy() {
+        return roots.artifacts().resolve("orphans").resolve(LEGACY.value());
     }
 
     private ArtifactSpec uploadSpec(long size) {

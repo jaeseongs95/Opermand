@@ -10,7 +10,6 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
-import java.nio.file.attribute.BasicFileAttributes;
 import java.security.GeneralSecurityException;
 import java.security.KeyFactory;
 import java.security.KeyPair;
@@ -31,7 +30,6 @@ import java.util.Set;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.app.oauth.LoadedSigningKey;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthSigningKeyStore;
@@ -45,7 +43,6 @@ import io.github.jaeseongs95.opermand.store.storage.PrivateFileVault;
  * Rejects UNC/device paths, symlinks, and NTFS junctions/reparse points, opens key files with {@link LinkOption#NOFOLLOW_LINKS},
  * and keeps private key material strictly in zeroized {@code byte[]} buffers without immutable {@link String} copies.
  */
-@Component
 public final class FileOAuthSigningKeyStore implements OAuthSigningKeyStore {
 
     private static final Logger LOG = LoggerFactory.getLogger(FileOAuthSigningKeyStore.class);
@@ -62,29 +59,32 @@ public final class FileOAuthSigningKeyStore implements OAuthSigningKeyStore {
     private static final Base64.Encoder B64_URL = Base64.getUrlEncoder().withoutPadding();
 
     private final PrivateStorages privateStorages;
+    private final PrivateFileVault vault;
     private final SecureRandom tempNameRandom = new SecureRandom();
 
     public FileOAuthSigningKeyStore(PrivateStorages privateStorages) {
         this.privateStorages = Objects.requireNonNull(privateStorages, "privateStorages");
+        this.vault = new PrivateFileVault(this.privateStorages);
     }
 
     @Override
     public void ensureSafeDirectory(Path directory) {
+        requireSafeDirectory(directory);
+    }
+
+    private Path requireSafeDirectory(Path directory) {
         Objects.requireNonNull(directory, "directory");
-        PrivateFileVault.requireLocalPath(directory);
-        Path absolute = directory.toAbsolutePath().normalize();
-        PrivateFileVault.requireLocalPath(absolute);
-        requireNoLinkOrReparseInChain(absolute);
         try {
-            if (!Files.exists(absolute, LinkOption.NOFOLLOW_LINKS)) {
-                privateStorages.createFolder(absolute);
+            Path normalized = PrivateFileVault.validateNoLinkOrReparseInChain(directory);
+            if (!Files.exists(normalized, LinkOption.NOFOLLOW_LINKS)) {
+                vault.ensureDirectory(normalized);
             }
-            requireNoLinkOrReparseInChain(absolute);
-            Path realDir = absolute.toRealPath();
-            if (!realDir.equals(absolute)) {
-                throw new UnsafeStorageException(absolute.toString(), "key directory resolved through a link or reparse point");
+            Path realDir = PrivateFileVault.verifySafeExistingDirectory(normalized);
+            if (realDir == null) {
+                throw new UnsafeStorageException(normalized.toString(), "key directory does not exist after preparation");
             }
             privateStorages.requireOwnerOnlyDirectory(realDir);
+            return realDir;
         } catch (IOException e) {
             throw new UncheckedIOException("Failed to prepare OAuth signing key directory", e);
         }
@@ -92,8 +92,7 @@ public final class FileOAuthSigningKeyStore implements OAuthSigningKeyStore {
 
     @Override
     public Map<String, LoadedSigningKey> loadAllKeys(Path directory) {
-        ensureSafeDirectory(directory);
-        Path realDir = directory.toAbsolutePath().normalize();
+        Path realDir = requireSafeDirectory(directory);
         Map<String, LoadedSigningKey> keys = new LinkedHashMap<>();
         try (DirectoryStream<Path> stream = Files.newDirectoryStream(realDir, "*" + KEY_EXTENSION)) {
             for (Path entry : stream) {
@@ -113,7 +112,7 @@ public final class FileOAuthSigningKeyStore implements OAuthSigningKeyStore {
         String kidRaw = fileName.substring(0, fileName.length() - KEY_EXTENSION.length());
         OAuthKeyId keyId = new OAuthKeyId(kidRaw);
         Path candidate = resolveInsideDirectory(realDir, fileName);
-        requireNoLinkOrReparse(candidate);
+        PrivateFileVault.requireNotLinkOrReparse(candidate);
         privateStorages.requireOwnerOnlyFile(candidate);
         LoadedSigningKey loaded = readKeyFile(candidate, keyId);
         keys.put(keyId.value(), loaded);
@@ -122,8 +121,7 @@ public final class FileOAuthSigningKeyStore implements OAuthSigningKeyStore {
     @Override
     public LoadedSigningKey generateAndSaveKey(Path directory, OAuthKeyId keyId) {
         Objects.requireNonNull(keyId, "keyId");
-        ensureSafeDirectory(directory);
-        Path realDir = directory.toAbsolutePath().normalize();
+        Path realDir = requireSafeDirectory(directory);
         Path target = resolveInsideDirectory(realDir, keyId.value() + KEY_EXTENSION);
         Path temp = resolveInsideDirectory(realDir, ".tmp-" + keyId.value() + "-" + randomHex16() + TEMP_EXTENSION);
         byte[] pkcs8 = null;
@@ -150,20 +148,17 @@ public final class FileOAuthSigningKeyStore implements OAuthSigningKeyStore {
             System.arraycopy(x509B64, 0, payload, pkcs8B64.length + 1, x509B64.length);
             payload[payload.length - 1] = '\n';
             try (FileChannel channel = privateStorages.open(temp, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
-                ByteBuffer buf = ByteBuffer.wrap(payload);
-                while (buf.hasRemaining()) {
-                    channel.write(buf);
-                }
+                PrivateFileVault.writeFully(channel, payload);
                 channel.force(true);
             }
-            requireNoLinkOrReparse(temp);
+            PrivateFileVault.requireNotLinkOrReparse(temp);
             privateStorages.requireOwnerOnlyFile(temp);
             if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
                 throw new FileAlreadyExistsException(target.toString());
             }
-            Files.move(temp, target);
+            vault.moveCreateNewWithSync(temp, target);
             moved = true;
-            requireNoLinkOrReparse(target);
+            PrivateFileVault.requireNotLinkOrReparse(target);
             privateStorages.requireOwnerOnlyFile(target);
             completed = true;
             return new LoadedSigningKey(keyId, pair.getPrivate(), pair.getPublic(), rawPubB64Url);
@@ -191,14 +186,14 @@ public final class FileOAuthSigningKeyStore implements OAuthSigningKeyStore {
     public void deleteKeyFileIfExists(Path directory, OAuthKeyId keyId) {
         Objects.requireNonNull(directory, "directory");
         Objects.requireNonNull(keyId, "keyId");
-        PrivateFileVault.requireLocalPath(directory);
-        Path realDir = directory.toAbsolutePath().normalize();
-        PrivateFileVault.requireLocalPath(realDir);
-        requireNoLinkOrReparseInChain(realDir);
-        Path target = resolveInsideDirectory(realDir, keyId.value() + KEY_EXTENSION);
         try {
+            Path realDir = PrivateFileVault.verifySafeExistingDirectory(directory);
+            if (realDir == null) {
+                return;
+            }
+            Path target = resolveInsideDirectory(realDir, keyId.value() + KEY_EXTENSION);
             if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
-                requireNoLinkOrReparse(target);
+                PrivateFileVault.requireNotLinkOrReparse(target);
                 Files.deleteIfExists(target);
             }
         } catch (IOException e) {
@@ -222,6 +217,7 @@ public final class FileOAuthSigningKeyStore implements OAuthSigningKeyStore {
             KeyFactory kf = KeyFactory.getInstance(ED25519_ALGORITHM);
             PrivateKey privateKey = kf.generatePrivate(new PKCS8EncodedKeySpec(pkcs8));
             PublicKey publicKey = kf.generatePublic(new X509EncodedKeySpec(x509));
+            verifyEd25519KeyPairMatch(privateKey, publicKey, file);
             String rawPubB64Url = extractRawEd25519PublicKeyBase64Url(x509);
             return new LoadedSigningKey(keyId, privateKey, publicKey, rawPubB64Url);
         } catch (GeneralSecurityException | IllegalArgumentException e) {
@@ -232,6 +228,20 @@ public final class FileOAuthSigningKeyStore implements OAuthSigningKeyStore {
             zeroize(line1);
             zeroize(pkcs8);
             zeroize(x509);
+        }
+    }
+
+    private static void verifyEd25519KeyPairMatch(PrivateKey privateKey, PublicKey publicKey, Path file) throws GeneralSecurityException {
+        byte[] probe = new byte[] {'o', 'p', 'e', 'r', 'm', 'a', 'n', 'd', '-', 'k', 'p', '-', 'c', 'h', 'k'};
+        java.security.Signature signer = java.security.Signature.getInstance(ED25519_ALGORITHM);
+        signer.initSign(privateKey);
+        signer.update(probe);
+        byte[] signature = signer.sign();
+        java.security.Signature verifier = java.security.Signature.getInstance(ED25519_ALGORITHM);
+        verifier.initVerify(publicKey);
+        verifier.update(probe);
+        if (!verifier.verify(signature)) {
+            throw new UnsafeStorageException(file.toString(), "Ed25519 private key does not match public key");
         }
     }
 
@@ -247,6 +257,17 @@ public final class FileOAuthSigningKeyStore implements OAuthSigningKeyStore {
                 int read = channel.read(bb);
                 if (read < 0) {
                     break;
+                }
+                if (read == 0) {
+                    zeroize(buf);
+                    throw new IOException("File channel read made no progress: " + file.getFileName());
+                }
+            }
+            if (!bb.hasRemaining()) {
+                ByteBuffer extra = ByteBuffer.allocate(1);
+                if (channel.read(extra) > 0) {
+                    zeroize(buf);
+                    throw new IOException("Ed25519 key file grew while reading: " + file.getFileName());
                 }
             }
             if (bb.hasRemaining()) {
@@ -337,34 +358,6 @@ public final class FileOAuthSigningKeyStore implements OAuthSigningKeyStore {
             Files.deleteIfExists(file);
         } catch (IOException ex) {
             LOG.debug("Best-effort OAuth signing key temp cleanup failed: {}", file.getFileName(), ex);
-        }
-    }
-
-    private static void requireNoLinkOrReparseInChain(Path absoluteNormalized) {
-        Path root = absoluteNormalized.getRoot();
-        if (root == null) {
-            return;
-        }
-        Path cursor = root;
-        for (Path part : absoluteNormalized) {
-            cursor = cursor.resolve(part);
-            if (Files.exists(cursor, LinkOption.NOFOLLOW_LINKS)) {
-                requireNoLinkOrReparse(cursor);
-            }
-        }
-    }
-
-    private static void requireNoLinkOrReparse(Path path) {
-        if (Files.isSymbolicLink(path)) {
-            throw new UnsafeStorageException(path.toString(), "symbolic link is forbidden in OAuth signing key path");
-        }
-        try {
-            BasicFileAttributes attrs = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-            if (attrs.isSymbolicLink() || attrs.isOther()) {
-                throw new UnsafeStorageException(path.toString(), "reparse point or special file is forbidden in OAuth signing key path");
-            }
-        } catch (IOException e) {
-            throw new UncheckedIOException("Failed to inspect OAuth key path attributes", e);
         }
     }
 

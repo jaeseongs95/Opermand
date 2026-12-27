@@ -2,7 +2,6 @@ package io.github.jaeseongs95.opermand.web.admin;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
 
@@ -49,6 +48,7 @@ import io.github.jaeseongs95.opermand.domain.target.TargetOs;
 import io.github.jaeseongs95.opermand.domain.target.Toggle;
 import io.github.jaeseongs95.opermand.web.error.AdminApiErrorCode;
 import io.github.jaeseongs95.opermand.web.presentation.AdminApiException;
+import io.github.jaeseongs95.opermand.web.security.AdminRequestPolicy;
 
 /**
  * System-level admin endpoints: version ({@code GET /api/version}), runtime capacity ({@code GET/POST /api/capacity}),
@@ -126,6 +126,7 @@ public class AdminSystemController {
             OperationErrorCode.OPERATION_TOO_LARGE.name(),
             AdminApiErrorCode.INVALID_JSON.wireCode()
         );
+        helper.reverifyPrincipal(request, authentication, AdminApiErrorCode.OWNER_REAUTH_REQUIRED.wireCode());
         helper.requireExactOrAllowedKeys(
             body,
             Set.of("acknowledged"),
@@ -162,7 +163,8 @@ public class AdminSystemController {
     }
 
     @PostMapping("/api/capacity")
-    public CapacityResponse setCapacity(HttpServletRequest request) {
+    public CapacityResponse setCapacity(HttpServletRequest request, Authentication authentication) {
+        helper.requireNoQueryString(request, RequestErrorCode.INVALID_OPERATION_INPUT.name());
         helper.requireContentTypeAndEncoding(request, "application/json", false, AdminApiErrorCode.JSON_REQUIRED.wireCode());
         JsonNode body = helper.readJsonObject(
             request,
@@ -170,6 +172,7 @@ public class AdminSystemController {
             AdminApiErrorCode.CAPACITY_BODY_TOO_LARGE.wireCode(),
             CapacityErrorCode.INVALID_CAPACITY_STATE.name()
         );
+        helper.reverifyPrincipal(request, authentication, AdminApiErrorCode.OWNER_REAUTH_REQUIRED.wireCode());
         helper.requireExactOrAllowedKeys(
             body,
             Set.of("queueCapacity", "maxConcurrency"),
@@ -192,7 +195,8 @@ public class AdminSystemController {
     }
 
     @PostMapping("/api/command-policy/review")
-    public PolicyReviewResponse reviewCommandPolicy(HttpServletRequest request) {
+    public PolicyReviewResponse reviewCommandPolicy(HttpServletRequest request, Authentication authentication) {
+        helper.requireNoQueryString(request, RequestErrorCode.INVALID_OPERATION_INPUT.name());
         helper.requireContentTypeAndEncoding(request, "application/json", false, AdminApiErrorCode.JSON_REQUIRED.wireCode());
         JsonNode body = helper.readJsonObject(
             request,
@@ -200,8 +204,9 @@ public class AdminSystemController {
             OperationErrorCode.OPERATION_TOO_LARGE.name(),
             AdminApiErrorCode.INVALID_JSON.wireCode()
         );
+        helper.reverifyPrincipal(request, authentication, AdminApiErrorCode.OWNER_REAUTH_REQUIRED.wireCode());
         helper.requireExactOrAllowedKeys(body, Set.of("policy", "expectedRevision"), Set.of(), RequestErrorCode.INVALID_OPERATION_INPUT.name());
-        long expectedRevision = requireNonNegativeLong(body, "expectedRevision");
+        long expectedRevision = requireExpectedRevision(body);
         CommandPolicyDocument doc = parsePolicyDocument(body.get("policy"));
         PolicyReview review = commandPolicyService.review(doc, expectedRevision);
         return new PolicyReviewResponse(
@@ -216,6 +221,7 @@ public class AdminSystemController {
 
     @PostMapping("/api/command-policy")
     public PolicySnapshotResponse setCommandPolicy(HttpServletRequest request, Authentication authentication) {
+        helper.requireNoQueryString(request, RequestErrorCode.INVALID_OPERATION_INPUT.name());
         helper.requireContentTypeAndEncoding(request, "application/json", false, AdminApiErrorCode.JSON_REQUIRED.wireCode());
         helper.requireStepUp(request, authentication);
         JsonNode body = helper.readJsonObject(
@@ -224,13 +230,14 @@ public class AdminSystemController {
             OperationErrorCode.OPERATION_TOO_LARGE.name(),
             AdminApiErrorCode.INVALID_JSON.wireCode()
         );
+        helper.reverifyPrincipal(request, authentication, AdminApiErrorCode.OWNER_REAUTH_REQUIRED.wireCode());
         helper.requireExactOrAllowedKeys(
             body,
             Set.of("policy", "expectedRevision", "reviewToken", "acknowledged"),
             Set.of(),
             RequestErrorCode.INVALID_OPERATION_INPUT.name()
         );
-        long expectedRevision = requireNonNegativeLong(body, "expectedRevision");
+        long expectedRevision = requireExpectedRevision(body);
         JsonNode tokenNode = body.get("reviewToken");
         JsonNode ackNode = body.get("acknowledged");
         if (tokenNode == null || !tokenNode.isString() || ackNode == null || !ackNode.isBoolean()) {
@@ -250,30 +257,30 @@ public class AdminSystemController {
 
     @RequestMapping(path = "/api/maintenance/status", method = {RequestMethod.GET, RequestMethod.POST})
     public MaintenanceService.Status maintenanceStatus(HttpServletRequest request) {
-        return maintenanceService.status(request.getHeader(HEADER_MAINTENANCE_OWNER));
+        return maintenanceService.status(readOptionalSingleHeader(request, HEADER_MAINTENANCE_OWNER));
     }
 
     @PostMapping("/api/maintenance/reserve")
     public MaintenanceService.ReserveResult maintenanceReserve(HttpServletRequest request) {
-        return maintenanceService.reserve(request.getHeader(HEADER_MAINTENANCE_OWNER));
+        return maintenanceService.reserve(readOptionalSingleHeader(request, HEADER_MAINTENANCE_OWNER));
     }
 
     @PostMapping("/api/maintenance/preservation/capture")
     public MaintenanceService.CaptureResult maintenanceCapture(HttpServletRequest request) {
-        return maintenanceService.capturePreservation(request.getHeader(HEADER_MAINTENANCE_OWNER));
+        return maintenanceService.capturePreservation(readOptionalSingleHeader(request, HEADER_MAINTENANCE_OWNER));
     }
 
     @RequestMapping(path = "/api/maintenance/preservation/compare", method = {RequestMethod.GET, RequestMethod.POST})
     public MaintenanceService.CompareResult maintenanceCompare(HttpServletRequest request) {
         return maintenanceService.comparePreservation(
-            request.getHeader(HEADER_MAINTENANCE_OWNER),
-            request.getHeader(HEADER_PRESERVATION_CONTRACT)
+            readOptionalSingleHeader(request, HEADER_MAINTENANCE_OWNER),
+            readOptionalSingleHeader(request, HEADER_PRESERVATION_CONTRACT)
         );
     }
 
     @PostMapping("/api/maintenance/release")
     public MaintenanceService.ReleaseResult maintenanceRelease(HttpServletRequest request) {
-        String compareRaw = request.getHeader(HEADER_COMPARE_REQUIRED);
+        String compareRaw = readOptionalSingleHeader(request, HEADER_COMPARE_REQUIRED);
         boolean compareRequired = false;
         if (compareRaw != null) {
             if (!"1".equals(compareRaw)) {
@@ -281,8 +288,17 @@ public class AdminSystemController {
             }
             compareRequired = true;
         }
-        String contract = request.getHeader(HEADER_PRESERVATION_CONTRACT);
-        return maintenanceService.release(request.getHeader(HEADER_MAINTENANCE_OWNER), compareRequired, contract);
+        String contract = readOptionalSingleHeader(request, HEADER_PRESERVATION_CONTRACT);
+        return maintenanceService.release(readOptionalSingleHeader(request, HEADER_MAINTENANCE_OWNER), compareRequired, contract);
+    }
+
+    private static String readOptionalSingleHeader(HttpServletRequest request, String headerName) {
+        return switch (AdminRequestPolicy.readHeaderValue(request, headerName)) {
+            case AdminRequestPolicy.HeaderValue.Absent ignored -> null;
+            case AdminRequestPolicy.HeaderValue.Single(String value) -> value;
+            case AdminRequestPolicy.HeaderValue.Duplicate ignored ->
+                throw new RequestRefusedException(RequestErrorCode.INVALID_OPERATION_INPUT);
+        };
     }
 
     // ---- Automation Metrics ----
@@ -309,18 +325,19 @@ public class AdminSystemController {
 
     private long extractExpectedVersion(JsonNode body) {
         JsonNode node = body.has("expectedVersion") ? body.get("expectedVersion") : body.get("version");
-        if (node == null || !node.isIntegralNumber() || node.longValue() < 1) {
+        long version = AdminRequestHelper.exactLong(node)
+            .orElseThrow(() -> new RequestRefusedException(CapacityErrorCode.INVALID_CAPACITY_STATE));
+        if (version < 1) {
             throw new RequestRefusedException(CapacityErrorCode.INVALID_CAPACITY_STATE);
         }
-        return node.longValue();
+        return version;
     }
 
     private Capacity parseCapacity(JsonNode node) {
-        if (node == null || !node.isIntegralNumber()) {
-            throw new RequestRefusedException(CapacityErrorCode.INVALID_CAPACITY_STATE);
-        }
+        int raw = AdminRequestHelper.exactInt(node)
+            .orElseThrow(() -> new RequestRefusedException(CapacityErrorCode.INVALID_CAPACITY_STATE));
         try {
-            return new Capacity(node.intValue());
+            return new Capacity(raw);
         } catch (IllegalArgumentException ex) {
             throw new RequestRefusedException(CapacityErrorCode.INVALID_CAPACITY_STATE, ex);
         }
@@ -391,16 +408,22 @@ public class AdminSystemController {
         } catch (IllegalArgumentException ex) {
             throw new AdminApiException(HttpStatus.BAD_REQUEST, RequestErrorCode.INVALID_OPERATION_INPUT.name(), ex);
         }
+        String rawConnection = AdminRequestHelper.optionalStrictString(item, "targetConnection");
+        String rawProfile = AdminRequestHelper.optionalStrictString(item, "profile");
+        String rawOs = AdminRequestHelper.optionalStrictString(item, "os");
+        boolean hasAnyExplicit = rawConnection != null || rawProfile != null || rawOs != null;
+        boolean hasAllExplicit = rawConnection != null && rawProfile != null && rawOs != null;
+        if (hasAnyExplicit && !hasAllExplicit) {
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, RequestErrorCode.INVALID_OPERATION_INPUT.name());
+        }
         TargetConnection connection;
         ProfileAlias profile;
         TargetOs os;
-        if (item.has("targetConnection") && item.get("targetConnection").isString()
-            && item.has("profile") && item.get("profile").isString()
-            && item.has("os") && item.get("os").isString()) {
+        if (hasAllExplicit) {
             try {
-                connection = TargetConnection.of(item.get("targetConnection").asString());
-                profile = new ProfileAlias(item.get("profile").asString());
-                os = parseOs(item.get("os").asString());
+                connection = TargetConnection.of(rawConnection);
+                profile = new ProfileAlias(rawProfile);
+                os = parseOs(rawOs);
             } catch (IllegalArgumentException ex) {
                 throw new AdminApiException(HttpStatus.BAD_REQUEST, RequestErrorCode.INVALID_OPERATION_INPUT.name(), ex);
             }
@@ -425,11 +448,8 @@ public class AdminSystemController {
     }
 
     private static TargetOs parseOs(String raw) {
-        return switch (raw.toLowerCase(Locale.ROOT)) {
-            case "linux" -> TargetOs.LINUX;
-            case "windows" -> TargetOs.WINDOWS;
-            default -> throw new IllegalArgumentException("Unsupported target OS: " + raw);
-        };
+        return TargetOs.fromWire(raw)
+            .orElseThrow(() -> new IllegalArgumentException("Unsupported target OS: " + raw));
     }
 
     private static CommandNames parseCommandNames(JsonNode node, TargetOs os) {
@@ -474,27 +494,25 @@ public class AdminSystemController {
         if (!node.isString()) {
             throw new AdminApiException(HttpStatus.BAD_REQUEST, RequestErrorCode.INVALID_OPERATION_INPUT.name());
         }
-        return switch (node.asString()) {
-            case "none" -> SourceContract.NONE;
-            case "python-source-v1" -> SourceContract.PYTHON_SOURCE_V1;
-            default -> throw new AdminApiException(HttpStatus.BAD_REQUEST, RequestErrorCode.INVALID_OPERATION_INPUT.name());
-        };
+        return SourceContract.fromWire(node.asString())
+            .orElseThrow(() -> new AdminApiException(HttpStatus.BAD_REQUEST, RequestErrorCode.INVALID_OPERATION_INPUT.name()));
     }
 
-    private static long requireNonNegativeLong(JsonNode body, String field) {
-        JsonNode node = body.get(field);
-        if (node == null || !node.isIntegralNumber() || node.longValue() < 0) {
+    private static long requireExpectedRevision(JsonNode body) {
+        long value = AdminRequestHelper.exactLong(body.get("expectedRevision"))
+            .orElseThrow(() -> new AdminApiException(HttpStatus.BAD_REQUEST, RequestErrorCode.INVALID_OPERATION_INPUT.name()));
+        if (value < 0) {
             throw new AdminApiException(HttpStatus.BAD_REQUEST, RequestErrorCode.INVALID_OPERATION_INPUT.name());
         }
-        return node.longValue();
+        return value;
     }
 
     private static CapacityResponse toCapacityResponse(CapacityState state) {
         List<TargetCapacityView> targets = state.targets().stream()
             .map(t -> new TargetCapacityView(
                 t.targetId().value(),
-                t.queueCapacity() instanceof CapacityOverride.Explicit e ? e.capacity().value() : null,
-                t.maxConcurrency() instanceof CapacityOverride.Explicit e ? e.capacity().value() : null
+                t.queueCapacity() instanceof CapacityOverride.Explicit(Capacity capacity) ? capacity.value() : null,
+                t.maxConcurrency() instanceof CapacityOverride.Explicit(Capacity capacity) ? capacity.value() : null
             ))
             .toList();
         return new CapacityResponse(state.version(), state.queueCapacity().value(), state.maxConcurrency().value(), targets);

@@ -6,13 +6,11 @@ import java.util.regex.Pattern;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.HttpHeaders;
 import org.springframework.security.web.util.matcher.RequestMatcher;
-import org.springframework.stereotype.Component;
 
 /**
  * Exact route matchers corresponding to every {@code auth30} category in {@code contract/http/admin-routes.json}
  *.
  */
-@Component
 public class AdminRouteMatchers {
 
     private static final String HEX48 = "[a-f0-9]{48}";
@@ -53,7 +51,6 @@ public class AdminRouteMatchers {
         new MethodPathPattern("GET", Pattern.compile("^/api/operations/by-key$")),
         new MethodPathPattern("GET", Pattern.compile("^/api/operations/reconciliation$")),
         new MethodPathPattern("GET", Pattern.compile("^/api/" + HEX48 + "$")),
-        new MethodPathPattern("GET", Pattern.compile("^/api/" + HEX48 + "/source$")),
         new MethodPathPattern("GET", Pattern.compile("^/api/outputs/" + HEX48 + "$")),
         new MethodPathPattern("GET", Pattern.compile("^/api/targets$")),
         new MethodPathPattern("GET", Pattern.compile("^/api/devices$")),
@@ -84,18 +81,9 @@ public class AdminRouteMatchers {
         };
     }
 
-    /** Matches the 15 {@code auth30: owner-or-device} routes from {@code admin-routes.json}. */
+    /** Matches the 14 {@code auth30: owner-or-device} routes from {@code admin-routes.json}. */
     public RequestMatcher ownerOrDevice() {
-        return request -> {
-            String method = request.getMethod();
-            String path = pathOf(request);
-            for (MethodPathPattern pattern : OWNER_OR_DEVICE_PATTERNS) {
-                if (pattern.method().equalsIgnoreCase(method) && pattern.path().matcher(path).matches()) {
-                    return true;
-                }
-            }
-            return false;
-        };
+        return request -> matchesAny(request, OWNER_OR_DEVICE_PATTERNS);
     }
 
     /** Matches read-only routes allowed for {@code ROLE_VIEWER} (excludes {@code /api/environment} and {@code /api/maintenance/**}). */
@@ -136,22 +124,13 @@ public class AdminRouteMatchers {
         };
     }
 
-    private static boolean isAllowedAssetPath(String path) {
-        if (path == null || !path.startsWith("/assets/")) {
+    /** Returns {@code true} when {@code path} is a normalized {@code /assets/...} path with safe segments and an allowed extension. */
+    public static boolean isAllowedAssetPath(String path) {
+        if (path == null || !path.startsWith("/assets/") || path.endsWith("/")) {
             return false;
         }
         String relative = path.substring("/assets/".length());
         if (relative.isEmpty()) {
-            return false;
-        }
-        boolean hasExtension = false;
-        for (String ext : ALLOWED_ASSET_EXTENSIONS) {
-            if (relative.endsWith(ext)) {
-                hasExtension = true;
-                break;
-            }
-        }
-        if (!hasExtension) {
             return false;
         }
         String[] segments = relative.split("/", -1);
@@ -160,7 +139,13 @@ public class AdminRouteMatchers {
                 return false;
             }
         }
-        return true;
+        String fileName = segments[segments.length - 1];
+        for (String ext : ALLOWED_ASSET_EXTENSIONS) {
+            if (fileName.endsWith(ext)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Matches {@code GET /api/session} ({@code auth30: session-probe}) and {@code GET /api/source-offer} (AGPL footer link). */

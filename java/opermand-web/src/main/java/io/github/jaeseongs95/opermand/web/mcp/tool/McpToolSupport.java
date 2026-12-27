@@ -39,7 +39,6 @@ import io.github.jaeseongs95.opermand.web.security.AdminPrincipal;
  */
 public final class McpToolSupport {
 
-    private static final OwnerId DEFAULT_OWNER = new OwnerId("owner");
     private static final Pattern OPERATION_KEY_PATTERN = Pattern.compile("^[A-Za-z0-9_.:-]{16,128}$");
 
     public OwnerId resolveCallerOwner() {
@@ -53,7 +52,7 @@ public final class McpToolSupport {
                 return new OwnerId(adminPrincipal.ownerIdentity());
             }
         }
-        return DEFAULT_OWNER;
+        throw new RequestRefusedException(RequestErrorCode.REQUEST_REFUSED);
     }
 
     public Map<String, Object> safeArgs(CallToolRequest request) {
@@ -312,7 +311,7 @@ public final class McpToolSupport {
 
     public WorkingDirectory parseWorkingDirectory(TargetPlatform platform, TargetOs os, String cwdStr) {
         try {
-            if (os == TargetOs.WINDOWS && cwdStr.length() == 3 && Character.isLetter(cwdStr.charAt(0)) && cwdStr.charAt(1) == ':'
+            if (os == TargetOs.WINDOWS && cwdStr.length() == 3 && isAsciiLetter(cwdStr.charAt(0)) && cwdStr.charAt(1) == ':'
                 && (cwdStr.charAt(2) == '\\' || cwdStr.charAt(2) == '/')) {
                 return new WorkingDirectory.DriveRoot(new WindowsDirectory(cwdStr));
             }
@@ -320,6 +319,10 @@ public final class McpToolSupport {
         } catch (IllegalArgumentException ex) {
             throw new RequestRefusedException(RequestErrorCode.INVALID_OPERATION_INPUT, ex);
         }
+    }
+
+    private static boolean isAsciiLetter(char c) {
+        return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
     }
 
     private long parseExactLong(Object val, ErrorCode onError) {

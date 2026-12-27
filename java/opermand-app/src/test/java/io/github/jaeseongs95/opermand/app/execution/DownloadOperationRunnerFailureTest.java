@@ -17,6 +17,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.slf4j.LoggerFactory;
 
 import ch.qos.logback.classic.Level;
@@ -98,13 +99,16 @@ import io.github.jaeseongs95.opermand.domain.target.Toggle;
 import io.github.jaeseongs95.opermand.domain.target.TtyMode;
 import io.github.jaeseongs95.opermand.domain.target.WindowsRuntime;
 import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * What a download answers when something goes wrong that is not a result of the SFTP adapter: a download only reads, so a failure of the portal's own store or code is a
  * read-only failure and never an unknown outcome with a reconciliation, wherever it happens on the way from the dispatcher to the adapter. The runner is the one place that
- * sorts the exceptions. The registry and the payload store are JDK proxies that record their calls, the target source and the remote transfer are plain classes (there is no
- * mocking library in this project).
+ * sorts the exceptions. The registry and the payload store are JDK proxies that record their calls.
  */
+@VeridgerKind("UNIT")
+@ResourceLock("logback")
 class DownloadOperationRunnerFailureTest {
 
     private static final Sha256Digester DIGEST = new Sha256Digester();
@@ -130,15 +134,17 @@ class DownloadOperationRunnerFailureTest {
     @AfterEach
     void releaseLog() {
         logger.detachAppender(appender);
+        appender.stop();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3974")
     @Test
     @DisplayName("a store failure that is no refusal (a runtime exception of the database) while the artifact is reserved is a read-only failure, not an exception that settles as UNKNOWN")
     void aStoreFailureAtTheReservationIsAReadOnlyFailure() {
         IllegalStateException storeFailure = new IllegalStateException("injected: the artifact table cannot be read");
         DownloadOperationRunner runner = runner(found(), () -> {
             throw storeFailure;
-        }, platform(TargetOs.LINUX, () -> new PathPolicyBinding.NoRootPolicy()), () -> new DownloadResult.Failed(io.github.jaeseongs95.opermand.app.remote.TransferFailureCause.CONNECT_FAILED));
+        }, platform(TargetOs.LINUX, PathPolicyBinding.NoRootPolicy::new), () -> new DownloadResult.Failed(io.github.jaeseongs95.opermand.app.remote.TransferFailureCause.CONNECT_FAILED));
 
         ExecutionReport report = runner.run(operation(), CONTROL);
 
@@ -147,6 +153,7 @@ class DownloadOperationRunnerFailureTest {
         assertCauseLogged(storeFailure);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3975")
     @Test
     @DisplayName("an unexpected runtime exception of the adapter is a read-only failure; the reserved artifact is discarded and the cause is logged")
     void anAdapterRuntimeExceptionIsAReadOnlyFailure() {
@@ -163,6 +170,7 @@ class DownloadOperationRunnerFailureTest {
         assertCauseLogged(adapterFailure);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3976")
     @Test
     @DisplayName("a DispatchRefusedException of the adapter leaves the runner as it is, a RequestRefusedException becomes a refusal before dispatch, and the artifact is discarded in both cases")
     void theRefusalsPassThrough() {
@@ -188,11 +196,12 @@ class DownloadOperationRunnerFailureTest {
         assertThat(appender.list).as("a refusal is not logged as a failure").isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3977")
     @Test
     @DisplayName("an exception before the transfer (the target lookup, the platform's path policy) is a read-only failure too; a target that is gone is still a refusal before dispatch")
     void anExceptionBeforeTheTransferIsAReadOnlyFailure() {
         IllegalStateException lookupFailure = new IllegalStateException("injected: the target source failed");
-        DownloadOperationRunner lookup = runner(id -> {
+        DownloadOperationRunner lookup = runner(_ -> {
             throw lookupFailure;
         }, () -> new ArtifactReservation.Reserved(RESERVED), linux(), () -> new DownloadResult.Failed(io.github.jaeseongs95.opermand.app.remote.TransferFailureCause.CONNECT_FAILED));
 
@@ -212,7 +221,7 @@ class DownloadOperationRunnerFailureTest {
         assertThat(adapterCalls).hasValue(0);
         assertThat(registryCalls).as("the policy is asked before anything is reserved").isEmpty();
 
-        DownloadOperationRunner gone = runner(id -> new TargetLookup.NotRegistered(id), () -> new ArtifactReservation.Reserved(RESERVED), linux(),
+        DownloadOperationRunner gone = runner(TargetLookup.NotRegistered::new, () -> new ArtifactReservation.Reserved(RESERVED), linux(),
             () -> new DownloadResult.Failed(io.github.jaeseongs95.opermand.app.remote.TransferFailureCause.CONNECT_FAILED));
         assertThatThrownBy(() -> gone.run(operation(), CONTROL)).isInstanceOfSatisfying(DispatchRefusedException.class,
             refused -> assertThat(refused.failure()).isEqualTo(DispatchFailure.refused(DispatchReason.TARGET_CHANGED, DispatchStage.TARGET_GUARD)));
@@ -223,7 +232,7 @@ class DownloadOperationRunnerFailureTest {
         assertThat(outcome.remoteState()).as("a download changes nothing on the target").isEqualTo(RemoteState.NOT_DISPATCHED);
         assertThat(outcome.reconciliation()).isEqualTo(Reconciliation.NOT_REQUIRED);
         assertThat(outcome.failure()).isEqualTo(new ExecutionFailure.Classified(ExecutionStage.OPERATION, ExecutionErrorCode.OPERATION_FAILED, RemoteOutcome.NOT_STARTED));
-        assertThat(outcome.texts().get(0)).isEqualTo("LOCAL_IO_FAILED: The portal failed locally (its storage or an internal error); nothing on the target changed.");
+        assertThat(outcome.texts().getFirst()).isEqualTo("LOCAL_IO_FAILED: The portal failed locally (its storage or an internal error); nothing on the target changed.");
     }
 
     private void assertDiscarded() {
@@ -234,26 +243,20 @@ class DownloadOperationRunnerFailureTest {
     private void assertCauseLogged(Throwable cause) {
         List<ILoggingEvent> events = appender.list.stream().filter(event -> event.getLevel().isGreaterOrEqual(Level.WARN)).toList();
         assertThat(events).as("the cause is logged once at WARN or above").hasSize(1);
-        assertThat(events.get(0).getThrowableProxy()).as("with the throwable").isNotNull();
-        assertThat(events.get(0).getThrowableProxy().getClassName()).isEqualTo(cause.getClass().getName());
-        assertThat(events.get(0).getThrowableProxy().getMessage()).isEqualTo(cause.getMessage());
+        assertThat(events.getFirst().getThrowableProxy()).as("with the throwable").isNotNull();
+        assertThat(events.getFirst().getThrowableProxy().getClassName()).isEqualTo(cause.getClass().getName());
+        assertThat(events.getFirst().getThrowableProxy().getMessage()).isEqualTo(cause.getMessage());
     }
 
     // ---- fakes ----
 
     private TargetSource found() {
-        return id -> new TargetLookup.Found(target);
+        return _ -> new TargetLookup.Found(target);
     }
 
     private DownloadOperationRunner runner(TargetSource source, Supplier<ArtifactReservation> reservation, TargetPlatform linuxPlatform, Supplier<DownloadResult> adapter) {
-        ArtifactRegistry registry = recording(ArtifactRegistry.class, registryCalls, method -> switch (method) {
-            case "reserve" -> reservation.get();
-            default -> null;
-        });
-        ArtifactPayloadStore payloads = recording(ArtifactPayloadStore.class, payloadCalls, method -> switch (method) {
-            case "usable" -> new DiskSpace(Long.MAX_VALUE);
-            default -> null;
-        });
+        ArtifactRegistry registry = recording(ArtifactRegistry.class, registryCalls, method -> "reserve".equals(method) ? reservation.get() : null);
+        ArtifactPayloadStore payloads = recording(ArtifactPayloadStore.class, payloadCalls, method -> "usable".equals(method) ? new DiskSpace(Long.MAX_VALUE) : null);
         RemoteFileTransfer transfer = new RemoteFileTransfer() {
             @Override
             public UploadResult upload(UploadRequest request, PayloadSource source, ExecutionControl control) {
@@ -276,7 +279,7 @@ class DownloadOperationRunnerFailureTest {
                 throw new UnsupportedOperationException("not a download");
             }
         };
-        TargetPlatformRegistry platforms = new TargetPlatformRegistry(List.of(linuxPlatform, platform(TargetOs.WINDOWS, () -> new PathPolicyBinding.NoRootPolicy())));
+        TargetPlatformRegistry platforms = new TargetPlatformRegistry(List.of(linuxPlatform, platform(TargetOs.WINDOWS, PathPolicyBinding.NoRootPolicy::new)));
         TransferOutcomes outcomes = new TransferOutcomes();
         DownloadService service = new DownloadService(registry, payloads, transfer, new TransferSupport(platforms), outcomes, TransferLimits.defaults(), StagingTimes.defaults(),
             DIGEST, Clock.fixed(Instant.parse("2026-11-16T00:00:00Z"), ZoneOffset.UTC));
@@ -290,7 +293,7 @@ class DownloadOperationRunnerFailureTest {
     }
 
     private static <T> T recording(Class<T> type, List<String> calls, Answer answer) {
-        InvocationHandler handler = (proxy, method, arguments) -> {
+        InvocationHandler handler = (_, method, arguments) -> {
             String name = method.getName();
             if (name.equals("release") && arguments != null && arguments.length == 2) {
                 calls.add("release:" + arguments[1]);
@@ -303,7 +306,7 @@ class DownloadOperationRunnerFailureTest {
     }
 
     private static TargetPlatform linux() {
-        return platform(TargetOs.LINUX, () -> new PathPolicyBinding.NoRootPolicy());
+        return platform(TargetOs.LINUX, PathPolicyBinding.NoRootPolicy::new);
     }
 
     /** A platform that answers what a download asks of it; the rest is not used. */

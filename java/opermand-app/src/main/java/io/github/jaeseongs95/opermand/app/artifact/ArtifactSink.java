@@ -78,7 +78,7 @@ public final class ArtifactSink implements PayloadSink {
                 throw new IllegalStateException("The size of the file was announced twice");
             }
             DiskCheck disk = DiskCheck.measure(payloads::usable);
-            ArtifactReservation answer = Objects.requireNonNull(writeTx.execute(status -> registry.sizeDownload(id, totalBytes, disk)), "reservation");
+            ArtifactReservation answer = Objects.requireNonNull(writeTx.execute(_ -> registry.sizeDownload(id, totalBytes, disk)), "reservation");
             if (answer instanceof ArtifactReservation.Reserved) {
                 announced = totalBytes;
             } else {
@@ -115,7 +115,7 @@ public final class ArtifactSink implements PayloadSink {
                 payloads.append(id, written, piece);
                 ChunkDigest chunk = new ChunkDigest(size, digester.digest(piece));
                 int chunkNo = nextChunk;
-                writeTx.executeWithoutResult(status -> registry.append(id, chunkNo, chunk));
+                writeTx.executeWithoutResult(_ -> registry.append(id, chunkNo, chunk));
                 whole.update(piece);
                 written += size;
                 nextChunk++;

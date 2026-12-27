@@ -8,12 +8,16 @@ import org.junit.jupiter.api.Test;
 import io.github.jaeseongs95.opermand.domain.command.CommandRiskCatalog;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.json.JsonMapper;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class CommandRiskCatalogLoaderTest {
 
     // Boot's JsonMapper bean ignores unknown properties (the file has the keys schemaVersion, purpose, authorityEffect and argumentScope); the test mapper is set the same way.
     private final JsonMapper mapper = JsonMapper.builder().disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES).build();
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4106")
     @Test
     @DisplayName("S2-RE-01: the loader reads the catalog of the domain resource: default commands, the excluded sudo and the known commands")
     void catalogIsRead() {

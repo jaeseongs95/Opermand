@@ -7,6 +7,7 @@ import java.util.Set;
 
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -29,6 +30,7 @@ import io.github.jaeseongs95.opermand.web.error.AdminApiErrorCode;
 import io.github.jaeseongs95.opermand.web.presentation.AdminApiException;
 import io.github.jaeseongs95.opermand.web.presentation.AdminOperationView;
 import io.github.jaeseongs95.opermand.web.presentation.OperationViewPresenter;
+import io.github.jaeseongs95.opermand.web.presentation.ReconciliationOutcomeWire;
 
 /**
  * {@code GET /api/operations/reconciliation} and {@code POST /api/operations/{id}/reconcile}
@@ -53,7 +55,8 @@ public class ReconciliationAdminController {
     }
 
     @GetMapping("/api/operations/reconciliation")
-    public ReconciliationListResponse listUnknown() {
+    public ReconciliationListResponse listUnknown(HttpServletRequest request) {
+        helper.requireNoQueryString(request, RequestErrorCode.INVALID_OPERATION_INPUT.name());
         ReconciliationBacklog backlog = reconciliation.backlog();
         List<Operation> awaiting = reconciliation.awaiting(new TargetFilter.AnyTarget(), MAX_LIST_LIMIT);
         List<UnknownOperationSummary> summaries = awaiting.stream()
@@ -74,7 +77,8 @@ public class ReconciliationAdminController {
     }
 
     @PostMapping("/api/operations/{id:[a-f0-9]{48}}/reconcile")
-    public AdminOperationView reconcile(@PathVariable("id") String id, HttpServletRequest request) {
+    public AdminOperationView reconcile(@PathVariable("id") String id, HttpServletRequest request, Authentication authentication) {
+        helper.requireNoQueryString(request, RequestErrorCode.INVALID_OPERATION_INPUT.name());
         helper.requireContentTypeAndEncoding(request, "application/json", false, AdminApiErrorCode.JSON_REQUIRED.wireCode());
         JsonNode body = helper.readJsonObject(
             request,
@@ -82,16 +86,18 @@ public class ReconciliationAdminController {
             OperationErrorCode.OPERATION_TOO_LARGE.name(),
             AdminApiErrorCode.INVALID_JSON.wireCode()
         );
+        helper.reverifyPrincipal(request, authentication, AdminApiErrorCode.OWNER_REAUTH_REQUIRED.wireCode());
         helper.requireExactOrAllowedKeys(body, Set.of("outcome"), Set.of(), RequestErrorCode.INVALID_OPERATION_INPUT.name());
         JsonNode outcomeNode = body.get("outcome");
         if (outcomeNode == null || !outcomeNode.isString()) {
             throw new AdminApiException(HttpStatus.BAD_REQUEST, RequestErrorCode.INVALID_OPERATION_INPUT.name());
         }
-        ReconciliationEvidence evidence = switch (outcomeNode.asString()) {
-            case "completed" -> new ReconciliationEvidence.Completed(new CompletionEvidence.OwnerConfirmed(clock.instant()));
-            case "failed" -> new ReconciliationEvidence.Failed();
-            case "never_ran" -> new ReconciliationEvidence.NeverRan();
-            default -> throw new AdminApiException(HttpStatus.BAD_REQUEST, RequestErrorCode.INVALID_OPERATION_INPUT.name());
+        ReconciliationOutcomeWire outcome = ReconciliationOutcomeWire.fromWire(outcomeNode.asString())
+            .orElseThrow(() -> new AdminApiException(HttpStatus.BAD_REQUEST, RequestErrorCode.INVALID_OPERATION_INPUT.name()));
+        ReconciliationEvidence evidence = switch (outcome) {
+            case COMPLETED -> new ReconciliationEvidence.Completed(new CompletionEvidence.OwnerConfirmed(clock.instant()));
+            case FAILED -> new ReconciliationEvidence.Failed();
+            case NEVER_RAN -> new ReconciliationEvidence.NeverRan();
         };
         ReconcileOutcome result = reconciliation.reconcile(new OperationId(id), evidence);
         return switch (result) {

@@ -25,6 +25,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 import io.github.jaeseongs95.opermand.app.artifact.ArtifactRegistry;
 import io.github.jaeseongs95.opermand.app.artifact.ArtifactReservation;
 import io.github.jaeseongs95.opermand.store.StoreTest;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * two reservations of the artifact budget that run at the same moment are judged one after the other. The overlap is not assumed from a start barrier: the first
@@ -33,9 +35,11 @@ import io.github.jaeseongs95.opermand.store.StoreTest;
  * invariant: the budget of 100 bytes holds one file of 60 bytes, so the second reservation must be refused. Without the gate the second one reads the sum before the first one's row is
  * committed, is not blocked, and is accepted (the test then fails for want of a blocked session).
  */
+@VeridgerKind("INT")
 @StoreTest
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
-@Import({JdbcArtifactRegistry.class, ArtifactMapper.class, FileArtifactPayloadStore.class, ArtifactTestStorage.class})
+@Import({JdbcArtifactRegistry.class, ArtifactMapper.class, ArtifactTestStorage.class})
+@org.junit.jupiter.api.parallel.ResourceLock("store-db")
 class JdbcArtifactRegistryBudgetGateTest {
 
     private static final Duration DEADLINE = Duration.ofSeconds(30);
@@ -66,36 +70,42 @@ class JdbcArtifactRegistryBudgetGateTest {
     @AfterEach
     void removeRows() {
         artifacts.deleteAll();
-        new TransactionTemplate(transactions).executeWithoutResult(status -> registry.reconcileBudget());
+        new TransactionTemplate(transactions).executeWithoutResult(_ -> registry.reconcileBudget());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0593")
     @Test
     @DisplayName("a second reservation waits for the first one's transaction on the database's lock, then reads the sum that includes it and is refused; the budget is not passed")
     void twoReservationsAreJudgedOneAfterTheOther() throws Exception {
         CountDownLatch held = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
         try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
-            Future<ArtifactReservation> first = pool.submit(() -> new TransactionTemplate(transactions).execute(status -> {
-                ArtifactReservation reservation = registry.reserve(fixtures.upload(FILE), fixtures.at(), ArtifactFixtures.UNLIMITED_DISK);
-                held.countDown();
-                try {
-                    release.await();
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    throw new IllegalStateException("The first reservation was interrupted while it was held open", e);
-                }
-                return reservation;
-            }));
-            assertThat(held.await(DEADLINE.toSeconds(), TimeUnit.SECONDS)).as("the first reservation holds its row, uncommitted").isTrue();
-            Future<ArtifactReservation> second = pool.submit(() -> new TransactionTemplate(transactions).execute(status ->
-                registry.reserve(fixtures.upload(FILE), fixtures.at(), ArtifactFixtures.UNLIMITED_DISK)));
+            try {
+                Future<ArtifactReservation> first = pool.submit(() -> new TransactionTemplate(transactions).execute(_ -> {
+                    ArtifactReservation reservation = registry.reserve(fixtures.upload(FILE), fixtures.at(), ArtifactFixtures.UNLIMITED_DISK);
+                    held.countDown();
+                    try {
+                        release.await();
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        throw new IllegalStateException("The first reservation was interrupted while it was held open", e);
+                    }
+                    return reservation;
+                }));
+                assertThat(held.await(DEADLINE.toSeconds(), TimeUnit.SECONDS)).as("the first reservation holds its row, uncommitted").isTrue();
+                Future<ArtifactReservation> second = pool.submit(() -> new TransactionTemplate(transactions).execute(_ ->
+                    registry.reserve(fixtures.upload(FILE), fixtures.at(), ArtifactFixtures.UNLIMITED_DISK)));
 
-            await().atMost(DEADLINE).untilAsserted(() -> assertThat(blockedSessions()).as("a session that the database shows as blocked by the first reservation").isPositive());
-            assertThat(second.isDone()).as("the second reservation is still waiting for the first one").isFalse();
-            release.countDown();
+                await().atMost(DEADLINE).untilAsserted(() -> assertThat(blockedSessions()).as("a session that the database shows as blocked by the first reservation").isPositive());
+                assertThat(second.isDone()).as("the second reservation is still waiting for the first one").isFalse();
+                release.countDown();
 
-            assertThat(first.get(DEADLINE.toSeconds(), TimeUnit.SECONDS)).isInstanceOf(ArtifactReservation.Reserved.class);
-            assertThat(second.get(DEADLINE.toSeconds(), TimeUnit.SECONDS)).isEqualTo(new ArtifactReservation.BudgetExceeded(FILE, FILE, BUDGET));
+                assertThat(first.get(DEADLINE.toSeconds(), TimeUnit.SECONDS)).isInstanceOf(ArtifactReservation.Reserved.class);
+                assertThat(second.get(DEADLINE.toSeconds(), TimeUnit.SECONDS)).isEqualTo(new ArtifactReservation.BudgetExceeded(FILE, FILE, BUDGET));
+            } finally {
+                release.countDown();
+                pool.shutdownNow();
+            }
         }
         assertThat(registry.budget().chargedBytes()).as("only the first file is charged").isEqualTo(FILE);
     }

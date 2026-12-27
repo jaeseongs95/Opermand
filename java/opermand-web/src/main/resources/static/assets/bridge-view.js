@@ -1,10 +1,12 @@
 import { API_ERROR_CODE, OPERATION_STATE, apiRequest, createLinkedAbortController, isAbortError, probeSession, reauthWithToken } from './api.js';
 import {
+  ALERT_TONE,
   HOST_KEY_MODE,
   alertBox,
   attachImeSafeEnter,
   createLoadingState,
   createReadinessPoller,
+  createTabList,
   el,
   makePageHeader,
   makeStatusPill,
@@ -12,50 +14,71 @@ import {
   runLocked,
   showErrorFeedback,
   showToast,
+  syncTabSelection,
 } from './dom.js';
 import { t } from './i18n.js';
+
+export const ENV_GROUP = Object.freeze({
+  GENERAL: 'general',
+  SECURITY: 'security',
+  OAUTH: 'oauth',
+  TRANSFER: 'transfer',
+  CAPACITY: 'capacity',
+  OTHER: 'other',
+  READONLY: 'readonly',
+});
+
+export const ENV_FIELD_KIND = Object.freeze({
+  TEXT: 'text',
+  BOOL: 'bool',
+  URL: 'url',
+  HOST_KEY: 'hostKey',
+  SECONDS: 'seconds',
+  INT: 'int',
+  BYTES: 'bytes',
+});
 
 const HIDDEN_DUPLICATE_KEYS = new Set([
   'BRIDGE_ADMIN_SESSION_MAX_SECONDS',
 ]);
 
 const ENV_GROUP_ORDER = [
-  { id: 'general', titleKey: 'envGroupGeneral' },
-  { id: 'security', titleKey: 'envGroupSecurity' },
-  { id: 'oauth', titleKey: 'envGroupOAuth' },
-  { id: 'transfer', titleKey: 'envGroupTransfer' },
-  { id: 'capacity', titleKey: 'envGroupCapacity' },
-  { id: 'other', titleKey: 'envGroupOther' },
+  { id: ENV_GROUP.GENERAL, titleKey: 'envGroupGeneral' },
+  { id: ENV_GROUP.SECURITY, titleKey: 'envGroupSecurity' },
+  { id: ENV_GROUP.OAUTH, titleKey: 'envGroupOAuth' },
+  { id: ENV_GROUP.TRANSFER, titleKey: 'envGroupTransfer' },
+  { id: ENV_GROUP.CAPACITY, titleKey: 'envGroupCapacity' },
+  { id: ENV_GROUP.OTHER, titleKey: 'envGroupOther' },
 ];
 
 const ENV_FIELD_META = {
-  BRIDGE_DISPLAY_NAME: { group: 'general', kind: 'text', defaultVal: '' },
-  BRIDGE_TARGET_DISPLAY_NAME: { group: 'general', kind: 'text', defaultVal: '' },
-  BRIDGE_DEFAULT_TARGET: { group: 'general', kind: 'text', defaultVal: '' },
-  BRIDGE_UI_ENABLED: { group: 'general', kind: 'bool', defaultVal: 'false' },
-  BRIDGE_UI_TOOL_PREFIX: { group: 'general', kind: 'text', defaultVal: 'opermand_' },
-  BRIDGE_SOURCE_URL: { group: 'general', kind: 'url', defaultVal: '' },
+  BRIDGE_DISPLAY_NAME: { group: ENV_GROUP.GENERAL, kind: ENV_FIELD_KIND.TEXT, defaultVal: '' },
+  BRIDGE_TARGET_DISPLAY_NAME: { group: ENV_GROUP.GENERAL, kind: ENV_FIELD_KIND.TEXT, defaultVal: '' },
+  BRIDGE_DEFAULT_TARGET: { group: ENV_GROUP.GENERAL, kind: ENV_FIELD_KIND.TEXT, defaultVal: '' },
+  BRIDGE_UI_ENABLED: { group: ENV_GROUP.GENERAL, kind: ENV_FIELD_KIND.BOOL, defaultVal: 'false' },
+  BRIDGE_UI_TOOL_PREFIX: { group: ENV_GROUP.GENERAL, kind: ENV_FIELD_KIND.TEXT, defaultVal: 'opermand_' },
+  BRIDGE_SOURCE_URL: { group: ENV_GROUP.GENERAL, kind: ENV_FIELD_KIND.URL, defaultVal: '' },
 
-  BRIDGE_HOST_KEY_MODE: { group: 'security', kind: 'hostKey', defaultVal: HOST_KEY_MODE.STRICT },
-  BRIDGE_STEP_UP_WINDOW_SECONDS: { group: 'security', kind: 'seconds', defaultVal: '900' },
-  BRIDGE_ADMIN_SESSION_IDLE_SECONDS: { group: 'security', kind: 'seconds', defaultVal: '1800' },
+  BRIDGE_HOST_KEY_MODE: { group: ENV_GROUP.SECURITY, kind: ENV_FIELD_KIND.HOST_KEY, defaultVal: HOST_KEY_MODE.STRICT },
+  BRIDGE_STEP_UP_WINDOW_SECONDS: { group: ENV_GROUP.SECURITY, kind: ENV_FIELD_KIND.SECONDS, defaultVal: '900' },
+  BRIDGE_ADMIN_SESSION_IDLE_SECONDS: { group: ENV_GROUP.SECURITY, kind: ENV_FIELD_KIND.SECONDS, defaultVal: '1800' },
 
-  BRIDGE_OAUTH_ACCESS_TOKEN_TTL_SECONDS: { group: 'oauth', kind: 'seconds', defaultVal: '900' },
-  BRIDGE_OAUTH_REFRESH_TOKEN_TTL_SECONDS: { group: 'oauth', kind: 'seconds', defaultVal: '2592000' },
-  BRIDGE_OAUTH_AUTH_CODE_TTL_SECONDS: { group: 'oauth', kind: 'seconds', defaultVal: '120' },
-  BRIDGE_OAUTH_HANDOFF_TTL_SECONDS: { group: 'oauth', kind: 'seconds', defaultVal: '300' },
-  BRIDGE_OAUTH_DCR_ENABLED: { group: 'oauth', kind: 'bool', defaultVal: 'false' },
-  BRIDGE_OAUTH_DCR_MAX_CLIENTS: { group: 'oauth', kind: 'int', defaultVal: '100' },
-  BRIDGE_OAUTH_PRUNE_RETENTION_SECONDS: { group: 'oauth', kind: 'seconds', defaultVal: '604800' },
-  BRIDGE_OAUTH_DCR_REDIRECT_HOSTS: { group: 'oauth', kind: 'text', defaultVal: '' },
+  BRIDGE_OAUTH_ACCESS_TOKEN_TTL_SECONDS: { group: ENV_GROUP.OAUTH, kind: ENV_FIELD_KIND.SECONDS, defaultVal: '900' },
+  BRIDGE_OAUTH_REFRESH_TOKEN_TTL_SECONDS: { group: ENV_GROUP.OAUTH, kind: ENV_FIELD_KIND.SECONDS, defaultVal: '2592000' },
+  BRIDGE_OAUTH_AUTH_CODE_TTL_SECONDS: { group: ENV_GROUP.OAUTH, kind: ENV_FIELD_KIND.SECONDS, defaultVal: '120' },
+  BRIDGE_OAUTH_HANDOFF_TTL_SECONDS: { group: ENV_GROUP.OAUTH, kind: ENV_FIELD_KIND.SECONDS, defaultVal: '300' },
+  BRIDGE_OAUTH_DCR_ENABLED: { group: ENV_GROUP.OAUTH, kind: ENV_FIELD_KIND.BOOL, defaultVal: 'false' },
+  BRIDGE_OAUTH_DCR_MAX_CLIENTS: { group: ENV_GROUP.OAUTH, kind: ENV_FIELD_KIND.INT, defaultVal: '100' },
+  BRIDGE_OAUTH_PRUNE_RETENTION_SECONDS: { group: ENV_GROUP.OAUTH, kind: ENV_FIELD_KIND.SECONDS, defaultVal: '604800' },
+  BRIDGE_OAUTH_DCR_REDIRECT_HOSTS: { group: ENV_GROUP.OAUTH, kind: ENV_FIELD_KIND.TEXT, defaultVal: '' },
 
-  BRIDGE_TRANSFER_MAX_BYTES: { group: 'transfer', kind: 'bytes', defaultVal: '67108864' },
-  BRIDGE_TRANSFER_BUDGET_BYTES: { group: 'transfer', kind: 'bytes', defaultVal: '536870912' },
-  BRIDGE_UPLOAD_SOURCE_HOSTS: { group: 'transfer', kind: 'text', defaultVal: '' },
+  BRIDGE_TRANSFER_MAX_BYTES: { group: ENV_GROUP.TRANSFER, kind: ENV_FIELD_KIND.BYTES, defaultVal: '67108864' },
+  BRIDGE_TRANSFER_BUDGET_BYTES: { group: ENV_GROUP.TRANSFER, kind: ENV_FIELD_KIND.BYTES, defaultVal: '536870912' },
+  BRIDGE_UPLOAD_SOURCE_HOSTS: { group: ENV_GROUP.TRANSFER, kind: ENV_FIELD_KIND.TEXT, defaultVal: '' },
 
-  BRIDGE_REQUEST_CAPACITY: { group: 'capacity', kind: 'int', defaultVal: '100' },
-  BRIDGE_QUEUE_CAPACITY: { group: 'capacity', kind: 'int', defaultVal: '' },
-  BRIDGE_MAX_CONCURRENCY: { group: 'capacity', kind: 'int', defaultVal: '' },
+  BRIDGE_REQUEST_CAPACITY: { group: ENV_GROUP.CAPACITY, kind: ENV_FIELD_KIND.INT, defaultVal: '100' },
+  BRIDGE_QUEUE_CAPACITY: { group: ENV_GROUP.CAPACITY, kind: ENV_FIELD_KIND.INT, defaultVal: '' },
+  BRIDGE_MAX_CONCURRENCY: { group: ENV_GROUP.CAPACITY, kind: ENV_FIELD_KIND.INT, defaultVal: '' },
 };
 
 function formatSecondsHint(raw) {
@@ -94,8 +117,8 @@ function formatBytesHint(raw) {
 }
 
 function formatUnitHint(kind, raw) {
-  if (kind === 'seconds') return formatSecondsHint(raw);
-  if (kind === 'bytes') return formatBytesHint(raw);
+  if (kind === ENV_FIELD_KIND.SECONDS) return formatSecondsHint(raw);
+  if (kind === ENV_FIELD_KIND.BYTES) return formatBytesHint(raw);
   return '';
 }
 
@@ -111,6 +134,23 @@ function fieldDesc(key) {
   return val === i18nKey ? '' : val;
 }
 
+const ENV_ERROR_KEYS = {
+  ENV_ACKNOWLEDGEMENT_REQUIRED: 'envErrAckRequired',
+  ENV_REVISION_CONFLICT: 'envErrRevisionConflict',
+  ENV_KEY_REMOVED: 'envErrKeyRemoved',
+  ENV_KEY_DISALLOWED: 'envErrKeyDisallowed',
+  ENV_KEY_READ_ONLY: 'envErrKeyReadOnly',
+  INVALID_OPERATION_INPUT: 'envErrInvalidInput',
+};
+
+function formatEnvError(err) {
+  const code = typeof err?.code === 'string' ? err.code : '';
+  if (code && Object.hasOwn(ENV_ERROR_KEYS, code)) {
+    return t(ENV_ERROR_KEYS[code]);
+  }
+  return err?.message || t('requestFailed');
+}
+
 function defaultPlaceholder(meta) {
   if (!meta?.defaultVal) return '';
   const unit = formatUnitHint(meta.kind, meta.defaultVal);
@@ -118,13 +158,24 @@ function defaultPlaceholder(meta) {
   return t('envDefaultHint', { value: display });
 }
 
+/**
+ * @param {any} root
+ * @param {{
+ *   registerCleanup?: (fn: () => void) => void,
+ *   isStale?: () => boolean,
+ *   signal?: AbortSignal,
+ *   session?: any,
+ *   onSessionUpdated?: ((session: any) => void) | null,
+ *   initialTab?: string | null,
+ * }} [options]
+ */
 export async function renderBridgeView(
   root,
   { registerCleanup, isStale = () => false, signal = undefined, session = null, onSessionUpdated = null, initialTab = null } = {}
 ) {
-  const feedbackSlot = el('div', { 'aria-live': 'polite' });
+  const feedbackSlot = el('div', { className: 'card-feedback' });
   const editorSlot = el('div', {}, createLoadingState());
-  let activeTabKey = initialTab || 'general';
+  let activeTabKey = initialTab || ENV_GROUP.GENERAL;
   let loadSeq = 0;
   let loadAbort = null;
   const poller = createReadinessPoller({
@@ -165,9 +216,13 @@ export async function renderBridgeView(
     poller.start(opts);
   }
 
+  /**
+   * @param {{ key?: string, value?: string, secret?: boolean, configured?: boolean, editable?: boolean }} entry
+   * @param {any} meta
+   */
   function buildControl(entry, meta) {
     const original = entry.secret ? '' : (entry.value ?? '');
-    if (meta.kind === 'bool') {
+    if (meta.kind === ENV_FIELD_KIND.BOOL) {
       const select = el('select', { className: 'env-control' },
         el('option', { value: '', textContent: t('envInheritDefaultOption', { value: meta.defaultVal }) }),
         el('option', { value: 'true', textContent: t('envBoolTrue') }),
@@ -176,7 +231,7 @@ export async function renderBridgeView(
       select.value = original === 'true' || original === 'false' ? original : '';
       return { control: select, original: select.value };
     }
-    if (meta.kind === 'hostKey') {
+    if (meta.kind === ENV_FIELD_KIND.HOST_KEY) {
       const normalized = original.toLowerCase();
       const select = el('select', { className: 'env-control' },
         el('option', { value: '', textContent: t('envInheritDefaultOption', { value: meta.defaultVal }) }),
@@ -186,15 +241,15 @@ export async function renderBridgeView(
       select.value = normalized === HOST_KEY_MODE.STRICT || normalized === HOST_KEY_MODE.TOFU ? normalized : '';
       return { control: select, original: select.value };
     }
-    const isNumeric = meta.kind === 'seconds' || meta.kind === 'bytes' || meta.kind === 'int';
+    const isNumeric = meta.kind === ENV_FIELD_KIND.SECONDS || meta.kind === ENV_FIELD_KIND.BYTES || meta.kind === ENV_FIELD_KIND.INT;
     const input = el('input', {
       className: 'env-control',
-      type: entry.secret ? 'password' : (meta.kind === 'url' ? 'url' : 'text'),
+      type: entry.secret ? 'password' : (meta.kind === ENV_FIELD_KIND.URL ? 'url' : 'text'),
       inputMode: isNumeric ? 'numeric' : undefined,
       value: original,
       placeholder: entry.secret && entry.configured ? t('secretKeepPlaceholder') : defaultPlaceholder(meta),
       spellcheck: false,
-      autocomplete: 'off',
+      autocomplete: entry.secret ? 'new-password' : 'off',
     });
     attachImeSafeEnter(input);
     return { control: input, original };
@@ -211,6 +266,7 @@ export async function renderBridgeView(
 
       const inputs = new Map();
       const groupedEntries = new Map(ENV_GROUP_ORDER.map(g => [g.id, []]));
+      /** @type {Array<{ key: string, value?: string, secret?: boolean, configured?: boolean, editable?: boolean }>} */
       const readonlyEntries = [];
 
       for (const entry of state.entries ?? []) {
@@ -221,12 +277,15 @@ export async function renderBridgeView(
         if (HIDDEN_DUPLICATE_KEYS.has(entry.key)) {
           continue;
         }
-        const meta = ENV_FIELD_META[entry.key] ?? { group: 'other', kind: 'text', defaultVal: '' };
-        const bucket = groupedEntries.get(meta.group) ?? groupedEntries.get('other');
+        const meta = Object.hasOwn(ENV_FIELD_META, entry.key)
+          ? ENV_FIELD_META[entry.key]
+          : { group: ENV_GROUP.OTHER, kind: ENV_FIELD_KIND.TEXT, defaultVal: '' };
+        const bucket = groupedEntries.get(meta.group) ?? groupedEntries.get(ENV_GROUP.OTHER);
         bucket.push({ entry, meta });
       }
 
       const ack = el('input', { type: 'checkbox' });
+      const ackHint = el('span', { className: 'muted small-meta env-ack-hint', textContent: t('envAckRequiredHint') });
       const dirtyBadge = el('span', { className: 'pill warn', hidden: true });
       const tabDirtyCounts = new Map();
 
@@ -336,7 +395,7 @@ export async function renderBridgeView(
         }
 
         let groupScopeNote = null;
-        if (group.id === 'security') {
+        if (group.id === ENV_GROUP.SECURITY) {
           groupScopeNote = el('div', { className: 'env-scope-note' },
             el('span', { className: 'muted small-meta', textContent: t('envSessionMaxManagedBanner') }),
             el('a', {
@@ -346,7 +405,7 @@ export async function renderBridgeView(
               textContent: t('envOpenSessionsLink'),
             })
           );
-        } else if (group.id === 'capacity') {
+        } else if (group.id === ENV_GROUP.CAPACITY) {
           groupScopeNote = el('div', { className: 'env-scope-note' },
             el('span', { className: 'muted small-meta', textContent: t('envCapacityScopeBanner') }),
             el('a', {
@@ -411,7 +470,7 @@ export async function renderBridgeView(
         readonlyGrid);
 
         tabSpecs.push({
-          key: 'readonly',
+          key: ENV_GROUP.READONLY,
           label: t('envReadonlySection'),
           panel: readonlyPanel,
           cards: [],
@@ -420,7 +479,7 @@ export async function renderBridgeView(
       }
 
       if (!tabSpecs.some(spec => spec.key === activeTabKey)) {
-        activeTabKey = tabSpecs[0]?.key ?? 'general';
+        activeTabKey = tabSpecs[0]?.key ?? ENV_GROUP.GENERAL;
       }
 
       const emptyFilterSlot = el('div', { className: 'env-filter-empty', hidden: true });
@@ -473,7 +532,7 @@ export async function renderBridgeView(
             },
           });
           emptyFilterSlot.replaceChildren(
-            alertBox('info', t('envFilterEmpty', { query: filterInput.value.trim() })),
+            alertBox(ALERT_TONE.INFO, t('envFilterEmpty', { query: filterInput.value.trim() })),
             el('div', { className: 'actions' }, clearBtn)
           );
           emptyFilterSlot.hidden = false;
@@ -488,57 +547,37 @@ export async function renderBridgeView(
         if (filterInput.value.trim()) {
           filterInput.value = '';
         }
-        for (const spec of tabSpecs) {
-          const selected = spec.key === nextKey;
-          const btn = tabButtons.get(spec.key);
-          if (btn) {
-            btn.setAttribute('aria-selected', selected ? 'true' : 'false');
-            btn.tabIndex = selected ? 0 : -1;
-            if (selected && focusTab) btn.focus();
-          }
-        }
+        syncTabSelection(tabSpecs, tabButtons, nextKey, { focusTab, togglePanels: false });
         syncPanelVisibility();
       }
 
-      const tablist = el('div', {
+      const { tablist, buttons: builtTabButtons } = createTabList({
+        specs: tabSpecs,
+        label: t('envEditableSection'),
+        idPrefix: 'env',
         className: 'servers-tablist env-tablist',
-        role: 'tablist',
-        'aria-label': t('envEditableSection'),
-      }, ...tabSpecs.map((spec, idx) => {
-        const countBadge = spec.editable
-          ? el('span', { className: 'env-tab-count', hidden: true })
-          : null;
-        if (countBadge) {
-          tabDirtyCounts.set(spec.key, countBadge);
-        }
-        const btn = el('button', {
-          type: 'button',
-          role: 'tab',
-          className: 'tab-btn env-tab-btn',
-          id: `env-tab-${spec.key}`,
-          'aria-controls': `env-panel-${spec.key}`,
-          onClick: () => selectTab(spec.key),
-          onKeydown: ev => {
-            let nextIdx = null;
-            if (ev.key === 'ArrowRight') nextIdx = (idx + 1) % tabSpecs.length;
-            else if (ev.key === 'ArrowLeft') nextIdx = (idx - 1 + tabSpecs.length) % tabSpecs.length;
-            else if (ev.key === 'Home') nextIdx = 0;
-            else if (ev.key === 'End') nextIdx = tabSpecs.length - 1;
-            if (nextIdx !== null) {
-              ev.preventDefault();
-              selectTab(tabSpecs[nextIdx].key, { focusTab: true });
-            }
-          },
-        }, el('span', { textContent: spec.label }), countBadge);
-        tabButtons.set(spec.key, btn);
-        return btn;
-      }));
+        buttonClassName: 'tab-btn env-tab-btn',
+        onSelect: selectTab,
+        renderButtonChildren: spec => {
+          const countBadge = spec.editable
+            ? el('span', { className: 'env-tab-count', hidden: true })
+            : null;
+          if (countBadge) {
+            tabDirtyCounts.set(spec.key, countBadge);
+          }
+          return [el('span', { textContent: spec.label }), countBadge];
+        },
+      });
+      for (const [k, btn] of builtTabButtons) {
+        tabButtons.set(k, btn);
+      }
 
       filterInput.addEventListener('input', syncPanelVisibility);
       selectTab(activeTabKey);
 
       async function performRestart() {
         try {
+          /** @type {{ restartRequested?: boolean, message?: string }} */
           const res = await apiRequest('/api/environment/restart', {
             method: 'POST',
             body: { expectedRevision: state.revision, acknowledged: ack.checked },
@@ -547,14 +586,14 @@ export async function renderBridgeView(
           if (res.restartRequested) {
             startReadinessPoll();
           } else {
-            feedbackSlot.replaceChildren(alertBox('info', res.message));
+            feedbackSlot.replaceChildren(alertBox(ALERT_TONE.INFO, res.message));
           }
         } catch (err) {
           if (isStale()) return;
           if (err.code === API_ERROR_CODE.OWNER_REAUTH_REQUIRED) {
             await showStepUpPrompt(performRestart, [restartBtn, saveBtn]);
           } else {
-            showErrorFeedback(feedbackSlot, err.message);
+            showErrorFeedback(feedbackSlot, formatEnvError(err));
           }
         }
       }
@@ -566,9 +605,24 @@ export async function renderBridgeView(
         textContent: t('restart'),
         onClick: async () => {
           feedbackSlot.replaceChildren();
-          await runLocked(restartBtn, performRestart);
+          if (!ack.checked) {
+            feedbackSlot.replaceChildren(alertBox(ALERT_TONE.ERROR, t('envErrAckRequired')));
+            ack.focus?.();
+            return;
+          }
+          await runLocked(restartBtn, performRestart, { syncDisabled: syncActionAvailability });
         },
       });
+
+      function syncActionAvailability() {
+        const ready = ack.checked;
+        saveBtn.disabled = !ready;
+        restartBtn.disabled = !ready;
+        ackHint.hidden = ready;
+      }
+
+      ack.addEventListener('change', syncActionAvailability);
+      syncActionAvailability();
 
       async function performSave(changes) {
         try {
@@ -578,15 +632,15 @@ export async function renderBridgeView(
           });
           if (isStale()) return;
           const msg = res.message || t('restartHintAfterSave');
-          feedbackSlot.replaceChildren(alertBox('success', msg));
-          showToast(msg, 'success');
+          feedbackSlot.replaceChildren(alertBox(ALERT_TONE.SUCCESS, msg));
+          showToast(msg, ALERT_TONE.SUCCESS);
           await loadEnv();
         } catch (err) {
           if (isStale()) return;
           if (err.code === API_ERROR_CODE.OWNER_REAUTH_REQUIRED) {
             await showStepUpPrompt(() => performSave(changes), [saveBtn, restartBtn]);
           } else {
-            showErrorFeedback(feedbackSlot, err.message);
+            showErrorFeedback(feedbackSlot, formatEnvError(err));
           }
         }
       }
@@ -597,12 +651,17 @@ export async function renderBridgeView(
         onSubmit: async ev => {
           ev.preventDefault();
           feedbackSlot.replaceChildren();
-          const changes = computeChanges();
-          if (Object.keys(changes).length === 0) {
-            feedbackSlot.replaceChildren(alertBox('info', t('noChangesToSave')));
+          if (!ack.checked) {
+            feedbackSlot.replaceChildren(alertBox(ALERT_TONE.ERROR, t('envErrAckRequired')));
+            ack.focus?.();
             return;
           }
-          await runLocked(saveBtn, () => performSave(changes));
+          const changes = computeChanges();
+          if (Object.keys(changes).length === 0) {
+            feedbackSlot.replaceChildren(alertBox(ALERT_TONE.INFO, t('noChangesToSave')));
+            return;
+          }
+          await runLocked(saveBtn, () => performSave(changes), { syncDisabled: syncActionAvailability });
         },
       },
       el('div', { className: 'env-toolbar' },
@@ -623,7 +682,10 @@ export async function renderBridgeView(
       emptyFilterSlot,
       ...tabSpecs.map(s => s.panel),
       el('div', { className: 'env-sticky-bar' },
-        el('label', { className: 'inline-check env-ack-check' }, ack, ` ${t('acknowledgeEnvRestart')}`),
+        el('div', { className: 'env-ack-group' },
+          el('label', { className: 'inline-check env-ack-check' }, ack, ` ${t('acknowledgeEnvRestart')}`),
+          ackHint
+        ),
         el('div', { className: 'actions env-sticky-actions' }, discardBtn, saveBtn, restartBtn)
       ));
 
@@ -634,9 +696,19 @@ export async function renderBridgeView(
     } catch (err) {
       if (isAbortError(err) || isStale() || seq !== loadSeq) return;
       if (err.status === 404) {
-        editorSlot.replaceChildren(el('section', { className: 'card' }, alertBox('info', t('envUnavailable'))));
+        editorSlot.replaceChildren(el('section', { className: 'card' }, alertBox(ALERT_TONE.INFO, t('envUnavailable'))));
       } else {
-        feedbackSlot.replaceChildren(alertBox('error', err.message));
+        const msg = formatEnvError(err);
+        const retryBtn = el('button', {
+          type: 'button',
+          className: 'btn secondary',
+          textContent: t('refresh'),
+          onClick: () => void runLocked(retryBtn, loadEnv),
+        });
+        editorSlot.replaceChildren(el('section', { className: 'card' },
+          alertBox(ALERT_TONE.ERROR, msg),
+          el('div', { className: 'actions inline-controls' }, retryBtn)
+        ));
       }
     } finally {
       linked.dispose();

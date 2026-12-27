@@ -25,7 +25,6 @@ import org.springframework.beans.factory.DisposableBean;
 import org.springframework.beans.factory.InitializingBean;
 import org.springframework.core.task.TaskExecutor;
 import org.springframework.scheduling.TaskScheduler;
-import org.springframework.stereotype.Component;
 
 /**
  * The live SSH sessions, one per connection profile (stage 3 design 3.5), and the one place a session is made.
@@ -45,12 +44,11 @@ import org.springframework.stereotype.Component;
  *
  * <p>Making a connection runs on the injected executor (it blocks for the connection timeout); a caller waits for it together with its {@link CancelToken}.
  */
-@Component
 public final class SshSessionPool implements InitializingBean, DisposableBean, SessionPoolControl {
 
     private static final Logger LOG = LoggerFactory.getLogger(SshSessionPool.class);
 
-    /** How long a probe waits for the reply: short, because the session was idle and its answer is one round trip. */
+    /** Default probe timeout for idle sessions. */
     static final Duration PROBE_TIMEOUT = Duration.ofSeconds(5);
     private static final String PROBE_REQUEST = "keepalive@openssh.com";
 
@@ -78,16 +76,23 @@ public final class SshSessionPool implements InitializingBean, DisposableBean, S
     private final TaskExecutor executor;
     private final TaskScheduler scheduler;
     private final SessionReapSettings reap;
+    private final Duration probeTimeout;
     private final ConcurrentHashMap<ProfileAlias, CompletableFuture<SlotValue>> slots = new ConcurrentHashMap<>();
     private volatile ScheduledFuture<?> sweep;
 
     public SshSessionPool(SshSettings settings, SessionConnector connector, Clock clock, TaskExecutor executor, TaskScheduler scheduler, SessionReapSettings reap) {
+        this(settings, connector, clock, executor, scheduler, reap, PROBE_TIMEOUT);
+    }
+
+    SshSessionPool(SshSettings settings, SessionConnector connector, Clock clock, TaskExecutor executor, TaskScheduler scheduler, SessionReapSettings reap,
+                   Duration probeTimeout) {
         this.settings = settings;
         this.connector = connector;
         this.clock = clock;
         this.executor = executor;
         this.scheduler = scheduler;
         this.reap = reap;
+        this.probeTimeout = java.util.Objects.requireNonNull(probeTimeout, "probeTimeout");
     }
 
     Map<ProfileAlias, CompletableFuture<SlotValue>> slots() {
@@ -103,8 +108,8 @@ public final class SshSessionPool implements InitializingBean, DisposableBean, S
     /** One sweep: a live session nobody leases and nobody used for {@code idleAfter} leaves the pool and is closed; a session with a channel in use is left alone. */
     void closeIdleSessions() {
         for (CompletableFuture<SlotValue> slot : slots.values()) {
-            if (slot.isDone() && slot.join() instanceof SlotValue.Live live) {
-                live.session().tryRetireIfIdle(reap.idleAfter());
+            if (slot.isDone() && slot.join() instanceof SlotValue.Live(PooledSession session)) {
+                session.tryRetireIfIdle(reap.idleAfter());
             }
         }
     }
@@ -115,13 +120,13 @@ public final class SshSessionPool implements InitializingBean, DisposableBean, S
      */
     public AcquireResult acquire(ProfileAlias alias, CancelToken cancel) {
         Pick first = pick(alias, cancel);
-        if (first instanceof Pick.Ready ready) {
-            return ready.result();
+        if (first instanceof Pick.Ready(AcquireResult result)) {
+            return result;
         }
         // The session was dead. The one reconnect of design 3.5, item 2: a second pass makes (or joins) a new connection; a second dead session is a failed connection.
         Pick second = pick(alias, cancel);
-        if (second instanceof Pick.Ready ready) {
-            return ready.result();
+        if (second instanceof Pick.Ready(AcquireResult result)) {
+            return result;
         }
         return new AcquireResult.Failed(new ConnectFailure(ConnectFailureCause.UNREACHABLE, alias));
     }
@@ -146,27 +151,30 @@ public final class SshSessionPool implements InitializingBean, DisposableBean, S
             return new Pick.Ready(new AcquireResult.Cancelled());
         }
         SlotValue value = slot.join();
-        if (value instanceof SlotValue.Down down) {
-            return new Pick.Ready(new AcquireResult.Failed(down.failure()));
+        if (value instanceof SlotValue.Down(ConnectFailure failure)) {
+            return new Pick.Ready(new AcquireResult.Failed(failure));
         }
         PooledSession pooled = ((SlotValue.Live) value).session();
-        if (!pooled.isOpen()) {
+        if (pooled.isClosedOrRetired()) {
             pooled.unfit();
             return new Pick.Stale();
         }
         if (pooled.restedFor(settings.idleProbeAfter()) && !isAlive(pooled)) {
+            if (Thread.currentThread().isInterrupted()) {
+                return new Pick.Ready(new AcquireResult.Cancelled());
+            }
             pooled.unfit();
             return new Pick.Stale();
         }
         if (!pooled.tryAcquirePermit()) {
-            if (!pooled.isOpen()) {
+            if (pooled.isClosedOrRetired()) {
                 pooled.unfit();
                 return new Pick.Stale();
             }
             return new Pick.Ready(new AcquireResult.NoChannelPermit());
         }
         if (pooled.retired()) {
-            // Left the pool between the check and the permit (a lost transport reported by another thread): the permit is of no use.
+            // Left the pool between the check and the permit (lost transport reported by another thread): the permit is of no use.
             pooled.release();
             return new Pick.Stale();
         }
@@ -258,9 +266,10 @@ public final class SshSessionPool implements InitializingBean, DisposableBean, S
             Buffer request = session.createBuffer(SshConstants.SSH_MSG_GLOBAL_REQUEST);
             request.putString(PROBE_REQUEST);
             request.putBoolean(true);
-            session.request(PROBE_REQUEST, request, PROBE_TIMEOUT);
+            session.request(PROBE_REQUEST, request, probeTimeout);
             return true;
         } catch (IOException | RuntimeException e) {
+            MinaClientFactory.restoreIfInterrupted(e);
             LOG.debug("The probe of a session did not get an answer; the session is dead", e);
             return false;
         }
@@ -274,9 +283,9 @@ public final class SshSessionPool implements InitializingBean, DisposableBean, S
         }
         CompletableFuture<SlotValue> slot = slots.remove(alias);
         if (slot != null) {
-            slot.whenComplete((val, err) -> {
-                if (val instanceof SlotValue.Live live) {
-                    live.session().unfit();
+            slot.whenComplete((val, _) -> {
+                if (val instanceof SlotValue.Live(PooledSession session)) {
+                    session.unfit();
                 }
             });
         }
@@ -292,11 +301,11 @@ public final class SshSessionPool implements InitializingBean, DisposableBean, S
         List<CompletableFuture<SlotValue>> snapshot = List.copyOf(slots.values());
         slots.clear();
         for (CompletableFuture<SlotValue> slot : snapshot) {
-            slot.whenComplete((val, err) -> {
-                if (val instanceof SlotValue.Live live) {
-                    live.session().stop();
+            slot.whenCompleteAsync((val, _) -> {
+                if (val instanceof SlotValue.Live(PooledSession session)) {
+                    session.stop();
                 }
-            });
+            }, executor);
         }
     }
 }

@@ -3,11 +3,15 @@ package io.github.jaeseongs95.opermand.server.lifecycle;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.UncheckedIOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.FileSystemNotFoundException;
@@ -27,7 +31,6 @@ import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.jar.Attributes;
 import java.util.jar.Manifest;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
@@ -42,8 +45,9 @@ import org.springframework.scheduling.TaskScheduler;
 
 import io.github.jaeseongs95.opermand.app.storage.UnsafeStorageException;
 import io.github.jaeseongs95.opermand.domain.id.StreamDigest;
+import io.github.jaeseongs95.opermand.domain.release.SemanticVersion;
 import io.github.jaeseongs95.opermand.server.lifecycle.service.SystemdEntry;
-import io.github.jaeseongs95.opermand.server.lifecycle.service.WindowsServiceEntry;
+import io.github.jaeseongs95.opermand.server.lifecycle.service.WindowsServiceState;
 import io.github.jaeseongs95.opermand.store.storage.PrivateFileVault;
 import io.github.jaeseongs95.opermand.web.admin.ReleaseCheckPort;
 import io.github.jaeseongs95.opermand.web.admin.ReleaseUpdatePort;
@@ -64,7 +68,7 @@ public class PortalReleaseUpdater implements ReleaseUpdatePort, AutoCloseable {
     private static final int MAX_CHECKSUMS_BYTES = 64 * 1024;
     private static final long MAX_JAR_BYTES = 256L * 1024L * 1024L;
     private static final long RESTART_DELAY_MILLIS = 300L;
-    private static final int MAX_RETAINED_BACKUPS = 2;
+    static final int MAX_RETAINED_BACKUPS = 2;
     private static final Set<String> PINNED_RELEASE_HOSTS = Set.of(
         "github.com",
         "objects.githubusercontent.com",
@@ -103,7 +107,7 @@ public class PortalReleaseUpdater implements ReleaseUpdatePort, AutoCloseable {
             restartRequester,
             restartGate,
             failureGuard,
-            systemdEntry.detectSupervisor(environment, WindowsServiceEntry.isWindowsServiceActive()),
+            systemdEntry.detectSupervisor(environment, WindowsServiceState.DEFAULT.isActive()),
             taskScheduler,
             clock,
             HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).connectTimeout(Duration.ofSeconds(15)).build(),
@@ -229,11 +233,11 @@ public class PortalReleaseUpdater implements ReleaseUpdatePort, AutoCloseable {
             URI checksumsUri = downloadBaseUri.resolve(tag + "/" + ASSET_CHECKSUMS_NAME);
             URI jarUri = downloadBaseUri.resolve(tag + "/" + ASSET_JAR_NAME);
 
-            String checksumsText = downloadText(checksumsUri, MAX_CHECKSUMS_BYTES);
+            String checksumsText = downloadText(checksumsUri);
             byte[] expectedSha256 = parseExpectedSha256(checksumsText, ASSET_JAR_NAME);
 
             tempJar = Files.createTempFile(jarDir, ".opermand-update-", ".jar.tmp");
-            byte[] actualSha256 = downloadFileAndDigest(jarUri, tempJar, MAX_JAR_BYTES);
+            byte[] actualSha256 = downloadFileAndDigest(jarUri, tempJar);
             if (!MessageDigest.isEqual(expectedSha256, actualSha256)) {
                 throw new AdminApiException(HttpStatus.UNPROCESSABLE_CONTENT, SelfUpdateReason.RELEASE_CHECKSUM_MISMATCH.code());
             }
@@ -246,10 +250,24 @@ public class PortalReleaseUpdater implements ReleaseUpdatePort, AutoCloseable {
 
             Path backupJar = jarDir.resolve(targetJar.getFileName().toString() + ".bak." + clock.instant().getEpochSecond());
             PrivateFileVault.requireNoLinkOrReparseInChain(backupJar);
-            Files.copy(targetJar, backupJar, StandardCopyOption.REPLACE_EXISTING);
-            fsyncFile(backupJar);
-            pruneOldBackups(jarDir, targetJar.getFileName().toString(), MAX_RETAINED_BACKUPS, backupJar);
+            Path tempBackup = Files.createTempFile(jarDir, ".opermand-bak-", ".jar.tmp");
+            try {
+                try (InputStream in = Files.newInputStream(targetJar, LinkOption.NOFOLLOW_LINKS);
+                     OutputStream out = Files.newOutputStream(tempBackup, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING)) {
+                    in.transferTo(out);
+                }
+                fsyncFile(tempBackup);
+                atomicReplace(tempBackup, backupJar);
+            } catch (IOException backupEx) {
+                try {
+                    Files.deleteIfExists(tempBackup);
+                } catch (IOException cleanupEx) {
+                    backupEx.addSuppressed(cleanupEx);
+                }
+                throw backupEx;
+            }
             failureGuard.writePending(targetJar, backupJar);
+            pruneOldBackups(jarDir, targetJar.getFileName().toString(), MAX_RETAINED_BACKUPS, backupJar);
             try {
                 atomicReplace(tempJar, targetJar);
             } catch (IOException moveEx) {
@@ -259,6 +277,12 @@ public class PortalReleaseUpdater implements ReleaseUpdatePort, AutoCloseable {
                     moveEx.addSuppressed(cleanupEx);
                     LOG.warn("Failed to remove pending marker after aborted JAR swap", cleanupEx);
                 }
+                try {
+                    Files.deleteIfExists(backupJar);
+                } catch (IOException cleanupEx) {
+                    moveEx.addSuppressed(cleanupEx);
+                    LOG.warn("Failed to remove orphan backup JAR after aborted JAR swap", cleanupEx);
+                }
                 throw moveEx;
             }
             LOG.info("Verified & staged release v{} at {}; scheduling supervised restart", latestVer, targetJar);
@@ -267,8 +291,8 @@ public class PortalReleaseUpdater implements ReleaseUpdatePort, AutoCloseable {
                     boolean restartAccepted = false;
                     try {
                         RestartOutcome outcome = restartRequester.requestRestart(RestartReason.RELEASE_UPGRADE);
-                        if (outcome instanceof RestartOutcome.Refused refused) {
-                            LOG.error("Scheduled release upgrade restart refused ({}): blockers={}", refused.reason(), refused.activeBlockers());
+                        if (outcome instanceof RestartOutcome.Refused(RestartRefusalReason reason, List<String> activeBlockers)) {
+                            LOG.error("Scheduled release upgrade restart refused ({}): blockers={}", reason, activeBlockers);
                         } else {
                             restartAccepted = true;
                         }
@@ -292,9 +316,11 @@ public class PortalReleaseUpdater implements ReleaseUpdatePort, AutoCloseable {
                 "Release " + tag + " verified and installed; service restart scheduled.",
                 true
             );
-        } catch (AdminApiException ex) {
-            throw ex;
-        } catch (IOException ex) {
+        } catch (UnsafeStorageException ex) {
+            String reason = mapUnsafeStorageReason(ex);
+            LOG.warn("Self-update storage safety failure ({})", reason, ex);
+            throw new AdminApiException(HttpStatus.CONFLICT, reason, ex);
+        } catch (IOException | UncheckedIOException ex) {
             LOG.warn("Self-update I/O failure", ex);
             throw new AdminApiException(HttpStatus.BAD_GATEWAY, SelfUpdateReason.RELEASE_DOWNLOAD_FAILED.code(), ex);
         } finally {
@@ -326,8 +352,9 @@ public class PortalReleaseUpdater implements ReleaseUpdatePort, AutoCloseable {
             vault.requireDirectoryNonLink(jarDir);
             vault.requireRegularNonLink(jarPath);
         } catch (UnsafeStorageException ex) {
-            LOG.debug("Target JAR '{}' rejected by link safety check", jarPath, ex);
-            return new JarResolution.Unavailable(SelfUpdateReason.SYMLINK_NOT_ALLOWED.code());
+            String reason = mapUnsafeStorageReason(ex);
+            LOG.debug("Target JAR '{}' rejected by storage safety check ({})", jarPath, ex.reasonKind(), ex);
+            return new JarResolution.Unavailable(reason);
         } catch (IOException ex) {
             LOG.debug("Target JAR '{}' could not be resolved", jarPath, ex);
             return new JarResolution.Unavailable(SelfUpdateReason.TARGET_JAR_NOT_RESOLVED.code());
@@ -339,6 +366,12 @@ public class PortalReleaseUpdater implements ReleaseUpdatePort, AutoCloseable {
             return new JarResolution.Unavailable(SelfUpdateReason.TARGET_JAR_NOT_WRITABLE.code());
         }
         return new JarResolution.Ready(jarPath, jarDir);
+    }
+
+    private static String mapUnsafeStorageReason(UnsafeStorageException ex) {
+        return ex.reasonKind() == UnsafeStorageException.Reason.LINK_OR_REPARSE
+            ? SelfUpdateReason.SYMLINK_NOT_ALLOWED.code()
+            : SelfUpdateReason.TARGET_JAR_NOT_RESOLVED.code();
     }
 
     private static Path resolveRunningJarPath() {
@@ -403,29 +436,48 @@ public class PortalReleaseUpdater implements ReleaseUpdatePort, AutoCloseable {
         if (!"file".equalsIgnoreCase(fileUri.getScheme())) {
             return null;
         }
+        String rawAuthority = fileUri.getRawAuthority();
+        if (rawAuthority != null && !rawAuthority.isEmpty()) {
+            return null;
+        }
+        String uriPath = fileUri.getPath();
+        if (PrivateFileVault.isUncOrDevicePath(uriPath)) {
+            return null;
+        }
         Path p = Path.of(fileUri).toAbsolutePath().normalize();
+        if (PrivateFileVault.isUncOrDevicePath(p.toString())) {
+            return null;
+        }
         return p.getFileName() != null && p.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".jar") ? p : null;
     }
 
-    private String downloadText(URI initialUri, int maxBytes) throws IOException {
+    private String downloadText(URI initialUri) throws IOException {
         HttpResponse<InputStream> response = openWithSafeRedirects(initialUri, Duration.ofSeconds(30));
         try (InputStream in = response.body()) {
             byte[] buf = new byte[4096];
-            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream(Math.min(maxBytes, 8192));
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream(Math.min(MAX_CHECKSUMS_BYTES, 8192));
             int total = 0;
             int read;
             while ((read = in.read(buf)) >= 0) {
                 total += read;
-                if (total > maxBytes) {
+                if (total > MAX_CHECKSUMS_BYTES) {
                     throw new AdminApiException(HttpStatus.UNPROCESSABLE_CONTENT, SelfUpdateReason.RELEASE_ASSET_TOO_LARGE.code());
                 }
                 out.write(buf, 0, read);
             }
-            return out.toString(StandardCharsets.UTF_8);
+            try {
+                return StandardCharsets.UTF_8.newDecoder()
+                    .onMalformedInput(CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(CodingErrorAction.REPORT)
+                    .decode(ByteBuffer.wrap(out.toByteArray()))
+                    .toString();
+            } catch (CharacterCodingException ex) {
+                throw new AdminApiException(HttpStatus.UNPROCESSABLE_CONTENT, SelfUpdateReason.RELEASE_CHECKSUMS_INVALID.code(), ex);
+            }
         }
     }
 
-    private byte[] downloadFileAndDigest(URI initialUri, Path dest, long maxBytes) throws IOException {
+    private byte[] downloadFileAndDigest(URI initialUri, Path dest) throws IOException {
         HttpResponse<InputStream> response = openWithSafeRedirects(initialUri, Duration.ofSeconds(120));
         StreamDigest digester = StreamDigest.sha256();
         byte[] buf = new byte[16 * 1024];
@@ -441,7 +493,7 @@ public class PortalReleaseUpdater implements ReleaseUpdatePort, AutoCloseable {
             int read;
             while ((read = in.read(buf)) >= 0) {
                 total += read;
-                if (total > maxBytes) {
+                if (total > MAX_JAR_BYTES) {
                     throw new AdminApiException(HttpStatus.UNPROCESSABLE_CONTENT, SelfUpdateReason.RELEASE_ASSET_TOO_LARGE.code());
                 }
                 digester.update(buf, 0, read);
@@ -494,7 +546,11 @@ public class PortalReleaseUpdater implements ReleaseUpdatePort, AutoCloseable {
                 if (location == null || location.isBlank()) {
                     throw new AdminApiException(HttpStatus.BAD_GATEWAY, SelfUpdateReason.RELEASE_DOWNLOAD_FAILED.code());
                 }
-                current = current.resolve(location.trim());
+                try {
+                    current = current.resolve(location.trim());
+                } catch (IllegalArgumentException ex) {
+                    throw new AdminApiException(HttpStatus.BAD_GATEWAY, SelfUpdateReason.RELEASE_DOWNLOAD_FAILED.code(), ex);
+                }
                 continue;
             }
             throw new AdminApiException(HttpStatus.BAD_GATEWAY, SelfUpdateReason.RELEASE_DOWNLOAD_FAILED.code());
@@ -604,8 +660,6 @@ public class PortalReleaseUpdater implements ReleaseUpdatePort, AutoCloseable {
                     throw new AdminApiException(HttpStatus.UNPROCESSABLE_CONTENT, SelfUpdateReason.RELEASE_JAR_INVALID.code());
                 }
             }
-        } catch (AdminApiException ex) {
-            throw ex;
         } catch (IOException ex) {
             throw new AdminApiException(HttpStatus.UNPROCESSABLE_CONTENT, SelfUpdateReason.RELEASE_JAR_INVALID.code(), ex);
         }
@@ -616,12 +670,11 @@ public class PortalReleaseUpdater implements ReleaseUpdatePort, AutoCloseable {
         try {
             PrivateFileVault vault = PrivateFileVault.defaultVault();
             PrivateFileVault.requireNoLinkOrReparseInChain(targetJar);
-            if (!Files.isSymbolicLink(targetJar)) {
-                vault.requireRegularNonLink(backupJar);
-                atomicReplace(backupJar, targetJar);
-                restored = true;
-                LOG.warn("Rolled back failed self-update from '{}' to '{}'", backupJar, targetJar);
-            }
+            vault.requireRegularNonLink(targetJar);
+            vault.requireRegularNonLink(backupJar);
+            atomicReplace(backupJar, targetJar);
+            restored = true;
+            LOG.warn("Rolled back failed self-update from '{}' to '{}'", backupJar, targetJar);
         } catch (IOException | UnsafeStorageException rollbackEx) {
             LOG.error("Failed to restore backup JAR '{}' to '{}'", backupJar, targetJar, rollbackEx);
         } finally {
@@ -661,7 +714,7 @@ public class PortalReleaseUpdater implements ReleaseUpdatePort, AutoCloseable {
                     && Files.isRegularFile(entry, LinkOption.NOFOLLOW_LINKS)) {
                     try {
                         PrivateFileVault.requireNotLinkOrReparse(entry);
-                    } catch (IOException unsafe) {
+                    } catch (IOException | UnsafeStorageException unsafe) {
                         LOG.debug("Skipping unsafe JAR backup candidate '{}'", entry, unsafe);
                         continue;
                     }
@@ -727,31 +780,20 @@ public class PortalReleaseUpdater implements ReleaseUpdatePort, AutoCloseable {
         if (trimmed.startsWith("v") || trimmed.startsWith("V")) {
             trimmed = trimmed.substring(1);
         }
-        return SEMVER.matcher(trimmed).matches() ? trimmed : null;
+        if (!SEMVER.matcher(trimmed).matches()) {
+            return null;
+        }
+        return SemanticVersion.parse(trimmed)
+            .map(SemanticVersion::normalized)
+            .orElse(null);
     }
 
     private static int compareSemver(String left, String right) {
-        int[] a = parseSemverParts(left);
-        int[] b = parseSemverParts(right);
-        for (int i = 0; i < 3; i++) {
-            int cmp = Integer.compare(a[i], b[i]);
-            if (cmp != 0) {
-                return cmp;
-            }
-        }
-        return 0;
-    }
-
-    private static int[] parseSemverParts(String version) {
-        Matcher m = SEMVER.matcher(version);
-        if (!m.matches()) {
-            throw new IllegalArgumentException("Invalid semver: " + version);
-        }
-        return new int[]{
-            Integer.parseInt(m.group(1)),
-            Integer.parseInt(m.group(2)),
-            Integer.parseInt(m.group(3))
-        };
+        SemanticVersion a = SemanticVersion.parse(left)
+            .orElseThrow(() -> new IllegalArgumentException("Invalid semver: " + left));
+        SemanticVersion b = SemanticVersion.parse(right)
+            .orElseThrow(() -> new IllegalArgumentException("Invalid semver: " + right));
+        return a.compareTo(b);
     }
 
     private sealed interface JarResolution permits JarResolution.Ready, JarResolution.Unavailable {

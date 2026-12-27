@@ -39,10 +39,13 @@ import io.github.jaeseongs95.opermand.store.StorageRoots;
 import io.github.jaeseongs95.opermand.store.TestStorage;
 import io.github.jaeseongs95.opermand.store.attachment.AttachmentKeyring;
 import io.github.jaeseongs95.opermand.store.attachment.ChunkedAeadCodec;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * Error-path, lock-contention, corruption, and unsafe-storage tests for {@link FileArtifactPayloadStore}.
  */
+@VeridgerKind("SEC")
 class FileArtifactPayloadStoreEdgeTest {
 
     private static final Instant T0 = Instant.parse("2026-12-01T00:00:00Z");
@@ -52,6 +55,7 @@ class FileArtifactPayloadStoreEdgeTest {
         return new AttachmentKeyring(dir.resolve("keyring").resolve("attachment.keys"), TestStorage.rules(), new SecureRandom(), Clock.fixed(T0, ZoneOffset.UTC));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0499")
     @Test
     @DisplayName("Maps corrupted PAE1 payloads and lock contention to ARTIFACT_STORAGE_IO_ERROR and ARTIFACT_BUSY")
     void mapsCorruptedPayloadsAndLockContention(@TempDir Path dir) throws IOException {
@@ -67,7 +71,11 @@ class FileArtifactPayloadStoreEdgeTest {
         assertRefused(() -> store.append(ID, 0L, new byte[] {9}), ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR);
         assertRefused(() -> store.truncate(ID, 0L), ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR);
         assertRefused(() -> store.length(ID), ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR);
-        assertRefused(() -> store.open(ID), ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR);
+        assertRefused(() -> {
+            try (var opened = store.open(ID)) {
+                throw new AssertionError("expected open() to fail, got " + opened);
+            }
+        }, ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR);
         assertThat(store.rawFileSize(ID)).isEqualTo(4L);
 
         // tryLock returning null during append translates to ARTIFACT_BUSY
@@ -77,6 +85,7 @@ class FileArtifactPayloadStoreEdgeTest {
         assertRefused(() -> busyStore.append(freshId, 0L, new byte[] {1, 2}), ArtifactErrorCode.ARTIFACT_BUSY);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0500")
     @Test
     @DisplayName("Classifies real data-region lock contention as ARTIFACT_BUSY independent of exception message, and general IOExceptions as ARTIFACT_STORAGE_IO_ERROR")
     void classifiesReadIoExceptionsBetweenLockViolationAndGeneralIoError(@TempDir Path dir) throws IOException {
@@ -93,7 +102,11 @@ class FileArtifactPayloadStoreEdgeTest {
              FileLock lock = holder.lock(0L, 4L, false)) {
             assertThat(lock.isValid()).isTrue();
             assertRefused(() -> store.length(ID), ArtifactErrorCode.ARTIFACT_BUSY);
-            assertRefused(() -> store.open(ID), ArtifactErrorCode.ARTIFACT_BUSY);
+            assertRefused(() -> {
+                try (var opened = store.open(ID)) {
+                    throw new AssertionError("expected open() to fail, got " + opened);
+                }
+            }, ArtifactErrorCode.ARTIFACT_BUSY);
         }
 
         // Without an active data-region lock, read/write IOExceptions map to ARTIFACT_STORAGE_IO_ERROR
@@ -101,12 +114,17 @@ class FileArtifactPayloadStoreEdgeTest {
             ChunkedAeadCodec plainCodec = throwingReadCodec(ring, new IOException(msg));
             FileArtifactPayloadStore unlockedStore = new FileArtifactPayloadStore(roots, TestStorage.rules(), plainCodec);
             assertRefused(() -> unlockedStore.length(ID), ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR);
-            assertRefused(() -> unlockedStore.open(ID), ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR);
+            assertRefused(() -> {
+                try (var opened = unlockedStore.open(ID)) {
+                    throw new AssertionError("expected open() to fail, got " + opened);
+                }
+            }, ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR);
             assertRefused(() -> unlockedStore.append(ID, 0L, new byte[] {1}), ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR);
             assertRefused(() -> unlockedStore.truncate(ID, 0L), ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR);
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0501")
     @Test
     @DisplayName("Translates delete, quarantine, stored, held, usable, and root-preparation failures to storage error codes")
     void translatesDirectoryAndFileOperationFailures(@TempDir Path dir) throws IOException {
@@ -150,6 +168,7 @@ class FileArtifactPayloadStoreEdgeTest {
         assertRefused(ioStore::stored, ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0502")
     @Test
     @DisplayName("Refuses directory link or NTFS junction in truncate, length, open, rawFileSize, and append paths")
     void refusesDirectoryLinkOrJunctionAcrossPayloadOperations(@TempDir Path dir) throws Exception {
@@ -163,7 +182,11 @@ class FileArtifactPayloadStoreEdgeTest {
 
             assertRefusedUnsafeLink(() -> store.truncate(ID, 0L));
             assertRefusedUnsafeLink(() -> store.length(ID));
-            assertRefusedUnsafeLink(() -> store.open(ID));
+            assertRefusedUnsafeLink(() -> {
+                try (var opened = store.open(ID)) {
+                    throw new AssertionError("expected open() to fail, got " + opened);
+                }
+            });
             assertRefusedUnsafeLink(() -> store.rawFileSize(ID));
             assertRefusedUnsafeLink(() -> store.append(ID, 0L, new byte[] {9}));
             assertThat(Files.readAllBytes(externalFile)).containsExactly(1, 2, 3, 4);
@@ -172,6 +195,7 @@ class FileArtifactPayloadStoreEdgeTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0503")
     @Test
     @Tag("fs-links")
     @DisplayName("Refuses file symbolic link at artifact entry across truncate, length, open, rawFileSize, and append")
@@ -185,7 +209,11 @@ class FileArtifactPayloadStoreEdgeTest {
         try {
             assertRefusedUnsafeLink(() -> store.truncate(ID, 0L));
             assertRefusedUnsafeLink(() -> store.length(ID));
-            assertRefusedUnsafeLink(() -> store.open(ID));
+            assertRefusedUnsafeLink(() -> {
+                try (var opened = store.open(ID)) {
+                    throw new AssertionError("expected open() to fail, got " + opened);
+                }
+            });
             assertRefusedUnsafeLink(() -> store.rawFileSize(ID));
             assertRefusedUnsafeLink(() -> store.append(ID, 0L, new byte[] {9}));
             assertThat(Files.readAllBytes(external)).containsExactly(1, 2, 3, 4);
@@ -194,6 +222,7 @@ class FileArtifactPayloadStoreEdgeTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0504")
     @Test
     @DisplayName("rawFileSize refuses a directory at an existing artifact path without following non-regular entries")
     void rawFileSizeRefusesDirectoryAtArtifactEntry(@TempDir Path dir) throws Exception {
@@ -210,6 +239,7 @@ class FileArtifactPayloadStoreEdgeTest {
             });
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0505")
     @Test
     @DisplayName("Passes LinkOption.NOFOLLOW_LINKS on every FileChannel open for existing artifacts across append, length, open, truncate, and lock probing")
     void passesNoFollowLinksOnEveryExistingArtifactOpen(@TempDir Path dir) throws Exception {
@@ -236,12 +266,12 @@ class FileArtifactPayloadStoreEdgeTest {
         // 1. Subsequent append to an existing artifact must pass NOFOLLOW_LINKS via PrivateStorages.open
         store.append(ID, 4L, new byte[] {5, 6});
         assertThat(storageOpens).hasSize(1);
-        assertThat(storageOpens.get(0)).contains(LinkOption.NOFOLLOW_LINKS);
+        assertThat(storageOpens.getFirst()).contains(LinkOption.NOFOLLOW_LINKS);
 
         // 2. length() must pass NOFOLLOW_LINKS
         assertThat(store.length(ID)).isEqualTo(6L);
         assertThat(channelOpens).hasSize(1);
-        assertThat(channelOpens.get(0)).contains(LinkOption.NOFOLLOW_LINKS);
+        assertThat(channelOpens.getFirst()).contains(LinkOption.NOFOLLOW_LINKS);
 
         // 3. open() must pass NOFOLLOW_LINKS
         try (var read = store.open(ID)) {

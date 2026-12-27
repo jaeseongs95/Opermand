@@ -1,95 +1,19 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { FakeElement as BaseFakeElement, installUnrefSetTimeout } from './helpers/fake-dom.mjs';
 
-const rawSetTimeout = globalThis.setTimeout;
-globalThis.setTimeout = (fn, ms, ...args) => {
-  const handle = rawSetTimeout(fn, ms, ...args);
-  if (typeof ms === 'number' && ms >= 1000) {
-    handle.unref?.();
-  }
-  return handle;
-};
+import { veridgerKind, veridgerCase } from '@jaeseongs95/veridger-test-adapter/veridger-sdk.js';
 
-class FakeElement {
-  constructor(tag) {
-    this.tagName = tag.toUpperCase();
-    this.children = [];
-    this.parentNode = null;
-    this.attributes = new Map();
-    this.dataset = {};
-    this.disabled = false;
-    this.checked = false;
-    this.isConnected = true;
-    this.listeners = new Map();
-    this.value = '';
-    this.textContent = '';
-    this.className = '';
-    this.href = '';
-    this.type = '';
-    this.scrollCalls = [];
-  }
+veridgerKind('UI');
 
-  get childElementCount() { return this.children.length; }
-  get firstElementChild() { return this.children[0] ?? null; }
+installUnrefSetTimeout(test);
 
-  setAttribute(k, v) {
-    this.attributes.set(k, String(v));
-    if (k === 'value') this.value = String(v);
-    if (k === 'href') this.href = String(v);
-    if (k === 'type') this.type = String(v);
+class FakeElement extends BaseFakeElement {
+  get childElementCount() {
+    return this.children.length;
   }
-  getAttribute(k) { return this.attributes.get(k) ?? null; }
-  removeAttribute(k) { this.attributes.delete(k); }
-  addEventListener(type, fn) {
-    if (!this.listeners.has(type)) this.listeners.set(type, []);
-    this.listeners.get(type).push(fn);
-  }
-  dispatch(type, ev = {}) {
-    for (const fn of this.listeners.get(type) || []) {
-      fn({ preventDefault: () => {}, ...ev });
-    }
-  }
-  async click() {
-    if (this.disabled) {
-      return;
-    }
-    for (const fn of this.listeners.get('click') || []) {
-      await fn({ preventDefault: () => {} });
-    }
-  }
-  scrollIntoView(opts) {
-    this.scrollCalls.push(opts ?? {});
-  }
-  remove() {
-    if (this.parentNode) {
-      const idx = this.parentNode.children.indexOf(this);
-      if (idx >= 0) this.parentNode.children.splice(idx, 1);
-      this.parentNode = null;
-    }
-    this.isConnected = false;
-  }
-  append(...nodes) {
-    for (const node of nodes) {
-      if (node instanceof FakeElement) node.parentNode = this;
-      this.children.push(node);
-    }
-  }
-  replaceChildren(...nodes) {
-    for (const prev of this.children) {
-      if (prev instanceof FakeElement) prev.parentNode = null;
-    }
-    this.children = [];
-    this.append(...nodes);
-  }
-  queryAll(pred) {
-    const out = [];
-    const walk = node => {
-      if (!(node instanceof FakeElement)) return;
-      if (pred(node)) out.push(node);
-      for (const ch of node.children) walk(ch);
-    };
-    walk(this);
-    return out;
+  get firstElementChild() {
+    return this.children[0] ?? null;
   }
 }
 
@@ -104,6 +28,22 @@ globalThis.document = {
 
 const { setCsrfToken } = await import('../../main/resources/static/assets/api.js');
 const { renderWorkView } = await import('../../main/resources/static/assets/work-view.js');
+
+async function mountWorkRoot() {
+  const root = new FakeElement('div');
+  let cleanup;
+  await renderWorkView(root, { registerCleanup: fn => { cleanup = fn; }, isStale: () => false });
+  const approveBtn = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Approve')[0];
+  return { root, cleanup, approveBtn };
+}
+
+async function mountAutoRefreshWork() {
+  const mounted = await mountWorkRoot();
+  const autoCheck = mounted.root.queryAll(n => n.tagName === 'INPUT' && n.type === 'checkbox')[0];
+  autoCheck.checked = true;
+  autoCheck.dispatch('change');
+  return mounted;
+}
 
 function jsonResponse(obj, status = 200) {
   return {
@@ -125,7 +65,7 @@ function htmlResponse(html, status = 200) {
   };
 }
 
-test('work view retries /deny after step-up reauth inline in card and updates CSRF token', async () => {
+test('work view retries /deny after step-up reauth inline in card and updates CSRF token', veridgerCase('SSH_PORTAL-TC-UI-0238', async () => {
   toastRegion.replaceChildren();
   setCsrfToken('initial-csrf-token');
   const opId = 'c'.repeat(48);
@@ -180,8 +120,12 @@ test('work view retries /deny after step-up reauth inline in card and updates CS
   await denyBtn.click();
   await new Promise(r => setTimeout(r, 15));
 
-  const cardFeedback = root.queryAll(n => n.className === 'card-feedback')[0];
+  const cardFeedback = root.queryAll(n => n.className === 'card-feedback' && n.parentNode?.tagName === 'ARTICLE')[0];
   assert.ok(cardFeedback, 'Expected inline .card-feedback slot inside pending card');
+  assert.equal(cardFeedback.getAttribute('aria-live'), null, 'cardFeedback slot must not wrap role=alert in aria-live=polite');
+  const statusSlot = root.queryAll(n => n.className === 'card-feedback' && n.parentNode?.tagName === 'SECTION')[0];
+  assert.ok(statusSlot, 'Expected statusSlot to carry .card-feedback class');
+  assert.equal(statusSlot.getAttribute('aria-live'), null, 'statusSlot must not wrap role=alert in aria-live=polite');
   assert.ok(cardFeedback.scrollCalls.length > 0, 'Expected inline card feedback to scroll into view');
   assert.ok(toastRegion.children.some(t => t.className.includes('warn')), 'Expected warning toast for step-up reauth');
 
@@ -197,9 +141,9 @@ test('work view retries /deny after step-up reauth inline in card and updates CS
     { url: '/api/session/reauth', csrf: 'initial-csrf-token' },
     { url: `/api/${opId}/deny`, csrf: 'rotated-stepup-csrf' },
   ]);
-});
+}));
 
-test('work view step-up prompt uses ?stepUp=1 inline inside card for OIDC mode', async () => {
+test('work view step-up prompt uses ?stepUp=1 inline inside card for OIDC mode', veridgerCase('SSH_PORTAL-TC-UI-0239', async () => {
   toastRegion.replaceChildren();
   setCsrfToken('oidc-csrf');
   const opId = 'd'.repeat(48);
@@ -219,21 +163,19 @@ test('work view step-up prompt uses ?stepUp=1 inline inside card for OIDC mode',
     return jsonResponse({}, 404);
   };
 
-  const root = new FakeElement('div');
-  await renderWorkView(root, { registerCleanup: () => {}, isStale: () => false });
-  const approveBtn = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Approve')[0];
+  const { root, approveBtn } = await mountWorkRoot();
   await approveBtn.click();
   await new Promise(r => setTimeout(r, 15));
 
-  const cardFeedback = root.queryAll(n => n.className === 'card-feedback')[0];
+  const cardFeedback = root.queryAll(n => n.className === 'card-feedback' && n.parentNode?.tagName === 'ARTICLE')[0];
   const oidcLink = cardFeedback.queryAll(n => n.tagName === 'A' && (n.href || '').includes('/oauth2/authorization/oidc'))[0];
   assert.ok(oidcLink, 'Expected OIDC step-up link inside pending card');
   assert.equal(oidcLink.href, '/oauth2/authorization/oidc?stepUp=1');
   assert.ok(cardFeedback.scrollCalls.length > 0, 'Expected cardFeedback.scrollIntoView on OIDC step-up');
   assert.ok(toastRegion.children.some(t => t.className.includes('warn')), 'Expected step-up warning toast');
-});
+}));
 
-test('apiRequest recovers once from 403 CSRF_REJECTED on approve and deny and bounds retries', async () => {
+test('apiRequest recovers once from 403 CSRF_REJECTED on approve and deny and bounds retries', veridgerCase('SSH_PORTAL-TC-UI-0240', async () => {
   toastRegion.replaceChildren();
   setCsrfToken('stale-csrf-1');
   const opApprove = '1'.repeat(48);
@@ -302,13 +244,13 @@ test('apiRequest recovers once from 403 CSRF_REJECTED on approve and deny and bo
   assert.equal(alwaysFailCalls[1].sentCsrf, 'fresh-csrf-always-fail');
   assert.equal(sessionForceChecks, 3, 'Must perform exactly one CSRF refresh per mutation');
 
-  const cardFeedback = root.queryAll(n => n.className === 'card-feedback')[0];
+  const cardFeedback = root.queryAll(n => n.className === 'card-feedback' && n.parentNode?.tagName === 'ARTICLE')[0];
   const reloadBtn = cardFeedback.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Reload page')[0];
   assert.ok(reloadBtn, 'Expected inline Reload page CTA after bounded CSRF refusal');
   assert.ok(toastRegion.children.some(t => t.className.includes('error')), 'Expected error toast on CSRF refusal');
-});
+}));
 
-test('403 CSRF_REJECTED on expired session converts to UNAUTHENTICATED and renders inline OIDC sign-in CTA', async () => {
+test('403 CSRF_REJECTED on expired session converts to UNAUTHENTICATED and renders inline OIDC sign-in CTA', veridgerCase('SSH_PORTAL-TC-UI-0241', async () => {
   toastRegion.replaceChildren();
   setCsrfToken('expired-csrf');
   const opId = '4'.repeat(48);
@@ -342,15 +284,15 @@ test('403 CSRF_REJECTED on expired session converts to UNAUTHENTICATED and rende
 
   assert.equal(sessionUpdates.length, 1);
   assert.equal(sessionUpdates[0].authenticated, false);
-  const cardFeedback = root.queryAll(n => n.className === 'card-feedback')[0];
+  const cardFeedback = root.queryAll(n => n.className === 'card-feedback' && n.parentNode?.tagName === 'ARTICLE')[0];
   const signInLink = cardFeedback.queryAll(n => n.tagName === 'A' && n.textContent === 'Sign in again')[0];
   assert.ok(signInLink, 'Expected inline Sign in again CTA');
   assert.equal(signInLink.href, '/oauth2/authorization/oidc');
   assert.ok(cardFeedback.scrollCalls.length > 0);
   assert.ok(toastRegion.children.some(t => t.className.includes('error')));
-});
+}));
 
-test('200 text/html proxy intercept on /approve triggers SESSION_RELOAD_REQUIRED and never shows success', async () => {
+test('200 text/html proxy intercept on /approve triggers SESSION_RELOAD_REQUIRED and never shows success', veridgerCase('SSH_PORTAL-TC-UI-0242', async () => {
   toastRegion.replaceChildren();
   setCsrfToken('live-csrf');
   const opId = '5'.repeat(48);
@@ -363,25 +305,23 @@ test('200 text/html proxy intercept on /approve triggers SESSION_RELOAD_REQUIRED
       return jsonResponse([{ id: opId, targetId: 'alpha', kind: 'command', state: 'pending', command: 'uptime', createdAt: '2026-12-02T00:00:00Z' }]);
     }
     if (url === `/api/${opId}/approve` && method === 'POST') {
-      return htmlResponse('<!doctype html><html><body>Access Login</body></html>', 200);
+      return htmlResponse('<!doctype html><html lang="en"><body>Access Login</body></html>', 200);
     }
     return jsonResponse({}, 404);
   };
 
-  const root = new FakeElement('div');
-  await renderWorkView(root, { registerCleanup: () => {}, isStale: () => false });
-  const approveBtn = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Approve')[0];
+  const { root, approveBtn } = await mountWorkRoot();
   await approveBtn.click();
   await new Promise(r => setTimeout(r, 15));
 
   assert.equal(toastRegion.children.some(t => t.className.includes('success')), false, 'Must never emit success toast on HTML intercept');
   assert.equal(toastRegion.children.some(t => t.className.includes('error')), true, 'Expected error toast on HTML intercept');
-  const cardFeedback = root.queryAll(n => n.className === 'card-feedback')[0];
+  const cardFeedback = root.queryAll(n => n.className === 'card-feedback' && n.parentNode?.tagName === 'ARTICLE')[0];
   const reloadBtn = cardFeedback.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Reload page')[0];
   assert.ok(reloadBtn, 'Expected inline Reload page button');
-});
+}));
 
-test('pending Approve and Deny buttons mutually lock while a decision is in flight', async () => {
+test('pending Approve and Deny buttons mutually lock while a decision is in flight', veridgerCase('SSH_PORTAL-TC-UI-0243', async () => {
   toastRegion.replaceChildren();
   setCsrfToken('lock-csrf');
   const opId = '6'.repeat(48);
@@ -431,9 +371,9 @@ test('pending Approve and Deny buttons mutually lock while a decision is in flig
   await new Promise(r => setTimeout(r, 15));
   assert.equal(approveCount, 1);
   assert.equal(denyCount, 0);
-});
+}));
 
-test('auto-refresh pauses while an inline card prompt is active so user input is preserved', async () => {
+test('auto-refresh pauses while an inline card prompt is active so user input is preserved', veridgerCase('SSH_PORTAL-TC-UI-0244', async () => {
   toastRegion.replaceChildren();
   setCsrfToken('auto-csrf');
   const opId = '7'.repeat(48);
@@ -465,16 +405,10 @@ test('auto-refresh pauses while an inline card prompt is active so user input is
       return jsonResponse({}, 404);
     };
 
-    let cleanup;
-    const root = new FakeElement('div');
-    await renderWorkView(root, { registerCleanup: fn => { cleanup = fn; }, isStale: () => false });
-    const autoCheck = root.queryAll(n => n.tagName === 'INPUT' && n.type === 'checkbox')[0];
-    autoCheck.checked = true;
-    autoCheck.dispatch('change');
+    const { root, cleanup, approveBtn } = await mountAutoRefreshWork();
     assert.ok(capturedIntervalFn, 'Expected auto-refresh interval to be registered');
 
     const countBeforeError = pendingFetchCount;
-    const approveBtn = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Approve')[0];
     await approveBtn.click();
     await new Promise(r => setTimeout(r, 15));
 
@@ -498,9 +432,61 @@ test('auto-refresh pauses while an inline card prompt is active so user input is
     globalThis.setInterval = origSetInterval;
     globalThis.clearInterval = origClearInterval;
   }
-});
+}));
 
-test('step-up wrong token and 429 throttle preserve input/buttons, while expired 401 and SESSION_RELOAD_REQUIRED recover cleanly', async () => {
+test('auto-refresh pauses while a non-step-up inline decision error is visible until manual refresh', veridgerCase('SSH_PORTAL-TC-UI-0245', async () => {
+  toastRegion.replaceChildren();
+  setCsrfToken('err-pause-csrf');
+  const opId = 'a'.repeat(48);
+  let pendingFetchCount = 0;
+  let capturedIntervalFn = null;
+  const origSetInterval = globalThis.setInterval;
+  const origClearInterval = globalThis.clearInterval;
+  globalThis.setInterval = fn => {
+    capturedIntervalFn = fn;
+    return 1001;
+  };
+  globalThis.clearInterval = () => {
+    capturedIntervalFn = null;
+  };
+
+  try {
+    globalThis.fetch = async (url, opts) => {
+      const method = opts?.method || 'GET';
+      if (url === '/api/targets') return jsonResponse({ targets: [{ id: 'alpha', os: 'linux' }] });
+      if (url.startsWith('/api/automation-metrics')) return jsonResponse({ pending: 1 });
+      if (url.startsWith('/api/pending')) {
+        pendingFetchCount++;
+        return jsonResponse([{ id: opId, targetId: 'alpha', kind: 'command', state: 'pending', command: 'uptime', createdAt: '2026-12-02T00:00:00Z' }]);
+      }
+      if (url === `/api/${opId}/approve` && method === 'POST') {
+        return jsonResponse({ code: 'CONFLICT_STATE', detail: 'state changed' }, 409);
+      }
+      return jsonResponse({}, 404);
+    };
+
+    const { root, cleanup, approveBtn } = await mountAutoRefreshWork();
+
+    const countBefore = pendingFetchCount;
+    await approveBtn.click();
+    await new Promise(r => setTimeout(r, 15));
+
+    capturedIntervalFn();
+    await new Promise(r => setTimeout(r, 15));
+    assert.equal(pendingFetchCount, countBefore, 'Auto-refresh must not wipe inline decision error');
+
+    const refreshBtn = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Refresh')[0];
+    await refreshBtn.click();
+    await new Promise(r => setTimeout(r, 15));
+    assert.equal(pendingFetchCount, countBefore + 1, 'Manual refresh must reload after clearing error state');
+    cleanup?.();
+  } finally {
+    globalThis.setInterval = origSetInterval;
+    globalThis.clearInterval = origClearInterval;
+  }
+}));
+
+test('step-up wrong token and 429 throttle preserve input/buttons, while expired 401 and SESSION_RELOAD_REQUIRED recover cleanly', veridgerCase('SSH_PORTAL-TC-UI-0246', async () => {
   toastRegion.replaceChildren();
   setCsrfToken('stepup-err-csrf');
   const opId = '8'.repeat(48);
@@ -532,7 +518,7 @@ test('step-up wrong token and 429 throttle preserve input/buttons, while expired
         sessionAlive = false;
         return jsonResponse({ code: 'UNAUTHENTICATED', detail: 'Session expired' }, 401);
       }
-      return htmlResponse('<!doctype html><html><body>Proxy Login</body></html>', 200);
+      return htmlResponse('<!doctype html><html lang="en"><body>Proxy Login</body></html>', 200);
     }
     return jsonResponse({}, 404);
   };
@@ -549,7 +535,7 @@ test('step-up wrong token and 429 throttle preserve input/buttons, while expired
   await approveBtn.click();
   await new Promise(r => setTimeout(r, 15));
 
-  const cardFeedback = root.queryAll(n => n.className === 'card-feedback')[0];
+  const cardFeedback = root.queryAll(n => n.className === 'card-feedback' && n.parentNode?.tagName === 'ARTICLE')[0];
   const pwInput = cardFeedback.queryAll(n => n.tagName === 'INPUT' && n.type === 'password')[0];
   const verifyBtn = cardFeedback.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Verify & Retry')[0];
   assert.ok(pwInput && verifyBtn);
@@ -588,9 +574,9 @@ test('step-up wrong token and 429 throttle preserve input/buttons, while expired
   await verifyBtn2.click();
   await new Promise(r => setTimeout(r, 20));
   assert.equal(cardFeedback.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Reload page').length, 1);
-});
+}));
 
-test('work view step-up checks live session expiry before mounting prompt and mutually locks Approve/Deny during Verify', async () => {
+test('work view step-up checks live session expiry before mounting prompt and mutually locks Approve/Deny during Verify', veridgerCase('SSH_PORTAL-TC-UI-0247', async () => {
   toastRegion.replaceChildren();
   setCsrfToken('live-stepup-csrf');
   const opId = '9'.repeat(48);
@@ -632,7 +618,7 @@ test('work view step-up checks live session expiry before mounting prompt and mu
   const denyBtn = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Deny')[0];
   await approveBtn.click();
   await new Promise(r => setTimeout(r, 20));
-  const cardFeedback = root.queryAll(n => n.className === 'card-feedback')[0];
+  const cardFeedback = root.queryAll(n => n.className === 'card-feedback' && n.parentNode?.tagName === 'ARTICLE')[0];
   assert.equal(cardFeedback.queryAll(n => n.tagName === 'INPUT' && n.type === 'password').length, 0);
   const signInLink = cardFeedback.queryAll(n => n.tagName === 'A' && n.textContent === 'Sign in again')[0];
   assert.ok(signInLink && signInLink.href === '/oauth2/authorization/oidc');
@@ -664,9 +650,9 @@ test('work view step-up checks live session expiry before mounting prompt and mu
   await new Promise(r => setTimeout(r, 15));
   assert.equal(approveBtn.disabled, false);
   assert.equal(denyBtn.disabled, false);
-});
+}));
 
-test('work view aborts prior in-flight load on superseded target change and aborts on route leave', async () => {
+test('work view aborts prior in-flight load on superseded target change and aborts on route leave', veridgerCase('SSH_PORTAL-TC-UI-0248', async () => {
   toastRegion.replaceChildren();
   const pendingSignals = [];
   let loadCount = 0;
@@ -741,9 +727,9 @@ test('work view aborts prior in-flight load on superseded target change and abor
   await pending2;
   assert.equal(leaveSignal.aborted, true);
   cleanupFn?.();
-});
+}));
 
-test('work view handles inspectSource success/error, refresh, unknown metric, generic errors, and 401 probe fallback', async () => {
+test('work view handles inspectSource success/error, refresh, unknown metric, generic errors, and 401 probe fallback', veridgerCase('SSH_PORTAL-TC-UI-0249', async () => {
   toastRegion.replaceChildren();
   const docListeners = new Map();
   globalThis.document.addEventListener = (t, fn) => {
@@ -843,4 +829,69 @@ test('work view handles inspectSource success/error, refresh, unknown metric, ge
   await new Promise(r => setTimeout(r, 15));
   assert.equal(countsSeen.at(-1), 0);
   cleanup?.();
-});
+}));
+
+test('renderPendingList clears stale activePrompts when rebuilding cards so auto-refresh continues', veridgerCase('SSH_PORTAL-TC-UI-0260', async () => {
+  const opA = 'c'.repeat(48);
+  const opB = 'd'.repeat(48);
+  let pendingItems = [
+    { id: opA, targetId: 'alpha', kind: 'command', state: 'pending', command: 'echo A', createdAt: '2026-12-02T00:00:00Z' },
+    { id: opB, targetId: 'beta', kind: 'command', state: 'pending', command: 'echo B', createdAt: '2026-12-02T00:00:00Z' },
+  ];
+  let pendingFetches = 0;
+  let intervalCb = null;
+  const origSetInterval = globalThis.setInterval;
+  const origClearInterval = globalThis.clearInterval;
+  globalThis.setInterval = fn => { intervalCb = fn; return 77; };
+  globalThis.clearInterval = () => {};
+  globalThis.fetch = async (url, opts = {}) => {
+    const method = opts.method || 'GET';
+    if (url === '/api/targets') return jsonResponse({ targets: [{ id: 'alpha' }, { id: 'beta' }] });
+    if (url.startsWith('/api/automation-metrics')) return jsonResponse({ pending: pendingItems.length, queued: 0, running: 0, completed: 0, failed: 0, denied: 0, unknown: 0 });
+    if (url.startsWith('/api/pending')) {
+      pendingFetches += 1;
+      return jsonResponse(pendingItems);
+    }
+    if (url === `/api/${opB}/approve` && method === 'POST') {
+      return jsonResponse({ code: 'OWNER_REAUTH_REQUIRED', detail: 'reauth' }, 403);
+    }
+    if (url === `/api/${opA}/approve` && method === 'POST') {
+      pendingItems = [pendingItems[1]];
+      return jsonResponse({ ok: true });
+    }
+    return jsonResponse({});
+  };
+  try {
+    const root = new FakeElement('div');
+    let cleanup;
+    await renderWorkView(root, {
+      session: { mode: 'token', authenticated: true },
+      onPendingCountChange: () => {},
+      registerCleanup: fn => { cleanup = fn; },
+    });
+    const autoRefresh = root.queryAll(n => n.id === 'work-auto-refresh')[0];
+    assert.ok(autoRefresh, 'work-auto-refresh checkbox must exist');
+    autoRefresh.checked = true;
+    autoRefresh.dispatch('change');
+    assert.equal(typeof intervalCb, 'function', 'auto-refresh interval must register when enabled');
+
+    const approveBtns = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Approve');
+    await approveBtns[1].click();
+    await new Promise(r => setTimeout(r, 15));
+    assert.equal(root.queryAll(n => n.className.includes('step-up-prompt')).length, 1);
+
+    const beforeRefresh = pendingFetches;
+    await approveBtns[0].click();
+    await new Promise(r => setTimeout(r, 15));
+    assert.ok(pendingFetches > beforeRefresh);
+
+    const beforeTick = pendingFetches;
+    await intervalCb?.();
+    await new Promise(r => setTimeout(r, 15));
+    assert.equal(pendingFetches, beforeTick + 1, 'auto-refresh tick must resume after pending list rebuild discarded stale prompt DOM');
+    cleanup?.();
+  } finally {
+    globalThis.setInterval = origSetInterval;
+    globalThis.clearInterval = origClearInterval;
+  }
+}));

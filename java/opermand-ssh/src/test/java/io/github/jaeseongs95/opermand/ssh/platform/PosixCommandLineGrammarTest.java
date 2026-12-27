@@ -24,15 +24,19 @@ import io.github.jaeseongs95.opermand.domain.target.Toggle;
 import io.github.jaeseongs95.opermand.domain.text.CommandText;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * The POSIX command-line name grammar, against the cases of 2.x test/command-line.test.mjs, test/command-limits.test.mjs and test/multiline-commands.test.mjs.
- * The four checks of {@code CommandLineGrammarContract} are written out here (the contract class is not on the classpath of this module's tests): a complete
+ * The four grammar contract checks are written out here: a complete
  * line names its programs and every name is a comparison key, an unknown construct is incomplete and not an exception, the answer depends on the text only, and a
  * name is accepted or refused as an answer.
  */
+@VeridgerKind("SEC")
 class PosixCommandLineGrammarTest {
 
     private final PosixCommandLineGrammar grammar = new PosixCommandLineGrammar();
@@ -63,8 +67,9 @@ class PosixCommandLineGrammarTest {
         }
     }
 
-    // ---- the four checks of CommandLineGrammarContract ----
+    // ---- the four grammar contract checks ----
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0668")
     @Test
     @DisplayName("grammar contract: a complete line names at least one program and every name is a comparison key")
     void completeLinesNameTheirPrograms() {
@@ -79,6 +84,7 @@ class PosixCommandLineGrammarTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0669")
     @Test
     @DisplayName("grammar contract: what the grammar does not know is incomplete, not an exception, and the line is left to the full evaluation")
     void unsupportedLinesAreIncomplete() {
@@ -89,6 +95,7 @@ class PosixCommandLineGrammarTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0670")
     @Test
     @DisplayName("grammar contract: the answer depends on the command text only")
     void theAnswerIsDeterministic() {
@@ -102,6 +109,7 @@ class PosixCommandLineGrammarTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0671")
     @Test
     @DisplayName("grammar contract: a name is accepted or refused as an answer; a refusal is not an exception")
     void namesAreAcceptedOrRefused() {
@@ -114,6 +122,7 @@ class PosixCommandLineGrammarTest {
         assertThat(grammar.normalize("git-lfs")).isInstanceOfSatisfying(NormalizedName.Accepted.class, accepted -> assertThat(accepted.name().key()).isEqualTo("git-lfs"));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0672")
     @Test
     @DisplayName("grammar contract: the grammar states the operating system whose shell it reads")
     void thePlatformIsStated() {
@@ -122,6 +131,7 @@ class PosixCommandLineGrammarTest {
 
     // ---- 2.x cases ----
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0673")
     @Test
     @DisplayName("every safe shell segment and literal substitution contributes a name (output redirections and exec/wrapper bypasses fail closed)")
     void everySegmentAndLiteralSubstitutionContributesNames() {
@@ -160,6 +170,7 @@ class PosixCommandLineGrammarTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0674")
     @Test
     @DisplayName("the names keep the order they are found in; a name that appears twice is listed once")
     void namesKeepInsertionOrderWithoutDuplicates() {
@@ -169,6 +180,7 @@ class PosixCommandLineGrammarTest {
             reads("grep a | grep b | sort", "grep", "sort")));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0675")
     @Test
     @DisplayName("syntax the grammar is not sure of cannot establish an all-names approval (17 inputs and a 25-level nesting of command-line.test.mjs:16)")
     void uncertainSyntaxIsIncomplete() {
@@ -176,13 +188,10 @@ class PosixCommandLineGrammarTest {
             "(ls; rm x)", "ls <(id)", "cat <<EOF", "ls $((1+1))", "'A=x' ls", "A=x ls", "ls custom");
         assertThat(lines).as("the inputs of command-line.test.mjs:16").hasSize(17);
         assertIncomplete(lines);
-        String nested = "ls";
-        for (int level = 0; level < 25; level++) {
-            nested = "ls $(" + nested + ")";
-        }
-        assertThat(analyze(nested).isComplete()).as("25 levels of $(...)").isFalse();
+        assertThat(analyze(nestedSubstitutions(25)).isComplete()).as("25 levels of $(...)").isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0676")
     @Test
     @DisplayName("nesting is read up to 16 levels; the 17th makes the line incomplete")
     void nestingIsBoundedBySixteen() {
@@ -191,13 +200,10 @@ class PosixCommandLineGrammarTest {
     }
 
     private String nestedSubstitutions(int levels) {
-        String nested = "ls";
-        for (int level = 0; level < levels; level++) {
-            nested = "ls $(" + nested + ")";
-        }
-        return nested;
+        return "ls $(".repeat(levels) + "ls" + ")".repeat(levels);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0677")
     @Test
     @DisplayName("a line the grammar cannot finish names what it found and says it is incomplete")
     void incompleteLinesKeepTheNamesFound() {
@@ -207,6 +213,7 @@ class PosixCommandLineGrammarTest {
         assertThat(analyze("ls &&").names()).containsExactly("ls");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0678")
     @Test
     @DisplayName("an unclosed or dangling construct is incomplete and never an exception")
     void danglingConstructsDoNotThrow() {
@@ -218,6 +225,7 @@ class PosixCommandLineGrammarTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0679")
     @Test
     @DisplayName("sudo is a separate authority and the program behind it still contributes a name")
     void sudoIsSeparateAuthorityAndItsProgramStillContributesAName() {
@@ -237,6 +245,7 @@ class PosixCommandLineGrammarTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0680")
     @Test
     @DisplayName("sudo by a path is seen as sudo but is not a name the grammar can match; sudo inside a quoted word is not a use of sudo")
     void sudoByPathAndSudoInsideAString() {
@@ -250,6 +259,7 @@ class PosixCommandLineGrammarTest {
         assertThat(quoted.names()).containsExactly("printf");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0681")
     @Test
     @DisplayName("the sudo flag table (branches beyond the base test)")
     void sudoFlagTable() {
@@ -263,6 +273,7 @@ class PosixCommandLineGrammarTest {
         assertThat(analyze("sudo -x ls").usesSudo()).isTrue();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0682")
     @Test
     @DisplayName("a long command is read to its tail (ls, 32000 spaces, then rm)")
     void aLongCommandIsReadToItsTail() {
@@ -271,6 +282,7 @@ class PosixCommandLineGrammarTest {
         assertThat(analysis.names()).containsExactly("ls", "rm");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0683")
     @Test
     @DisplayName("a command of exactly 32 KiB is read completely (command-limits.test.mjs:15, LIMIT-ASCII)")
     void aCommandOfExactly32KiBIsRead() {
@@ -287,12 +299,14 @@ class PosixCommandLineGrammarTest {
         assertThat(analyze(printf).names()).containsExactly("printf");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0684")
     @Test
     @DisplayName("a command above 32 KiB cannot be made at all; CommandText refuses it before the grammar is asked")
     void aCommandAbove32KiBIsRefusedByCommandText() {
         assertThatThrownBy(() -> new CommandText("ls" + " ".repeat(32767))).isInstanceOf(IllegalArgumentException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0685")
     @Test
     @DisplayName("repeated sudo beyond the bounded grammar is incomplete; two sudo are complete")
     void repeatedSudoBeyondTheBoundIsIncomplete() {
@@ -307,6 +321,7 @@ class PosixCommandLineGrammarTest {
         assertThat(analyze("sudo ".repeat(16) + "id").isComplete()).as("16 sudo").isTrue();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0686")
     @Test
     @DisplayName("a multiline command never gives a partial name approval (9 Linux inputs of multiline-commands.test.mjs:99)")
     void multilineCommandsAreIncomplete() {
@@ -323,6 +338,7 @@ class PosixCommandLineGrammarTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0687")
     @Test
     @DisplayName("a TAB is only a word separator, so a TAB-separated line is still read (only line breaks make a line incomplete)")
     void aTabIsNotALineBreak() {
@@ -333,6 +349,7 @@ class PosixCommandLineGrammarTest {
 
     // ---- wrapper-hidden sudo and privilege escalation ----
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0688")
     @Test
     @DisplayName("prefix wrappers recursively unwrap inner commands and expose hidden sudo and target program names")
     void prefixWrappersExposeHiddenSudoAndInnerProgram() {
@@ -368,6 +385,7 @@ class PosixCommandLineGrammarTest {
         assertThat(benign.names()).containsExactly("env", "timeout", "ls");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0689")
     @Test
     @DisplayName("opaque wrappers, non-sudo privilege tools, and unknown wrapper flags fail closed and preserve usesSudo")
     void opaqueAndPrivilegeWrappersFailClosed() {
@@ -412,6 +430,7 @@ class PosixCommandLineGrammarTest {
 
     // ---- output redirections and mutating/exec flags ----
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0690")
     @Test
     @DisplayName("output redirections and dangerous exec/write flags are INCOMPLETE while preserving extracted names and sudo detection")
     void outputRedirectionsAndDangerousFlagsAreIncomplete() {
@@ -437,6 +456,8 @@ class PosixCommandLineGrammarTest {
             "sed -nf/tmp/evil.sed /etc/hosts",
             "sed '1w /tmp/out' /tmp/file",
             "sed -e '1W /tmp/out' /tmp/file",
+            "sed '1r /etc/passwd' /tmp/file",
+            "sed -e 'R /etc/shadow' /tmp/file",
             "sed 's/a/b/e' /tmp/file",
             "sed 's/a/b/w /tmp/out' /tmp/file",
             "sed '/foo/I e id' /etc/hosts",
@@ -573,12 +594,13 @@ class PosixCommandLineGrammarTest {
             reads("wget -qV", "wget")));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0691")
     @Test
     @DisplayName("RuleApprovalPolicy never auto-approves wrapper-hidden sudo, output redirections, or mutating/exec flags under COMMAND_SET")
     void ruleApprovalPolicyRejectsWrapperSudoAndUnsafeEffects() {
         RuleApprovalPolicy policy = new RuleApprovalPolicy();
-        CommandNames approved = new CommandNames(List.of("id", "ls", "timeout", "env", "xargs", "find", "sed", "awk", "gawk", "git", "wget", "uniq", "curl", "rsync")
-            .stream().map(name -> (io.github.jaeseongs95.opermand.domain.command.PolicyName) new LinuxPolicyName(name)).toList());
+        CommandNames approved = new CommandNames(Stream.of("id", "ls", "timeout", "env", "xargs", "find", "sed", "awk", "gawk", "git", "wget", "uniq", "curl", "rsync")
+            .map(name -> (io.github.jaeseongs95.opermand.domain.command.PolicyName) new LinuxPolicyName(name)).toList());
         TargetRule rule = new TargetRule(new TargetId("prod"), TargetConnection.of("a".repeat(64)), new ProfileAlias("writer"), TargetOs.LINUX,
             approved, new CommandNames(List.of()), Toggle.OFF, Toggle.OFF, Toggle.OFF, Toggle.OFF, SourceContract.NONE);
         RuleLookup lookup = new RuleLookup.Rule(rule);
@@ -618,6 +640,7 @@ class PosixCommandLineGrammarTest {
         assertThat(policy.decideCommand(lookup, new ApprovalSubject.ShellCommand(spiderWget, grammar.analyze(spiderWget)), false, false)).isEqualTo(DecisionReason.COMMAND_SET);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0692")
     @Test
     @DisplayName("Prefix wrappers, privilege wrappers, redirections, quoting, and sed/awk/utility flag edge cases preserve safety invariants")
     void prefixWrappersQuotingAndUtilityEdges() {
@@ -660,15 +683,20 @@ class PosixCommandLineGrammarTest {
             reads("sed -- --expression 's/a/b/g' /etc/hosts", "sed"),
             reads("sed --expression='s/a/b/g' --posix /etc/hosts", "sed"),
             reads("sed -l 80 -n 'p' /etc/hosts", "sed"),
+            reads("sed -l 0 -n 'p' /etc/hosts", "sed"),
             reads("sed -e", "sed"),
-            reads("sed -l /etc/hosts", "sed"),
             reads("sed 'y/abc/xyz/; # comment\n1,5p' /etc/hosts".replace("\n", " ; "), "sed"),
             reads("sed '/[:alpha:][^]]/p' /etc/hosts", "sed"),
             reads("sed '/[[:digit:]]/p' /etc/hosts", "sed"),
             reads("sed '\\#abc#p' /etc/hosts", "sed"),
             reads("awk -- --posix '{print $1}' /etc/hosts", "awk"),
             reads("awk --assign=x=1 -v y=2 -F: '{print $1}' /etc/hosts", "awk"),
-            reads("tar -- --verbose -tf a.tar", "tar"),
+            reads("tar -t -- --verbose a.tar", "tar"),
+            reads("tar --version", "tar"),
+            reads("tar --help", "tar"),
+            reads("tar -tzvf a.tar.gz", "tar"),
+            reads("tar -tjf a.tar.bz2", "tar"),
+            reads("tar -tJf a.tar.xz", "tar"),
             reads("git diff -- --version", "git"),
             reads("git log --format=%H", "git"),
             reads("git --version", "git"),
@@ -852,6 +880,7 @@ class PosixCommandLineGrammarTest {
         assertThat(pipeToSudo.usesSudo()).isTrue();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0693")
     @Test
     @DisplayName("All extended privilege wrappers mark usesSudo and unwrap inner commands cleanly")
     void extendedPrivilegeWrappersMarkSudoAndUnwrap() {
@@ -915,6 +944,7 @@ class PosixCommandLineGrammarTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0694")
     @Test
     @DisplayName("Busybox always fails closed as INCOMPLETE and flags usesSudo for privilege applets or nested privilege wrappers")
     void busyboxFailsClosedAndDetectsPrivilegeApplets() {
@@ -1015,6 +1045,7 @@ class PosixCommandLineGrammarTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0695")
     @Test
     @DisplayName("Shell -o/+o/-O/+O option boundaries, duplicate -c, wget bare dash, and tar/git/rsync operand rules enforce fail-closed invariants")
     void shellOptionsAndSharedUtilityOperandBoundaries() {
@@ -1022,7 +1053,6 @@ class PosixCommandLineGrammarTest {
             reads("sh +o errexit -c 'ls'", "sh", "ls"),
             reads("bash -O extglob -c 'ls'", "bash", "ls"),
             reads("tar -t -", "tar"),
-            reads("tar -", "tar"),
             reads("tar tv", "tar"),
             reads("tar tvf a.tar member:1", "tar"),
             reads("tar --list --file a.tar", "tar"),
@@ -1067,6 +1097,19 @@ class PosixCommandLineGrammarTest {
             "bash -O",
             "bash -ec -c 'ls'",
             "tar --list --file attacker.example:a.tar",
+            "tar -",
+            "tar -- --verbose -tf a.tar",
+            "tar -f a.tar",
+            "tar -t -C",
+            "tar -L -c -L --use-compress-program=sh -f a.tar src",
+            "tar -Lcf a.tar src",
+            "tar -Hcf a.tar src",
+            "tar -b -c -f a.tar src",
+            "tar -bcf 20 a.tar src",
+            "tar Lcf a.tar src",
+            "tar Hcf a.tar src",
+            "tar -t -L -f a.tar",
+            "tar -t -H -f a.tar",
             "tar -tfhost:a.tgz",
             "tar Ftf a.tar",
             "tar Ttf a.tar",
@@ -1093,5 +1136,236 @@ class PosixCommandLineGrammarTest {
             "rsync --list-only rsync://attacker.example/mod",
             "rsync -n RSYNC://attacker.example/mod /tmp/dst"
         ));
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0696")
+    @Test
+    @DisplayName("Dynamic arguments on all monitored utilities fail closed, find -exec dynamic head marks sudo, and sed -l option order preserves expression scanning")
+    void dynamicArgumentsOnMonitoredUtilitiesAndSedShortFlagOrderingFailClosed() {
+        RuleApprovalPolicy policy = new RuleApprovalPolicy();
+        CommandNames approved = new CommandNames(Stream.of(
+            "echo", "find", "sed", "awk", "gawk", "mawk", "nawk", "tar", "git", "curl", "wget", "sort", "uniq", "rsync"
+        ).map(name -> (io.github.jaeseongs95.opermand.domain.command.PolicyName) new LinuxPolicyName(name)).toList());
+        TargetRule rule = new TargetRule(
+            new TargetId("prod"), TargetConnection.of("a".repeat(64)), new ProfileAlias("writer"), TargetOs.LINUX,
+            approved, new CommandNames(List.of()), Toggle.OFF, Toggle.OFF, Toggle.OFF, Toggle.OFF, SourceContract.NONE
+        );
+        RuleLookup lookup = new RuleLookup.Rule(rule);
+
+        List<String> dynamicUtilityCommands = List.of(
+            "find . $(echo -delete)",
+            "find . $(echo -exec) $(echo rm) -rf / \\;",
+            "find . $FLAG",
+            "find . `echo -delete`",
+            "find . *",
+            "sed -e $(echo '1e id') /etc/passwd",
+            "sed $SCRIPT /etc/passwd",
+            "sed `echo -i` /etc/passwd",
+            "sed 's/a/b/' *",
+            "awk $PROG /etc/passwd",
+            "gawk $(echo '{ system(\"id\") }') /etc/passwd",
+            "mawk `echo '{ print }'` /etc/passwd",
+            "nawk '{ print }' *",
+            "tar -t $(echo --to-command=sh) -f archive.tar",
+            "tar -t $(echo -x) -f archive.tar",
+            "tar -tf $ARCHIVE",
+            "tar -tf *",
+            "git log $(echo --output=/tmp/out)",
+            "git diff $TARGET",
+            "git status `echo --help`",
+            "git diff *",
+            "curl -H $(echo @/etc/hosts) https://example.com",
+            "curl -H $HDR https://example.com",
+            "curl `echo -o` /tmp/out https://example.com",
+            "curl https://example.com/*",
+            "wget --spider --header=$(echo x) https://example.com",
+            "wget --spider $URL",
+            "wget --spider `echo -O` /tmp/out https://example.com",
+            "wget --spider https://example.com/*",
+            "sort $(echo -o) /tmp/out /etc/passwd",
+            "sort $OPT /etc/passwd",
+            "sort `echo -o` /tmp/out /etc/passwd",
+            "sort *",
+            "uniq *",
+            "uniq $FILES",
+            "uniq $(echo /tmp/in) /tmp/out",
+            "uniq `echo /tmp/in`",
+            "rsync --dry-run $(echo --no-dry-run) /src /dst",
+            "rsync -n $FLAGS /src /dst",
+            "rsync -n `echo --delete` /src /dst",
+            "rsync -n /src/* /dst"
+        );
+        for (String line : dynamicUtilityCommands) {
+            CommandText text = new CommandText(line);
+            CommandLineAnalysis analysis = grammar.analyze(text);
+            assertThat(analysis.isComplete()).as(line).isFalse();
+            assertThat(rule.approves(analysis)).as(line).isFalse();
+            DecisionReason reason = policy.decideCommand(lookup, new ApprovalSubject.ShellCommand(text, analysis), false, false);
+            assertThat(reason).as(line).isEqualTo(DecisionReason.NO_MATCHING_RULE);
+        }
+
+        for (String dynamicExecSudo : List.of(
+            "find . -exec $(echo sudo) id \\;",
+            "find . -exec $CMD id \\;",
+            "find . -exec sh -c $(echo 'sudo id') \\;",
+            "find . $(echo -exec) sudo id \\;",
+            "find . $FLAG sudo id \\;",
+            "find . -exec busybox $CMD \\;",
+            "find . -exec /bin/busybox $CMD \\;",
+            "tar -t --to-command='sudo id' -f a.tar",
+            "tar -t --checkpoint-action=exec='sudo id' -f a.tar",
+            "git -c core.sshCommand='sudo id' status",
+            "rsync --rsh='sudo ssh' /src /dst",
+            "sed -l -f sudo /etc/hosts",
+            "sed -e $(echo '1p') sudo /etc/hosts"
+        )) {
+            CommandText text = new CommandText(dynamicExecSudo);
+            CommandLineAnalysis analysis = grammar.analyze(text);
+            assertThat(analysis.isComplete()).as(dynamicExecSudo).isFalse();
+            assertThat(analysis.usesSudo()).as(dynamicExecSudo).isTrue();
+            DecisionReason reason = policy.decideCommand(lookup, new ApprovalSubject.ShellCommand(text, analysis), false, false);
+            assertThat(reason).as(dynamicExecSudo).isEqualTo(DecisionReason.SUDO_NOT_ENABLED);
+        }
+
+        // sed -l rejects non-numeric lengths (inline or next token) and trailing missing value, preserving positional script inspection.
+        for (String badSedL : List.of(
+            "sed -l0e '1e id' /etc/passwd",
+            "sed -l /etc/hosts",
+            "sed -l -i 's/a/b/' /etc/hosts",
+            "sed -l '' 'p' /etc/hosts",
+            "sed -n 'p' -l",
+            "sed -l -- -i 's/a/b/' /etc/hosts",
+            "sed -X -- -i 's/a/b/' /etc/hosts"
+        )) {
+            CommandText sedLine = new CommandText(badSedL);
+            CommandLineAnalysis sedAnalysis = grammar.analyze(sedLine);
+            assertThat(sedAnalysis.isComplete()).as(badSedL).isFalse();
+            assertThat(policy.decideCommand(lookup, new ApprovalSubject.ShellCommand(sedLine, sedAnalysis), false, false))
+                .as(badSedL)
+                .isEqualTo(DecisionReason.NO_MATCHING_RULE);
+        }
+        assertThat(grammar.analyze(new CommandText("tar -tf sudo.tar")).usesSudo()).isFalse();
+        assertThat(grammar.analyze(new CommandText("find . -name sudo")).usesSudo()).isFalse();
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0697")
+    @Test
+    @DisplayName("Value-taking options before -- never desync end-of-options parsing in awk, sort, and git")
+    void valueTakingOptionsBeforeDoubleDashNeverDesyncWatchedUtilities() {
+        RuleApprovalPolicy policy = new RuleApprovalPolicy();
+        CommandNames approved = new CommandNames(Stream.of(
+            "awk", "gawk", "mawk", "nawk", "sort", "git", "sed"
+        ).map(name -> (io.github.jaeseongs95.opermand.domain.command.PolicyName) new LinuxPolicyName(name)).toList());
+        TargetRule rule = new TargetRule(
+            new TargetId("prod"), TargetConnection.of("a".repeat(64)), new ProfileAlias("writer"), TargetOs.LINUX,
+            approved, new CommandNames(List.of()), Toggle.OFF, Toggle.OFF, Toggle.OFF, Toggle.OFF, SourceContract.NONE
+        );
+        RuleLookup lookup = new RuleLookup.Rule(rule);
+
+        List<String> desyncAndMissingValueCases = List.of(
+            "awk -F -- -f /tmp/evil.awk /etc/hosts",
+            "gawk --field-separator -- -f /tmp/evil.awk /etc/hosts",
+            "gawk --field-separator -- -o/tmp/pwn '{ print 1 }' /etc/hosts",
+            "gawk -F -- -o/tmp/pwn '{ print 1 }' /etc/hosts",
+            "gawk -F -- -l filefuncs '{ print 1 }' /etc/hosts",
+            "gawk -F -- -i /tmp/evil.awk '{ print 1 }' /etc/hosts",
+            "gawk --assign -- -f /tmp/evil.awk /etc/hosts",
+            "mawk -v -- -f /tmp/evil.awk /etc/hosts",
+            "nawk -PF -- -f /tmp/evil.awk /etc/hosts",
+            "gawk -Pv -- -f /tmp/evil.awk /etc/hosts",
+            "awk -F",
+            "awk -v",
+            "awk -PF",
+            "awk --field-separator",
+            "awk --assign",
+            "awk -X -- -f /tmp/evil.awk /etc/hosts",
+            "awk --unknown -- -f /tmp/evil.awk /etc/hosts",
+            "sort --key -- -o /tmp/pwn /etc/hosts",
+            "sort --field-separator -- -o /tmp/pwn /etc/hosts",
+            "sort --buffer-size -- -o /tmp/pwn /etc/hosts",
+            "sort --parallel -- -o /tmp/pwn /etc/hosts",
+            "sort --sort -- -o /tmp/pwn /etc/hosts",
+            "sort --batch-size -- -o /tmp/pwn /etc/hosts",
+            "sort -k -- -o /tmp/pwn /etc/hosts",
+            "sort -t -- -o /tmp/pwn /etc/hosts",
+            "sort -S -- -o /tmp/pwn /etc/hosts",
+            "sort -rk -- -o /tmp/pwn /etc/hosts",
+            "sort -rt -- -o /tmp/pwn /etc/hosts",
+            "sort --key",
+            "sort -k",
+            "sort -t",
+            "sort -S",
+            "sort -X -- -o /tmp/pwn /etc/hosts",
+            "sort -T /tmp/dir /etc/hosts",
+            "git for-each-ref --format -- --help",
+            "git for-each-ref --count -- --help",
+            "git ls-files --format -- --help",
+            "git ls-tree --format -- --help",
+            "git log --format -- --help",
+            "git log --max-count -- --help",
+            "git log --since -- --help",
+            "git log --until -- --help",
+            "git log --author -- --help",
+            "git log --grep -- --help",
+            "git log -n -- --help",
+            "git log -sn -- --help",
+            "git rev-list -n -- --help",
+            "git show -n -- --help",
+            "git log --format",
+            "git log --max-count",
+            "git log -n",
+            "git for-each-ref --count",
+            "git diff --format a.txt b.txt",
+            "git diff --count a.txt b.txt",
+            "git diff -n a.txt b.txt",
+            "git diff -n5 a.txt b.txt",
+            "git log --unknown -- --help"
+        );
+        for (String line : desyncAndMissingValueCases) {
+            CommandText text = new CommandText(line);
+            CommandLineAnalysis analysis = grammar.analyze(text);
+            assertThat(analysis.isComplete()).as(line).isFalse();
+            assertThat(policy.decideCommand(lookup, new ApprovalSubject.ShellCommand(text, analysis), false, false))
+                .as(line)
+                .isEqualTo(DecisionReason.NO_MATCHING_RULE);
+        }
+
+        // Consumed option values in awk still propagate unsafe/sudo signals.
+        CommandLineAnalysis awkSudoVal = analyze("awk --assign x='sudo id' '{ print x }' /etc/hosts");
+        assertThat(awkSudoVal.usesSudo()).isTrue();
+        CommandLineAnalysis awkShortSudoVal = analyze("awk -v x='sudo id' '{ print x }' /etc/hosts");
+        assertThat(awkShortSudoVal.usesSudo()).isTrue();
+        assertThat(analyze("awk --field-separator '|' '{ print $1 }' /etc/hosts").isComplete()).isFalse();
+        assertThat(analyze("awk -F '|' '{ print $1 }' /etc/hosts").isComplete()).isFalse();
+
+        // Legitimate safe invocations remain COMPLETE and auto-approved under COMMAND_SET.
+        for (String safeLine : List.of(
+            "awk -F ',' '{ print $1 }' /etc/hosts",
+            "awk -PF ',' '{ print $1 }' /etc/hosts",
+            "awk --field-separator ',' --assign a=1 '{ print $1 }' /etc/hosts",
+            "awk --field-separator=, --posix '{ print $1 }' /etc/hosts",
+            "awk -v a=1 -va=2 '{ print a }' /etc/hosts",
+            "sort -k 1,1 -t : -S 50% /etc/hosts",
+            "sort -rk1,1 -t: -n -u /etc/hosts",
+            "sort --key 1,1 --field-separator : --buffer-size 10M --parallel 2 --sort numeric --batch-size 4 /etc/hosts",
+            "sort --key=1,1 --check=quiet --reverse /etc/hosts",
+            "sort - /etc/hosts",
+            "git for-each-ref --format '%(refname)' --count 5",
+            "git for-each-ref --count=5 '--format=%(refname)'",
+            "git log --max-count 5 --since yesterday --until now --author alice --grep fix --oneline",
+            "git log -n 5 --oneline",
+            "git log -n5 --oneline",
+            "git shortlog -sn HEAD",
+            "git blame -n README.md",
+            "git rev-list --count HEAD",
+            "git diff --stat -- fileA"
+        )) {
+            CommandText text = new CommandText(safeLine);
+            CommandLineAnalysis analysis = grammar.analyze(text);
+            assertThat(analysis.isComplete()).as(safeLine).isTrue();
+            assertThat(policy.decideCommand(lookup, new ApprovalSubject.ShellCommand(text, analysis), false, false))
+                .as(safeLine)
+                .isEqualTo(DecisionReason.COMMAND_SET);
+        }
     }
 }

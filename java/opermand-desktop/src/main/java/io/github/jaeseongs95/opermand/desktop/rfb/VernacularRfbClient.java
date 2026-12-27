@@ -62,11 +62,12 @@ final class VernacularRfbClient implements RfbClientPort {
 
     private final DesktopFailureClassifier classifier;
     private final RfbSessionOptions options;
+    private final int targetFramesPerSecond;
     private final Object lock = new Object();
     private final Set<Integer> heldKeys = new LinkedHashSet<>();
     private final AtomicLong frameCopyCount = new AtomicLong();
 
-    private Socket socket;
+    private volatile Socket socket;
     private VernacularClient client;
     private CompletableFuture<RawSnapshot> pendingObserveFuture;
     private int observeWaiters;
@@ -121,8 +122,16 @@ final class VernacularRfbClient implements RfbClientPort {
     }
 
     VernacularRfbClient(DesktopFailureClassifier classifier, RfbSessionOptions options) {
+        this(classifier, options, TARGET_FRAMES_PER_SECOND);
+    }
+
+    VernacularRfbClient(DesktopFailureClassifier classifier, RfbSessionOptions options, int targetFramesPerSecond) {
         this.classifier = Objects.requireNonNull(classifier, "classifier");
         this.options = Objects.requireNonNull(options, "options");
+        if (targetFramesPerSecond < 1) {
+            throw new IllegalArgumentException("targetFramesPerSecond must be positive");
+        }
+        this.targetFramesPerSecond = targetFramesPerSecond;
     }
 
     void connect(Socket connectedSocket) {
@@ -143,16 +152,57 @@ final class VernacularRfbClient implements RfbClientPort {
             );
             try {
                 closeQuietSocket(connectedSocket);
-            } catch (RuntimeException closeEx) {
+            } catch (RuntimeException | Error closeEx) {
                 failure.addSuppressed(closeEx);
             }
             throw failure;
+        } catch (RuntimeException | Error ex) {
+            try {
+                closeQuietSocket(connectedSocket);
+            } catch (RuntimeException | Error closeEx) {
+                ex.addSuppressed(closeEx);
+            }
+            throw ex;
         }
         this.socket = guardedSocket;
+        try {
+            VernacularConfig config = buildVernacularConfig();
+            VernacularClient vncClient = new VernacularClient(config);
+            this.client = vncClient;
+            guardedSocket.setSoTimeout(clampMillis(options.connectTimeout()));
+            vncClient.start(guardedSocket);
+            DesktopFailure failure = currentFatalFailure();
+            if (failure != null) {
+                throw failAndClose(failure, null);
+            }
+            if (!vncClient.isRunning()) {
+                throw failAndClose(classifier.classify(DesktopErrorCode.DESKTOP_TRANSPORT_FAILED, false, ExecutionAttempt.UNKNOWN, ""), null);
+            }
+            VncSession session = vncClient.getSession();
+            if (session != null) {
+                long pixels = (long) session.getFramebufferWidth() * session.getFramebufferHeight();
+                if (pixels <= 0 || pixels > options.maxPixels()) {
+                    throw failAndClose(classifier.classify(DesktopErrorCode.DESKTOP_FRAME_LIMIT, false, ExecutionAttempt.NOT_ATTEMPTED, ""), null);
+                }
+            }
+            guardedSocket.setSoTimeout(0);
+        } catch (IOException ex) {
+            throw failAndClose(classifyConnectFailure(ex), ex);
+        } catch (RuntimeException | Error ex) {
+            try {
+                close();
+            } catch (RuntimeException | Error closeEx) {
+                ex.addSuppressed(closeEx);
+            }
+            throw ex;
+        }
+    }
+
+    private VernacularConfig buildVernacularConfig() {
         VernacularConfig config = new VernacularConfig();
         config.setShared(true);
         config.setEnableExtendedClipboard(false);
-        config.setTargetFramesPerSecond(TARGET_FRAMES_PER_SECOND);
+        config.setTargetFramesPerSecond(targetFramesPerSecond);
         config.setUseLocalMousePointer(false);
         config.setEnableCopyrectEncoding(true);
         config.setEnableRreEncoding(true);
@@ -171,32 +221,7 @@ final class VernacularRfbClient implements RfbClientPort {
         }
         config.setScreenUpdateListener(this::onScreenUpdate);
         config.setErrorListener(ex -> onVncError(ex, !isInitialized()));
-
-        VernacularClient vncClient = new VernacularClient(config);
-        this.client = vncClient;
-        try {
-            guardedSocket.setSoTimeout(clampMillis(options.connectTimeout()));
-            vncClient.start(guardedSocket);
-            DesktopFailure failure = currentFatalFailure();
-            if (failure != null) {
-                throw failAndClose(failure, null);
-            }
-            if (!vncClient.isRunning()) {
-                throw failAndClose(classifier.classify(DesktopErrorCode.DESKTOP_TRANSPORT_FAILED, false, ExecutionAttempt.UNKNOWN, ""), null);
-            }
-            VncSession session = vncClient.getSession();
-            if (session != null) {
-                long pixels = (long) session.getFramebufferWidth() * session.getFramebufferHeight();
-                if (pixels <= 0 || pixels > options.maxPixels()) {
-                    throw failAndClose(classifier.classify(DesktopErrorCode.DESKTOP_FRAME_LIMIT, false, ExecutionAttempt.NOT_ATTEMPTED, ""), null);
-                }
-            }
-            guardedSocket.setSoTimeout(0);
-        } catch (DesktopFailureException ex) {
-            throw ex;
-        } catch (IOException ex) {
-            throw failAndClose(classifyConnectFailure(ex), ex);
-        }
+        return config;
     }
 
     @Override
@@ -229,7 +254,7 @@ final class VernacularRfbClient implements RfbClientPort {
     @Override
     public boolean releaseHeldInputs() {
         VernacularClient activeClient = this.client;
-        if (activeClient == null || closed.get() || !activeClient.isRunning()) {
+        if (activeClient == null || closed.get() || currentFatalFailure() != null || !activeClient.isRunning()) {
             synchronized (lock) {
                 heldKeys.clear();
                 heldButtonsMask = 0;
@@ -279,18 +304,26 @@ final class VernacularRfbClient implements RfbClientPort {
         if (!closed.compareAndSet(false, true)) {
             return;
         }
-        RuntimeException failure = null;
+        Throwable failure = null;
         try {
             VernacularClient activeClient = this.client;
             if (activeClient != null) {
                 try {
                     releaseInternalBeforeStop(activeClient);
+                } catch (RuntimeException | Error ex) {
+                    failure = ex;
                 } finally {
-                    activeClient.stop();
+                    try {
+                        activeClient.stop();
+                    } catch (RuntimeException | Error stopEx) {
+                        if (failure != null) {
+                            failure.addSuppressed(stopEx);
+                        } else {
+                            failure = stopEx;
+                        }
+                    }
                 }
             }
-        } catch (RuntimeException ex) {
-            failure = ex;
         } finally {
             Socket activeSocket = this.socket;
             if (activeSocket != null && !activeSocket.isClosed()) {
@@ -298,7 +331,7 @@ final class VernacularRfbClient implements RfbClientPort {
                     activeSocket.close();
                 } catch (IOException ex) {
                     LOG.debug("Ignoring non-fatal socket close error after RFB stop", ex);
-                } catch (RuntimeException ex) {
+                } catch (RuntimeException | Error ex) {
                     if (failure != null) {
                         failure.addSuppressed(ex);
                     } else {
@@ -318,8 +351,11 @@ final class VernacularRfbClient implements RfbClientPort {
                 }
             }
         }
+        if (failure instanceof Error error) {
+            throw error;
+        }
         if (failure != null) {
-            throw failure;
+            throw (RuntimeException) failure;
         }
     }
 
@@ -337,7 +373,7 @@ final class VernacularRfbClient implements RfbClientPort {
         DesktopFailureException primary = cause == null ? new DesktopFailureException(failure) : new DesktopFailureException(failure, cause);
         try {
             close();
-        } catch (RuntimeException closeEx) {
+        } catch (RuntimeException | Error closeEx) {
             primary.addSuppressed(closeEx);
         }
         return primary;
@@ -436,6 +472,11 @@ final class VernacularRfbClient implements RfbClientPort {
         }
     }
 
+    void attachForTest(VernacularClient activeClient, Socket activeSocket) {
+        this.client = activeClient;
+        this.socket = activeSocket;
+    }
+
     int observeWaiters() {
         synchronized (lock) {
             return observeWaiters;
@@ -449,6 +490,9 @@ final class VernacularRfbClient implements RfbClientPort {
     }
 
     RawSnapshot awaitFrame(Duration timeout) {
+        if (timeout == null || timeout.isZero() || timeout.isNegative()) {
+            throw new IllegalArgumentException("Observe timeout must be positive");
+        }
         CompletableFuture<RawSnapshot> waiter;
         synchronized (lock) {
             if (fatalFailure != null) {
@@ -475,7 +519,7 @@ final class VernacularRfbClient implements RfbClientPort {
             waiter = pendingObserveFuture;
         }
         try {
-            return waiter.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
+            return waiter.get(clampDurationToLongMillis(timeout), TimeUnit.MILLISECONDS);
         } catch (TimeoutException ex) {
             throw new DesktopFailureException(classifier.operationTimeout(), ex);
         } catch (InterruptedException ex) {
@@ -513,7 +557,11 @@ final class VernacularRfbClient implements RfbClientPort {
         if (width < 1 || height < 1 || pixelsCount > options.maxPixels()) {
             DesktopFailure limitFailure = classifier.classify(DesktopErrorCode.DESKTOP_FRAME_LIMIT, false, ExecutionAttempt.UNKNOWN, "");
             failAsync(limitFailure);
-            close();
+            // Avoid calling close()/activeClient.stop() on the Vernacular event thread, which would self-join.
+            Socket activeSocket = this.socket;
+            if (activeSocket != null && !activeSocket.isClosed()) {
+                closeQuietSocket(activeSocket);
+            }
             return;
         }
         synchronized (lock) {
@@ -581,14 +629,12 @@ final class VernacularRfbClient implements RfbClientPort {
         if (ex instanceof AuthenticationFailedException || ex instanceof AuthenticationRequiredException) {
             return classifier.classify(DesktopErrorCode.DESKTOP_AUTH_FAILED, false, ExecutionAttempt.NOT_ATTEMPTED, "");
         }
-        if (ex instanceof UnsupportedEncodingException) {
-            return classifier.classify(DesktopErrorCode.DESKTOP_UNSUPPORTED_ENCODING, false, ExecutionAttempt.UNKNOWN, "");
-        }
-        if (ex instanceof UnknownMessageTypeException) {
-            return classifier.classify(DesktopErrorCode.DESKTOP_UNSUPPORTED_MESSAGE, false, ExecutionAttempt.UNKNOWN, "");
-        }
-        if (ex instanceof InvalidMessageException) {
-            return classifier.classify(DesktopErrorCode.DESKTOP_INVALID_FRAME, false, ExecutionAttempt.UNKNOWN, "");
+        switch (ex) {
+            case UnsupportedEncodingException _ -> { return classifier.classify(DesktopErrorCode.DESKTOP_UNSUPPORTED_ENCODING, false, ExecutionAttempt.UNKNOWN, ""); }
+            case UnknownMessageTypeException _ -> { return classifier.classify(DesktopErrorCode.DESKTOP_UNSUPPORTED_MESSAGE, false, ExecutionAttempt.UNKNOWN, ""); }
+            case InvalidMessageException _ -> { return classifier.classify(DesktopErrorCode.DESKTOP_INVALID_FRAME, false, ExecutionAttempt.UNKNOWN, ""); }
+            default -> {
+            }
         }
         if (cause instanceof SocketTimeoutException) {
             return duringStartup ? classifier.startTimeout() : classifier.operationTimeout();
@@ -649,6 +695,7 @@ final class VernacularRfbClient implements RfbClientPort {
         );
         java.awt.image.DirectColorModel colorModel = new java.awt.image.DirectColorModel(24, 0x00FF0000, 0x0000FF00, 0x000000FF);
         BufferedImage image = new BufferedImage(colorModel, raster, false, null);
+        pngEncodeCount.incrementAndGet();
         try (ByteArrayOutputStream out = new ByteArrayOutputStream(Math.max(1024, width * height / 4))) {
             if (!ImageIO.write(image, "png", out)) {
                 throw new DesktopFailureException(
@@ -680,8 +727,21 @@ final class VernacularRfbClient implements RfbClientPort {
         }
     }
 
+    private final java.util.concurrent.atomic.AtomicInteger pngEncodeCount = new java.util.concurrent.atomic.AtomicInteger();
+
+    int pngEncodeCount() {
+        return pngEncodeCount.get();
+    }
+
     private static int clampMillis(Duration duration) {
-        long ms = duration.toMillis();
-        return ms > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) Math.max(1L, ms);
+        return VernacularRfbClientFactory.clampDurationToIntMillis(duration);
+    }
+
+    private static long clampDurationToLongMillis(Duration duration) {
+        try {
+            return Math.max(1L, duration.toMillis());
+        } catch (ArithmeticException overflow) {
+            return duration.isNegative() ? 1L : Long.MAX_VALUE;
+        }
     }
 }

@@ -20,8 +20,6 @@ import java.util.Set;
 import java.util.function.LongConsumer;
 import java.util.regex.Pattern;
 
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.app.artifact.ArtifactPayloadStore;
 import io.github.jaeseongs95.opermand.app.artifact.ChunkDigest;
@@ -46,7 +44,6 @@ import io.github.jaeseongs95.opermand.store.storage.PrivateFileVault;
  * <p>What is created is private to its owner ({@link PrivateStorages}); what exists is used as it is (decision). An append acquires a file lock, verifies the
  * logical plaintext offset, re-encrypts any trailing partial chunk with a fresh random IV, and calls {@code FileChannel#force(true)} before returning.
  */
-@Component
 public class FileArtifactPayloadStore implements ArtifactPayloadStore, RetainedPayloads {
 
     /** Opaque 48-hex filename with no extension so file kind/purpose is not exposed on disk. */
@@ -75,7 +72,6 @@ public class FileArtifactPayloadStore implements ArtifactPayloadStore, RetainedP
     private final ChunkedAeadCodec codec;
     private final ChannelOpener channelOpener;
 
-    @Autowired
     public FileArtifactPayloadStore(StorageRoots roots, PrivateStorages storages, ChunkedAeadCodec codec) {
         this(roots, storages, codec, FileChannel::open);
     }
@@ -96,7 +92,7 @@ public class FileArtifactPayloadStore implements ArtifactPayloadStore, RetainedP
         this.root = Objects.requireNonNull(roots, "roots").artifacts();
         Objects.requireNonNull(mover, "mover");
         Objects.requireNonNull(retryWait, "retryWait");
-        this.vault = new PrivateFileVault(Objects.requireNonNull(storages, "storages"), (src, dst, opts) -> mover.move(src, dst), dir -> { }, retryWait);
+        this.vault = new PrivateFileVault(Objects.requireNonNull(storages, "storages"), (src, dst, _) -> mover.move(src, dst), _ -> { }, retryWait);
         this.codec = Objects.requireNonNull(codec, "codec");
         this.channelOpener = FileChannel::open;
     }
@@ -222,10 +218,12 @@ public class FileArtifactPayloadStore implements ArtifactPayloadStore, RetainedP
         Path folder = preparedRoot();
         Path file = fileOf(folder, id);
         try {
-            if (!vault.exists(file)) {
+            Path safeFile = PrivateFileVault.validateNoLinkOrReparseInChain(file);
+            if (!vault.exists(safeFile)) {
                 throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_NOT_FOUND);
             }
-            vault.quarantineUnique(file, folder.resolve(QUARANTINE_FOLDER), id.value());
+            vault.requireRegularNonLink(safeFile);
+            vault.quarantineUnique(safeFile, folder.resolve(QUARANTINE_FOLDER), id.value());
         } catch (UnsafeStorageException e) {
             throw unsafe(e);
         } catch (IOException e) {
@@ -257,12 +255,13 @@ public class FileArtifactPayloadStore implements ArtifactPayloadStore, RetainedP
     @Override
     public Held held() {
         Path quarantine = root.resolve(QUARANTINE_FOLDER);
+        Path safeQuarantine;
         try {
-            PrivateFileVault.requireNoLinkOrReparseInChain(quarantine);
-            if (!Files.exists(quarantine, LinkOption.NOFOLLOW_LINKS)) {
+            safeQuarantine = PrivateFileVault.validateNoLinkOrReparseInChain(quarantine);
+            if (!Files.exists(safeQuarantine, LinkOption.NOFOLLOW_LINKS)) {
                 return new Held(0L, 0L);
             }
-            BasicFileAttributes dirAttrs = PrivateFileVault.requireNotLinkOrReparse(quarantine);
+            BasicFileAttributes dirAttrs = PrivateFileVault.requireNotLinkOrReparse(safeQuarantine);
             if (!dirAttrs.isDirectory()) {
                 return new Held(0L, 0L);
             }
@@ -273,7 +272,7 @@ public class FileArtifactPayloadStore implements ArtifactPayloadStore, RetainedP
         }
         long files = 0L;
         long total = 0L;
-        try (DirectoryStream<Path> entries = Files.newDirectoryStream(quarantine)) {
+        try (DirectoryStream<Path> entries = Files.newDirectoryStream(safeQuarantine)) {
             for (Path entry : entries) {
                 String name = entry.getFileName().toString();
                 if (!QUARANTINED_NAME.matcher(name).matches()) {

@@ -23,11 +23,14 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import io.github.jaeseongs95.opermand.app.remote.KeychainLookupResult;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * Verifies {@link WindowsCredReadKeychain} against the real Windows Credential Manager via JDK 25 FFM
  * ({@code Advapi32.dll!CredWriteW} / {@code CredReadW} / {@code CredDeleteW}) when {@code Advapi32} is present.
  */
+@VeridgerKind("SEC")
 class WindowsCredReadKeychainTest {
 
     private static final int CRED_TYPE_GENERIC = 1;
@@ -55,6 +58,7 @@ class WindowsCredReadKeychainTest {
     private static final VarHandle BLOB = CREDENTIAL_W_LAYOUT.varHandle(MemoryLayout.PathElement.groupElement("CredentialBlob"));
     private static final VarHandle PERSIST = CREDENTIAL_W_LAYOUT.varHandle(MemoryLayout.PathElement.groupElement("Persist"));
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0953")
     @Test
     @Tag("fs-acl")
     @DisplayName("Real Windows Credential Manager FFM roundtrip reads UTF-16LE secret and returns NotFound after delete")
@@ -62,7 +66,7 @@ class WindowsCredReadKeychainTest {
         WindowsCredReadKeychain keychain = WindowsCredReadKeychain.tryCreate();
         assertThat(keychain).as("Advapi32.dll available on Windows").isNotNull();
 
-        SymbolLookup advapi32 = WindowsCredReadKeychain.libraryLookup("Advapi32", Arena.global());
+        SymbolLookup advapi32 = WindowsCredReadKeychain.libraryLookup(Arena.global());
         Linker linker = Linker.nativeLinker();
         MethodHandle credWriteW = WindowsCredReadKeychain.downcallHandle(
             linker,
@@ -148,6 +152,7 @@ class WindowsCredReadKeychainTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0954")
     @Test
     @DisplayName("decodeCredentialBlob handles UTF-16LE (including non-ASCII Hangul without 0x00 bytes), BOM, and UTF-8 payloads")
     void decodesUtf16LeAndUtf8() {
@@ -157,20 +162,86 @@ class WindowsCredReadKeychainTest {
             .isEqualTo("한글비밀번호");
         assertThat(WindowsCredReadKeychain.decodeCredentialBlob("한글비밀UTF8".getBytes(StandardCharsets.UTF_8)))
             .isEqualTo("한글비밀UTF8");
+        byte[] bomValid = new byte[] {(byte) 0xEF, (byte) 0xBB, (byte) 0xBF, 'o', 'k', '!'};
+        assertThat(WindowsCredReadKeychain.decodeCredentialBlob(bomValid)).isEqualTo("ok!");
+        assertThat(WindowsCredReadKeychain.decodeCredentialBlob("한".getBytes(StandardCharsets.UTF_8))).isEqualTo("한");
+        assertThat(WindowsCredReadKeychain.decodeCredentialBlob(new byte[] {(byte) 0xEF, (byte) 0xBB, (byte) 0xBF})).isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0955")
+    @Test
+    @DisplayName("decodeCredentialBlob and lookup fail closed on malformed UTF-8 BOM and odd-length blobs")
+    void rejectsMalformedUtf8BomAndOddLengthBlobs() throws Throwable {
+        assertThatThrownBy(() -> WindowsCredReadKeychain.decodeCredentialBlob(
+            new byte[] {(byte) 0xEF, (byte) 0xBB, (byte) 0xBF, (byte) 0xC3, 0x28}
+        )).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("UTF-8");
+        assertThatThrownBy(() -> WindowsCredReadKeychain.decodeCredentialBlob(
+            new byte[] {(byte) 0xEF, (byte) 0xBB, (byte) 0xBF, (byte) 0x80}
+        )).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("UTF-8");
+        assertThatThrownBy(() -> WindowsCredReadKeychain.decodeCredentialBlob(
+            new byte[] {(byte) 0xC3, 0x28, 0x41}
+        )).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("UTF-8");
+        assertThatThrownBy(() -> WindowsCredReadKeychain.decodeCredentialBlob(
+            new byte[] {(byte) 0x80}
+        )).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("UTF-8");
+        assertThatThrownBy(() -> WindowsCredReadKeychain.decodeCredentialBlob(
+            new byte[] {(byte) 0xE2, (byte) 0x82, 0x41}
+        )).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("UTF-8");
+        assertThatThrownBy(() -> WindowsCredReadKeychain.decodeCredentialBlob(
+            new byte[] {(byte) 0xFF, (byte) 0xFE, 0x41, 0x00, 0x42}
+        )).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("UTF-16LE");
+        assertThatThrownBy(() -> WindowsCredReadKeychain.decodeCredentialBlob(
+            new byte[] {(byte) 0xFF, (byte) 0xFE, 0x00, (byte) 0xD8, 0x41, 0x00}
+        )).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("UTF-16LE");
+        assertThatThrownBy(() -> WindowsCredReadKeychain.decodeCredentialBlob(
+            new byte[] {0x00, (byte) 0xD8, 0x00, 0x00, 0x41, 0x00}
+        )).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("UTF-16LE");
+        assertThatThrownBy(() -> WindowsCredReadKeychain.decodeCredentialBlob(
+            new byte[] {0x00, (byte) 0xD8, 0x41, 0x00}
+        )).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("UTF-16LE");
+
+        java.util.concurrent.atomic.AtomicInteger freeCount = new java.util.concurrent.atomic.AtomicInteger();
+        try (Arena arena = Arena.ofConfined()) {
+            byte[] badBomBlob = new byte[] {(byte) 0xEF, (byte) 0xBB, (byte) 0xBF, (byte) 0xC3, 0x28};
+            MemorySegment blobSeg = arena.allocate(badBomBlob.length);
+            blobSeg.copyFrom(MemorySegment.ofArray(badBomBlob));
+            MemorySegment cred = arena.allocate(CREDENTIAL_W_LAYOUT);
+            TYPE.set(cred, 0L, CRED_TYPE_GENERIC);
+            BLOB_SIZE.set(cred, 0L, badBomBlob.length);
+            BLOB.set(cred, 0L, blobSeg);
+            MethodHandle readStub = MethodHandles.lookup().findStatic(
+                WindowsCredReadKeychainTest.class,
+                "returnStubCredential",
+                MethodType.methodType(int.class, MemorySegment.class, MemorySegment.class, MemorySegment.class, int.class, int.class, MemorySegment.class)
+            ).bindTo(cred);
+            MethodHandle freeStub = MethodHandles.lookup().findStatic(
+                WindowsCredReadKeychainTest.class,
+                "countStubFree",
+                MethodType.methodType(void.class, java.util.concurrent.atomic.AtomicInteger.class, MemorySegment.class)
+            ).bindTo(freeCount);
+
+            WindowsCredReadKeychain kc = new WindowsCredReadKeychain(readStub, freeStub);
+            assertThat(kc.lookup("svc", "acct")).isInstanceOf(KeychainLookupResult.Unavailable.class);
+            assertThat(freeCount.get()).isEqualTo(1);
+        }
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0956")
     @Test
     @DisplayName("rejects NUL/control characters in service/account and allocateWideString")
     void rejectsControlCharsAndNul() {
         WindowsCredReadKeychain kc = new WindowsCredReadKeychain(null, null);
         assertThat(kc.lookup("svc\0bad", "acct")).isInstanceOf(KeychainLookupResult.Unavailable.class);
         assertThat(kc.lookup("svc", "acct\nbad")).isInstanceOf(KeychainLookupResult.Unavailable.class);
+        assertThat(kc.lookup("svc/evil", "acct")).isInstanceOf(KeychainLookupResult.Unavailable.class);
+        assertThat(kc.lookup("svc", "acct:evil")).isInstanceOf(KeychainLookupResult.Unavailable.class);
         try (Arena arena = Arena.ofConfined()) {
             assertThatThrownBy(() -> WindowsCredReadKeychain.allocateWideString(arena, "a\0b"))
                 .isInstanceOf(IllegalArgumentException.class);
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0957")
     @Test
     @DisplayName("resolveGetLastErrorHandle returns null when GetLastError is absent (Linux/macOS captured state)")
     void resolvesNullWhenGetLastErrorAbsent() {
@@ -184,6 +255,7 @@ class WindowsCredReadKeychainTest {
         assertThat(WindowsCredReadKeychain.resolveGetLastErrorHandle(winLayout)).isNotNull();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0958")
     @Test
     @DisplayName("tryCreate and lookup propagate JVM Error instead of swallowing it as null or Unavailable")
     void propagatesJvmErrorsInsteadOfSwallowing() throws Exception {
@@ -228,5 +300,16 @@ class WindowsCredReadKeychainTest {
         MemorySegment state, MemorySegment target, int type, int flags, MemorySegment outCred
     ) {
         throw new IllegalStateException("simulated-runtime-fault");
+    }
+
+    private static int returnStubCredential(
+        MemorySegment toWrite, MemorySegment state, MemorySegment target, int type, int flags, MemorySegment outCred
+    ) {
+        outCred.set(ValueLayout.ADDRESS, 0L, toWrite);
+        return 1;
+    }
+
+    private static void countStubFree(java.util.concurrent.atomic.AtomicInteger counter, MemorySegment ptr) {
+        counter.incrementAndGet();
     }
 }

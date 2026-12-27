@@ -2,14 +2,13 @@ package io.github.jaeseongs95.opermand.app.artifact;
 
 import java.time.Clock;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.scheduling.annotation.Scheduled;
-import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionOperations;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -17,6 +16,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import io.github.jaeseongs95.opermand.app.storage.ReapGate;
 import io.github.jaeseongs95.opermand.app.storage.ReapPermission;
 import io.github.jaeseongs95.opermand.app.storage.ReapReport;
+import io.github.jaeseongs95.opermand.domain.id.ArtifactId;
 
 /**
  * Removes the artifacts whose time has come: the bytes, the row and the charge of each (2.x {@code reap}). It asks the {@link ReapGate} before every run, so a
@@ -29,7 +29,6 @@ import io.github.jaeseongs95.opermand.app.storage.ReapReport;
  * another use case removed meanwhile (a discard that finished after the list was taken) counts as removed. A row in {@code DELETING} is released as {@code ABANDONED}, not as
  * {@code EXPIRED}, because it did not expire.
  */
-@Component
 public class ArtifactReaper {
 
     private static final Logger LOG = LoggerFactory.getLogger(ArtifactReaper.class);
@@ -42,7 +41,6 @@ public class ArtifactReaper {
     private final TransactionOperations readTx;
     private final TransactionOperations writeTx;
 
-    @Autowired
     public ArtifactReaper(ArtifactRegistry registry, ArtifactPayloadStore payloads, ReapGate gate, Clock clock, QuarantineNotice quarantine,
                           PlatformTransactionManager transactionManager) {
         this(registry, payloads, gate, clock, quarantine, readOnly(transactionManager), new TransactionTemplate(transactionManager));
@@ -71,16 +69,23 @@ public class ArtifactReaper {
 
     /** One run. The scheduler calls {@link #reapOnSchedule()}; a caller that wants the report (a test, the lifecycle) calls this. */
     public ReapReport reap() {
-        if (gate.permission() instanceof ReapPermission.Suspended suspended) {
-            return new ReapReport.Suspended(suspended.reason());
+        if (gate.permission() instanceof ReapPermission.Suspended(ReapPermission.SuspendReason reason)) {
+            return new ReapReport.Suspended(reason);
         }
         int removed = 0;
         int failed = 0;
-        List<ArtifactRecord> due = Objects.requireNonNull(readTx.execute(status -> {
-            List<ArtifactRecord> items = new ArrayList<>(registry.deleting());
-            items.addAll(registry.consuming());
-            items.addAll(registry.expired(clock.instant()));
-            return items;
+        List<ArtifactRecord> due = Objects.requireNonNull(readTx.execute(_ -> {
+            Map<ArtifactId, ArtifactRecord> unique = new LinkedHashMap<>();
+            for (ArtifactRecord record : registry.deleting()) {
+                unique.putIfAbsent(record.id(), record);
+            }
+            for (ArtifactRecord record : registry.consuming()) {
+                unique.putIfAbsent(record.id(), record);
+            }
+            for (ArtifactRecord record : registry.expired(clock.instant())) {
+                unique.putIfAbsent(record.id(), record);
+            }
+            return new ArrayList<>(unique.values());
         }), "due");
         for (ArtifactRecord artifact : due) {
             try {
@@ -96,25 +101,24 @@ public class ArtifactReaper {
     }
 
     /** One minute after the start and one minute after each run (2.x reaped on a timer; the interval is a setting of stage 4). */
-    @Scheduled(initialDelay = 60_000L, fixedDelay = 60_000L)
     public void reapOnSchedule() {
         reap();
     }
 
     private void remove(ArtifactRecord due) {
-        if (due.state() == ArtifactState.CONSUMING && due.consumption() instanceof ConsumeState.Consuming consuming) {
+        if (due.state() == ArtifactState.CONSUMING && due.consumption() instanceof ConsumeState.Consuming(ConsumeReason consumeReason)) {
             payloads.delete(due.id());
-            writeTx.executeWithoutResult(status -> registry.completeConsume(due.id(), consuming.reason()));
+            writeTx.executeWithoutResult(_ -> registry.completeConsume(due.id(), consumeReason));
             return;
         }
         ReleaseReason reason = due.state() == ArtifactState.DELETING ? ReleaseReason.ABANDONED : ReleaseReason.EXPIRED;
         if (due.state() != ArtifactState.CONSUMED) {
-            if (!Boolean.TRUE.equals(writeTx.execute(status -> registry.beginDeleteIfPresent(due.id())))) {
+            if (!Boolean.TRUE.equals(writeTx.execute(_ -> registry.beginDeleteIfPresent(due.id())))) {
                 LOG.debug("The artifact {} was removed by another use case before the reap took it", due.id().value());
                 return;
             }
             payloads.delete(due.id());
         }
-        writeTx.executeWithoutResult(status -> registry.release(due.id(), reason));
+        writeTx.executeWithoutResult(_ -> registry.release(due.id(), reason));
     }
 }

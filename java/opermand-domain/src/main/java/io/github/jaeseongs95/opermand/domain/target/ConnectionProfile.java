@@ -33,10 +33,15 @@ public record ConnectionProfile(String host, int port, String user, Setting<Stri
         Objects.requireNonNull(workdir, "workdir");
         Objects.requireNonNull(access, "access");
         Objects.requireNonNull(tty, "tty");
-        if (host.isEmpty() || host.length() > 253 || new Utf8Text(host).hasHiddenCharacters() || port < 1 || port > 65535 || user.isEmpty() || user.length() > 256
-            || new Utf8Text(user).hasHiddenCharacters()) {
+        if (host.isEmpty() || host.length() > 253 || Utf8Text.hasInvalidOrHiddenCharacters(host) || port < 1 || port > 65535 || user.isEmpty() || user.length() > 256
+            || Utf8Text.hasInvalidOrHiddenCharacters(user)
+            || hasInvalidSettingText(pinnedHostKey) || hasInvalidSettingText(keyRef) || hasInvalidSettingText(workdir)) {
             throw new IllegalArgumentException("A connection profile needs a host, a port from 1 to 65535 and a user");
         }
+    }
+
+    private static boolean hasInvalidSettingText(Setting<String> setting) {
+        return setting instanceof Setting.Given<String>(String value) && Utf8Text.hasInvalidOrHiddenCharacters(value);
     }
 
     /** True when the profile's connection is the same as the other's: address, user, host key, jump host, authentication and key reference (access, terminal and working directory may differ). */
@@ -46,27 +51,23 @@ public record ConnectionProfile(String host, int port, String user, Setting<Stri
     }
 
     /** Writes only the seven connection core fields into a canonical form, for the connection identity of a target. */
-    CanonicalForm describeConnectionTo(CanonicalForm form) {
-        return describeConnectionTo(form, "connection");
+    void describeConnectionTo(CanonicalForm form) {
+        describeConnectionTo(form, "connection");
     }
 
     /** The seven connection core fields under the prefix: the connection of a jump host is part of the identity of the connection that goes through it. */
-    CanonicalForm describeConnectionTo(CanonicalForm form, String prefix) {
-        form.field(prefix + ".host", host).field(prefix + ".port", port).field(prefix + ".user", user);
-        pinnedHostKey.describeTo(form, prefix + ".pinnedHostKey", key -> key);
-        via.describeTo(form, prefix + ".via", ProfileAlias::value);
-        form.field(prefix + ".auth", auth.name());
-        return keyRef.describeTo(form, prefix + ".keyRef", key -> key);
-    }
-
-    /** Writes every field into a canonical form under the prefix, for the revision of the target. */
-    CanonicalForm describeTo(CanonicalForm form, String prefix) {
+    void describeConnectionTo(CanonicalForm form, String prefix) {
         form.field(prefix + ".host", host).field(prefix + ".port", port).field(prefix + ".user", user);
         pinnedHostKey.describeTo(form, prefix + ".pinnedHostKey", key -> key);
         via.describeTo(form, prefix + ".via", ProfileAlias::value);
         form.field(prefix + ".auth", auth.name());
         keyRef.describeTo(form, prefix + ".keyRef", key -> key);
+    }
+
+    /** Writes every field into a canonical form under the prefix, for the revision of the target. */
+    void describeTo(CanonicalForm form, String prefix) {
+        describeConnectionTo(form, prefix);
         workdir.describeTo(form, prefix + ".workdir", directory -> directory);
-        return form.field(prefix + ".access", access.name()).field(prefix + ".tty", tty.name());
+        form.field(prefix + ".access", access.name()).field(prefix + ".tty", tty.name());
     }
 }

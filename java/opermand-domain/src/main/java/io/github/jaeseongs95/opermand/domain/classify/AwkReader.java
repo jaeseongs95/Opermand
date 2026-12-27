@@ -140,11 +140,10 @@ final class AwkReader {
     /** True when a {@code /} after this token starts a regular expression and does not divide (AW-04). */
     private boolean regexCanStart(AwkToken previous) {
         return switch (previous.kind()) {
-            case NONE -> true;
+            case NONE, NEWLINE -> true;
             case NUMBER, STRING, REGEX -> false;
             case WORD -> KEYWORDS.contains(previous.value());
             case PUNCT -> !NOT_BEFORE_REGEX.contains(previous.value());
-            case NEWLINE -> true;
         };
     }
 
@@ -378,7 +377,7 @@ final class AwkReader {
         return c >= '0' && c <= '9';
     }
 
-    /** {@code /[0-9.eExXa-fA-F+-]/}: the characters a number token runs over (a sign only after an exponent mark). */
+    /** {@code /[0-9.eExXa-fA-F+-]/}: the characters a numeric token runs over (a sign only after an exponent mark). */
     private boolean isNumberChar(char c) {
         return isDigit(c) || c == '.' || c == 'x' || c == 'X' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F' || c == '+' || c == '-';
     }

@@ -10,14 +10,14 @@ import java.util.ArrayList;
 import java.util.List;
 
 import io.github.jaeseongs95.opermand.domain.auth.AdminAuthMode;
+import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 import io.github.jaeseongs95.opermand.migrate.settings.EnvText.Entry;
 import io.github.jaeseongs95.opermand.migrate.settings.SettingsPlan.Problem;
-import io.github.jaeseongs95.opermand.store.storage.BoundedFileTooLargeException;
 import io.github.jaeseongs95.opermand.store.storage.PrivateFileVault;
 
 /**
  * Turns a 2.x environment file into the 3.0 settings file. 3.0 reads the same {@code KEY=value} file with the same keys, except for the twelve it dropped
- * ({@link SettingsContract#REMOVED}) and the four it added; so every setting is carried over as it was written (a secret is copied, not parsed or changed), a dropped key is
+ * ({@link SettingsContract#removedKeys()}) and the four it added; so every setting is carried over as it was written (a secret is copied, not parsed or changed), a dropped key is
  * left out and named, and the one added key that the command can know, {@code BRIDGE_DATA_DIR}, is the {@code --target} folder. What cannot be known (the owner account
  * of the OIDC login, its client secret, the login mode when 2.x used the access mode) is listed as an action for the operator, never filled with a guess.
  *
@@ -37,6 +37,14 @@ public final class SettingsPlanner {
      */
     public SettingsPlan plan(Path envFile, Path out, Path dataDir) {
         List<Problem> problems = new ArrayList<>();
+        if (out == null || Utf8Text.hasInvalidOrHiddenCharacters(out.toString())) {
+            problems.add(new Problem("SETTINGS_OUT", "output file", "the --env-out path contains a forbidden control or hidden character"));
+            return new SettingsPlan(out, null, List.of(), List.of(), problems);
+        }
+        if (PrivateFileVault.isUncOrDevicePath(out)) {
+            problems.add(new Problem("SETTINGS_OUT", "output file", "the --env-out path must be a local path without UNC shares, drive-relative paths, or Windows device names"));
+            return new SettingsPlan(out, null, List.of(), List.of(), problems);
+        }
         byte[] bytes = read(envFile, problems);
         if (bytes == null) {
             return new SettingsPlan(out, null, List.of(), List.of(), problems);
@@ -71,9 +79,21 @@ public final class SettingsPlanner {
         parsed.duplicates().forEach(key -> notes.add("written more than once in the 2.x file, the last one is carried over (as 2.x read it): " + key));
         notes.addFirst("carried over unchanged (" + moved.size() + "): " + String.join(", ", moved));
         if (dataDir != null) {
+            if (Utf8Text.hasInvalidOrHiddenCharacters(dataDir.toString())) {
+                problems.add(new Problem("SETTINGS_TARGET", "target folder", "the --target path contains a forbidden control or hidden character"));
+                return new SettingsPlan(out, null, List.of(), List.of(), problems);
+            }
+            if (PrivateFileVault.isUncOrDevicePath(dataDir)) {
+                problems.add(new Problem("SETTINGS_TARGET", "target folder", "the --target path must be a local path without UNC shares, drive-relative paths, or Windows device names"));
+                return new SettingsPlan(out, null, List.of(), List.of(), problems);
+            }
             String normalizedDir = dataDir.toAbsolutePath().toString().replace('\\', '/');
-            if (normalizedDir.indexOf('\r') >= 0 || normalizedDir.indexOf('\n') >= 0 || normalizedDir.indexOf('\0') >= 0) {
-                problems.add(new Problem("SETTINGS_TARGET", "target folder", "the --target path contains a forbidden control character"));
+            if (Utf8Text.hasInvalidOrHiddenCharacters(normalizedDir)) {
+                problems.add(new Problem("SETTINGS_TARGET", "target folder", "the --target path contains a forbidden control or hidden character"));
+                return new SettingsPlan(out, null, List.of(), List.of(), problems);
+            }
+            if (new Utf8Text(normalizedDir).hasOuterWhitespace() || hasMatchingOuterQuotes(normalizedDir)) {
+                problems.add(new Problem("SETTINGS_TARGET", "target folder", "the --target path must not have leading/trailing whitespace or enclosing matching quotes"));
                 return new SettingsPlan(out, null, List.of(), List.of(), problems);
             }
             lines.add(SettingsContract.DATA_DIR + "=" + normalizedDir);
@@ -98,12 +118,14 @@ public final class SettingsPlanner {
             notes.add("BRIDGE_TARGETS is carried over as written; the 3.0 server checks it when it starts");
         }
         if (parsed.entries().containsKey(SettingsContract.SECRET_STORE_DIR)) {
-            actions.add("the local secret store named by BRIDGE_SECRET_STORE_DIR is neither read nor moved; the file format of the 3.0 secret store is decided with the server"
-                + " settings (stage 4), until then set those secrets again with the 3.0 tool");
+            actions.add("the local secret store named by BRIDGE_SECRET_STORE_DIR is neither read nor moved; set those secrets again with the 3.0 tool");
         }
     }
 
     private String profileFileState(String configured) {
+        if (Utf8Text.hasInvalidOrHiddenCharacters(configured)) {
+            return "the SSH profile file: BRIDGE_CONFIG_PATH contains a forbidden control or hidden character; 3.0 refuses to start with it";
+        }
         if (PrivateFileVault.isUncOrDevicePath(configured)) {
             return "the SSH profile file: BRIDGE_CONFIG_PATH names an unsafe UNC, drive-relative, or Windows device path; 3.0 refuses to start with it";
         }
@@ -114,7 +136,8 @@ public final class SettingsPlanner {
             return "the SSH profile file: BRIDGE_CONFIG_PATH is not a path this system can use; 3.0 will not find the file";
         }
         try {
-            BasicFileAttributes attrs = Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            Path safeFile = PrivateFileVault.defaultVault().validateNoLinkOrReparseInChainIo(file);
+            BasicFileAttributes attrs = Files.readAttributes(safeFile, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
             if (!attrs.isRegularFile() || attrs.isSymbolicLink() || attrs.isOther()) {
                 return "the SSH profile file: BRIDGE_CONFIG_PATH names no regular file here; 3.0 refuses to start without it (copy the file, or correct the path)";
             }
@@ -128,18 +151,31 @@ public final class SettingsPlanner {
             + " (the 3.0 server checks the profile names and keys when it starts)";
     }
 
+    private static boolean hasMatchingOuterQuotes(String value) {
+        if (value.length() < 2) {
+            return false;
+        }
+        char first = value.charAt(0);
+        return (first == '\'' || first == '"') && value.charAt(value.length() - 1) == first;
+    }
+
     private byte[] read(Path file, List<Problem> problems) {
+        if (file == null || Utf8Text.hasInvalidOrHiddenCharacters(file.toString())) {
+            problems.add(new Problem("SETTINGS_FILE", "environment file", "the 2.x environment file path contains a forbidden control or hidden character"));
+            return null;
+        }
         if (PrivateFileVault.isUncOrDevicePath(file)) {
             problems.add(new Problem("SETTINGS_FILE", "environment file", "the 2.x environment file path is an unsafe UNC, drive-relative, or Windows device path"));
             return null;
         }
         try {
-            if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
+            Path safeFile = PrivateFileVault.defaultVault().validateNoLinkOrReparseInChainIo(file);
+            if (!Files.exists(safeFile, LinkOption.NOFOLLOW_LINKS)) {
                 problems.add(new Problem("SETTINGS_FILE", "environment file", "the 2.x environment file is not a regular file (or it does not exist)"));
                 return null;
             }
-            return PrivateFileVault.defaultVault().readBoundedRegularFileIo(file, EnvText.MAX_BYTES);
-        } catch (BoundedFileTooLargeException e) {
+            return PrivateFileVault.defaultVault().readBoundedRegularFileIo(safeFile, EnvText.MAX_BYTES);
+        } catch (PrivateFileVault.BoundedFileTooLargeException e) {
             problems.add(new Problem("SETTINGS_FILE", "environment file", "the 2.x environment file is larger than " + EnvText.MAX_BYTES + " bytes, which 2.x refused too"));
             return null;
         } catch (IOException e) {

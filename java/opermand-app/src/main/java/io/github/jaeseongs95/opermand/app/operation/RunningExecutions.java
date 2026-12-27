@@ -5,7 +5,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.app.remote.CancelSource;
 import io.github.jaeseongs95.opermand.domain.id.OperationId;
@@ -15,7 +14,6 @@ import io.github.jaeseongs95.opermand.domain.id.OperationId;
  * cancel of a request finds it here and asks the adapter to stop. The state is this bean's alone and is not written anywhere: after a restart nothing runs, and
  * recovery settles what was in flight.
  */
-@Component
 public class RunningExecutions {
 
     private final Map<OperationId, CancelSource> running = new ConcurrentHashMap<>();
@@ -23,7 +21,7 @@ public class RunningExecutions {
 
     /** The cancel for the execution of the operation; the same one while the execution is registered. */
     public CancelSource register(OperationId id) {
-        return running.computeIfAbsent(id, key -> new CancelSource());
+        return running.computeIfAbsent(id, _ -> new CancelSource());
     }
 
     /** Asks the execution to stop; true when one was registered. */
@@ -60,7 +58,15 @@ public class RunningExecutions {
         if (running.isEmpty()) {
             return true;
         }
-        long remainingNanos = timeout.toNanos();
+        long remainingNanos;
+        if (timeout.isNegative() || timeout.isZero()) {
+            return running.isEmpty();
+        }
+        try {
+            remainingNanos = timeout.toNanos();
+        } catch (ArithmeticException overflow) {
+            remainingNanos = Long.MAX_VALUE;
+        }
         if (remainingNanos <= 0L) {
             return running.isEmpty();
         }

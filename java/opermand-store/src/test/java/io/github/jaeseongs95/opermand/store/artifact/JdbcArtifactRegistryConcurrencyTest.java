@@ -38,14 +38,18 @@ import io.github.jaeseongs95.opermand.domain.id.ArtifactId;
 import io.github.jaeseongs95.opermand.domain.id.OperationId;
 import io.github.jaeseongs95.opermand.store.H2LockWaits;
 import io.github.jaeseongs95.opermand.store.StoreTest;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * Two callers on two connections: the optimistic lock of {@code artifact.version} decides who wins. The slice's rollback transaction would hide the race, so the
  * class runs without it ({@code NOT_SUPPORTED}) and removes its rows itself.
  */
+@VeridgerKind("INT")
 @StoreTest
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
-@Import({JdbcArtifactRegistry.class, ArtifactMapper.class, FileArtifactPayloadStore.class, ArtifactTestStorage.class})
+@Import({JdbcArtifactRegistry.class, ArtifactMapper.class, ArtifactTestStorage.class})
+@org.junit.jupiter.api.parallel.ResourceLock("store-db")
 class JdbcArtifactRegistryConcurrencyTest {
 
     private static final Logger LOG = LoggerFactory.getLogger(JdbcArtifactRegistryConcurrencyTest.class);
@@ -82,9 +86,10 @@ class JdbcArtifactRegistryConcurrencyTest {
         actions.deleteAll();
         chunks.deleteAll();
         artifacts.deleteAll();
-        tx.executeWithoutResult(status -> registry.reconcileBudget());
+        tx.executeWithoutResult(_ -> registry.reconcileBudget());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0603")
     @Test
     @DisplayName("two callers that complete the same consumption at once: second waits on DB lock, both get tombstone, and storage_budget charges one byte once")
     void aDuplicateRemovalChargesOnce() throws Exception {
@@ -104,10 +109,11 @@ class JdbcArtifactRegistryConcurrencyTest {
         assertThat(registry.budget().chargedBytes()).isEqualTo(1);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0604")
     @Test
     @DisplayName("two callers that acknowledge the same chunk number at once: second waits on DB lock then gets ARTIFACT_CHUNK_CONFLICT")
     void theSameChunkNumberIsAcknowledgedOnce() throws Exception {
-        ArtifactId id = fixtures.reservedId(tx.execute(status -> registry.reserve(fixtures.upload(8), fixtures.at(), ArtifactFixtures.UNLIMITED_DISK)));
+        ArtifactId id = fixtures.reservedId(tx.execute(_ -> registry.reserve(fixtures.upload(8), fixtures.at(), ArtifactFixtures.UNLIMITED_DISK)));
 
         List<Optional<ErrorCode>> outcomes = raceWithLockWait(
             () -> registry.append(id, 0, fixtures.chunk(fixtures.bytes(4, 1))),
@@ -123,6 +129,7 @@ class JdbcArtifactRegistryConcurrencyTest {
         assertThat(registry.chunks(id)).hasSize(1);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0605")
     @Test
     @DisplayName("two operations submitted from one upload at once: second waits on DB lock then gets ARTIFACT_ALREADY_SUBMITTED")
     void onlyOneOperationIsBoundToAnUpload() throws Exception {
@@ -148,21 +155,26 @@ class JdbcArtifactRegistryConcurrencyTest {
         CountDownLatch releaseHolder = new CountDownLatch(1);
         AtomicLong holderSession = new AtomicLong(-1L);
         try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
-            Future<Optional<ErrorCode>> one = pool.submit(() -> tx.execute(status -> {
-                first.run();
-                holderSession.set(H2LockWaits.currentSessionId(jdbc));
-                holderReady.countDown();
-                H2LockWaits.awaitRelease(releaseHolder);
-                return Optional.empty();
-            }));
-            assertThat(holderReady.await(WAIT_SECONDS, TimeUnit.SECONDS)).isTrue();
-            Future<Optional<ErrorCode>> two = pool.submit(() -> attempt(second));
             try {
-                H2LockWaits.awaitWaiting(jdbc, holderSession.get(), contendedTable, 1, two);
+                Future<Optional<ErrorCode>> one = pool.submit(() -> tx.execute(_ -> {
+                    first.run();
+                    holderSession.set(H2LockWaits.currentSessionId(jdbc));
+                    holderReady.countDown();
+                    H2LockWaits.awaitRelease(releaseHolder);
+                    return Optional.empty();
+                }));
+                assertThat(holderReady.await(WAIT_SECONDS, TimeUnit.SECONDS)).isTrue();
+                Future<Optional<ErrorCode>> two = pool.submit(() -> attempt(second));
+                try {
+                    H2LockWaits.awaitWaiting(jdbc, holderSession.get(), contendedTable, 1, two);
+                } finally {
+                    releaseHolder.countDown();
+                }
+                return List.of(one.get(WAIT_SECONDS, TimeUnit.SECONDS), two.get(WAIT_SECONDS, TimeUnit.SECONDS));
             } finally {
                 releaseHolder.countDown();
+                pool.shutdownNow();
             }
-            return List.of(one.get(WAIT_SECONDS, TimeUnit.SECONDS), two.get(WAIT_SECONDS, TimeUnit.SECONDS));
         }
     }
 
@@ -176,7 +188,7 @@ class JdbcArtifactRegistryConcurrencyTest {
 
     private Optional<ErrorCode> attempt(Runnable call) {
         try {
-            tx.executeWithoutResult(status -> call.run());
+            tx.executeWithoutResult(_ -> call.run());
             return Optional.empty();
         } catch (RequestRefusedException e) {
             LOG.debug("The call was refused", e);

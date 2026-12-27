@@ -5,7 +5,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.InitializingBean;
 
 /**
- * Applies the expand scripts when the bean is initialised, which is before any bean that uses the database ({@link MigrationInitializerDetector} tells Boot so). The product has one
+ * Applies the expand scripts when the bean is initialized, which is before any bean that uses the database ({@link MigrationInitializerDetector} tells Boot so). The product has one
  * database account, so it can apply the scripts itself at every start; a product with a separate DDL account would refuse to start and ask for a command instead (common
  * format, 5). A failure stops the start: the context does not come up on a schema that is not the jar's.
  */

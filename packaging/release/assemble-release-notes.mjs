@@ -1,8 +1,10 @@
+import { Buffer } from 'node:buffer';
 import fs from 'node:fs';
 import path from 'node:path';
+import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 
-const TAG_PATTERN = /^v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-(?:0|[1-9]\d*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*))*)?$/;
+const TAG_PATTERN = /^v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z][0-9A-Za-z]*|[0-9A-Za-z]+(?:-[0-9A-Za-z]+)+)(?:\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z][0-9A-Za-z]*|[0-9A-Za-z]+(?:-[0-9A-Za-z]+)+))*)?$/;
 const REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const ISO_DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
 const DISALLOWED_CONTROL_CHAR_PATTERN = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F\uFFFD]/;
@@ -20,13 +22,13 @@ const PUBLIC_HYGIENE_CHECKS = [
     {
         name: 'internal phase or batch identifier',
         pattern: new RegExp(
-            '(?:^|[^a-z0-9])(?:' + 'b' + '8[a-z](?:_[a-z0-9]+)?|' + 'wav' + 'e\\s*\\d+)(?=$|[^a-z0-9])',
+            '(?:^|[^a-z0-9])(?:' + 'b' + '8[a-z](?:_[a-z0-9]+)?|' + 'wav' + 'e[-\\s]*\\d+)(?=$|[^a-z0-9])',
             'i'
         )
     },
     {
         name: 'internal review round or camelCase phase identifier',
-        pattern: new RegExp('(?:(?<=[a-z])' + 'Wav' + 'e\\d+(?=$|[^a-z0-9]|[A-Z])|\\b' + 'R' + '(?:[1-9]|1\\d)\\b)')
+        pattern: new RegExp('(?:(?<=[a-z])' + 'Wav' + 'e\\d+(?=$|[^a-z0-9]|[A-Z])|\\b' + 'R' + '[1-9]\\d*\\b)')
     },
     {
         name: 'internal ledger identifier',
@@ -34,12 +36,14 @@ const PUBLIC_HYGIENE_CHECKS = [
             '\\b(?:' + 'SSH_' + 'PORTAL(?:-[A-Z]+-\\d+)?|'
             + 'AD' + 'R-\\d{4}|'
             + 'VE' + 'R-\\d{4}|'
-            + '[ISTCD]-\\d{4})\\b'
+            + 'T' + 'R-\\d{4}|'
+            + '[ISTCDRP]-\\d{4}|'
+            + 'TC-[A-Z][A-Z0-9_]{0,31}-\\d{4,})\\b'
         )
     },
     {
         name: 'internal security tracking identifier',
-        pattern: new RegExp('(?:^|[^a-z0-9])' + 'se' + 'c-?\\d{2,4}(?=$|[^a-z0-9])', 'i')
+        pattern: new RegExp('(?:^|[^a-z0-9])(?:' + 'se' + 'c[-_]?\\d{2,4}|' + 'S\\d+-' + 'NEW-\\d{2}|' + 'F-S\\d+-\\d{2}|' + 'P\\d+[A-Z]-(?:F|NEW-|P\\d+-)\\d+)(?=$|[^a-z0-9])', 'i')
     },
     {
         name: 'internal review or verification marker',
@@ -57,12 +61,12 @@ const PUBLIC_HYGIENE_CHECKS = [
     },
     {
         name: 'internal static-analysis rule identifier',
-        pattern: new RegExp('\\b(?:java|javascript|typescript|python|kotlin|xml|docker|sh|c|cpp|Web):' + 'S\\d{3,4}\\b')
+        pattern: new RegExp('\\b(?:java|javascript|typescript|python|kotlin|xml|docker|sh|c|cpp|Web|secrets|css|plsql):' + 'S\\d{3,4}\\b')
     },
     {
         name: 'private host, MCP server, or local developer path',
         pattern: new RegExp(
-            '(?:\\b(?:' + 'sona' + 'r|' + 'ledg' + 'er(?:-[a-z0-9]+)?)\\.[a-z0-9-]+\\.dev\\b'
+            '(?:\\b(?:' + 'sona' + 'r|' + 'nexu' + 's|' + 'ide' + 'a|' + 'ledg' + 'er(?:-[a-z0-9]+)?)\\.(?:[a-z0-9.-]+\\.)?(?:dev|internal|lan|local)\\b'
             + '|\\b(?:test|prod)_server_' + 'mcp\\b'
             + '|\\bd:[/\\\\]+' + 'gemi' + 'ni\\b'
             + '|\\b[a-z]:[/\\\\]+users[/\\\\]+(?!operator\\b|user\\b|x\\b|alice\\b|bob\\b|example\\b|admin\\b|your-?user\\b)[a-z0-9._-]{4,}\\b)',
@@ -273,13 +277,27 @@ function parseCalendarDate(isoDate, label) {
 }
 
 function assertBalancedCodeFences(markdown, label) {
-    let inFence = false;
+    let fenceChar = null;
+    let fenceLen = 0;
     for (const line of markdown.split('\n')) {
-        if (/^\s*`{3,}/.test(line)) {
-            inFence = !inFence;
+        const match = /^\s*(`{3,}|~{3,})(.*)$/.exec(line);
+        if (!match) {
+            continue;
+        }
+        const marker = match[1];
+        const rest = match[2];
+        if (!fenceChar) {
+            if (marker[0] === '`' && rest.includes('`')) {
+                continue;
+            }
+            fenceChar = marker[0];
+            fenceLen = marker.length;
+        } else if (marker[0] === fenceChar && marker.length >= fenceLen && rest.trim().length === 0) {
+            fenceChar = null;
+            fenceLen = 0;
         }
     }
-    if (inFence) {
+    if (fenceChar) {
         throw new Error(`Unbalanced fenced code block in ${label}`);
     }
 }
@@ -390,7 +408,7 @@ export function assembleReleaseNotes({ rootDir, tag, repo }) {
 
 export function evaluateReleaseGate({ eventName, ref, refName, expectedTag, inputPublish = false, isOnMain = false }) {
     const validExpectedTag = validateTag(expectedTag);
-    const publishRequested = inputPublish === true || inputPublish === 'true';
+    const publishRequested = String(inputPublish) === 'true';
 
     if (eventName === 'workflow_dispatch') {
         if (typeof ref === 'string' && ref.startsWith('refs/tags/v') && refName !== validExpectedTag) {

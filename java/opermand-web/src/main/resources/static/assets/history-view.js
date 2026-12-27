@@ -1,11 +1,13 @@
-import { OPERATION_STATE, apiRequest, createLinkedAbortController, isAbortError } from './api.js';
+import { OPERATION_KIND, OPERATION_STATE, OUTPUT_FORMAT, apiRequest, createLinkedAbortController, isAbortError } from './api.js';
 import { COMMAND_IMPORT_DRAFT_KEY } from './command-line-import.js';
 import {
+  ALERT_TONE,
   alertBox,
   attachImeSafeEnter,
   createEmptyState,
   createLoadingState,
   el,
+  isSafeHttpOrRelativeUrl,
   makeCopyButton,
   makePageHeader,
   makeStatusPill,
@@ -36,8 +38,17 @@ function previewSummary(op) {
   return '—';
 }
 
-export async function renderHistoryView(root, { navigate, registerCleanup, isStale = () => false, signal = undefined } = {}) {
-  const statusSlot = el('div', { 'aria-live': 'polite' });
+/**
+ * @param {any} root
+ * @param {{
+ *   navigate?: ((path: string) => void) | null,
+ *   registerCleanup?: (fn: () => void) => void,
+ *   isStale?: () => boolean,
+ *   signal?: AbortSignal,
+ * }} [options]
+ */
+export async function renderHistoryView(root, { navigate = null, registerCleanup, isStale = () => false, signal = undefined } = {}) {
+  const statusSlot = el('div');
   const metricsSlot = el('div', { className: 'metrics-row' });
   const resultsSlot = el('div', {}, createLoadingState());
   const detailSlot = el('div');
@@ -56,9 +67,12 @@ export async function renderHistoryView(root, { navigate, registerCleanup, isSta
     ...[
       OPERATION_STATE.PENDING,
       OPERATION_STATE.QUEUED,
+      OPERATION_STATE.STARTING,
       OPERATION_STATE.RUNNING,
+      OPERATION_STATE.TERMINATING,
       OPERATION_STATE.COMPLETED,
       OPERATION_STATE.FAILED,
+      OPERATION_STATE.CANCELLED,
       OPERATION_STATE.DENIED,
       OPERATION_STATE.EXPIRED,
       OPERATION_STATE.UNKNOWN,
@@ -170,12 +184,12 @@ export async function renderHistoryView(root, { navigate, registerCleanup, isSta
       },
     });
     try {
-      const full = await apiRequest(`/api/${op.id}`, { signal: linked.signal });
+      const full = await apiRequest(`/api/${encodeURIComponent(op.id)}`, { signal: linked.signal });
       if (isStale() || dismissedByUser || seq !== inspectSeq) return;
       const outputSlot = el('div');
       const downloadSlot = el('div');
       let dlSeq = 0;
-      const importBtn = full.kind === 'command' && full.command ? el('button', {
+      const importBtn = full.kind === OPERATION_KIND.COMMAND && full.command ? el('button', {
         type: 'button',
         className: 'btn secondary small',
         textContent: t('importToPolicy'),
@@ -195,9 +209,13 @@ export async function renderHistoryView(root, { navigate, registerCleanup, isSta
       async function loadDownloadLink() {
         const curDlSeq = ++dlSeq;
         try {
-          const dl = await apiRequest(`/api/${full.id}/download`, { method: 'POST', signal: linked.signal });
+          const dl = await apiRequest(`/api/${encodeURIComponent(full.id)}/download`, { method: 'POST', signal: linked.signal });
           if (isStale() || dismissedByUser || seq !== inspectSeq || curDlSeq !== dlSeq) return;
           const label = full.fileName || dl.downloadUrl;
+          if (!isSafeHttpOrRelativeUrl(dl.downloadUrl)) {
+            downloadSlot.replaceChildren(alertBox(ALERT_TONE.ERROR, t('requestFailed')));
+            return;
+          }
           downloadSlot.replaceChildren(
             el('div', { className: 'actions inline-controls' },
               el('strong', { textContent: t('downloadCapabilityTitle') }),
@@ -207,12 +225,12 @@ export async function renderHistoryView(root, { navigate, registerCleanup, isSta
           );
         } catch (err) {
           if (!isAbortError(err) && !isStale() && !dismissedByUser && seq === inspectSeq && curDlSeq === dlSeq) {
-            downloadSlot.replaceChildren(alertBox('error', err.message));
+            downloadSlot.replaceChildren(alertBox(ALERT_TONE.ERROR, err.message));
           }
         }
       }
 
-      let format = 'text';
+      let format = OUTPUT_FORMAT.TEXT;
       let offset = 0;
       let text = '';
       let outSeq = 0;
@@ -228,13 +246,13 @@ export async function renderHistoryView(root, { navigate, registerCleanup, isSta
           text = '';
         }
         try {
-          const page = await apiRequest(`/api/outputs/${full.id}?offset=${offset}&limit=4096&format=${format}`, { signal: outLinked.signal });
+          const page = await apiRequest(`/api/outputs/${encodeURIComponent(full.id)}?offset=${offset}&limit=4096&format=${encodeURIComponent(format)}`, { signal: outLinked.signal });
           if (isStale() || dismissedByUser || seq !== inspectSeq || curOutSeq !== outSeq) return;
           text = reset ? (page.text || '') : (text + (page.text || ''));
           offset = Number(page.nextOffset ?? offset);
           const fmtSelect = el('select', { 'aria-label': t('outputFormatLabel') },
-            el('option', { value: 'text', textContent: t('outputFormatText') }),
-            el('option', { value: 'json', textContent: t('outputFormatJson') })
+            el('option', { value: OUTPUT_FORMAT.TEXT, textContent: t('outputFormatText') }),
+            el('option', { value: OUTPUT_FORMAT.JSON, textContent: t('outputFormatJson') })
           );
           fmtSelect.value = format;
           fmtSelect.addEventListener('change', () => {
@@ -260,14 +278,14 @@ export async function renderHistoryView(root, { navigate, registerCleanup, isSta
           );
         } catch (err) {
           if (!isAbortError(err) && !isStale() && !dismissedByUser && seq === inspectSeq && curOutSeq === outSeq) {
-            outputSlot.replaceChildren(alertBox('error', err.message));
+            outputSlot.replaceChildren(alertBox(ALERT_TONE.ERROR, err.message));
           }
         } finally {
           outLinked.dispose();
         }
       }
 
-      const downloadBtn = full.kind === 'download' && full.state === OPERATION_STATE.COMPLETED ? el('button', {
+      const downloadBtn = full.kind === OPERATION_KIND.DOWNLOAD && full.state === OPERATION_STATE.COMPLETED ? el('button', {
         type: 'button',
         className: 'btn secondary small',
         textContent: t('downloadLink'),
@@ -314,7 +332,7 @@ export async function renderHistoryView(root, { navigate, registerCleanup, isSta
       if (!isAbortError(err) && !isStale() && !dismissedByUser && seq === inspectSeq) {
         closeInspector?.();
         closeInspector = null;
-        detailSlot.replaceChildren(alertBox('error', err.message));
+        detailSlot.replaceChildren(alertBox(ALERT_TONE.ERROR, err.message));
       }
     }
   }
@@ -339,14 +357,18 @@ export async function renderHistoryView(root, { navigate, registerCleanup, isSta
       );
     } catch (err) {
       if (!isAbortError(err) && !isStale() && seq === metricsSeq) {
-        metricsSlot.replaceChildren(alertBox('info', t('metricsLoadFailed')));
+        metricsSlot.replaceChildren(alertBox(ALERT_TONE.INFO, t('metricsLoadFailed')));
       }
     } finally {
       linked.dispose();
     }
   }
 
-  async function loadHistory(cursor = '') {
+  /**
+   * @param {string} [cursor]
+   * @param {{ onSuccess?: (() => void) | null, preserveResults?: boolean }} [options]
+   */
+  async function loadHistory(cursor = '', { onSuccess = null, preserveResults = false } = {}) {
     const seq = ++historySeq;
     historyAbort?.controller.abort();
     const linked = createLinkedAbortController(signal);
@@ -355,7 +377,7 @@ export async function renderHistoryView(root, { navigate, registerCleanup, isSta
 
     if (fromDateInput.value && toDateInput.value && fromDateInput.value > toDateInput.value) {
       linked.dispose();
-      statusSlot.replaceChildren(alertBox('error', t('invalidDateRange')));
+      statusSlot.replaceChildren(alertBox(ALERT_TONE.ERROR, t('invalidDateRange')));
       return;
     }
 
@@ -370,19 +392,28 @@ export async function renderHistoryView(root, { navigate, registerCleanup, isSta
     if (cursor) params.set('cursor', cursor);
     const qs = params.toString();
 
-    resultsSlot.replaceChildren(createLoadingState());
+    if (!preserveResults) {
+      resultsSlot.replaceChildren(createLoadingState());
+    }
 
     try {
       const page = await apiRequest(`/api/history${qs ? `?${qs}` : ''}`, { signal: linked.signal });
       if (isStale() || seq !== historySeq) return;
+      onSuccess?.();
       const prevBtn = cursorStack.length > 0 ? el('button', {
         type: 'button',
         className: 'btn secondary small',
         textContent: t('prevPage'),
         onClick: () => {
-          const prevCursor = cursorStack.pop() ?? '';
-          currentCursor = prevCursor;
-          void runLocked(prevBtn, () => loadHistory(prevCursor));
+          const nextStack = cursorStack.slice(0, -1);
+          const prevCursor = cursorStack.at(-1) ?? '';
+          void runLocked(prevBtn, () => loadHistory(prevCursor, {
+            preserveResults: true,
+            onSuccess: () => {
+              cursorStack = nextStack;
+              currentCursor = prevCursor;
+            },
+          }));
         },
       }) : null;
       const nextBtn = page?.nextCursor ? el('button', {
@@ -390,9 +421,15 @@ export async function renderHistoryView(root, { navigate, registerCleanup, isSta
         className: 'btn secondary small',
         textContent: t('loadNextPage'),
         onClick: () => {
-          cursorStack.push(currentCursor);
-          currentCursor = page.nextCursor;
-          void runLocked(nextBtn, () => loadHistory(page.nextCursor));
+          const nextCursor = page.nextCursor;
+          const nextStack = [...cursorStack, currentCursor];
+          void runLocked(nextBtn, () => loadHistory(nextCursor, {
+            preserveResults: true,
+            onSuccess: () => {
+              cursorStack = nextStack;
+              currentCursor = nextCursor;
+            },
+          }));
         },
       }) : null;
       const paginationBar = (prevBtn || nextBtn)
@@ -431,7 +468,7 @@ export async function renderHistoryView(root, { navigate, registerCleanup, isSta
           });
           return el('tr', {},
             el('td', { 'data-label': t('colId') }, el('code', { title: op.id, textContent: `${shortId}...` })),
-            el('td', { 'data-label': t('colTarget'), textContent: op.targetId }),
+            el('td', { 'data-label': t('colTarget'), className: 'cell-target', textContent: op.targetId }),
             el('td', { 'data-label': t('colKind'), textContent: formatOpKind(op.kind) }),
             el('td', { 'data-label': t('colState') }, makeStatusPill(op.state, formatOpState(op.state))),
             el('td', { 'data-label': t('colPreview'), className: 'cell-preview' }, el('code', { className: 'cmd-table-preview', title: previewSummary(op), textContent: previewSummary(op) })),
@@ -444,7 +481,11 @@ export async function renderHistoryView(root, { navigate, registerCleanup, isSta
       resultsSlot.replaceChildren(...(paginationBar ? [wrap, paginationBar] : [wrap]));
     } catch (err) {
       if (!isAbortError(err) && !isStale() && seq === historySeq) {
-        resultsSlot.replaceChildren(alertBox('error', err.message));
+        if (preserveResults) {
+          statusSlot.replaceChildren(alertBox(ALERT_TONE.ERROR, err.message));
+        } else {
+          resultsSlot.replaceChildren(alertBox(ALERT_TONE.ERROR, err.message));
+        }
       }
     } finally {
       linked.dispose();
@@ -469,6 +510,7 @@ export async function renderHistoryView(root, { navigate, registerCleanup, isSta
   } catch (err) {
     if (isAbortError(err) || isStale()) return;
     console.debug?.('Targets list unavailable for history filter', err);
+    statusSlot.replaceChildren(alertBox(ALERT_TONE.WARN, err?.message || t('requestFailed')));
   }
   if (!isStale()) {
     await loadAll();

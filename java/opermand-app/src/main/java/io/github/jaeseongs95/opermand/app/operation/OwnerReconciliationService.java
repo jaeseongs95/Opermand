@@ -5,8 +5,6 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionOperations;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -33,7 +31,6 @@ import io.github.jaeseongs95.opermand.domain.schedule.ConcurrencyLimits;
  * {@code UNKNOWN}, keeping the recorded result); this service persists the transition and {@code OPERATION_RECONCILED} audit record in one transaction (audit failure
  * rolls back the reconciliation), then announces the committed state via {@link OperationWrites#announce(Operation)}.
  */
-@Service
 public class OwnerReconciliationService implements OwnerReconciliation {
 
     private final OperationJournal journal;
@@ -45,7 +42,6 @@ public class OwnerReconciliationService implements OwnerReconciliation {
     private final TransactionOperations readTx;
     private final TransactionOperations writeTx;
 
-    @Autowired
     public OwnerReconciliationService(OperationJournal journal, OperationQueueView queueView, ConcurrencyLimitsSource limitsSource, OperationWrites writes,
                                       AuditLog auditLog, Clock clock, PlatformTransactionManager transactionManager) {
         this(journal, queueView, limitsSource, writes, auditLog, clock, readOnly(transactionManager), new TransactionTemplate(transactionManager));
@@ -77,7 +73,7 @@ public class OwnerReconciliationService implements OwnerReconciliation {
 
     @Override
     public ReconciliationBacklog backlog() {
-        return Objects.requireNonNull(readTx.execute(status -> new ReconciliationBacklog(queueView.counts().of(OperationState.UNKNOWN),
+        return Objects.requireNonNull(readTx.execute(_ -> new ReconciliationBacklog(queueView.counts().of(OperationState.UNKNOWN),
             limitsSource.currentLimits().unknownBudgetLimit().value())),
             "backlog");
     }
@@ -85,14 +81,14 @@ public class OwnerReconciliationService implements OwnerReconciliation {
     @Override
     public List<Operation> awaiting(TargetFilter target, int limit) {
         Objects.requireNonNull(target, "target");
-        return Objects.requireNonNull(readTx.execute(status -> queueView.fetchInStates(Set.of(OperationState.UNKNOWN), target, limit)), "awaiting").get();
+        return Objects.requireNonNull(readTx.execute(_ -> queueView.fetchInStates(Set.of(OperationState.UNKNOWN), target, limit)), "awaiting").get();
     }
 
     @Override
     public ReconcileOutcome reconcile(OperationId id, ReconciliationEvidence evidence) {
         Objects.requireNonNull(id, "id");
         Objects.requireNonNull(evidence, "evidence");
-        Operation current = Objects.requireNonNull(readTx.execute(status -> journal.fetch(id)), "operation").get().orElse(null);
+        Operation current = Objects.requireNonNull(readTx.execute(_ -> journal.fetch(id)), "operation").get().orElse(null);
         if (current == null) {
             return new ReconcileOutcome.NotFound(id);
         }
@@ -102,7 +98,7 @@ public class OwnerReconciliationService implements OwnerReconciliation {
         Operation next = current.reconcile(evidence, clock.instant());
         Operation stored;
         try {
-            stored = Objects.requireNonNull(writeTx.execute(status -> {
+            stored = Objects.requireNonNull(writeTx.execute(_ -> {
                 Operation saved = journal.save(next, current.version());
                 auditLog.append(new AuditEvent(AuditAction.OPERATION_RECONCILED, new AuditSubject.OperationSubject(id), AuditActorKind.OWNER, null,
                     "evidence " + nameOf(evidence) + " state " + saved.state().wire()));
@@ -112,7 +108,7 @@ public class OwnerReconciliationService implements OwnerReconciliation {
             if (e.code() != OperationErrorCode.OPERATION_VERSION_CONFLICT) {
                 throw e;
             }
-            Operation latest = Objects.requireNonNull(readTx.execute(status -> journal.fetch(id)), "latest").get().orElseThrow();
+            Operation latest = Objects.requireNonNull(readTx.execute(_ -> journal.fetch(id)), "latest").get().orElseThrow();
             return new ReconcileOutcome.Conflicted(latest);
         }
         writes.announce(stored);
@@ -121,9 +117,9 @@ public class OwnerReconciliationService implements OwnerReconciliation {
 
     private static String nameOf(ReconciliationEvidence evidence) {
         return switch (evidence) {
-            case ReconciliationEvidence.Completed completed -> "completed";
-            case ReconciliationEvidence.Failed failed -> "failed";
-            case ReconciliationEvidence.NeverRan neverRan -> "never-ran";
+            case ReconciliationEvidence.Completed _ -> "completed";
+            case ReconciliationEvidence.Failed _ -> "failed";
+            case ReconciliationEvidence.NeverRan _ -> "never-ran";
         };
     }
 }

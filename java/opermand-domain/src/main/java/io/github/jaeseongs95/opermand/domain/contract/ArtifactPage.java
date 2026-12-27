@@ -29,5 +29,8 @@ public record ArtifactPage(String id, String artifactId, String fileName, String
         WireNumber.ARTIFACT_BYTES.require(totalBytes, "totalBytes");
         WireFormat.DIGEST.require(sha256, "sha256");
         WireNumber.NON_NEGATIVE.require(expiresAt, "expiresAt");
+        if (offsetBytes > totalBytes || nextOffset < offsetBytes) {
+            throw new IllegalArgumentException("Artifact page offsets must satisfy offsetBytes <= totalBytes and nextOffset >= offsetBytes");
+        }
     }
 }

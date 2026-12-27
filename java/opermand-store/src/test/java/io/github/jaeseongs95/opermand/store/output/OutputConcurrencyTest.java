@@ -35,14 +35,18 @@ import io.github.jaeseongs95.opermand.domain.error.OperationErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
 import io.github.jaeseongs95.opermand.store.H2LockWaits;
 import io.github.jaeseongs95.opermand.store.StoreTest;
+import org.veridger.adapter.junit5.VeridgerCase;
+import org.veridger.adapter.junit5.VeridgerKind;
 
 /**
  * Two writers of one output at the same time, through the Spring-wired (transactional) store and each in its own committed transactions. The test is not wrapped in
  * a transaction, so it removes its rows itself. The version column decides: one writer wins and the other is refused, whichever of the two reads the row first.
  */
+@VeridgerKind("INT")
 @StoreTest
-@Import({JdbcOutputManifestStore.class, FileOutputPayloadStore.class, OutputFiles.class, OutputMapper.class, OutputConfiguration.class, OutputWiringBeans.class})
+@Import({OutputWiringTest.OutputTestConfig.class, OutputWiringBeans.class})
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
+@org.junit.jupiter.api.parallel.ResourceLock("store-db")
 class OutputConcurrencyTest {
 
     private static final Instant T0 = Clock.fixed(Instant.parse("2026-11-12T00:00:00Z"), ZoneOffset.UTC).instant();
@@ -66,49 +70,51 @@ class OutputConcurrencyTest {
         this.tx = new TransactionTemplate(transactionManager);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0747")
     @Test
     @DisplayName("S2-OUT-05: two writers that make the same pending output ready at once: the second blocks on the DB lock, then is refused, and the row is ready at version 2")
     void exactlyOneWriterWins() throws Exception {
         try {
-            OutputReservation reservation = tx.execute(status -> manifests.reserve(fixture.unbound(), 1000, T0, payloads.usable()));
+            OutputReservation reservation = tx.execute(_ -> manifests.reserve(fixture.unbound(), 1000, T0, payloads.usable()));
             OutputId id = ((OutputReservation.Reserved) reservation).id();
             OutputFormats finished = payloads.finish(id, "{}".getBytes(StandardCharsets.UTF_8), "text".getBytes(StandardCharsets.UTF_8));
             CountDownLatch holderReady = new CountDownLatch(1);
             CountDownLatch releaseHolder = new CountDownLatch(1);
             AtomicLong holderSession = new AtomicLong(-1L);
 
-            ExecutorService writers = Executors.newFixedThreadPool(2);
-            try {
-                Future<Boolean> first = writers.submit(() -> tx.execute(status -> {
-                    manifests.markReady(id, finished, 6);
-                    holderSession.set(H2LockWaits.currentSessionId(jdbc));
-                    holderReady.countDown();
-                    H2LockWaits.awaitRelease(releaseHolder);
-                    return true;
-                }));
-                assertThat(holderReady.await(H2LockWaits.DEADLINE.toSeconds(), TimeUnit.SECONDS)).isTrue();
-
-                Future<Boolean> second = writers.submit(() -> {
-                    try {
-                        tx.execute(status -> manifests.markReady(id, finished, 6));
+            try (ExecutorService writers = Executors.newFixedThreadPool(2)) {
+                try {
+                    Future<Boolean> first = writers.submit(() -> tx.execute(_ -> {
+                        manifests.markReady(id, finished, 6);
+                        holderSession.set(H2LockWaits.currentSessionId(jdbc));
+                        holderReady.countDown();
+                        H2LockWaits.awaitRelease(releaseHolder);
                         return true;
-                    } catch (RequestRefusedException refused) {
-                        assertThat(refused.code()).isIn(OperationErrorCode.OUTPUT_VERSION_CONFLICT, ExecutionErrorCode.OUTPUT_CAPTURE_FAILED);
-                        return false;
-                    }
-                });
+                    }));
+                    assertThat(holderReady.await(H2LockWaits.DEADLINE.toSeconds(), TimeUnit.SECONDS)).isTrue();
 
-                H2LockWaits.awaitWaiting(jdbc, holderSession.get(), "command_output", 1, second);
-                releaseHolder.countDown();
+                    Future<Boolean> second = writers.submit(() -> {
+                        try {
+                            tx.execute(_ -> manifests.markReady(id, finished, 6));
+                            return true;
+                        } catch (RequestRefusedException refused) {
+                            assertThat(refused.code()).isIn(OperationErrorCode.OUTPUT_VERSION_CONFLICT, ExecutionErrorCode.OUTPUT_CAPTURE_FAILED);
+                            return false;
+                        }
+                    });
 
-                List<Boolean> outcomes = List.of(
-                    first.get(H2LockWaits.DEADLINE.toSeconds(), TimeUnit.SECONDS),
-                    second.get(H2LockWaits.DEADLINE.toSeconds(), TimeUnit.SECONDS)
-                );
-                assertThat(outcomes).containsExactlyInAnyOrder(true, false);
-            } finally {
-                releaseHolder.countDown();
-                writers.shutdownNow();
+                    H2LockWaits.awaitWaiting(jdbc, holderSession.get(), "command_output", 1, second);
+                    releaseHolder.countDown();
+
+                    List<Boolean> outcomes = List.of(
+                        first.get(H2LockWaits.DEADLINE.toSeconds(), TimeUnit.SECONDS),
+                        second.get(H2LockWaits.DEADLINE.toSeconds(), TimeUnit.SECONDS)
+                    );
+                    assertThat(outcomes).containsExactlyInAnyOrder(true, false);
+                } finally {
+                    releaseHolder.countDown();
+                    writers.shutdownNow();
+                }
             }
 
             CommandOutputRow row = rows.findById(id.value()).orElseThrow();

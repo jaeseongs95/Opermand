@@ -1,6 +1,6 @@
-import { API_ERROR_CODE, TARGET_OS, apiRequest, createLinkedAbortController, isAbortError, probeSession, reauthWithToken } from './api.js';
+import { API_ERROR_CODE, SOURCE_CONTRACT, TARGET_OS, apiRequest, createLinkedAbortController, isAbortError, probeSession, reauthWithToken } from './api.js';
 import { COMMAND_IMPORT_DRAFT_KEY, createCommandLineImport } from './command-line-import.js';
-import { alertBox, el, mountLiveStepUp, runLocked, showToast } from './dom.js';
+import { ALERT_TONE, alertBox, el, mountLiveStepUp, runLocked, showToast } from './dom.js';
 import { t } from './i18n.js';
 
 function linesToArray(text) {
@@ -25,11 +25,22 @@ function consumeImportDraft() {
   return null;
 }
 
+/**
+ * @param {any} container
+ * @param {{
+ *   targets?: any[],
+ *   policySnapshot?: any,
+ *   session?: any,
+ *   onSessionUpdated?: ((session: any) => void) | null,
+ *   isStale?: () => boolean,
+ *   signal?: AbortSignal,
+ * }} [options]
+ */
 export function renderCommandPolicyPanel(
   container,
   { targets = [], policySnapshot, session = null, onSessionUpdated = null, isStale = () => false, signal = undefined } = {}
 ) {
-  const feedbackSlot = el('div', { 'aria-live': 'polite' });
+  const feedbackSlot = el('div', { className: 'card-feedback' });
   const reviewSlot = el('div');
   const formHost = el('div');
 
@@ -83,7 +94,7 @@ export function renderCommandPolicyPanel(
       automaticDownloads: false,
       automaticSudo: false,
       testServer: false,
-      sourceExecutionContract: 'none',
+      sourceExecutionContract: SOURCE_CONTRACT.NONE,
     };
   }
 
@@ -160,10 +171,10 @@ export function renderCommandPolicyPanel(
     osSelect.value = rule.os || TARGET_OS.LINUX;
 
     const sourceSelect = el('select', {},
-      el('option', { value: 'none', textContent: 'none' }),
-      el('option', { value: 'python-source-v1', textContent: 'python-source-v1' })
+      el('option', { value: SOURCE_CONTRACT.NONE, textContent: SOURCE_CONTRACT.NONE }),
+      el('option', { value: SOURCE_CONTRACT.PYTHON_SOURCE_V1, textContent: SOURCE_CONTRACT.PYTHON_SOURCE_V1 })
     );
-    sourceSelect.value = rule.sourceExecutionContract || 'none';
+    sourceSelect.value = rule.sourceExecutionContract || SOURCE_CONTRACT.NONE;
 
     const autoUploads = el('input', { type: 'checkbox' });
     autoUploads.checked = Boolean(rule.automaticUploads);
@@ -198,7 +209,7 @@ export function renderCommandPolicyPanel(
       commandsInput: allowArea,
       deniedInput: denyArea,
       onChange: commitRuleEdits,
-      onError: msg => feedbackSlot.replaceChildren(alertBox('error', msg)),
+      onError: msg => feedbackSlot.replaceChildren(alertBox(ALERT_TONE.ERROR, msg)),
       getPlatform: () => osSelect.value || TARGET_OS.LINUX,
     });
 
@@ -233,6 +244,7 @@ export function renderCommandPolicyPanel(
         },
       });
       removeActionNodes.push(confirmRemoveBtn, cancelRemoveBtn);
+      queueMicrotask(() => cancelRemoveBtn.focus?.());
     } else {
       removeActionNodes.push(el('button', {
         type: 'button',
@@ -287,6 +299,20 @@ export function renderCommandPolicyPanel(
       if (rule.targetId !== undefined && typeof rule.targetId !== 'string') {
         return false;
       }
+      if (rule.os !== undefined && rule.os !== null && typeof rule.os !== 'string') {
+        return false;
+      }
+      if (rule.profile !== undefined && rule.profile !== null && typeof rule.profile !== 'string') {
+        return false;
+      }
+      if (rule.sourceExecutionContract !== undefined && rule.sourceExecutionContract !== null && typeof rule.sourceExecutionContract !== 'string') {
+        return false;
+      }
+      for (const boolKey of ['automaticUploads', 'automaticDownloads', 'automaticSudo', 'testServer']) {
+        if (rule[boolKey] !== undefined && rule[boolKey] !== null && typeof rule[boolKey] !== 'boolean') {
+          return false;
+        }
+      }
       if (rule.commands !== undefined && rule.commands !== null
           && (!Array.isArray(rule.commands) || !rule.commands.every(c => typeof c === 'string'))) {
         return false;
@@ -307,6 +333,10 @@ export function renderCommandPolicyPanel(
     feedbackSlot.replaceChildren();
     try {
       const parsed = JSON.parse(jsonArea.value);
+      if (!validatePolicyDoc(parsed)) {
+        feedbackSlot.replaceChildren(alertBox(ALERT_TONE.ERROR, t('policyJsonInvalidObject')));
+        return;
+      }
       const rev = await apiRequest('/api/command-policy/review', {
         method: 'POST',
         body: { policy: parsed, expectedRevision: revision },
@@ -318,14 +348,14 @@ export function renderCommandPolicyPanel(
       syncJsonFromDraft();
       renderVisualForm();
       syncSaveAvailability();
-      reviewSlot.replaceChildren(alertBox('info', t('policyReviewSummary', {
+      reviewSlot.replaceChildren(alertBox(ALERT_TONE.INFO, t('policyReviewSummary', {
         added: (rev.addedTargets || []).join(', ') || t('noneText'),
         removed: (rev.removedTargets || []).join(', ') || t('noneText'),
         changed: (rev.changedTargets || []).join(', ') || t('noneText'),
       })));
     } catch (err) {
       if (!isAbortError(err) && !isStale() && seq === reviewSeq) {
-        feedbackSlot.replaceChildren(alertBox('error', err.message));
+        feedbackSlot.replaceChildren(alertBox(ALERT_TONE.ERROR, err.message));
       }
     } finally {
       linked.dispose();
@@ -344,7 +374,12 @@ export function renderCommandPolicyPanel(
       try {
         const parsed = JSON.parse(jsonArea.value);
         if (!validatePolicyDoc(parsed)) {
-          throw new Error('Invalid command policy JSON: expected object with targets array of valid target rules.');
+          draftDoc = prevDraft;
+          selectedIdx = prevSelectedIdx;
+          confirmingRemoveIdx = prevConfirmingRemoveIdx;
+          renderVisualForm();
+          feedbackSlot.replaceChildren(alertBox(ALERT_TONE.ERROR, t('policyJsonInvalidObject')));
+          return;
         }
         draftDoc = parsed;
         selectedIdx = draftDoc.targets.length ? 0 : -1;
@@ -356,7 +391,7 @@ export function renderCommandPolicyPanel(
         selectedIdx = prevSelectedIdx;
         confirmingRemoveIdx = prevConfirmingRemoveIdx;
         renderVisualForm();
-        feedbackSlot.replaceChildren(alertBox('error', err.message));
+        feedbackSlot.replaceChildren(alertBox(ALERT_TONE.ERROR, err.message));
       }
     },
   });
@@ -381,8 +416,8 @@ export function renderCommandPolicyPanel(
       syncJsonFromDraft();
       renderVisualForm();
       const msg = t('commandPolicySaved', { revision: saved.revision });
-      feedbackSlot.replaceChildren(alertBox('success', msg));
-      showToast(msg, 'success');
+      feedbackSlot.replaceChildren(alertBox(ALERT_TONE.SUCCESS, msg));
+      showToast(msg, ALERT_TONE.SUCCESS);
     } catch (err) {
       if (isStale()) return;
       if (err.code === API_ERROR_CODE.OWNER_REAUTH_REQUIRED) {
@@ -392,12 +427,13 @@ export function renderCommandPolicyPanel(
           probeSession,
           reauth: reauthWithToken,
           retryFn: submitPolicySave,
+          lockButtons: [saveBtn, reviewBtn],
           isStale,
         });
       } else {
-        feedbackSlot.replaceChildren(alertBox('error', err.message));
+        feedbackSlot.replaceChildren(alertBox(ALERT_TONE.ERROR, err.message));
         feedbackSlot.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
-        showToast(err.message, 'error', 4500);
+        showToast(err.message, ALERT_TONE.ERROR, 4500);
       }
     } finally {
       syncSaveAvailability();
@@ -409,7 +445,7 @@ export function renderCommandPolicyPanel(
       ev.preventDefault();
       feedbackSlot.replaceChildren();
       if (!reviewToken) {
-        feedbackSlot.replaceChildren(alertBox('error', t('policyReviewFirstError')));
+        feedbackSlot.replaceChildren(alertBox(ALERT_TONE.ERROR, t('policyReviewFirstError')));
         return;
       }
       await runLocked(saveBtn, submitPolicySave, { syncDisabled: syncSaveAvailability });

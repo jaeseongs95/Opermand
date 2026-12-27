@@ -11,12 +11,12 @@ import java.util.function.Consumer;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.app.artifact.ArtifactPayloadStore;
 import io.github.jaeseongs95.opermand.app.artifact.ArtifactRecord;
 import io.github.jaeseongs95.opermand.app.artifact.ArtifactRegistry;
 import io.github.jaeseongs95.opermand.app.artifact.ChunkDigest;
+import io.github.jaeseongs95.opermand.app.artifact.ConsumeReason;
 import io.github.jaeseongs95.opermand.app.artifact.ConsumeState;
 import io.github.jaeseongs95.opermand.app.artifact.QuarantineNotice;
 import io.github.jaeseongs95.opermand.app.artifact.ReleaseReason;
@@ -39,7 +39,6 @@ import io.github.jaeseongs95.opermand.store.attachment.CorruptedEncryptedPayload
  * tombstone for the reason it recorded (it used to be only reported and kept its charge for good). A deletion that fails is logged and left to the reap; it never refuses the start. The check does file I/O and several short registry calls and is not called inside a transaction (Principles 4.4); stage 3 calls
  * {@link #reconcile()} once at start-up. A refusal in the middle leaves the repairs already made in place; they are idempotent, so a second run continues.
  */
-@Component
 public class ArtifactStartupCheck {
 
     private static final Logger LOG = LoggerFactory.getLogger(ArtifactStartupCheck.class);
@@ -88,8 +87,8 @@ public class ArtifactStartupCheck {
                 }
                 case CONSUMING -> {
                     // Nothing is in use at a start, so a use that began and did not finish is finished now, for the reason it recorded.
-                    if (record.consumption() instanceof ConsumeState.Consuming consuming && deleteBytes(record)) {
-                        inTransaction.accept(() -> registry.completeConsume(record.id(), consuming.reason()));
+                    if (record.consumption() instanceof ConsumeState.Consuming(ConsumeReason reason) && deleteBytes(record)) {
+                        inTransaction.accept(() -> registry.completeConsume(record.id(), reason));
                         finishedConsumptions.add(record.id());
                     }
                 }
@@ -157,8 +156,12 @@ public class ArtifactStartupCheck {
                 byte[] bytes = new byte[chunk.sizeBytes()];
                 ByteBuffer buffer = ByteBuffer.wrap(bytes);
                 while (buffer.hasRemaining()) {
-                    if (read.channel().read(buffer) < 0) {
+                    int n = read.channel().read(buffer);
+                    if (n < 0) {
                         throw new ArtifactStoreCorruptedException(record.id(), ArtifactStoreCorruptedException.Reason.PAYLOAD_SHORTER);
+                    }
+                    if (n == 0) {
+                        throw new IOException("Payload channel read made no progress");
                     }
                 }
                 if (!digester.digest(bytes).equals(chunk.sha256())) {
