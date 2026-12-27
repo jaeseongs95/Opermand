@@ -95,7 +95,6 @@ umask 077
 {
   printf 'registry=%s\n' "$registry_url"
   printf '%s:_authToken=%s\n' "$auth_scope" "$NEXUS_NPM_TOKEN"
-  printf 'always-auth=true\n'
 } > "$npmrc_path"
 chmod 600 "$npmrc_path"
 echo "Configured npm Nexus mirror at $npmrc_path"
