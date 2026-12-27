@@ -6,8 +6,10 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.lang.reflect.Proxy;
 import java.nio.ByteBuffer;
-import java.nio.charset.CharacterCodingException;
+import java.nio.CharBuffer;
 import java.nio.charset.Charset;
+import java.nio.charset.CharsetDecoder;
+import java.nio.charset.CoderResult;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileAlreadyExistsException;
@@ -243,24 +245,77 @@ public final class TestFsLinks {
         ByteArrayOutputStream out = new ByteArrayOutputStream(Math.min(MAX_MKLINK_OUTPUT_BYTES, 4096));
         byte[] buf = new byte[4096];
         int total = 0;
+        boolean truncated = false;
         int read;
         while ((read = in.read(buf)) != -1) {
             if (total < MAX_MKLINK_OUTPUT_BYTES) {
                 int keep = Math.min(read, MAX_MKLINK_OUTPUT_BYTES - total);
                 out.write(buf, 0, keep);
                 total += keep;
+                if (keep < read) {
+                    truncated = true;
+                }
+            } else if (read > 0) {
+                truncated = true;
             }
         }
         byte[] bytes = out.toByteArray();
-        try {
-            return StandardCharsets.UTF_8.newDecoder()
-                .onMalformedInput(CodingErrorAction.REPORT)
-                .onUnmappableCharacter(CodingErrorAction.REPORT)
-                .decode(ByteBuffer.wrap(bytes))
-                .toString();
-        } catch (CharacterCodingException nonUtf8Console) {
-            return new String(bytes, nativeConsoleCharset());
+        String decoded = tryDecodeStrictUtf8(bytes, bytes.length);
+        if (decoded != null) {
+            return decoded;
         }
+        if (truncated) {
+            int trimmedLen = trimIncompleteTrailingUtf8(bytes);
+            if (trimmedLen < bytes.length) {
+                String trimmedDecoded = tryDecodeStrictUtf8(bytes, trimmedLen);
+                if (trimmedDecoded != null) {
+                    return trimmedDecoded;
+                }
+            }
+        }
+        return new String(bytes, nativeConsoleCharset());
+    }
+
+    private static String tryDecodeStrictUtf8(byte[] bytes, int length) {
+        CharsetDecoder decoder = StandardCharsets.UTF_8.newDecoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT);
+        ByteBuffer in = ByteBuffer.wrap(bytes, 0, length);
+        CharBuffer out = CharBuffer.allocate(length);
+        CoderResult res = decoder.decode(in, out, true);
+        if (res.isError() || res.isOverflow()) {
+            return null;
+        }
+        CoderResult flush = decoder.flush(out);
+        if (flush.isError() || flush.isOverflow()) {
+            return null;
+        }
+        out.flip();
+        return out.toString();
+    }
+
+    private static int trimIncompleteTrailingUtf8(byte[] bytes) {
+        int len = bytes.length;
+        int scanStart = Math.max(0, len - 3);
+        int pos = len - 1;
+        while (pos >= scanStart && (bytes[pos] & 0xC0) == 0x80) {
+            pos--;
+        }
+        if (pos < scanStart) {
+            return len;
+        }
+        int lead = bytes[pos] & 0xFF;
+        int expected;
+        if ((lead & 0xE0) == 0xC0) {
+            expected = 2;
+        } else if ((lead & 0xF0) == 0xE0) {
+            expected = 3;
+        } else if ((lead & 0xF8) == 0xF0) {
+            expected = 4;
+        } else {
+            return len;
+        }
+        return (len - pos) < expected ? pos : len;
     }
 
     private static Charset nativeConsoleCharset() {
@@ -365,8 +420,11 @@ public final class TestFsLinks {
             if (rawPath.indexOf(':', 2) >= 0) {
                 throw new IllegalArgumentException("Alternate data stream colon rejected for " + label);
             }
-            if (rawPath.length() > 3) {
-                validateWindowsSegments(rawPath.substring(3).replace('/', '\\'), label);
+            if (rawPath.length() > 2) {
+                int tailStart = isSlash(rawPath.charAt(2)) ? 3 : 2;
+                if (rawPath.length() > tailStart) {
+                    validateWindowsSegments(rawPath.substring(tailStart).replace('/', '\\'), label);
+                }
             }
         }
     }
@@ -407,7 +465,7 @@ public final class TestFsLinks {
         }
         if (upper.length() == 4 && (upper.startsWith("COM") || upper.startsWith("LPT"))) {
             char d = upper.charAt(3);
-            return (d >= '1' && d <= '9') || d == '\u00b9' || d == '\u00b2' || d == '\u00b3';
+            return (d >= '1' && d <= '9') || d == 0x00B9 || d == 0x00B2 || d == 0x00B3;
         }
         return false;
     }

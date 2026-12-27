@@ -221,7 +221,20 @@ class ClassifierBoundaryUnitTest {
             "pwsh /Command \"sudo id\"",
             "pwsh /COMMA \"sudo id\"",
             "powershell.exe -NoProfile \"sudo id\"",
-            "cmd /c powershell.exe -ExecutionPolicy Bypass -ENCOD " + b64Id
+            "cmd /c powershell.exe -ExecutionPolicy Bypass -ENCOD " + b64Id,
+            "pwsh \u2013e " + b64Id,
+            "pwsh \u2014e " + b64Id,
+            "pwsh \u2015e " + b64Id,
+            "powershell.exe \u2013ENCOD " + b64Id,
+            "cmd /c powershell.exe \u2013e " + b64Id,
+            "powershell.exe \u2013c sudo",
+            "pwsh \u2013c sudo",
+            "powershell.exe \u2014Command sudo",
+            "pwsh \u2013CommandWithArgs sudo",
+            "powershell.exe -Exec Bypass sudo",
+            "powershell.exe -Out Text sudo",
+            "powershell.exe -Win Hidden sudo",
+            "pwsh -ConfigurationFile cfg.pssc sudo"
         )) {
             assertThat(classifier.classify(new CommandText(cmd)).commandClass())
                 .as("PowerShell variant %s", cmd)
@@ -237,7 +250,11 @@ class ClassifierBoundaryUnitTest {
             "powershell.exe -NoProfile whoami",
             "cmd /c powershell.exe -NoProfile whoami",
             "cmd /c powershell.exe -ExecutionPolicy Bypass -ENCOD " + java.util.Base64.getEncoder().encodeToString("whoami".getBytes(java.nio.charset.StandardCharsets.UTF_16LE)),
-            "echo whoami | powershell.exe /e " + java.util.Base64.getEncoder().encodeToString("whoami".getBytes(java.nio.charset.StandardCharsets.UTF_16LE))
+            "echo whoami | powershell.exe /e " + java.util.Base64.getEncoder().encodeToString("whoami".getBytes(java.nio.charset.StandardCharsets.UTF_16LE)),
+            "powershell.exe -NoProfile -File -",
+            "pwsh -NoProfile -f -",
+            "pwsh -NoProfile /f -",
+            "powershell.exe -NoProfile -File - < payload.ps1"
         )) {
             assertThat(classifier.classify(new CommandText(destructiveCmd)).commandClass())
                 .as("PowerShell destructive variant %s", destructiveCmd)

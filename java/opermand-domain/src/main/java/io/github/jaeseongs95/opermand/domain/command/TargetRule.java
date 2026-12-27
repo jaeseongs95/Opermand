@@ -28,6 +28,7 @@ public record TargetRule(TargetId targetId, TargetConnection targetConnection, P
     private static final List<String> WINDOWS_EXECUTABLE_EXTENSIONS = List.of(".exe", ".com", ".cmd", ".bat", ".ps1");
     /** What splits a command line into the words a denied name is looked for in (command-policy.mjs:98): everything that cannot be part of a program name. */
     private static final Pattern NOT_A_NAME_CHARACTER = Pattern.compile("[^A-Za-z0-9_.+-]+");
+    private static final Pattern NOT_A_GLOB_NAME_CHARACTER = Pattern.compile("[^A-Za-z0-9_.+*-]+");
     private static final Pattern POSIX_OBFUSCATION = Pattern.compile("['\"\\\\]+");
     private static final Pattern POSIX_LINE_CONT = Pattern.compile("\\\\\\r?\\n");
     private static final Pattern WINDOWS_LINE_CONT = Pattern.compile("\\^\\r?\\n");
@@ -99,66 +100,163 @@ public record TargetRule(TargetId targetId, TargetConnection targetConnection, P
     }
 
     private void addPosixUnescapedLineWords(String text, Set<String> words) {
-        String[] lines = text.split("\\r?\\n", -1);
-        for (String line : lines) {
-            String uncommented = stripPosixCommentQuoteAware(line);
-            if (uncommented.isEmpty()) {
-                continue;
-            }
-            String unescaped = SensitiveText.unescapePosixWord(uncommented);
-            words.addAll(List.of(NOT_A_NAME_CHARACTER.split(unescaped)));
-            words.addAll(List.of(NOT_A_NAME_CHARACTER.split(POSIX_OBFUSCATION.matcher(unescaped).replaceAll(""))));
-            if (unescaped.indexOf('{') >= 0 && unescaped.indexOf('}') >= 0) {
-                addBraceExpandedWords(unescaped, words);
-            }
+        String uncommented = stripPosixCommentsMultiline(text);
+        if (uncommented.isEmpty()) {
+            return;
+        }
+        String unescaped = SensitiveText.unescapePosixWord(uncommented);
+        words.addAll(List.of(NOT_A_NAME_CHARACTER.split(unescaped)));
+        words.addAll(List.of(NOT_A_NAME_CHARACTER.split(POSIX_OBFUSCATION.matcher(unescaped).replaceAll(""))));
+        if (unescaped.indexOf('{') >= 0 && unescaped.indexOf('}') >= 0) {
+            addBraceExpandedWords(unescaped, words);
         }
     }
 
-    private static String stripPosixCommentQuoteAware(String line) {
+    private static String stripPosixCommentsMultiline(String text) {
+        StringBuilder out = new StringBuilder(text.length());
         boolean inSingle = false;
+        boolean inAnsiC = false;
         boolean inDouble = false;
         boolean escaped = false;
-        for (int i = 0; i < line.length(); i++) {
-            char c = line.charAt(i);
+        boolean lineStartOrSpace = true;
+        int len = text.length();
+        for (int i = 0; i < len; i++) {
+            char c = text.charAt(i);
             if (escaped) {
+                out.append(c);
                 escaped = false;
                 continue;
             }
-            if (c == '\\' && !inSingle) {
+            if (inAnsiC) {
+                out.append(c);
+                if (c == '\\') {
+                    escaped = true;
+                } else if (c == '\'') {
+                    inAnsiC = false;
+                }
+                continue;
+            }
+            if (inSingle) {
+                out.append(c);
+                if (c == '\'') {
+                    inSingle = false;
+                }
+                continue;
+            }
+            if (inDouble) {
+                out.append(c);
+                if (c == '\\') {
+                    escaped = true;
+                } else if (c == '"') {
+                    inDouble = false;
+                }
+                continue;
+            }
+            if (c == '\\') {
+                out.append(c);
                 escaped = true;
+                lineStartOrSpace = false;
                 continue;
             }
-            if (c == '\'' && !inDouble) {
-                inSingle = !inSingle;
+            if (c == '$' && i + 1 < len && text.charAt(i + 1) == '\'') {
+                out.append("$'");
+                inAnsiC = true;
+                i++;
+                lineStartOrSpace = false;
                 continue;
             }
-            if (c == '"' && !inSingle) {
-                inDouble = !inDouble;
+            if (c == '\'') {
+                out.append(c);
+                inSingle = true;
+                lineStartOrSpace = false;
                 continue;
             }
-            if (c == '#' && !inSingle && !inDouble && (i == 0 || Character.isWhitespace(line.charAt(i - 1)))) {
-                return line.substring(0, i);
+            if (c == '"') {
+                out.append(c);
+                inDouble = true;
+                lineStartOrSpace = false;
+                continue;
             }
+            if (c == '#' && lineStartOrSpace) {
+                while (i < len && text.charAt(i) != '\n') {
+                    i++;
+                }
+                if (i < len) {
+                    out.append('\n');
+                }
+                continue;
+            }
+            out.append(c);
+            lineStartOrSpace = Character.isWhitespace(c);
         }
-        return line;
+        return out.toString();
     }
 
     private void addBraceExpandedWords(String text, Set<String> words) {
         int len = text.length();
         int i = 0;
         while (i < len) {
-            while (i < len && Character.isWhitespace(text.charAt(i))) {
+            while (i < len && isBraceTokenBreak(text.charAt(i))) {
                 i++;
             }
             int start = i;
-            int depth = 0;
+            boolean inSingle = false;
+            boolean inAnsiC = false;
+            boolean inDouble = false;
+            boolean escaped = false;
             while (i < len) {
                 char c = text.charAt(i);
-                if (c == '{') {
-                    depth++;
-                } else if (c == '}' && depth > 0) {
-                    depth--;
-                } else if (depth == 0 && (Character.isWhitespace(c) || c == ';' || c == '|' || c == '&')) {
+                if (escaped) {
+                    escaped = false;
+                    i++;
+                    continue;
+                }
+                if (inAnsiC) {
+                    if (c == '\\') {
+                        escaped = true;
+                    } else if (c == '\'') {
+                        inAnsiC = false;
+                    }
+                    i++;
+                    continue;
+                }
+                if (inSingle) {
+                    if (c == '\'') {
+                        inSingle = false;
+                    }
+                    i++;
+                    continue;
+                }
+                if (inDouble) {
+                    if (c == '\\') {
+                        escaped = true;
+                    } else if (c == '"') {
+                        inDouble = false;
+                    }
+                    i++;
+                    continue;
+                }
+                if (c == '\\') {
+                    escaped = true;
+                    i++;
+                    continue;
+                }
+                if (c == '$' && i + 1 < len && text.charAt(i + 1) == '\'') {
+                    inAnsiC = true;
+                    i += 2;
+                    continue;
+                }
+                if (c == '\'') {
+                    inSingle = true;
+                    i++;
+                    continue;
+                }
+                if (c == '"') {
+                    inDouble = true;
+                    i++;
+                    continue;
+                }
+                if (isBraceTokenBreak(c)) {
                     break;
                 }
                 i++;
@@ -169,46 +267,28 @@ public record TargetRule(TargetId targetId, TargetConnection targetConnection, P
                     SensitiveText.BraceExpansionResult expanded = SensitiveText.expandBracesBounded(token);
                     for (String form : expanded.forms()) {
                         words.addAll(List.of(NOT_A_NAME_CHARACTER.split(form)));
+                        words.addAll(List.of(NOT_A_NAME_CHARACTER.split(POSIX_OBFUSCATION.matcher(form).replaceAll(""))));
                     }
                     if (expanded.truncated()) {
-                        String glob = SensitiveText.replaceBraceGroupsWithWildcard(token);
-                        for (String deniedKey : deniedCommands.keys()) {
-                            if (matchesSimpleGlob(glob, deniedKey)) {
-                                words.add(deniedKey);
+                        String glob = POSIX_OBFUSCATION.matcher(SensitiveText.replaceBraceGroupsWithWildcard(token)).replaceAll("");
+                        for (String segment : NOT_A_GLOB_NAME_CHARACTER.split(glob)) {
+                            if (segment.isEmpty()) {
+                                continue;
+                            }
+                            for (String deniedKey : deniedCommands.keys()) {
+                                if (SensitiveText.matchesSimpleGlob(segment, deniedKey)) {
+                                    words.add(deniedKey);
+                                }
                             }
                         }
                     }
                 }
             }
-            if (i < len && !Character.isWhitespace(text.charAt(i))) {
-                i++;
-            }
         }
     }
 
-    private static boolean matchesSimpleGlob(String pattern, String target) {
-        int p = 0;
-        int t = 0;
-        int star = -1;
-        int match = 0;
-        while (t < target.length()) {
-            if (p < pattern.length() && (pattern.charAt(p) == target.charAt(t) || pattern.charAt(p) == '?')) {
-                p++;
-                t++;
-            } else if (p < pattern.length() && pattern.charAt(p) == '*') {
-                star = p++;
-                match = t;
-            } else if (star != -1) {
-                p = star + 1;
-                t = ++match;
-            } else {
-                return false;
-            }
-        }
-        while (p < pattern.length() && pattern.charAt(p) == '*') {
-            p++;
-        }
-        return p == pattern.length();
+    private static boolean isBraceTokenBreak(char c) {
+        return Character.isWhitespace(c) || c == ';' || c == '|' || c == '&';
     }
 
     private boolean deniesWindowsWords(CommandLineAnalysis analysis, String text) {

@@ -20,6 +20,9 @@ class AdminAuthModeTest {
 
         assertThat(AdminAuthMode.parse(null)).isEqualTo(AdminAuthMode.TOKEN);
         assertThat(AdminAuthMode.parse("   ")).isEqualTo(AdminAuthMode.TOKEN);
+        assertThat(AdminAuthMode.parse("\u00A0")).isEqualTo(AdminAuthMode.TOKEN);
+        assertThat(AdminAuthMode.parse("\uFEFF")).isEqualTo(AdminAuthMode.TOKEN);
+        assertThat(AdminAuthMode.parse("\u3000")).isEqualTo(AdminAuthMode.TOKEN);
         assertThat(AdminAuthMode.parse("token")).isEqualTo(AdminAuthMode.TOKEN);
         assertThat(AdminAuthMode.parse("  TOKEN ")).isEqualTo(AdminAuthMode.TOKEN);
         assertThat(AdminAuthMode.parse("\u00A0token\u00A0")).isEqualTo(AdminAuthMode.TOKEN);

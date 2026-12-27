@@ -453,10 +453,20 @@ class DomainValueBoundaryTest {
         assertThatThrownBy(() -> io.github.jaeseongs95.opermand.testing.TestFsLinks.validateJunctionPath(
             io.github.jaeseongs95.opermand.testing.TestFsLinks.syntheticPath("C:\\NUL\u3000.txt"), "test"))
             .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> io.github.jaeseongs95.opermand.testing.TestFsLinks.validateJunctionPath(
+            io.github.jaeseongs95.opermand.testing.TestFsLinks.syntheticPath("C:CON.txt"), "test"))
+            .isInstanceOf(IllegalArgumentException.class);
 
         byte[] utf8 = "ok-한글".getBytes(java.nio.charset.StandardCharsets.UTF_8);
         assertThat(io.github.jaeseongs95.opermand.testing.TestFsLinks.readBoundedUtf8(new java.io.ByteArrayInputStream(utf8)))
             .isEqualTo("ok-한글");
+        byte[] prefix = "한글".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        byte[] capSplit = new byte[65_540];
+        System.arraycopy(prefix, 0, capSplit, 0, prefix.length);
+        java.util.Arrays.fill(capSplit, prefix.length, 65_535, (byte) 'a');
+        System.arraycopy("가".getBytes(java.nio.charset.StandardCharsets.UTF_8), 0, capSplit, 65_535, 3);
+        String capDecoded = io.github.jaeseongs95.opermand.testing.TestFsLinks.readBoundedUtf8(new java.io.ByteArrayInputStream(capSplit));
+        assertThat(capDecoded).startsWith("한글aaa").doesNotContain("\uFFFD");
         String nativeEncoding = System.getProperty("native.encoding");
         if (nativeEncoding != null && java.nio.charset.Charset.isSupported(nativeEncoding)) {
             java.nio.charset.Charset nativeCharset = java.nio.charset.Charset.forName(nativeEncoding);

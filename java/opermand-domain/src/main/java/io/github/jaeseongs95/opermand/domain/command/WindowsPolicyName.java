@@ -51,7 +51,13 @@ public record WindowsPolicyName(@JsonValue String text) implements PolicyName {
         if (candidate.byteLength() > MAX_BYTES || candidate.hasOuterWhitespace() || CURVED_QUOTE.matcher(value).find() || candidate.hasHiddenCharacters()) {
             return Optional.empty();
         }
-        if (MODULE_COMMAND.matcher(value).matches() || EXECUTABLE.matcher(value).matches()) {
+        if (MODULE_COMMAND.matcher(value).matches()) {
+            return Optional.of(value.toLowerCase(Locale.ROOT));
+        }
+        if (EXECUTABLE.matcher(value).matches()) {
+            if (WindowsRemotePath.isUnsafeWindowsSegment(value)) {
+                return Optional.empty();
+            }
             return Optional.of(value.toLowerCase(Locale.ROOT));
         }
         if (!ABSOLUTE_EXECUTABLE.matcher(value).matches() || FORBIDDEN_IN_PATH.matcher(value).find() || value.substring(2).indexOf(':') >= 0) {

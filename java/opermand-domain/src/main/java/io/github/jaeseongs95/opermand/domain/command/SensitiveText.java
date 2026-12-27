@@ -134,9 +134,7 @@ public record SensitiveText(String value) {
             }
             if (!joined.equals(text)) {
                 String joinedNfkc = Normalizer.normalize(joined, Normalizer.Form.NFKC);
-                if (!joinedNfkc.equals(joined) && containsCredentialWithHidden(joinedNfkc)) {
-                    return true;
-                }
+                return !joinedNfkc.equals(joined) && containsCredentialWithHidden(joinedNfkc);
             }
         }
         return false;
@@ -163,9 +161,7 @@ public record SensitiveText(String value) {
             }
             if (!joined.equals(text)) {
                 String joinedNfkc = nfkcWithoutSyntheticGlobs(joined);
-                if (!joinedNfkc.equals(joined) && containsSensitivePlaceWithHidden(joinedNfkc)) {
-                    return true;
-                }
+                return !joinedNfkc.equals(joined) && containsSensitivePlaceWithHidden(joinedNfkc);
             }
         }
         return false;
@@ -192,9 +188,7 @@ public record SensitiveText(String value) {
             }
             if (!joined.equals(text)) {
                 String joinedNfkc = nfkcWithoutSyntheticGlobs(joined);
-                if (!joinedNfkc.equals(joined) && isSensitiveOptionFormsWithHidden(joinedNfkc)) {
-                    return true;
-                }
+                return !joinedNfkc.equals(joined) && isSensitiveOptionFormsWithHidden(joinedNfkc);
             }
         }
         return false;
@@ -457,9 +451,112 @@ public record SensitiveText(String value) {
         }
         if (expanded.truncated()) {
             String globbed = replaceBraceGroupsWithWildcard(raw);
-            return !globbed.equals(raw) && isSensitiveTokenForms(globbed);
+            if (!globbed.equals(raw) && isSensitiveTokenForms(globbed)) {
+                return true;
+            }
+            return isSensitiveTruncatedBraceGlob(globbed);
         }
         return false;
+    }
+
+    private static boolean isSensitiveTruncatedBraceGlob(String globbed) {
+        if (globbed.indexOf('*') < 0) {
+            return false;
+        }
+        String normalized = stripQuotesAndNormalizeSeparators(globbed).toLowerCase(Locale.ROOT);
+        if (matchesAnySensitiveGlobCandidate(normalized)) {
+            return true;
+        }
+        int start = 0;
+        for (int i = 0; i <= normalized.length(); i++) {
+            if (i == normalized.length() || normalized.charAt(i) == ':' || normalized.charAt(i) == '=' || normalized.charAt(i) == '@' || normalized.charAt(i) == '/') {
+                if (i > start && matchesAnySensitiveGlobCandidate(normalized.substring(start, i))) {
+                    return true;
+                }
+                start = i + 1;
+            }
+        }
+        return false;
+    }
+
+    private static boolean matchesAnySensitiveGlobCandidate(String candidate) {
+        if (candidate.isEmpty() || candidate.indexOf('*') < 0) {
+            return false;
+        }
+        String compact = collapseConsecutiveStars(candidate);
+        int fixedChars = countNonWildcardChars(compact);
+        return matchesAnyGlobTarget(compact, fixedChars, SENSITIVE_EXACT_NAMES)
+            || matchesAnyGlobTarget(compact, fixedChars, SENSITIVE_DIR_ALWAYS)
+            || matchesAnyGlobTarget(compact, fixedChars, ETC_SENSITIVE_ENTRIES)
+            || matchesAnyGlobTarget(compact, fixedChars, SENSITIVE_GLOB_SAMPLES);
+    }
+
+    private static boolean matchesAnyGlobTarget(String compact, int fixedChars, java.util.Collection<String> targets) {
+        for (String target : targets) {
+            if (fixedChars <= target.length() && matchesSimpleGlob(compact, target)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static final List<String> SENSITIVE_GLOB_SAMPLES = List.of(
+        ".env", "app.env", ".env.local", "a.pem", "a.key", "a.keys", "a.tok", "a.ppk",
+        "a.p12", "a.pfx", "a.jks", "a.keystore", "a.kdbx", "a.kdb", "a.enc", "a.mv.db",
+        "a.trace.db", "ssh_host_rsa_key", "credentials"
+    );
+
+    private static String collapseConsecutiveStars(String pattern) {
+        StringBuilder out = new StringBuilder(pattern.length());
+        boolean prevStar = false;
+        for (int i = 0; i < pattern.length(); i++) {
+            char c = pattern.charAt(i);
+            if (c == '*') {
+                if (!prevStar) {
+                    out.append('*');
+                    prevStar = true;
+                }
+            } else {
+                out.append(c);
+                prevStar = false;
+            }
+        }
+        return out.toString();
+    }
+
+    private static int countNonWildcardChars(String pattern) {
+        int count = 0;
+        for (int i = 0; i < pattern.length(); i++) {
+            if (pattern.charAt(i) != '*') {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    static boolean matchesSimpleGlob(String pattern, String target) {
+        int p = 0;
+        int t = 0;
+        int star = -1;
+        int match = 0;
+        while (t < target.length()) {
+            if (p < pattern.length() && (pattern.charAt(p) == target.charAt(t) || pattern.charAt(p) == '?')) {
+                p++;
+                t++;
+            } else if (p < pattern.length() && pattern.charAt(p) == '*') {
+                star = p++;
+                match = t;
+            } else if (star != -1) {
+                p = star + 1;
+                t = ++match;
+            } else {
+                return false;
+            }
+        }
+        while (p < pattern.length() && pattern.charAt(p) == '*') {
+            p++;
+        }
+        return p == pattern.length();
     }
 
     static BraceExpansionResult expandBracesBounded(String input) {
@@ -477,6 +574,9 @@ public record SensitiveText(String value) {
             int levelSize = queue.size();
             for (int l = 0; l < levelSize; l++) {
                 String current = queue.pollFirst();
+                if (current == null) {
+                    break;
+                }
                 int[] group = findTopLevelExpandableBrace(current);
                 if (group == null) {
                     if (results.size() >= MAX_BRACE_EXPANSIONS) {
@@ -520,31 +620,124 @@ public record SensitiveText(String value) {
     }
 
     static String replaceBraceGroupsWithWildcard(String raw) {
+        List<int[]> matched = findMatchedExpandableRanges(raw);
+        if (matched.isEmpty()) {
+            return raw;
+        }
         StringBuilder out = new StringBuilder(raw.length());
-        int depth = 0;
-        for (int i = 0; i < raw.length(); i++) {
-            char c = raw.charAt(i);
-            if (c == '\\' && i + 1 < raw.length() && depth == 0) {
-                out.append(c).append(raw.charAt(i + 1));
+        int cursor = 0;
+        for (int[] range : matched) {
+            if (range[0] < cursor) {
+                continue;
+            }
+            out.append(raw, cursor, range[0]);
+            out.append('*');
+            cursor = range[1] + 1;
+        }
+        if (cursor < raw.length()) {
+            out.append(raw, cursor, raw.length());
+        }
+        return out.toString();
+    }
+
+    private static List<int[]> findMatchedExpandableRanges(String text) {
+        List<int[]> candidates = collectExpandableBraceRanges(text);
+        if (candidates.isEmpty()) {
+            return List.of();
+        }
+        candidates.sort((a, b) -> {
+            int cmp = Integer.compare(a[0], b[0]);
+            return cmp != 0 ? cmp : Integer.compare(b[1], a[1]);
+        });
+        List<int[]> outermost = new ArrayList<>();
+        int coveredEnd = -1;
+        for (int[] range : candidates) {
+            if (range[0] > coveredEnd) {
+                outermost.add(range);
+                coveredEnd = range[1];
+            }
+        }
+        return outermost;
+    }
+
+    private static List<int[]> collectExpandableBraceRanges(String text) {
+        List<int[]> found = new ArrayList<>();
+        int[] openPos = new int[32];
+        boolean[] openHasComma = new boolean[32];
+        int top = 0;
+        for (int i = 0; i < text.length(); i++) {
+            int quotedEnd = skipBalancedQuoteEnd(text, i);
+            if (quotedEnd > i) {
+                i = quotedEnd;
+                continue;
+            }
+            char c = text.charAt(i);
+            if (c == '\\' && i + 1 < text.length()) {
                 i++;
                 continue;
             }
             if (c == '{') {
-                if (depth == 0) {
-                    out.append('*');
+                if (top == openPos.length) {
+                    openPos = java.util.Arrays.copyOf(openPos, openPos.length * 2);
+                    openHasComma = java.util.Arrays.copyOf(openHasComma, openHasComma.length * 2);
                 }
-                depth++;
-                continue;
-            }
-            if (c == '}' && depth > 0) {
-                depth--;
-                continue;
-            }
-            if (depth == 0) {
-                out.append(c);
+                openPos[top] = i;
+                openHasComma[top] = false;
+                top++;
+            } else if (c == ',' && top > 0) {
+                openHasComma[top - 1] = true;
+            } else if (c == '}' && top > 0) {
+                top--;
+                int start = openPos[top];
+                boolean hasComma = openHasComma[top];
+                if (hasComma || isSequenceBraceBody(text.substring(start + 1, i))) {
+                    found.add(new int[]{start, i});
+                }
             }
         }
-        return out.toString();
+        return found;
+    }
+
+    private static int skipBalancedQuoteEnd(String raw, int i) {
+        char c = raw.charAt(i);
+        if (c == '\'') {
+            int close = raw.indexOf('\'', i + 1);
+            return close >= 0 ? close : i;
+        }
+        if (c == '"') {
+            for (int k = i + 1; k < raw.length(); k++) {
+                char ch = raw.charAt(k);
+                if (ch == '\\' && k + 1 < raw.length()) {
+                    k++;
+                } else if (ch == '"') {
+                    return k;
+                }
+            }
+            return i;
+        }
+        char dollarQuote = startDollarQuote(raw, i);
+        if (dollarQuote == ANSI_C_QUOTE) {
+            for (int k = i + 2; k < raw.length(); k++) {
+                char ch = raw.charAt(k);
+                if (ch == '\\' && k + 1 < raw.length()) {
+                    k++;
+                } else if (ch == '\'') {
+                    return k;
+                }
+            }
+            return i;
+        }
+        if (dollarQuote == '"') {
+            for (int k = i + 2; k < raw.length(); k++) {
+                char ch = raw.charAt(k);
+                if (ch == '\\' && k + 1 < raw.length()) {
+                    k++;
+                } else if (ch == '"') {
+                    return k;
+                }
+            }
+        }
+        return i;
     }
 
     private static List<String> expandBraceAlternatives(String body, int remainingBudget) {
@@ -584,7 +777,7 @@ public record SensitiveText(String value) {
     }
 
     private static List<String> expandSequenceBrace(String body, int remainingBudget) {
-        if (body.indexOf("..") < 0 || body.indexOf(',') >= 0 || body.indexOf('{') >= 0) {
+        if (!body.contains("..") || body.indexOf(',') >= 0 || body.indexOf('{') >= 0) {
             return null;
         }
         Matcher num = NUMERIC_SEQUENCE.matcher(body);
@@ -629,39 +822,12 @@ public record SensitiveText(String value) {
     }
 
     private static int[] findTopLevelExpandableBrace(String text) {
-        int start = -1;
-        int depth = 0;
-        boolean hasComma = false;
-        for (int i = 0; i < text.length(); i++) {
-            char c = text.charAt(i);
-            if (c == '\\' && i + 1 < text.length()) {
-                i++;
-                continue;
-            }
-            if (c == '{') {
-                if (depth == 0) {
-                    start = i;
-                    hasComma = false;
-                }
-                depth++;
-            } else if (c == ',' && depth == 1) {
-                hasComma = true;
-            } else if (c == '}' && depth > 0) {
-                depth--;
-                if (depth == 0 && start >= 0) {
-                    String body = text.substring(start + 1, i);
-                    if (hasComma || isSequenceBraceBody(body)) {
-                        return new int[]{start, i};
-                    }
-                    start = -1;
-                }
-            }
-        }
-        return null;
+        List<int[]> ranges = findMatchedExpandableRanges(text);
+        return ranges.isEmpty() ? null : ranges.getFirst();
     }
 
     private static boolean isSequenceBraceBody(String body) {
-        if (body.indexOf("..") < 0 || body.indexOf(',') >= 0 || body.indexOf('{') >= 0) {
+        if (!body.contains("..") || body.indexOf(',') >= 0 || body.indexOf('{') >= 0) {
             return false;
         }
         return NUMERIC_SEQUENCE.matcher(body).matches() || ALPHA_SEQUENCE.matcher(body).matches();

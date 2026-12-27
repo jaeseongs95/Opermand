@@ -224,7 +224,20 @@ class RuleApprovalPolicyTest {
             "r\\\r\nm /tmp/x",
             "{r,x}m /tmp/x",
             "r{m,x} /tmp/x",
-            "r{l..n} /tmp/x"
+            "r{l..n} /tmp/x",
+            "{ r{m,x} /tmp/x; }",
+            "{ {r,x}m /tmp/x; }",
+            "{ r{l..n} /tmp/x; }",
+            "echo {; r{m,x} /tmp/x",
+            "'r'{m,x} /tmp/x",
+            "\"r\"{m,x} /tmp/x",
+            "r''{m,x} /tmp/x",
+            "{r,x}''m /tmp/x",
+            "/bin/{r,x}{m,x}{,a}{,b}{,c}{,d} /tmp/x",
+            "$(r{m,x}{,1}{,2}{,3}{,4}{,5})",
+            "echo $'\\' #' ; $'\\x72\\x6d' /tmp/x",
+            "echo \"\n\" ; $'\\x72\\x6d' /tmp/x",
+            "echo '\n' ; $'\\x72\\x6d' /tmp/x"
         )) {
             assertThat(linuxDenied.deniesWords(incompleteAnalysis, deniedPosix)).as(deniedPosix).isTrue();
         }
@@ -242,7 +255,14 @@ class RuleApprovalPolicyTest {
             "C:\\CON .exe",
             "C:\\NUL.exe",
             "C:\\COM\u00B9.exe",
-            "C:\\PRN\u3000\\tool.exe"
+            "C:\\PRN\u3000\\tool.exe",
+            "CON.exe",
+            "NUL.exe",
+            "PRN.bat",
+            "AUX.cmd",
+            "COM1.exe",
+            "LPT1.com",
+            "CON..exe"
         )) {
             assertThat(WindowsPolicyName.parse(rejected))
                 .as(rejected)
