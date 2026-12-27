@@ -36,8 +36,9 @@ const PUBLIC_HYGIENE_CHECKS = [
             '\\b(?:' + 'SSH_' + 'PORTAL(?:-[A-Z]+-\\d+)?|'
             + 'AD' + 'R-\\d{4}|'
             + 'VE' + 'R-\\d{4}|'
-            + '[ISTCDR]-\\d{4}|'
-            + 'TC-[A-Z]+-\\d{4})\\b'
+            + 'T' + 'R-\\d{4}|'
+            + '[ISTCDRP]-\\d{4}|'
+            + 'TC-[A-Z][A-Z0-9_]{0,31}-\\d{4,})\\b'
         )
     },
     {
@@ -65,8 +66,7 @@ const PUBLIC_HYGIENE_CHECKS = [
     {
         name: 'private host, MCP server, or local developer path',
         pattern: new RegExp(
-            '(?:\\b(?:' + 'sona' + 'r|' + 'nexu' + 's|' + 'ide' + 'a|' + 'ledg' + 'er(?:-[a-z0-9]+)?)\\.[a-z0-9.-]+\\.(?:dev|internal|lan|local)\\b'
-            + '|\\b(?:[a-z0-9-]+\\.)*(?:internal\\.lan)\\b'
+            '(?:\\b(?:' + 'sona' + 'r|' + 'nexu' + 's|' + 'ide' + 'a|' + 'ledg' + 'er(?:-[a-z0-9]+)?)\\.(?:[a-z0-9.-]+\\.)?(?:dev|internal|lan|local)\\b'
             + '|\\b(?:test|prod)_server_' + 'mcp\\b'
             + '|\\bd:[/\\\\]+' + 'gemi' + 'ni\\b'
             + '|\\b[a-z]:[/\\\\]+users[/\\\\]+(?!operator\\b|user\\b|x\\b|alice\\b|bob\\b|example\\b|admin\\b|your-?user\\b)[a-z0-9._-]{4,}\\b)',

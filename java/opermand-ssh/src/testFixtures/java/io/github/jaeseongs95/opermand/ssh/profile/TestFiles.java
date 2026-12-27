@@ -512,6 +512,15 @@ public final class TestFiles {
      * Runs a local test helper process with separate bounded (64 KiB) stdout/stderr reader threads, bounded {@code waitFor},
      * and guaranteed {@code destroyForcibly()}, stream close, thread interrupt/join, and interrupt-flag restoration.
      */
+    public static HelperProcessResult runHelperProcess(List<String> command, byte[] stdinBytes, long timeoutSeconds)
+        throws IOException, InterruptedException {
+        return runHelperProcess(new ProcessBuilder(command), stdinBytes, timeoutSeconds);
+    }
+
+    /**
+     * Runs a local test helper process with separate bounded (64 KiB) stdout/stderr reader threads, bounded {@code waitFor},
+     * and guaranteed {@code destroyForcibly()}, stream close, thread interrupt/join, and interrupt-flag restoration.
+     */
     public static HelperProcessResult runHelperProcess(ProcessBuilder builder, byte[] stdinBytes, long timeoutSeconds)
         throws IOException, InterruptedException {
         HelperProcessStreams streams = runHelperProcessSeparateStreams(builder, stdinBytes, timeoutSeconds);

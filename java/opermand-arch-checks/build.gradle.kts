@@ -54,7 +54,6 @@ dependencies {
 
 tasks.named<Test>("test") {
     val nonMainSourceSets = listOf("test", "testFixtures", "uiPlaywright", "realOpenSsh", "externalDbmsTest")
-    val nonMainClassesTasks = nonMainSourceSets.map { "${it}Classes" }.toSet()
     // Compiled classes of the product modules (main and non-main source sets) are read by ArchUnit; sources and build files are read as text.
     productModules.forEach { mod ->
         dependsOn(":$mod:classes")

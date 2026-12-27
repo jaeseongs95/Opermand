@@ -1,12 +1,9 @@
 // Web adapter: the MCP server (Spring AI, Streamable HTTP), the admin MVC API, Spring Security/OAuth 2.1, and the MCP Apps card resources.
-import java.io.ByteArrayOutputStream
 import java.io.File
-import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
-import java.util.concurrent.TimeUnit
 
 plugins {
     id("opermand.product-module")
@@ -110,53 +107,11 @@ val jsTest = tasks.register<Exec>("jsTest") {
     inputs.files(fileTree("src/test/js/helpers") { include("*.mjs") })
     outputs.file(jsLcovFile)
     val testFiles = fileTree("src/test/js") { include("*.mjs") }.files.sortedBy { it.name }
+    val nodeVersionText = providers.exec {
+        commandLine("node", "-v")
+    }.standardOutput.asText
     doFirst {
-        val nodeCheck = ProcessBuilder("node", "-v").redirectErrorStream(true).start()
-        val outBuf = ByteArrayOutputStream(64)
-        val drainer = Thread({
-            try {
-                nodeCheck.inputStream.use { stream ->
-                    val chunk = ByteArray(256)
-                    var total = 0
-                    while (true) {
-                        val n = stream.read(chunk)
-                        if (n < 0) break
-                        val keep = minOf(n, 1024 - total)
-                        if (keep > 0) {
-                            outBuf.write(chunk, 0, keep)
-                            total += keep
-                        }
-                    }
-                }
-            } catch (_: IOException) {
-                // Process termination closes the stream while draining.
-            }
-        }, "node-version-drain").apply {
-            isDaemon = true
-            start()
-        }
-        val finished = nodeCheck.waitFor(10, TimeUnit.SECONDS)
-        if (!finished) {
-            nodeCheck.destroyForcibly()
-            drainer.interrupt()
-            drainer.join(1000)
-            throw GradleException("Timed out checking Node.js version via 'node -v'")
-        }
-        drainer.join(1000)
-        val versionOut = try {
-            StandardCharsets.UTF_8.newDecoder()
-                .onMalformedInput(CodingErrorAction.REPORT)
-                .onUnmappableCharacter(CodingErrorAction.REPORT)
-                .decode(ByteBuffer.wrap(outBuf.toByteArray()))
-                .toString()
-                .trim()
-        } catch (ex: CharacterCodingException) {
-            throw GradleException("Invalid UTF-8 output from 'node -v'", ex)
-        }
-        val exitCode = nodeCheck.exitValue()
-        if (exitCode != 0) {
-            throw GradleException("Failed to check Node.js version via 'node -v' (exit=$exitCode): $versionOut")
-        }
+        val versionOut = nodeVersionText.get().trim()
         val major = Regex("^v(\\d+)").find(versionOut)?.groupValues?.get(1)?.toIntOrNull() ?: 0
         if (major >= 20) {
             jsLcovFile.parentFile.mkdirs()

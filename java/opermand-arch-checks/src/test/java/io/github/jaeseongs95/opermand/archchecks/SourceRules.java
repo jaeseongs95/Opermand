@@ -59,9 +59,6 @@ final class SourceRules {
     private static final Pattern BUILD_PROCESS_PATTERN = Pattern.compile(
         "\\bProcessBuilder\\b|\\bRuntime\\.getRuntime\\s*\\(\\s*\\)\\.exec\\b"
     );
-    private static final Pattern MAP_OF_PATH_PREFIX = Pattern.compile(
-        "^mapOf\\s*\\(\\s*[\"']path[\"']\\s+to\\s+"
-    );
     private static final List<String> TEST_SOURCE_ROOTS = List.of(
         "src/test/java",
         "src/testFixtures/java",
@@ -121,16 +118,16 @@ final class SourceRules {
     }
 
     private static boolean hasSwallowedCatch(String text) {
-        String source = translateJavaUnicodeEscapes(text);
+        String source = JavaSourceText.translateJavaUnicodeEscapes(text);
         int len = source.length();
         for (int i = 0; i < len; ) {
             char ch = source.charAt(i);
             if (ch == '/' && i + 1 < len && (source.charAt(i + 1) == '/' || source.charAt(i + 1) == '*')) {
-                i = skipComment(source, i);
+                i = JavaSourceText.skipComment(source, i);
                 continue;
             }
             if (ch == '"' || ch == '\'') {
-                i = skipJavaLiteral(source, i);
+                i = JavaSourceText.skipJavaLiteral(source, i);
                 continue;
             }
             if (Character.isJavaIdentifierStart(ch)) {
@@ -156,15 +153,15 @@ final class SourceRules {
     }
 
     private static int[] findCatchBounds(String source, int afterCatch) {
-        int pos = skipCatchTrivia(source, afterCatch);
+        int pos = JavaSourceText.skipJavaTrivia(source, afterCatch);
         if (pos >= source.length() || source.charAt(pos) != '(') {
             return null;
         }
-        int afterParams = findMatchingCloseParen(source, pos + 1);
+        int afterParams = JavaSourceText.findMatchingCloseParen(source, pos + 1);
         if (afterParams < 0) {
             return null;
         }
-        int openBrace = skipCatchTrivia(source, afterParams);
+        int openBrace = JavaSourceText.skipJavaTrivia(source, afterParams);
         return openBrace < source.length() && source.charAt(openBrace) == '{'
             ? new int[] {pos + 1, afterParams - 1, openBrace}
             : null;
@@ -179,7 +176,7 @@ final class SourceRules {
             // Fail closed on pathologically nested catch blocks rather than treating them as safe.
             return source.length();
         }
-        int pos = skipCatchTrivia(source, start);
+        int pos = JavaSourceText.skipJavaTrivia(source, start);
         int len = source.length();
         while (pos < len) {
             char ch = source.charAt(pos);
@@ -187,7 +184,7 @@ final class SourceRules {
                 return pos + 1;
             }
             if (ch == ';') {
-                pos = skipCatchTrivia(source, pos + 1);
+                pos = JavaSourceText.skipJavaTrivia(source, pos + 1);
                 continue;
             }
             if (ch == '{') {
@@ -198,77 +195,17 @@ final class SourceRules {
                 if (nestedEnd >= len) {
                     return len;
                 }
-                pos = skipCatchTrivia(source, nestedEnd);
+                pos = JavaSourceText.skipJavaTrivia(source, nestedEnd);
                 continue;
             }
             int afterSilent = matchSilentCatchStatement(source, pos, broadCatch);
             if (afterSilent > pos) {
-                pos = skipCatchTrivia(source, afterSilent);
+                pos = JavaSourceText.skipJavaTrivia(source, afterSilent);
                 continue;
             }
             return -1;
         }
         return -1;
-    }
-
-    private static int skipCatchTrivia(String text, int start) {
-        int pos = start;
-        int len = text.length();
-        while (pos < len) {
-            char ch = text.charAt(pos);
-            if (Character.isWhitespace(ch)) {
-                pos++;
-            } else if (ch == '/' && pos + 1 < len && (text.charAt(pos + 1) == '/' || text.charAt(pos + 1) == '*')) {
-                pos = skipComment(text, pos);
-            } else {
-                break;
-            }
-        }
-        return pos;
-    }
-
-    private static int skipComment(String text, int start) {
-        int len = text.length();
-        if (text.charAt(start + 1) == '/') {
-            int pos = start + 2;
-            while (pos < len && text.charAt(pos) != '\n' && text.charAt(pos) != '\r') {
-                pos++;
-            }
-            return pos;
-        }
-        int end = text.indexOf("*/", start + 2);
-        return end < 0 ? len : end + 2;
-    }
-
-    private static int skipJavaLiteral(String text, int start) {
-        int len = text.length();
-        char quote = text.charAt(start);
-        if (quote == '"' && start + 2 < len && text.charAt(start + 1) == '"' && text.charAt(start + 2) == '"') {
-            int i = start + 3;
-            while (i < len) {
-                char c = text.charAt(i);
-                if (c == '\\' && i + 1 < len) {
-                    i += 2;
-                } else if (c == '"' && i + 2 < len && text.charAt(i + 1) == '"' && text.charAt(i + 2) == '"') {
-                    return i + 3;
-                } else {
-                    i++;
-                }
-            }
-            return len;
-        }
-        int i = start + 1;
-        while (i < len) {
-            char c = text.charAt(i);
-            if (c == '\\' && i + 1 < len) {
-                i += 2;
-            } else if (c == quote) {
-                return i + 1;
-            } else {
-                i++;
-            }
-        }
-        return len;
     }
 
     private static int scanJavaIdentifierEnd(String text, int start) {
@@ -280,40 +217,18 @@ final class SourceRules {
         return i;
     }
 
-    private static int findMatchingCloseParen(String source, int startAfterOpen) {
-        int depth = 1;
-        int len = source.length();
-        for (int i = startAfterOpen; i < len; ) {
-            char c = source.charAt(i);
-            if (c == '/' && i + 1 < len && (source.charAt(i + 1) == '/' || source.charAt(i + 1) == '*')) {
-                i = skipComment(source, i);
-                continue;
-            }
-            if (c == '"' || c == '\'') {
-                i = skipJavaLiteral(source, i);
-                continue;
-            }
-            if (c == '(') {
-                depth++;
-            } else if (c == ')') {
-                depth--;
-                if (depth == 0) {
-                    return i + 1;
-                }
-            }
-            i++;
-        }
-        return -1;
-    }
-
     private static int matchSilentCatchStatement(String text, int start, boolean broadCatch) {
         int len = text.length();
-        if (broadCatch && text.startsWith("continue", start)) {
-            int after = start + "continue".length();
-            if (after >= len || !Character.isJavaIdentifierPart(text.charAt(after))) {
-                int semi = skipCatchTrivia(text, after);
-                if (semi < len && text.charAt(semi) == ';') {
-                    return semi + 1;
+        if (broadCatch) {
+            for (String kw : new String[] {"continue", "break"}) {
+                if (text.startsWith(kw, start)) {
+                    int after = start + kw.length();
+                    if (after >= len || !Character.isJavaIdentifierPart(text.charAt(after))) {
+                        int semi = JavaSourceText.skipJavaTrivia(text, after);
+                        if (semi < len && text.charAt(semi) == ';') {
+                            return semi + 1;
+                        }
+                    }
                 }
             }
         }
@@ -324,7 +239,7 @@ final class SourceRules {
         if (afterReturn < len && Character.isJavaIdentifierPart(text.charAt(afterReturn))) {
             return -1;
         }
-        int pos = skipCatchTrivia(text, afterReturn);
+        int pos = JavaSourceText.skipJavaTrivia(text, afterReturn);
         if (pos < len && text.charAt(pos) == ';') {
             return broadCatch ? pos + 1 : -1;
         }
@@ -334,9 +249,9 @@ final class SourceRules {
             int afterCast = trySkipCast(text, pos + 1);
             if (afterCast > pos + 1) {
                 parens--;
-                pos = skipCatchTrivia(text, afterCast);
+                pos = JavaSourceText.skipJavaTrivia(text, afterCast);
             } else {
-                pos = skipCatchTrivia(text, pos + 1);
+                pos = JavaSourceText.skipJavaTrivia(text, pos + 1);
             }
         }
         if (pos == afterReturn && parens == 0) {
@@ -344,7 +259,13 @@ final class SourceRules {
         }
         int afterExpr = matchWord(text, pos, "null");
         if (afterExpr < 0 && broadCatch) {
-            for (String literal : new String[] {"false", "0", "\"\"", "Optional.empty()", "java.util.Optional.empty()", "List.of()", "java.util.List.of()"}) {
+            for (String literal : new String[] {
+                "false", "0L", "0l", "0.0d", "0.0f", "0.0", "0", "\"\"",
+                "Optional.empty()", "java.util.Optional.empty()",
+                "List.of()", "java.util.List.of()",
+                "Set.of()", "java.util.Set.of()",
+                "Map.of()", "java.util.Map.of()"
+            }) {
                 afterExpr = matchLiteralToken(text, pos, literal);
                 if (afterExpr > pos) {
                     break;
@@ -354,18 +275,18 @@ final class SourceRules {
         if (afterExpr < 0) {
             return -1;
         }
-        pos = skipCatchTrivia(text, afterExpr);
+        pos = JavaSourceText.skipJavaTrivia(text, afterExpr);
         for (int p = 0; p < parens; p++) {
             if (pos >= len || text.charAt(pos) != ')') {
                 return -1;
             }
-            pos = skipCatchTrivia(text, pos + 1);
+            pos = JavaSourceText.skipJavaTrivia(text, pos + 1);
         }
         return pos < len && text.charAt(pos) == ';' ? pos + 1 : -1;
     }
 
     private static int trySkipCast(String text, int startAfterParen) {
-        int pos = skipCatchTrivia(text, startAfterParen);
+        int pos = JavaSourceText.skipJavaTrivia(text, startAfterParen);
         int len = text.length();
         if (pos >= len || !Character.isJavaIdentifierStart(text.charAt(pos))) {
             return -1;
@@ -373,13 +294,41 @@ final class SourceRules {
         while (pos < len && (Character.isJavaIdentifierPart(text.charAt(pos)) || text.charAt(pos) == '.')) {
             pos++;
         }
-        pos = skipCatchTrivia(text, pos);
+        pos = JavaSourceText.skipJavaTrivia(text, pos);
+        if (pos < len && text.charAt(pos) == '<') {
+            int depth = 1;
+            pos++;
+            while (pos < len && depth > 0) {
+                char c = text.charAt(pos++);
+                if (c == '<') {
+                    depth++;
+                } else if (c == '>') {
+                    depth--;
+                } else if (c == ';') {
+                    return -1;
+                }
+            }
+            if (depth != 0) {
+                return -1;
+            }
+            pos = JavaSourceText.skipJavaTrivia(text, pos);
+        }
+        while (pos < len && text.charAt(pos) == '[') {
+            pos = JavaSourceText.skipJavaTrivia(text, pos + 1);
+            if (pos >= len || text.charAt(pos) != ']') {
+                return -1;
+            }
+            pos = JavaSourceText.skipJavaTrivia(text, pos + 1);
+        }
         if (pos >= len || text.charAt(pos) != ')') {
             return -1;
         }
-        int afterClose = skipCatchTrivia(text, pos + 1);
-        if (afterClose < len && (text.charAt(afterClose) == 'n' || text.charAt(afterClose) == '(')) {
-            return afterClose;
+        int afterClose = JavaSourceText.skipJavaTrivia(text, pos + 1);
+        if (afterClose < len) {
+            char next = text.charAt(afterClose);
+            if (next == '(' || next == '"' || Character.isDigit(next) || Character.isJavaIdentifierStart(next)) {
+                return afterClose;
+            }
         }
         return -1;
     }
@@ -399,19 +348,19 @@ final class SourceRules {
             if (!text.startsWith(prefix, start)) {
                 return -1;
             }
-            int pos = skipCatchTrivia(text, start + prefix.length());
+            int pos = JavaSourceText.skipJavaTrivia(text, start + prefix.length());
             if (pos >= text.length() || text.charAt(pos) != '(') {
                 return -1;
             }
-            pos = skipCatchTrivia(text, pos + 1);
+            pos = JavaSourceText.skipJavaTrivia(text, pos + 1);
             return pos < text.length() && text.charAt(pos) == ')' ? pos + 1 : -1;
         }
-        if ("0".equals(token) || "\"\"".equals(token)) {
+        if (token.startsWith("0") || "\"\"".equals(token)) {
             if (!text.startsWith(token, start)) {
                 return -1;
             }
             int after = start + token.length();
-            return "0".equals(token) && after < text.length() && Character.isJavaIdentifierPart(text.charAt(after)) ? -1 : after;
+            return token.startsWith("0") && after < text.length() && Character.isJavaIdentifierPart(text.charAt(after)) ? -1 : after;
         }
         return matchWord(text, start, token);
     }
@@ -420,7 +369,7 @@ final class SourceRules {
         if (OS_SNIFFING_PATTERN.matcher(text).find()) {
             return true;
         }
-        String decoded = translateJavaUnicodeEscapes(text);
+        String decoded = JavaSourceText.translateJavaUnicodeEscapes(text);
         if (!decoded.equals(text) && OS_SNIFFING_PATTERN.matcher(decoded).find()) {
             return true;
         }
@@ -428,60 +377,11 @@ final class SourceRules {
         return !folded.equals(decoded) && OS_SNIFFING_PATTERN.matcher(folded).find();
     }
 
-    private static String translateJavaUnicodeEscapes(String source) {
-        if (!source.contains("\\u")) {
-            return source;
-        }
-        StringBuilder out = new StringBuilder(source.length());
-        int len = source.length();
-        for (int i = 0; i < len; i++) {
-            char c = source.charAt(i);
-            if (c == '\\') {
-                if (i + 1 < len && source.charAt(i + 1) == '\\') {
-                    out.append("\\\\");
-                    i++;
-                    continue;
-                }
-                int u = i + 1;
-                while (u < len && source.charAt(u) == 'u') {
-                    u++;
-                }
-                if (u > i + 1 && u + 4 <= len) {
-                    int value = parseAsciiHex4(source, u);
-                    if (value >= 0) {
-                        out.append((char) value);
-                        i = u + 3;
-                        continue;
-                    }
-                }
-            }
-            out.append(c);
-        }
-        return out.toString();
-    }
-
-    private static int parseAsciiHex4(String text, int start) {
-        int value = 0;
-        for (int i = 0; i < 4; i++) {
-            char ch = text.charAt(start + i);
-            int digit;
-            if (ch >= '0' && ch <= '9') {
-                digit = ch - '0';
-            } else if (ch >= 'a' && ch <= 'f') {
-                digit = 10 + (ch - 'a');
-            } else if (ch >= 'A' && ch <= 'F') {
-                digit = 10 + (ch - 'A');
-            } else {
-                return -1;
-            }
-            value = (value << 4) | digit;
-        }
-        return value;
-    }
-
     /**
      * Folds Java/Kotlin comments, text blocks, unlimited {@code +} string/char concatenations, {@code .concat(...)},
-     * {@code String.join(...)}, and {@code new char[]{...}} expressions into quoted literals in a single linear pass.
+     * {@code String.join(...)}, {@code String.format(...)}, {@code .formatted(...)}, {@code .trim()}/{@code .strip()},
+     * {@code .replace(...)}, {@code StringBuilder}, {@code new char[]{...}}, and {@code new String(new byte[]{...})}
+     * expressions into quoted literals.
      */
     private static String foldJavaStringExpressions(String source) {
         StringBuilder out = new StringBuilder(source.length());
@@ -490,43 +390,11 @@ final class SourceRules {
         while (i < len) {
             char c = source.charAt(i);
             if (c == '/' && i + 1 < len && (source.charAt(i + 1) == '/' || source.charAt(i + 1) == '*')) {
-                i = skipComment(source, i);
+                i = JavaSourceText.skipComment(source, i);
                 out.append(' ');
                 continue;
             }
-            if (c == 'S' && source.startsWith("String", i) && isWordBoundaryBefore(source, i)) {
-                StringBuilder joined = new StringBuilder();
-                int joinEnd = tryReadStringJoin(source, i, joined);
-                if (joinEnd > i) {
-                    appendQuoted(out, joined.toString());
-                    i = joinEnd;
-                    continue;
-                }
-                StringBuilder formatted = new StringBuilder();
-                int fmtEnd = tryReadStringFormat(source, i, formatted);
-                if (fmtEnd > i) {
-                    appendQuoted(out, formatted.toString());
-                    i = fmtEnd;
-                    continue;
-                }
-            }
-            if (c == 'n' && source.startsWith("new", i) && isWordBoundaryBefore(source, i)) {
-                StringBuilder chars = new StringBuilder();
-                int arrayEnd = tryReadCharArrayLiteral(source, i, chars);
-                if (arrayEnd > i) {
-                    appendQuoted(out, chars.toString());
-                    i = arrayEnd;
-                    continue;
-                }
-                StringBuilder built = new StringBuilder();
-                int sbEnd = tryReadStringBuilderChain(source, i, built);
-                if (sbEnd > i) {
-                    appendQuoted(out, built.toString());
-                    i = sbEnd;
-                    continue;
-                }
-            }
-            if (c == '"' || c == '\'' || c == '(') {
+            if ((c == 'S' || c == 'n' || c == 'j' || c == '"' || c == '\'' || c == '(')) {
                 StringBuilder folded = new StringBuilder();
                 int exprEnd = readFoldedStringChain(source, i, folded);
                 if (exprEnd > i) {
@@ -535,7 +403,7 @@ final class SourceRules {
                     continue;
                 }
                 if (c == '"' || c == '\'') {
-                    int litEnd = skipJavaLiteral(source, i);
+                    int litEnd = JavaSourceText.skipJavaLiteral(source, i);
                     out.append(source, i, litEnd);
                     i = litEnd;
                     continue;
@@ -551,39 +419,17 @@ final class SourceRules {
         out.append('"').append(value).append('"');
     }
 
-    private static boolean isWordBoundaryBefore(String source, int index) {
-        return index == 0 || !Character.isJavaIdentifierPart(source.charAt(index - 1));
-    }
-
     private static int readFoldedStringChain(String source, int start, StringBuilder out) {
-        int cursor;
         int len = source.length();
-        if (start < len && source.charAt(start) == '(') {
-            StringBuilder inner = new StringBuilder();
-            int innerEnd = readFoldedStringChain(source, skipCatchTrivia(source, start + 1), inner);
-            if (innerEnd <= start + 1) {
-                return -1;
-            }
-            int close = skipCatchTrivia(source, innerEnd);
-            if (close >= len || source.charAt(close) != ')') {
-                return -1;
-            }
-            out.append(inner);
-            cursor = close + 1;
-        } else {
-            StringBuilder first = new StringBuilder();
-            int next = readSingleStringOrCharLiteral(source, start, first);
-            if (next <= start) {
-                return -1;
-            }
-            boolean isTextBlock = source.startsWith("\"\"\"", start);
-            out.append(isTextBlock ? first.toString().strip() : first.toString());
-            cursor = next;
+        int next = readFoldedAtom(source, start, out);
+        if (next <= start) {
+            return -1;
         }
+        int cursor = next;
         while (cursor < len) {
-            int probe = skipCatchTrivia(source, cursor);
+            int probe = JavaSourceText.skipJavaTrivia(source, cursor);
             if (probe < len && source.charAt(probe) == '+') {
-                int rhs = skipCatchTrivia(source, probe + 1);
+                int rhs = JavaSourceText.skipJavaTrivia(source, probe + 1);
                 StringBuilder part = new StringBuilder();
                 int rhsEnd = readFoldedAtom(source, rhs, part);
                 if (rhsEnd > rhs) {
@@ -594,15 +440,15 @@ final class SourceRules {
                 break;
             }
             if (probe < len && source.charAt(probe) == '.') {
-                int m = skipCatchTrivia(source, probe + 1);
+                int m = JavaSourceText.skipJavaTrivia(source, probe + 1);
                 if (source.startsWith("concat", m) && (m + 6 >= len || !Character.isJavaIdentifierPart(source.charAt(m + 6)))) {
-                    int open = skipCatchTrivia(source, m + 6);
+                    int open = JavaSourceText.skipJavaTrivia(source, m + 6);
                     if (open < len && source.charAt(open) == '(') {
-                        int arg = skipCatchTrivia(source, open + 1);
+                        int arg = JavaSourceText.skipJavaTrivia(source, open + 1);
                         StringBuilder part = new StringBuilder();
                         int argEnd = readFoldedStringChain(source, arg, part);
                         if (argEnd > arg) {
-                            int close = skipCatchTrivia(source, argEnd);
+                            int close = JavaSourceText.skipJavaTrivia(source, argEnd);
                             if (close < len && source.charAt(close) == ')') {
                                 out.append(part);
                                 cursor = close + 1;
@@ -611,7 +457,7 @@ final class SourceRules {
                         }
                     }
                 } else if (source.startsWith("formatted", m) && (m + 9 >= len || !Character.isJavaIdentifierPart(source.charAt(m + 9)))) {
-                    int open = skipCatchTrivia(source, m + 9);
+                    int open = JavaSourceText.skipJavaTrivia(source, m + 9);
                     if (open < len && source.charAt(open) == '(') {
                         StringBuilder formatted = new StringBuilder();
                         int endFmt = readSimpleFormatArgs(source, out.toString(), open + 1, formatted);
@@ -623,15 +469,73 @@ final class SourceRules {
                         }
                     }
                 } else if (source.startsWith("toLowerCase", m) && (m + 11 >= len || !Character.isJavaIdentifierPart(source.charAt(m + 11)))) {
-                    int open = skipCatchTrivia(source, m + 11);
+                    int open = JavaSourceText.skipJavaTrivia(source, m + 11);
                     if (open < len && source.charAt(open) == '(') {
-                        int close = findMatchingCloseParen(source, open + 1);
+                        int close = JavaSourceText.findMatchingCloseParen(source, open + 1);
                         if (close > open) {
                             String lowered = out.toString().toLowerCase(Locale.ROOT);
                             out.setLength(0);
                             out.append(lowered);
                             cursor = close;
                             continue;
+                        }
+                    }
+                } else if (source.startsWith("toUpperCase", m) && (m + 11 >= len || !Character.isJavaIdentifierPart(source.charAt(m + 11)))) {
+                    int open = JavaSourceText.skipJavaTrivia(source, m + 11);
+                    if (open < len && source.charAt(open) == '(') {
+                        int close = JavaSourceText.findMatchingCloseParen(source, open + 1);
+                        if (close > open) {
+                            String upper = out.toString().toUpperCase(Locale.ROOT);
+                            out.setLength(0);
+                            out.append(upper);
+                            cursor = close;
+                            continue;
+                        }
+                    }
+                } else if ((source.startsWith("trim", m) && (m + 4 >= len || !Character.isJavaIdentifierPart(source.charAt(m + 4))))
+                    || (source.startsWith("strip", m) && (m + 5 >= len || !Character.isJavaIdentifierPart(source.charAt(m + 5))))) {
+                    int mLen = source.startsWith("strip", m) ? 5 : 4;
+                    int open = JavaSourceText.skipJavaTrivia(source, m + mLen);
+                    if (open < len && source.charAt(open) == '(') {
+                        int close = JavaSourceText.skipJavaTrivia(source, open + 1);
+                        if (close < len && source.charAt(close) == ')') {
+                            String trimmed = mLen == 5 ? out.toString().strip() : out.toString().trim();
+                            out.setLength(0);
+                            out.append(trimmed);
+                            cursor = close + 1;
+                            continue;
+                        }
+                    }
+                } else if (source.startsWith("toString", m) && (m + 8 >= len || !Character.isJavaIdentifierPart(source.charAt(m + 8)))) {
+                    int open = JavaSourceText.skipJavaTrivia(source, m + 8);
+                    if (open < len && source.charAt(open) == '(') {
+                        int close = JavaSourceText.skipJavaTrivia(source, open + 1);
+                        if (close < len && source.charAt(close) == ')') {
+                            cursor = close + 1;
+                            continue;
+                        }
+                    }
+                } else if (source.startsWith("replace", m) && (m + 7 >= len || !Character.isJavaIdentifierPart(source.charAt(m + 7)))) {
+                    int open = JavaSourceText.skipJavaTrivia(source, m + 7);
+                    if (open < len && source.charAt(open) == '(') {
+                        StringBuilder target = new StringBuilder();
+                        int afterTarget = readFoldedStringChain(source, JavaSourceText.skipJavaTrivia(source, open + 1), target);
+                        if (afterTarget > open + 1) {
+                            int comma = JavaSourceText.skipJavaTrivia(source, afterTarget);
+                            if (comma < len && source.charAt(comma) == ',') {
+                                StringBuilder repl = new StringBuilder();
+                                int afterRepl = readFoldedStringChain(source, JavaSourceText.skipJavaTrivia(source, comma + 1), repl);
+                                if (afterRepl > comma + 1) {
+                                    int close = JavaSourceText.skipJavaTrivia(source, afterRepl);
+                                    if (close < len && source.charAt(close) == ')') {
+                                        String replaced = out.toString().replace(target.toString(), repl.toString());
+                                        out.setLength(0);
+                                        out.append(replaced);
+                                        cursor = close + 1;
+                                        continue;
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -642,49 +546,95 @@ final class SourceRules {
     }
 
     private static int readFoldedAtom(String source, int start, StringBuilder out) {
-        if (start < source.length() && source.charAt(start) == '(') {
-            int end = readFoldedStringChain(source, skipCatchTrivia(source, start + 1), out);
+        if (start >= source.length()) {
+            return -1;
+        }
+        char c = source.charAt(start);
+        if (c == '(') {
+            int end = readFoldedStringChain(source, JavaSourceText.skipJavaTrivia(source, start + 1), out);
             if (end <= start + 1) {
                 return -1;
             }
-            int close = skipCatchTrivia(source, end);
+            int close = JavaSourceText.skipJavaTrivia(source, end);
             return close < source.length() && source.charAt(close) == ')' ? close + 1 : -1;
         }
-        StringBuilder part = new StringBuilder();
-        int end = readSingleStringOrCharLiteral(source, start, part);
-        if (end > start) {
-            out.append(source.startsWith("\"\"\"", start) ? part.toString().strip() : part.toString());
-            return end;
+        if ((c == 'S' && source.startsWith("String", start) && JavaSourceText.isWordBoundaryBefore(source, start))
+            || (c == 'j' && source.startsWith("java.lang.String", start) && JavaSourceText.isWordBoundaryBefore(source, start))) {
+            int offset = c == 'S' ? start : start + "java.lang.".length();
+            StringBuilder joined = new StringBuilder();
+            int joinEnd = tryReadStringJoin(source, offset, joined);
+            if (joinEnd > offset) {
+                out.append(joined);
+                return joinEnd;
+            }
+            StringBuilder formatted = new StringBuilder();
+            int fmtEnd = tryReadStringFormat(source, offset, formatted);
+            if (fmtEnd > offset) {
+                out.append(formatted);
+                return fmtEnd;
+            }
+            return -1;
+        }
+        if (c == 'n' && source.startsWith("new", start) && JavaSourceText.isWordBoundaryBefore(source, start)) {
+            StringBuilder bytes = new StringBuilder();
+            int byteEnd = JavaSourceText.tryReadByteArrayString(source, start, bytes);
+            if (byteEnd > start) {
+                out.append(bytes);
+                return byteEnd;
+            }
+            StringBuilder chars = new StringBuilder();
+            int arrayEnd = JavaSourceText.tryReadCharArrayString(source, start, chars);
+            if (arrayEnd > start) {
+                out.append(chars);
+                return arrayEnd;
+            }
+            StringBuilder built = new StringBuilder();
+            int sbEnd = tryReadStringBuilderChain(source, start, built);
+            if (sbEnd > start) {
+                out.append(built);
+                return sbEnd;
+            }
+            return -1;
+        }
+        if (c == '"' || c == '\'') {
+            StringBuilder part = new StringBuilder();
+            int end = readSingleStringOrCharLiteral(source, start, part);
+            if (end > start) {
+                out.append(source.startsWith("\"\"\"", start) ? part.toString().strip() : part.toString());
+                return end;
+            }
         }
         return -1;
     }
 
     private static int tryReadStringFormat(String source, int start, StringBuilder out) {
         int len = source.length();
-        int i = skipCatchTrivia(source, start + "String".length());
+        int i = JavaSourceText.skipJavaTrivia(source, start + "String".length());
         if (i >= len || source.charAt(i) != '.') {
             return -1;
         }
-        i = skipCatchTrivia(source, i + 1);
+        i = JavaSourceText.skipJavaTrivia(source, i + 1);
         if (!source.startsWith("format", i) || (i + 6 < len && Character.isJavaIdentifierPart(source.charAt(i + 6)))) {
             return -1;
         }
-        i = skipCatchTrivia(source, i + 6);
+        i = JavaSourceText.skipJavaTrivia(source, i + 6);
         if (i >= len || source.charAt(i) != '(') {
             return -1;
         }
-        i = skipCatchTrivia(source, i + 1);
+        i = JavaSourceText.skipJavaTrivia(source, i + 1);
         StringBuilder template = new StringBuilder();
         int afterTemplate = readFoldedStringChain(source, i, template);
         if (afterTemplate <= i) {
-            // Skip optional Locale argument
             int comma = i;
             int depth = 0;
             while (comma < len) {
                 char ch = source.charAt(comma);
-                if (ch == '(') depth++;
-                else if (ch == ')') {
-                    if (depth == 0) return -1;
+                if (ch == '(') {
+                    depth++;
+                } else if (ch == ')') {
+                    if (depth == 0) {
+                        return -1;
+                    }
                     depth--;
                 } else if (ch == ',' && depth == 0) {
                     break;
@@ -694,13 +644,13 @@ final class SourceRules {
             if (comma >= len || source.charAt(comma) != ',') {
                 return -1;
             }
-            i = skipCatchTrivia(source, comma + 1);
+            i = JavaSourceText.skipJavaTrivia(source, comma + 1);
             afterTemplate = readFoldedStringChain(source, i, template);
             if (afterTemplate <= i) {
                 return -1;
             }
         }
-        int next = skipCatchTrivia(source, afterTemplate);
+        int next = JavaSourceText.skipJavaTrivia(source, afterTemplate);
         if (next < len && source.charAt(next) == ',') {
             return readSimpleFormatArgs(source, template.toString(), next + 1, out);
         }
@@ -713,7 +663,7 @@ final class SourceRules {
 
     private static int readSimpleFormatArgs(String source, String template, int start, StringBuilder out) {
         int len = source.length();
-        int i = skipCatchTrivia(source, start);
+        int i = JavaSourceText.skipJavaTrivia(source, start);
         List<String> args = new ArrayList<>();
         while (i < len && source.charAt(i) != ')') {
             StringBuilder arg = new StringBuilder();
@@ -722,9 +672,9 @@ final class SourceRules {
                 return -1;
             }
             args.add(arg.toString());
-            i = skipCatchTrivia(source, afterArg);
+            i = JavaSourceText.skipJavaTrivia(source, afterArg);
             if (i < len && source.charAt(i) == ',') {
-                i = skipCatchTrivia(source, i + 1);
+                i = JavaSourceText.skipJavaTrivia(source, i + 1);
             } else {
                 break;
             }
@@ -732,44 +682,29 @@ final class SourceRules {
         if (i >= len || source.charAt(i) != ')') {
             return -1;
         }
-        int argIdx = 0;
-        for (int p = 0; p < template.length(); p++) {
-            char ch = template.charAt(p);
-            if (ch == '%' && p + 1 < template.length() && template.charAt(p + 1) == 's' && argIdx < args.size()) {
-                out.append(args.get(argIdx++));
-                p++;
-            } else if (ch == '%' && p + 1 < template.length() && template.charAt(p + 1) == '%') {
-                out.append('%');
-                p++;
-            } else {
-                out.append(ch);
-            }
-        }
+        out.append(JavaSourceText.applyPrintfFormat(template, args));
         return i + 1;
     }
 
     private static int tryReadStringBuilderChain(String source, int start, StringBuilder out) {
         int len = source.length();
-        int i = skipCatchTrivia(source, start + 3);
-        String type;
-        if (source.startsWith("StringBuilder", i)) {
-            type = "StringBuilder";
-        } else if (source.startsWith("StringBuffer", i)) {
-            type = "StringBuffer";
-        } else {
+        int i = JavaSourceText.skipStringBuilderCtorPrefix(source, start);
+        if (i < 0 || i >= len || source.charAt(i) != '(') {
             return -1;
         }
-        i = skipCatchTrivia(source, i + type.length());
-        if (i >= len || source.charAt(i) != '(') {
-            return -1;
-        }
-        i = skipCatchTrivia(source, i + 1);
+        int openPos = i;
+        i = JavaSourceText.skipJavaTrivia(source, i + 1);
         if (i < len && source.charAt(i) != ')') {
-            int afterInit = readFoldedStringChain(source, i, out);
-            if (afterInit <= i) {
-                return -1;
+            int closeCtor = JavaSourceText.findMatchingCloseParen(source, openPos + 1);
+            if (closeCtor > i && JavaSourceText.isDecimalIntegerLiteral(source, i, closeCtor - 1)) {
+                i = closeCtor - 1;
+            } else {
+                int afterInit = readFoldedStringChain(source, i, out);
+                if (afterInit <= i) {
+                    return -1;
+                }
+                i = JavaSourceText.skipJavaTrivia(source, afterInit);
             }
-            i = skipCatchTrivia(source, afterInit);
         }
         if (i >= len || source.charAt(i) != ')') {
             return -1;
@@ -777,24 +712,24 @@ final class SourceRules {
         int cursor = i + 1;
         boolean sawAppend = false;
         while (cursor < len) {
-            int dot = skipCatchTrivia(source, cursor);
+            int dot = JavaSourceText.skipJavaTrivia(source, cursor);
             if (dot >= len || source.charAt(dot) != '.') {
                 break;
             }
-            int m = skipCatchTrivia(source, dot + 1);
+            int m = JavaSourceText.skipJavaTrivia(source, dot + 1);
             if (!source.startsWith("append", m) || (m + 6 < len && Character.isJavaIdentifierPart(source.charAt(m + 6)))) {
                 break;
             }
-            int open = skipCatchTrivia(source, m + 6);
+            int open = JavaSourceText.skipJavaTrivia(source, m + 6);
             if (open >= len || source.charAt(open) != '(') {
                 break;
             }
             StringBuilder part = new StringBuilder();
-            int afterArg = readFoldedStringChain(source, skipCatchTrivia(source, open + 1), part);
+            int afterArg = readFoldedStringChain(source, JavaSourceText.skipJavaTrivia(source, open + 1), part);
             if (afterArg <= open + 1) {
                 break;
             }
-            int close = skipCatchTrivia(source, afterArg);
+            int close = JavaSourceText.skipJavaTrivia(source, afterArg);
             if (close >= len || source.charAt(close) != ')') {
                 break;
             }
@@ -854,34 +789,34 @@ final class SourceRules {
 
     private static int tryReadStringJoin(String source, int start, StringBuilder out) {
         int len = source.length();
-        int i = skipCatchTrivia(source, start + "String".length());
+        int i = JavaSourceText.skipJavaTrivia(source, start + "String".length());
         if (i >= len || source.charAt(i) != '.') {
             return -1;
         }
-        i = skipCatchTrivia(source, i + 1);
+        i = JavaSourceText.skipJavaTrivia(source, i + 1);
         if (!source.startsWith("join", i) || (i + 4 < len && Character.isJavaIdentifierPart(source.charAt(i + 4)))) {
             return -1;
         }
-        i = skipCatchTrivia(source, i + 4);
+        i = JavaSourceText.skipJavaTrivia(source, i + 4);
         if (i >= len || source.charAt(i) != '(') {
             return -1;
         }
-        i = skipCatchTrivia(source, i + 1);
+        i = JavaSourceText.skipJavaTrivia(source, i + 1);
         StringBuilder delimiter = new StringBuilder();
         int afterDelim = readFoldedStringChain(source, i, delimiter);
         if (afterDelim <= i) {
             return -1;
         }
-        i = skipCatchTrivia(source, afterDelim);
+        i = JavaSourceText.skipJavaTrivia(source, afterDelim);
         if (i >= len || source.charAt(i) != ',') {
             return -1;
         }
-        i = skipCatchTrivia(source, i + 1);
+        i = JavaSourceText.skipJavaTrivia(source, i + 1);
         int innerClose = -1;
-        int wrapperEnd = trySkipJoinWrapper(source, i);
+        int wrapperEnd = JavaSourceText.trySkipJoinWrapper(source, i);
         if (wrapperEnd > i) {
             innerClose = source.charAt(wrapperEnd - 1) == '{' ? '}' : ')';
-            i = skipCatchTrivia(source, wrapperEnd);
+            i = JavaSourceText.skipJavaTrivia(source, wrapperEnd);
         }
         List<String> parts = new ArrayList<>();
         while (i < len && source.charAt(i) != ')' && source.charAt(i) != '}') {
@@ -891,9 +826,9 @@ final class SourceRules {
                 return -1;
             }
             parts.add(part.toString());
-            i = skipCatchTrivia(source, afterPart);
+            i = JavaSourceText.skipJavaTrivia(source, afterPart);
             if (i < len && source.charAt(i) == ',') {
-                i = skipCatchTrivia(source, i + 1);
+                i = JavaSourceText.skipJavaTrivia(source, i + 1);
             } else {
                 break;
             }
@@ -902,105 +837,12 @@ final class SourceRules {
             if (i >= len || source.charAt(i) != innerClose) {
                 return -1;
             }
-            i = skipCatchTrivia(source, i + 1);
+            i = JavaSourceText.skipJavaTrivia(source, i + 1);
         }
         if (i >= len || source.charAt(i) != ')' || parts.isEmpty()) {
             return -1;
         }
         out.append(String.join(delimiter.toString(), parts));
-        return i + 1;
-    }
-
-    private static int trySkipJoinWrapper(String source, int start) {
-        int i = start;
-        if (source.startsWith("java.util.", i)) {
-            i += "java.util.".length();
-        }
-        if (source.startsWith("List", i) || source.startsWith("Set", i)) {
-            int typeLen = source.startsWith("List", i) ? 4 : 3;
-            int dot = skipCatchTrivia(source, i + typeLen);
-            if (dot < source.length() && source.charAt(dot) == '.') {
-                int m = skipCatchTrivia(source, dot + 1);
-                if (source.startsWith("of", m)) {
-                    int open = skipCatchTrivia(source, m + 2);
-                    if (open < source.length() && source.charAt(open) == '(') {
-                        return open + 1;
-                    }
-                }
-            }
-        }
-        if (source.startsWith("Arrays", i)) {
-            int dot = skipCatchTrivia(source, i + 6);
-            if (dot < source.length() && source.charAt(dot) == '.') {
-                int m = skipCatchTrivia(source, dot + 1);
-                if (source.startsWith("asList", m)) {
-                    int open = skipCatchTrivia(source, m + 6);
-                    if (open < source.length() && source.charAt(open) == '(') {
-                        return open + 1;
-                    }
-                }
-            }
-        }
-        if (source.startsWith("new", start)) {
-            int p = skipCatchTrivia(source, start + 3);
-            if (source.startsWith("java.lang.", p)) {
-                p += "java.lang.".length();
-            }
-            if (source.startsWith("String", p)) {
-                p = skipCatchTrivia(source, p + 6);
-                if (p < source.length() && source.charAt(p) == '[') {
-                    p = skipCatchTrivia(source, p + 1);
-                    if (p < source.length() && source.charAt(p) == ']') {
-                        p = skipCatchTrivia(source, p + 1);
-                        if (p < source.length() && source.charAt(p) == '{') {
-                            return p + 1;
-                        }
-                    }
-                }
-            }
-        }
-        return -1;
-    }
-
-    private static int tryReadCharArrayLiteral(String source, int start, StringBuilder out) {
-        int len = source.length();
-        int i = skipCatchTrivia(source, start + 3);
-        if (!source.startsWith("char", i) || (i + 4 < len && Character.isJavaIdentifierPart(source.charAt(i + 4)))) {
-            return -1;
-        }
-        i = skipCatchTrivia(source, i + 4);
-        if (i >= len || source.charAt(i) != '[') {
-            return -1;
-        }
-        i = skipCatchTrivia(source, i + 1);
-        if (i >= len || source.charAt(i) != ']') {
-            return -1;
-        }
-        i = skipCatchTrivia(source, i + 1);
-        if (i >= len || source.charAt(i) != '{') {
-            return -1;
-        }
-        i = skipCatchTrivia(source, i + 1);
-        while (i < len && source.charAt(i) != '}') {
-            if (source.charAt(i) != '\'') {
-                return -1;
-            }
-            StringBuilder ch = new StringBuilder();
-            int afterCh = readSingleStringOrCharLiteral(source, i, ch);
-            if (afterCh <= i || ch.length() != 1) {
-                return -1;
-            }
-            out.append(ch);
-            i = skipCatchTrivia(source, afterCh);
-            if (i < len && source.charAt(i) == ',') {
-                i = skipCatchTrivia(source, i + 1);
-            } else {
-                break;
-            }
-        }
-        if (i >= len || source.charAt(i) != '}' || out.isEmpty()) {
-            return -1;
-        }
         return i + 1;
     }
 
@@ -1017,19 +859,23 @@ final class SourceRules {
         }
         List<Violation> violations = new ArrayList<>();
         String codeOnly = stripCommentsTrim(text);
+        String foldedCode = foldJavaStringExpressions(JavaSourceText.translateJavaUnicodeEscapes(codeOnly));
         if (hasOsSniffing(codeOnly)) {
             violations.add(new Violation(RuleIds.OS, buildFile, "uses OS name/platform sniffing instead of capability detection (Principles 1.1)"));
         }
-        if (codeOnly.toLowerCase(Locale.ROOT).contains("lombok")) {
+        if (foldedCode.toLowerCase(Locale.ROOT).contains("lombok")) {
             violations.add(new Violation(RuleIds.LOMBOK, buildFile, "mentions lombok (Principles 8.2)"));
         }
         for (String flag : Set.of("add-opens", "add-exports", "enable-preview")) {
-            if (codeOnly.contains(flag)) {
+            if (foldedCode.contains(flag)) {
                 violations.add(new Violation(RuleIds.REFLECT, buildFile, "uses " + flag + " (Principles 8.1, 8.2)"));
             }
         }
-        if (BUILD_PROCESS_PATTERN.matcher(codeOnly).find()) {
+        if (BUILD_PROCESS_PATTERN.matcher(foldedCode).find()) {
             violations.add(new Violation(RuleIds.PROCESS, buildFile, "spawns a local process directly from a build script (Principles 1.1)"));
+        }
+        if (DYNAMIC_EXEC_PATTERN.matcher(foldedCode).find()) {
+            violations.add(new Violation(RuleIds.DYNAMIC_EXEC, buildFile, "uses dynamic script or expression evaluation in a build script (Principles 6)"));
         }
         if (module != null && table.mayUse().containsKey(module)) {
             boolean[] masked = buildNonCodeMask(text);
@@ -1046,17 +892,29 @@ final class SourceRules {
             if (openEnd <= text.length() && masked[matcher.start()]) {
                 continue;
             }
-            int closeAfter = findMatchingCloseParen(text, openEnd);
+            int closeAfter = JavaSourceText.findMatchingCloseParen(text, openEnd);
             int argEnd = closeAfter < 0 ? text.length() : closeAfter - 1;
             String argsBody = text.substring(openEnd, argEnd);
             String trimmedArgs = stripCommentsTrim(argsBody);
-            Matcher mapPathMatcher = MAP_OF_PATH_PREFIX.matcher(trimmedArgs);
-            if (mapPathMatcher.lookingAt() && trimmedArgs.endsWith(")")) {
-                String resolved = resolveProjectArgPath(trimmedArgs.substring(mapPathMatcher.end(), trimmedArgs.length() - 1));
-                if (resolved != null && !table.mayUse().get(module).contains(resolved)) {
-                    violations.add(new Violation(RuleIds.DIR, buildFile, "opermand-" + module + " depends on opermand-" + resolved + " (Principles 3.2)"));
+            if (trimmedArgs.startsWith("mapOf") && trimmedArgs.endsWith(")")) {
+                int openMap = trimmedArgs.indexOf('(');
+                if (openMap > 0) {
+                    String mapEntries = trimmedArgs.substring(openMap + 1, trimmedArgs.length() - 1);
+                    for (String entry : splitTopLevelArgs(mapEntries)) {
+                        String trimmedEntry = stripCommentsTrim(entry);
+                        int toIdx = findKotlinToSeparator(trimmedEntry);
+                        if (toIdx > 0) {
+                            String key = stripCommentsTrim(trimmedEntry.substring(0, toIdx));
+                            if ("\"path\"".equals(key) || "'path'".equals(key)) {
+                                String resolved = resolveProjectArgPath(trimmedEntry.substring(toIdx + 2));
+                                if (resolved != null && !table.mayUse().get(module).contains(resolved)) {
+                                    violations.add(new Violation(RuleIds.DIR, buildFile, "opermand-" + module + " depends on opermand-" + resolved + " (Principles 3.2)"));
+                                }
+                            }
+                        }
+                    }
+                    continue;
                 }
-                continue;
             }
             List<String> args = splitTopLevelArgs(argsBody);
             for (int idx = 0; idx < args.size(); idx++) {
@@ -1074,6 +932,24 @@ final class SourceRules {
         }
     }
 
+    private static int findKotlinToSeparator(String entry) {
+        int len = entry.length();
+        for (int i = 0; i < len; ) {
+            char c = entry.charAt(i);
+            if (c == '"' || c == '\'') {
+                i = JavaSourceText.skipJavaLiteral(entry, i);
+                continue;
+            }
+            if (c == 't' && entry.startsWith("to", i)
+                && (i == 0 || Character.isWhitespace(entry.charAt(i - 1)))
+                && i + 2 < len && Character.isWhitespace(entry.charAt(i + 2))) {
+                return i;
+            }
+            i++;
+        }
+        return -1;
+    }
+
     private static String resolveProjectArgPath(String rawArg) {
         String arg = rawArg.trim();
         Matcher argMatcher = PROJECT_ARG_PATH.matcher(arg);
@@ -1088,7 +964,7 @@ final class SourceRules {
         }
         StringBuilder folded = new StringBuilder();
         int end = readFoldedStringChain(arg, 0, folded);
-        if (end > 0 && skipCatchTrivia(arg, end) == arg.length()) {
+        if (end > 0 && JavaSourceText.skipJavaTrivia(arg, end) == arg.length()) {
             String value = folded.toString();
             if (value.startsWith(":opermand-")) {
                 return value.substring(":opermand-".length());
@@ -1104,11 +980,11 @@ final class SourceRules {
         while (i < len) {
             char c = text.charAt(i);
             if (c == '/' && i + 1 < len && (text.charAt(i + 1) == '/' || text.charAt(i + 1) == '*')) {
-                int end = skipComment(text, i);
+                int end = JavaSourceText.skipComment(text, i);
                 java.util.Arrays.fill(mask, i, Math.min(end, len), true);
                 i = end;
             } else if (c == '"' || c == '\'') {
-                int end = skipJavaLiteral(text, i);
+                int end = JavaSourceText.skipJavaLiteral(text, i);
                 java.util.Arrays.fill(mask, i, Math.min(end, len), true);
                 i = end;
             } else {
@@ -1126,11 +1002,11 @@ final class SourceRules {
         for (int i = 0; i < len; ) {
             char c = argsBody.charAt(i);
             if (c == '/' && i + 1 < len && (argsBody.charAt(i + 1) == '/' || argsBody.charAt(i + 1) == '*')) {
-                i = skipComment(argsBody, i);
+                i = JavaSourceText.skipComment(argsBody, i);
                 continue;
             }
             if (c == '"' || c == '\'') {
-                i = skipJavaLiteral(argsBody, i);
+                i = JavaSourceText.skipJavaLiteral(argsBody, i);
                 continue;
             }
             if (c == '(') {
@@ -1153,10 +1029,10 @@ final class SourceRules {
         for (int i = 0; i < len; ) {
             char c = text.charAt(i);
             if (c == '/' && i + 1 < len && (text.charAt(i + 1) == '/' || text.charAt(i + 1) == '*')) {
-                i = skipComment(text, i);
+                i = JavaSourceText.skipComment(text, i);
                 out.append(' ');
             } else if (c == '"' || c == '\'') {
-                int end = skipJavaLiteral(text, i);
+                int end = JavaSourceText.skipJavaLiteral(text, i);
                 out.append(text, i, end);
                 i = end;
             } else {

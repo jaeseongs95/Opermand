@@ -294,6 +294,21 @@ class ArchitectureRulesTest {
     void a_process_onlyListedClassesStartProcesses() {
         check(PortalRules.process(PortalRules.PROCESS_ALLOWED));
         checkNonMain(PortalRules.process(PortalRules.NON_MAIN_PROCESS_ALLOWED));
+        assertThat(buildFileViolations(RuleIds.PROCESS)).isEmpty();
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-INT-1187")
+    @Test
+    @DisplayName("A-DYNAMIC-EXEC: no main, non-main, or build file uses dynamic script or expression evaluation")
+    void a_dynamicExec_noDynamicCodeEvaluation() {
+        assertThat(sourceViolations(RuleIds.DYNAMIC_EXEC)).isEmpty();
+        assertThat(buildFileViolations(RuleIds.DYNAMIC_EXEC)).isEmpty();
+        ArchRule noScriptBytecode = com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses()
+            .should().dependOnClassesThat().resideInAPackage("javax.script..")
+            .allowEmptyShould(true)
+            .as(RuleIds.DYNAMIC_EXEC + ": no class depends on javax.script");
+        check(List.of(noScriptBytecode));
+        checkNonMain(List.of(noScriptBytecode));
     }
 
     @VeridgerCase("SSH_PORTAL-TC-INT-0325")
@@ -319,6 +334,7 @@ class ArchitectureRulesTest {
     @Test
     void a_lombok_noLombok() {
         check(PortalRules.lombok());
+        checkNonMain(PortalRules.lombok());
         assertThat(sourceViolations(RuleIds.LOMBOK)).isEmpty();
         assertThat(buildFileViolations(RuleIds.LOMBOK)).isEmpty();
     }
@@ -327,6 +343,7 @@ class ArchitectureRulesTest {
     @Test
     void a_reflect_noSetAccessibleAddOpensOrPreview() {
         check(PortalRules.reflect());
+        checkNonMain(PortalRules.reflect());
         assertThat(buildFileViolations(RuleIds.REFLECT)).isEmpty();
     }
 

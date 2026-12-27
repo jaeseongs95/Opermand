@@ -1009,6 +1009,194 @@ class RuleFixturesTest {
             .isTrue();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1188")
+    @Test
+    @DisplayName("PortalRules catches WebMvcConfigurationSupport inheritance/@Import and respects @Repository on plain store interfaces")
+    void portalRulesWebMvcInheritanceAndRepositoryStoreInterface(@org.junit.jupiter.api.io.TempDir Path tempDir) throws Exception {
+        String serverPkg = PRODUCT_TABLE.packageOf("server");
+        String storePkg = PRODUCT_TABLE.packageOf("store");
+        String badStoreFqcn = storePkg + ".SyntheticWebSupportLeakStore";
+        String directChildFqcn = serverPkg + ".DirectWebMvcSupportCfg";
+        String subSupportFqcn = serverPkg + ".SubWebMvcSupport";
+        String importingChildFqcn = serverPkg + ".ImportingWebMvcSupportCfg";
+        Path badStore = tempDir.resolve("SyntheticWebSupportLeakStore.class");
+        Path directChild = tempDir.resolve("DirectWebMvcSupportCfg.class");
+        Path subSupport = tempDir.resolve("SubWebMvcSupport.class");
+        Path importingChild = tempDir.resolve("ImportingWebMvcSupportCfg.class");
+        Files.write(badStore, java.lang.classfile.ClassFile.of().build(
+            java.lang.constant.ClassDesc.of(badStoreFqcn), cb -> cb.withFlags(java.lang.classfile.ClassFile.ACC_PUBLIC)));
+        Files.write(directChild, java.lang.classfile.ClassFile.of().build(
+            java.lang.constant.ClassDesc.of(directChildFqcn),
+            cb -> cb.withFlags(java.lang.classfile.ClassFile.ACC_PUBLIC)
+                .withSuperclass(java.lang.constant.ClassDesc.of("org.springframework.web.servlet.config.annotation.WebMvcConfigurationSupport"))
+                .withField("leak", java.lang.constant.ClassDesc.of(badStoreFqcn), java.lang.classfile.ClassFile.ACC_PRIVATE)));
+        Files.write(subSupport, java.lang.classfile.ClassFile.of().build(
+            java.lang.constant.ClassDesc.of(subSupportFqcn),
+            cb -> cb.withFlags(java.lang.classfile.ClassFile.ACC_PUBLIC)
+                .withSuperclass(java.lang.constant.ClassDesc.of("org.springframework.web.servlet.config.annotation.WebMvcConfigurationSupport"))));
+        Files.write(importingChild, java.lang.classfile.ClassFile.of().build(
+            java.lang.constant.ClassDesc.of(importingChildFqcn),
+            cb -> cb.withFlags(java.lang.classfile.ClassFile.ACC_PUBLIC)
+                .with(java.lang.classfile.attribute.RuntimeVisibleAnnotationsAttribute.of(
+                    java.lang.classfile.Annotation.of(
+                        java.lang.constant.ClassDesc.of("org.springframework.context.annotation.Import"),
+                        java.lang.classfile.AnnotationElement.of("value",
+                            java.lang.classfile.AnnotationValue.ofArray(
+                                java.lang.classfile.AnnotationValue.ofClass(java.lang.constant.ClassDesc.of(subSupportFqcn)))))))
+                .withField("leak", java.lang.constant.ClassDesc.of(badStoreFqcn), java.lang.classfile.ClassFile.ACC_PRIVATE)));
+
+        JavaClasses directClasses = new ClassFileImporter().importPaths(badStore, directChild);
+        assertThat(PortalRules.noStoreInWebChildContexts(PRODUCT_TABLE).stream()
+            .anyMatch(rule -> rule.allowEmptyShould(true).evaluate(directClasses).hasViolation())).isTrue();
+
+        JavaClasses importClasses = new ClassFileImporter().importPaths(badStore, subSupport, importingChild);
+        assertThat(PortalRules.noStoreInWebChildContexts(PRODUCT_TABLE).stream()
+            .anyMatch(rule -> rule.allowEmptyShould(true).evaluate(importClasses).hasViolation())).isTrue();
+
+        String repoIfaceFqcn = storePkg + ".PlainRepoInterface";
+        Path repoIface = tempDir.resolve("PlainRepoInterface.class");
+        Files.write(repoIface, java.lang.classfile.ClassFile.of().build(
+            java.lang.constant.ClassDesc.of(repoIfaceFqcn),
+            cb -> cb.withFlags(java.lang.classfile.ClassFile.ACC_PUBLIC | java.lang.classfile.ClassFile.ACC_INTERFACE | java.lang.classfile.ClassFile.ACC_ABSTRACT)
+                .with(java.lang.classfile.attribute.RuntimeVisibleAnnotationsAttribute.of(
+                    java.lang.classfile.Annotation.of(java.lang.constant.ClassDesc.of("org.springframework.stereotype.Repository"))))));
+        JavaClasses repoClasses = new ClassFileImporter().importPaths(repoIface);
+        assertThat(PortalRules.explicitWiring(PRODUCT_TABLE).stream()
+            .anyMatch(rule -> rule.allowEmptyShould(true).evaluate(repoClasses).hasViolation())).isFalse();
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-INT-1189")
+    @Test
+    @DisplayName("AuditRecordSqlScanner catches dynamic SQL EXECUTE, quoted funcs, PL/pgSQL variants, and Java compound assembly evasions")
+    void auditRecordSqlScannerCatchesSqlAndJavaEvasions() {
+        List<String> badSql = List.of(
+            "DO $$ BEGIN EXECUTE \"format\"('DELETE FROM %I', 'audit_record'); END $$;",
+            "DO $$ BEGIN EXECUTE \"pg_catalog\".\"format\"('DELETE FROM %I', 'audit_record'); END $$;",
+            "DO $$ BEGIN EXECUTE \"concat\"('DELETE FROM ', 'audit_record'); END $$;",
+            "DO 'BEGIN DEL'\n'ETE FROM audit_record; END';",
+            "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS 'BEGIN DEL'\n'ETE FROM audit_record; END';",
+            "DO $$ BEGIN EXECUTE translate('DXLXTX FROM audit_record', 'X', 'E'); END $$;",
+            "DO $$ BEGIN EXECUTE btrim('  DELETE FROM audit_record  '); END $$;",
+            "DO $$ BEGIN EXECUTE left('DELETE FROM audit_record --', 24); END $$;",
+            "DO $$ BEGIN EXECUTE coalesce(NULL, 'DELETE FROM audit_record'); END $$;",
+            "DO $$ BEGIN EXECUTE convert_from(decode('44454c455445', 'hex'), 'UTF8'); END $$;",
+            "DO $$ BEGIN EXECUTE CASE WHEN true THEN 'DELETE FROM audit_record' ELSE '' END; END $$;",
+            "DO $$ DECLARE q text; BEGIN <<lbl>> q := 'DELETE FROM audit_record'; EXECUTE q; END $$;",
+            "DO $$ DECLARE q text; BEGIN IF false THEN q := 'SELECT 1'; ELSEIF true THEN q := 'DELETE FROM audit_record'; END IF; EXECUTE q; END $$;",
+            "DO $$ DECLARE q text; BEGIN SELECT 'DELETE FROM audit_record' INTO q; EXECUTE q; END $$;",
+            "DO $$ BEGIN EXECUTE chr(68::int) || 'ELETE FROM audit_record'; END $$;",
+            "DO $$ BEGIN EXECUTE substr('xxDELETE FROM audit_record', (3)); END $$;"
+        );
+        for (String sql : badSql) {
+            assertThat(AuditRecordSqlScanner.hasAuditRecordMutation(sql)).as("SQL evasion: %s", sql).isTrue();
+        }
+        assertThat(AuditRecordSqlScanner.hasAuditRecordMutation("SELECT id FROM audit_record WHERE id = 1;")).isFalse();
+        assertThat(AuditRecordSqlScanner.hasAuditRecordMutation("EXECUTE prepared_safe_plan;")).isFalse();
+
+        List<String> badJava = List.of(
+            "class X { String s = new StringBuilder(\"DELETE \").append(\"FROM \").toString() + \"audit_record\"; }",
+            "class X { String s = new StringBuilder(64).append(\"DELETE FROM \").append(\"audit_record\").toString(); }",
+            "class X { String s = new java.lang.StringBuilder(\"DELETE FROM \").append(\"audit_record\").toString(); }",
+            "class X { void f() { StringBuilder sb = new StringBuilder(); sb.append(\"DELETE FROM \"); sb.append(\"audit_record\"); } }",
+            "class X { static final String T = \"audit_record\"; String s = \"DELETE FROM \" + T; }",
+            "class X { String s = \"%s\".formatted(\"DELETE FROM %s\".formatted(\"audit_record\")); }",
+            "class X { String s = String.format(new Locale(\"en\"), \"DELETE FROM %s\", \"audit_record\"); }",
+            "class X { String s = MessageFormat.format(\"DELETE FROM {0}\", new Object[]{\"audit_record\"}); }",
+            "class X { String s = (flag ? \"DELETE FROM \" : \"SELECT * FROM \") + \"audit_record\"; }",
+            "class X { String s = \"DELETE \" + (flag ? \"FROM \" : \"ONLY \") + \"audit_record\"; }",
+            "class X { String s = new StringJoiner(\" \").add(\"DELETE\").add(\"FROM\").add(\"audit_record\").toString(); }",
+            "class X { String s = new String(new char[]{'D','E','L','E','T','E',' ','F','R','O','M',' ','a','u','d','i','t','_','r','e','c','o','r','d'}); }",
+            "class X { String s = \"  DELETE FROM  \".trim() + \" audit_record\"; }",
+            "class X { String s = \"REMOVE FROM audit_record\".replace(\"REMOVE\", \"DELETE\"); }"
+        );
+        for (String java : badJava) {
+            assertThat(AuditRecordSqlScanner.hasAuditRecordMutationInJava(java)).as("Java evasion: %s", java).isTrue();
+        }
+        assertThat(AuditRecordSqlScanner.hasAuditRecordMutationInJava(
+            "class Ok { String q = \"SELECT count(*) FROM audit_record\"; }"
+        )).isFalse();
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-INT-1190")
+    @Test
+    @DisplayName("SourceRules catches catch/OS/build evasions and RuleFixturesTest covers A-WEB and A-TIME red fixtures")
+    void sourceRulesCatchesAllEvasionsAndWebTimeFixtures(@org.junit.jupiter.api.io.TempDir Path tempDir) throws Exception {
+        SourceRules sources = new SourceRules(PRODUCT_TABLE);
+        Path main = tempDir.resolve("opermand-z/src/main/java/p");
+        Files.createDirectories(main);
+        String[] catchSamples = {
+            "CastArr.java", "package p; class CastArr { byte[] f() { try { Thread.yield(); } catch (Exception e) { return (byte[]) null; } return new byte[0]; } }",
+            "CastGen.java", "package p; import java.util.*; class CastGen { List<String> f() { try { Thread.yield(); } catch (Exception e) { return (List<String>) null; } return List.of(); } }",
+            "CastBool.java", "package p; class CastBool { Boolean f() { try { Thread.yield(); } catch (Exception e) { return (Boolean) false; } return true; } }",
+            "CastInt.java", "package p; class CastInt { int f() { try { Thread.yield(); } catch (Exception e) { return (int) 0; } return 1; } }",
+            "RetLong.java", "package p; class RetLong { long f() { try { Thread.yield(); } catch (Exception e) { return 0L; } return 1L; } }",
+            "RetSet.java", "package p; import java.util.*; class RetSet { Set<String> f() { try { Thread.yield(); } catch (Exception e) { return Set.of(); } return Set.of(\"a\"); } }",
+            "RetBreak.java", "package p; class RetBreak { void f() { for (;;) { try { Thread.yield(); } catch (Exception e) { break; } } } }"
+        };
+        for (int i = 0; i < catchSamples.length; i += 2) {
+            Files.writeString(main.resolve(catchSamples[i]), catchSamples[i + 1]);
+        }
+        String[] osSamples = {
+            "OsFmtPos.java", "package p; class OsFmtPos { String s = String.format(\"%1$s.%2$s\", \"os\", \"name\"); }",
+            "OsFmtdPos.java", "package p; class OsFmtdPos { String s = \"%1$s.%2$s\".formatted(\"os\", \"name\"); }",
+            "OsSbCap.java", "package p; class OsSbCap { String s = new StringBuilder(16).append(\"os.\").append(\"name\").toString(); }",
+            "OsPlusJoin.java", "package p; class OsPlusJoin { String s = \"os.\" + String.join(\"\", \"na\", \"me\"); }",
+            "OsTrim.java", "package p; class OsTrim { String s = \" os.name \".trim(); }",
+            "OsBytes.java", "package p; class OsBytes { String s = new String(new byte[]{111, 115, 46, 110, 97, 109, 101}); }"
+        };
+        for (int i = 0; i < osSamples.length; i += 2) {
+            Files.writeString(main.resolve(osSamples[i]), osSamples[i + 1]);
+        }
+        List<SourceRules.Violation> found = sources.scanSources(tempDir.resolve("opermand-z"));
+        assertThat(found.stream().filter(v -> v.rule() == RuleIds.SWALLOWED_CATCH)).hasSize(7);
+        assertThat(found.stream().filter(v -> v.rule() == RuleIds.OS)).hasSize(6);
+
+        Path build = tempDir.resolve("build.gradle.kts");
+        Files.writeString(build, """
+            dependencies {
+              implementation(project(mapOf("path" to ":opermand-store", "configuration" to "testFixtures")))
+              implementation(project(mapOf("configuration" to "default", "path" to ":opermand-ssh")))
+            }
+            tasks { jvmArgs("--add-" + "opens=java.base/java.lang=ALL-UNNAMED") }
+            val engine = ScriptEngineManager()
+            """);
+        assertThat(sources.scanBuildFile(build, "domain")).extracting(SourceRules.Violation::rule)
+            .containsExactlyInAnyOrder(RuleIds.DIR, RuleIds.DIR, RuleIds.REFLECT, RuleIds.DYNAMIC_EXEC);
+
+        // Synthetic bytecode fixtures for A-WEB (List<Map>, ResponseEntity<Map>, JsonNode) and A-TIME (currentTimeMillis, systemDefaultZone, TimeZone.getDefault)
+        Path listMap = tempDir.resolve("ListMapCtrl.class");
+        Path timeCls = tempDir.resolve("ClockLeak.class");
+        Files.write(listMap, java.lang.classfile.ClassFile.of().build(
+            java.lang.constant.ClassDesc.of(PRODUCT_TABLE.packageOf("web") + ".ListMapCtrl"),
+            cb -> cb.withFlags(java.lang.classfile.ClassFile.ACC_PUBLIC)
+                .with(java.lang.classfile.attribute.RuntimeVisibleAnnotationsAttribute.of(
+                    java.lang.classfile.Annotation.of(java.lang.constant.ClassDesc.of("org.springframework.web.bind.annotation.RestController"))))
+                .withMethod("bad",
+                    java.lang.constant.MethodTypeDesc.of(java.lang.constant.ClassDesc.of("tools.jackson.databind.JsonNode")),
+                    java.lang.classfile.ClassFile.ACC_PUBLIC,
+                    mb -> mb
+                        .with(java.lang.classfile.attribute.RuntimeVisibleAnnotationsAttribute.of(
+                            java.lang.classfile.Annotation.of(java.lang.constant.ClassDesc.of("org.springframework.web.bind.annotation.RequestMapping"))))
+                        .withCode(code -> code.aconst_null().areturn()))));
+        Files.write(timeCls, java.lang.classfile.ClassFile.of().build(
+            java.lang.constant.ClassDesc.of(PRODUCT_TABLE.packageOf("app") + ".ClockLeak"),
+            cb -> cb.withFlags(java.lang.classfile.ClassFile.ACC_PUBLIC)
+                .withMethodBody("millis",
+                    java.lang.constant.MethodTypeDesc.of(java.lang.constant.ConstantDescs.CD_long),
+                    java.lang.classfile.ClassFile.ACC_PUBLIC,
+                    code -> code.invokestatic(
+                        java.lang.constant.ClassDesc.of("java.lang.System"),
+                        "currentTimeMillis",
+                        java.lang.constant.MethodTypeDesc.of(java.lang.constant.ConstantDescs.CD_long))
+                        .lreturn())));
+        JavaClasses webClasses = new ClassFileImporter().importPaths(listMap);
+        assertThat(PortalRules.web().stream()
+            .anyMatch(rule -> rule.allowEmptyShould(true).evaluate(webClasses).hasViolation())).isTrue();
+        JavaClasses timeClasses = new ClassFileImporter().importPaths(timeCls);
+        assertThat(PortalRules.time().stream()
+            .anyMatch(rule -> rule.allowEmptyShould(true).evaluate(timeClasses).hasViolation())).isTrue();
+    }
+
     private void assertFlags(List<ArchRule> rules, String... expected) {
         assertThat(flagged(rules)).contains(expected);
     }

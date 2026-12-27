@@ -623,3 +623,20 @@ test('assertPublicReleaseHygiene blocks extended private host, identifier, Sonar
     });
     assert.equal(parsed.date, '2026-12-26');
 }));
+
+test('assertPublicReleaseHygiene blocks 2-label private domains and TC-E2E/P/TR identifiers while sparing benign text', veridgerCase('SSH_PORTAL-TC-SEC-1024', () => {
+    for (const sample of [
+        'https://' + 'nex' + 'us.' + 'internal/repository/maven-public/',
+        'https://' + 'son' + 'ar.' + 'lan/dashboard',
+        'https://' + 'id' + 'ea.' + 'local/stream',
+        'https://' + 'led' + 'ger.' + 'internal/mcp',
+        'https://' + 'led' + 'ger-mcp.' + 'internal/mcp',
+        'https://' + 'son' + 'ar.' + 'local/api',
+        'T' + 'C-' + 'E2E-0001',
+        'P' + '-0015',
+        'TR' + '-0025'
+    ]) {
+        assert.throws(() => assertPublicReleaseHygiene(sample, 'test'), /Public release hygiene violation/, sample);
+    }
+    assert.doesNotThrow(() => assertPublicReleaseHygiene('Opermand v4.5.4 published at https://github.com/jaeseongs95/Opermand', 'benign'));
+}));

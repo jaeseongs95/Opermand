@@ -63,8 +63,7 @@ final class PortalRules {
 
     /** Non-main test classes allowed to reference {@code FileSystem.getSeparator()} or {@code File.pathSeparator} in test doubles/assertions. */
     static final Set<String> NON_MAIN_OS_ALLOWED = Set.of(
-        "io.github.jaeseongs95.opermand.app.storage.PosixPrivateStorageTest",
-        "io.github.jaeseongs95.opermand.client.watch.CompletionWakerTest"
+        "io.github.jaeseongs95.opermand.app.storage.PosixPrivateStorageTest"
     );
 
     /** Non-main test and fixture classes allowed to launch helper OS processes (e.g., symlink/junction setup, CLI/Playwright/PowerShell verification). */
@@ -984,6 +983,9 @@ final class PortalRules {
                     if (springConfiguration.equals(annName)) {
                         continue;
                     }
+                    if (plainStoreInterface && springRepository.equals(annName)) {
+                        continue;
+                    }
                     if (springComponent.equals(annName) || hasMetaAnnotation(annType, springComponent, new HashSet<>())) {
                         events.add(SimpleConditionEvent.violated(javaClass,
                             javaClass.getName() + " is annotated with @Component directly or via @" + annType.getSimpleName()));
@@ -1177,6 +1179,9 @@ final class PortalRules {
         visited.add(candidate.getName());
         while (!queue.isEmpty()) {
             JavaClass current = queue.poll();
+            if (isServletWebConfigType(current)) {
+                return true;
+            }
             List<JavaClass> explicitImports = collectImportedClasses(current, true);
             List<JavaClass> metaImports = collectImportedClasses(current, false);
             boolean hasAutoConfig = hasAnnotationOrMeta(current, IMPORT_AUTO_CONFIG_ANNOTATION)
@@ -1192,7 +1197,7 @@ final class PortalRules {
                 continue;
             }
             for (JavaClass imported : explicitImports) {
-                if (SERVLET_WEB_AUTO_CONFIGS.contains(imported.getName())) {
+                if (isServletWebConfigType(imported)) {
                     return true;
                 }
                 if (isTraversableConfigClass(imported, projectPackages) && visited.add(imported.getName())) {
@@ -1200,7 +1205,7 @@ final class PortalRules {
                 }
             }
             for (JavaClass imported : metaImports) {
-                if (SERVLET_WEB_AUTO_CONFIGS.contains(imported.getName())) {
+                if (isServletWebConfigType(imported)) {
                     return true;
                 }
                 if (isTraversableConfigClass(imported, projectPackages) && visited.add(imported.getName())) {
@@ -1210,7 +1215,7 @@ final class PortalRules {
             if (explicitImports.isEmpty() || hasAutoConfig || isSelectorOrRegistrar) {
                 for (Dependency dep : current.getDirectDependenciesFromSelf()) {
                     JavaClass target = dep.getTargetClass();
-                    if (SERVLET_WEB_AUTO_CONFIGS.contains(target.getName())) {
+                    if (isServletWebConfigType(target)) {
                         return true;
                     }
                     if (isTraversableConfigClass(target, projectPackages) && visited.add(target.getName())) {
@@ -1220,6 +1225,14 @@ final class PortalRules {
             }
         }
         return false;
+    }
+
+    private static boolean isServletWebConfigType(JavaClass type) {
+        if (SERVLET_WEB_AUTO_CONFIGS.contains(type.getName())) {
+            return true;
+        }
+        return type.isAssignableTo("org.springframework.web.servlet.config.annotation.WebMvcConfigurationSupport")
+            || type.isAssignableTo("org.springframework.web.servlet.config.annotation.DelegatingWebMvcConfiguration");
     }
 
     private static boolean isImportSelectorOrRegistrar(JavaClass type) {

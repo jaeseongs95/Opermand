@@ -37,7 +37,7 @@ class PublicRepositoryHygieneTest {
             + "|\\bR[1-9]\\d*\\b"
     );
     private static final Pattern INTERNAL_LEDGER_OR_AUDIT_TOKEN = Pattern.compile(
-        "\\b(?:SSH_" + "PORTAL(?:-[A-Z]+-\\d+)?|ADR-\\d{4}|VER-\\d{4}|[ISTCDR]-\\d{4}|TC-[A-Z]+-\\d{4})\\b"
+        "\\b(?:SSH_" + "PORTAL(?:-[A-Z]+-\\d+)?|ADR-\\d{4}|VER-\\d{4}|TR-\\d{4}|[ISTCDRP]-\\d{4}|TC-[A-Z][A-Z0-9_]{0,31}-\\d{4,})\\b"
             + "|(?i:(?:^|[^a-z0-9])(?:sec[-_]?\\d{2,4}|S\\d+-NEW-\\d{2}|F-S\\d+-\\d{2}|P\\d+[A-Z]-(?:F|NEW-|P\\d+-)\\d+)(?=$|[^a-z0-9]))"
             + "|(?i:\\bre-" + "audit\\b)"
             + "|(?i:\\baudit\\s+round\\s+R?\\d+\\b)"
@@ -52,8 +52,7 @@ class PublicRepositoryHygieneTest {
         "\\b(?:java|javascript|typescript|python|kotlin|xml|docker|sh|c|cpp|Web|secrets|css|plsql):S\\d{3,4}\\b"
     );
     private static final Pattern PRIVATE_ENVIRONMENT_TOKEN = Pattern.compile(
-        "\\b(?:sonar|nexus|idea|ledger(?:-[a-z0-9]+)?)\\.[a-z0-9.-]+\\.(?:dev|internal|lan|local)\\b"
-            + "|\\b(?:[a-z0-9-]+\\.)*internal\\.lan\\b"
+        "\\b(?:sonar|nexus|idea|ledger(?:-[a-z0-9]+)?)\\.(?:[a-z0-9.-]+\\.)?(?:dev|internal|lan|local)\\b"
             + "|\\b(?:test|prod)_server_" + "mcp\\b"
             + "|\\bd:[/\\\\]+gemini\\b"
             + "|\\b[a-z]:[/\\\\]+users[/\\\\]+(?!operator\\b|user\\b|x\\b|alice\\b|bob\\b|example\\b|admin\\b|your-?user\\b)[a-z0-9._-]{4,}\\b",
@@ -79,6 +78,7 @@ class PublicRepositoryHygieneTest {
     private static final Pattern ISO_DATE_PATTERN = Pattern.compile("\\b20\\d{2}-\\d{2}-\\d{2}\\b");
     private static final Set<String> EXTENSIONLESS_TEXT_FILES = Set.of(
         "Dockerfile",
+        "LICENSE",
         "control",
         "postinst",
         "prerm",
@@ -96,7 +96,7 @@ class PublicRepositoryHygieneTest {
                 .filter(Files::isRegularFile)
                 .filter(p -> {
                     String name = p.getFileName().toString();
-                    return name.endsWith(".md") || name.startsWith(".");
+                    return name.startsWith(".") || isTextFile(p);
                 })
                 .toList();
             for (Path file : rootFiles) {
@@ -436,7 +436,36 @@ class PublicRepositoryHygieneTest {
             || name.endsWith(".yml")
             || name.endsWith(".yaml")
             || name.endsWith(".kts")
-            || name.endsWith(".properties");
+            || name.endsWith(".properties")
+            || name.endsWith(".pw");
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-SEC-1023")
+    @Test
+    @DisplayName("hygiene patterns catch 2-label private domains, TC kinds with digits, P/TR identifiers, and root text files")
+    void hygienePatternsCatchTwoLabelPrivateDomainsAndExtendedIds() {
+        for (String host : List.of(
+            "https://" + "nex" + "us." + "internal/repo",
+            "https://" + "son" + "ar." + "lan/dashboard",
+            "https://" + "led" + "ger-mcp." + "internal/mcp",
+            "https://" + "son" + "ar." + "local/api",
+            "https://" + "id" + "ea." + "local/stream",
+            "https://" + "led" + "ger." + "internal/mcp"
+        )) {
+            assertThat(PRIVATE_ENVIRONMENT_TOKEN.matcher(host).find()).as("private host: %s", host).isTrue();
+        }
+        for (String id : List.of(
+            "T" + "C-" + "E2E-0001",
+            "P" + "-0015",
+            "TR" + "-0025"
+        )) {
+            assertThat(INTERNAL_LEDGER_OR_AUDIT_TOKEN.matcher("see " + id + " details").find()).as("internal id: %s", id).isTrue();
+        }
+        assertThat(PRIVATE_ENVIRONMENT_TOKEN.matcher("https://github.com/jaeseongs95/Opermand").find()).isFalse();
+        assertThat(INTERNAL_LEDGER_OR_AUDIT_TOKEN.matcher("Opermand v4.5.4 public release notes").find()).isFalse();
+        assertThat(isTextFile(Path.of("LICENSE"))).isTrue();
+        assertThat(isTextFile(Path.of("sonar-project.properties"))).isTrue();
+        assertThat(isTextFile(Path.of("postgres.pw"))).isTrue();
     }
 
     private static Path findRepoRoot() {

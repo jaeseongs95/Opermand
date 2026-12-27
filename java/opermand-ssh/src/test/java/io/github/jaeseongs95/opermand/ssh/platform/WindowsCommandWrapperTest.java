@@ -535,7 +535,7 @@ class WindowsCommandWrapperTest {
             String encoded = Base64.getEncoder().encodeToString(harness.getBytes(StandardCharsets.UTF_16LE));
             io.github.jaeseongs95.opermand.ssh.profile.TestFiles.HelperProcessResult res =
                 io.github.jaeseongs95.opermand.ssh.profile.TestFiles.runHelperProcess(
-                    new ProcessBuilder(psExe, "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded),
+                    List.of(psExe, "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded),
                     new byte[0],
                     20
                 );
@@ -545,7 +545,7 @@ class WindowsCommandWrapperTest {
         String emptyEncoded = Base64.getEncoder().encodeToString((noMatchProc + script).getBytes(StandardCharsets.UTF_16LE));
         io.github.jaeseongs95.opermand.ssh.profile.TestFiles.HelperProcessResult emptyRes =
             io.github.jaeseongs95.opermand.ssh.profile.TestFiles.runHelperProcess(
-                new ProcessBuilder(psExe, "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", emptyEncoded),
+                List.of(psExe, "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", emptyEncoded),
                 new byte[0],
                 20
             );
