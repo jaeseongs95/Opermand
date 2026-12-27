@@ -327,6 +327,11 @@ public final class DesktopSessionCoordinator {
         boolean completed = false;
         Throwable openFailure = null;
         try {
+            synchronized (fresh.ioLock) {
+                if (fresh.closed) {
+                    throw terminationFailure(fresh.expired);
+                }
+            }
             leaseSync.verifyOpenLease(lease.sessionId(), lease.epoch());
             ManagedXvncEndpoint endpoint = endpointLifecycle.resolveEndpoint(
                 target, expectedRevision, lease.sessionId(), cancelSource
@@ -381,6 +386,14 @@ public final class DesktopSessionCoordinator {
                 DesktopFailureException expiredEx = new DesktopFailureException(classifier.leaseExpired(), ex);
                 openFailure = expiredEx;
                 throw expiredEx;
+            }
+            if (ex.errorCode() == DesktopErrorCode.DESKTOP_STALE_LEASE && fresh.closed) {
+                DesktopFailureException closedEx = new DesktopFailureException(
+                    classifier.classify(DesktopErrorCode.DESKTOP_CLOSED, false, ExecutionAttempt.NOT_ATTEMPTED, ""),
+                    ex
+                );
+                openFailure = closedEx;
+                throw closedEx;
             }
             openFailure = ex;
             throw ex;
