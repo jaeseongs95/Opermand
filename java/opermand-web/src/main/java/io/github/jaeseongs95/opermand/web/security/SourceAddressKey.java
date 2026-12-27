@@ -71,16 +71,16 @@ public record SourceAddressKey(String value) {
     }
 
     private static String extractRightmostForwardedIp(HttpServletRequest request) {
-        String xff = lastHeaderValue(request, "X-Forwarded-For");
-        if (xff != null) {
-            String candidate = rightmostValidIpFromCsv(xff, false);
+        String forwarded = lastHeaderValue(request, "Forwarded");
+        if (forwarded != null) {
+            String candidate = rightmostValidIpFromCsv(forwarded, true);
             if (candidate != null) {
                 return candidate;
             }
         }
-        String forwarded = lastHeaderValue(request, "Forwarded");
-        if (forwarded != null) {
-            return rightmostValidIpFromCsv(forwarded, true);
+        String xff = lastHeaderValue(request, "X-Forwarded-For");
+        if (xff != null) {
+            return rightmostValidIpFromCsv(xff, false);
         }
         return null;
     }

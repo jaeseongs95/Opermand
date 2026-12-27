@@ -5,6 +5,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import io.modelcontextprotocol.spec.McpSchema.CallToolRequest;
 import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
@@ -27,6 +30,8 @@ import io.github.jaeseongs95.opermand.web.presentation.OperationViewPresenter;
 
 /** MCP tool implementation for {@code observe}. */
 public final class ObserveMcpTool implements McpTool {
+
+    private static final long OBSERVE_WAIT_GRACE_MS = 5_000L;
 
     private final McpEnvelopeFormatter formatter;
     private final OperationViewPresenter presenter;
@@ -97,15 +102,27 @@ public final class ObserveMcpTool implements McpTool {
             }
 
             Observation observation;
+            CancelSource cancel = new CancelSource();
             try {
-                observation = operations.observe(targetOp.id(), Duration.ofMillis(waitMs), new CancelSource(), callerOwner)
+                observation = operations.observe(targetOp.id(), Duration.ofMillis(waitMs), cancel, callerOwner)
                     .toCompletableFuture()
-                    .join();
-            } catch (CompletionException ce) {
-                if (ce.getCause() instanceof RuntimeException re) {
+                    .get(waitMs + OBSERVE_WAIT_GRACE_MS, TimeUnit.MILLISECONDS);
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                throw new RequestRefusedException(RequestErrorCode.REQUEST_REFUSED, ie);
+            } catch (TimeoutException te) {
+                throw new RequestRefusedException(RequestErrorCode.REQUEST_REFUSED, te);
+            } catch (ExecutionException ee) {
+                Throwable cause = ee.getCause();
+                if (cause instanceof RuntimeException re) {
                     throw re;
                 }
-                throw ce;
+                if (cause instanceof Error err) {
+                    throw err;
+                }
+                throw new CompletionException(cause != null ? cause : ee);
+            } finally {
+                cancel.cancel();
             }
             OutputPage page = includeOutput ? presenter.readObserveOutputPage(observation.operation(), cursor, maxBytes) : null;
             return presenter.presentOperation(observation.operation(), observation.waitTimedOut(), page);

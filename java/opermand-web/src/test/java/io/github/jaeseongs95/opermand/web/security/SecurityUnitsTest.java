@@ -583,8 +583,15 @@ class SecurityUnitsTest {
         MockHttpServletRequest badOriginLogin = new MockHttpServletRequest("POST", TokenLoginFilter.LOGIN_PATH);
         badOriginLogin.setServletPath(TokenLoginFilter.LOGIN_PATH);
         org.springframework.mock.web.MockHttpServletResponse badOriginResp = new org.springframework.mock.web.MockHttpServletResponse();
-        filter.doFilter(badOriginLogin, badOriginResp, new org.springframework.mock.web.MockFilterChain());
+        org.springframework.mock.web.MockFilterChain badOriginChain = new org.springframework.mock.web.MockFilterChain();
+        filter.doFilter(badOriginLogin, badOriginResp, badOriginChain);
+        assertThat(badOriginChain.getRequest()).isNull();
         assertThat(badOriginResp.getStatus()).isEqualTo(403);
+        assertThat(badOriginResp.getContentAsString()).isEqualTo(
+            "{\"detail\":null,\"instance\":null,\"properties\":{\"code\":\"ORIGIN_REJECTED\",\"retryable\":false,\"executionAttempted\":false},\"status\":403,\"title\":\"ORIGIN_REJECTED\",\"type\":\"urn:opermand:error:ORIGIN_REJECTED\"}"
+        );
+        assertThat(badOriginResp.getHeader("Cache-Control")).isEqualTo("no-store");
+        assertThat(badOriginResp.getHeader("X-Content-Type-Options")).isEqualTo("nosniff");
 
         // Trigger throttle and hit throttled branch
         for (int i = 0; i < 6; i++) {
@@ -595,9 +602,23 @@ class SecurityUnitsTest {
             badTok.setContentType("application/x-www-form-urlencoded");
             badTok.setParameter("token", "wrong");
             org.springframework.mock.web.MockHttpServletResponse resp = new org.springframework.mock.web.MockHttpServletResponse();
-            filter.doFilter(badTok, resp, new org.springframework.mock.web.MockFilterChain());
+            org.springframework.mock.web.MockFilterChain tokChain = new org.springframework.mock.web.MockFilterChain();
+            filter.doFilter(badTok, resp, tokChain);
+            assertThat(tokChain.getRequest()).isNull();
+            assertThat(resp.getHeader("Cache-Control")).isEqualTo("no-store");
+            assertThat(resp.getHeader("X-Content-Type-Options")).isEqualTo("nosniff");
             if (i >= 4) {
                 assertThat(resp.getStatus()).isEqualTo(429);
+                var throttledNode = tools.jackson.databind.json.JsonMapper.builder().build().readTree(resp.getContentAsString());
+                assertThat(throttledNode.path("status").asInt()).isEqualTo(429);
+                assertThat(throttledNode.path("title").asString()).isEqualTo("LOGIN_THROTTLED");
+                assertThat(throttledNode.path("properties").path("code").asString()).isEqualTo("LOGIN_THROTTLED");
+            } else {
+                assertThat(resp.getStatus()).isEqualTo(401);
+                var unauthNode = tools.jackson.databind.json.JsonMapper.builder().build().readTree(resp.getContentAsString());
+                assertThat(unauthNode.path("status").asInt()).isEqualTo(401);
+                assertThat(unauthNode.path("title").asString()).isEqualTo("UNAUTHENTICATED");
+                assertThat(unauthNode.path("properties").path("code").asString()).isEqualTo("UNAUTHENTICATED");
             }
         }
 
@@ -630,8 +651,16 @@ class SecurityUnitsTest {
                 rawCases[i + 2].getBytes(java.nio.charset.StandardCharsets.UTF_8)
             );
             org.springframework.mock.web.MockHttpServletResponse rejectedResp = new org.springframework.mock.web.MockHttpServletResponse();
-            filter.doFilter(rejected, rejectedResp, new org.springframework.mock.web.MockFilterChain());
+            org.springframework.mock.web.MockFilterChain rejectedChain = new org.springframework.mock.web.MockFilterChain();
+            filter.doFilter(rejected, rejectedResp, rejectedChain);
+            assertThat(rejectedChain.getRequest()).as("case %d", i / 3).isNull();
             assertThat(rejectedResp.getStatus()).as("case %d", i / 3).isEqualTo(401);
+            var rejectedNode = tools.jackson.databind.json.JsonMapper.builder().build().readTree(rejectedResp.getContentAsString());
+            assertThat(rejectedNode.path("status").asInt()).as("case %d", i / 3).isEqualTo(401);
+            assertThat(rejectedNode.path("title").asString()).as("case %d", i / 3).isEqualTo("UNAUTHENTICATED");
+            assertThat(rejectedNode.path("properties").path("code").asString()).as("case %d", i / 3).isEqualTo("UNAUTHENTICATED");
+            assertThat(rejectedResp.getHeader("Cache-Control")).isEqualTo("no-store");
+            assertThat(rejectedResp.getHeader("X-Content-Type-Options")).isEqualTo("nosniff");
         }
         MockHttpServletRequest badUtf8Login = new MockHttpServletRequest("POST", TokenLoginFilter.LOGIN_PATH);
         badUtf8Login.setServletPath(TokenLoginFilter.LOGIN_PATH);
@@ -640,8 +669,16 @@ class SecurityUnitsTest {
         badUtf8Login.setContentType("application/x-www-form-urlencoded");
         badUtf8Login.setContent(new byte[] {'t', 'o', 'k', 'e', 'n', '=', (byte) 0xC3, (byte) 0x28});
         org.springframework.mock.web.MockHttpServletResponse badUtf8Resp = new org.springframework.mock.web.MockHttpServletResponse();
-        filter.doFilter(badUtf8Login, badUtf8Resp, new org.springframework.mock.web.MockFilterChain());
+        org.springframework.mock.web.MockFilterChain badUtf8Chain = new org.springframework.mock.web.MockFilterChain();
+        filter.doFilter(badUtf8Login, badUtf8Resp, badUtf8Chain);
+        assertThat(badUtf8Chain.getRequest()).isNull();
         assertThat(badUtf8Resp.getStatus()).isEqualTo(401);
+        var badUtf8Node = tools.jackson.databind.json.JsonMapper.builder().build().readTree(badUtf8Resp.getContentAsString());
+        assertThat(badUtf8Node.path("status").asInt()).isEqualTo(401);
+        assertThat(badUtf8Node.path("title").asString()).isEqualTo("UNAUTHENTICATED");
+        assertThat(badUtf8Node.path("properties").path("code").asString()).isEqualTo("UNAUTHENTICATED");
+        assertThat(badUtf8Resp.getHeader("Cache-Control")).isEqualTo("no-store");
+        assertThat(badUtf8Resp.getHeader("X-Content-Type-Options")).isEqualTo("nosniff");
 
         // Valid raw form body succeeds with 302
         MockHttpServletRequest rawOkLogin = new MockHttpServletRequest("POST", TokenLoginFilter.LOGIN_PATH);
@@ -854,5 +891,29 @@ class SecurityUnitsTest {
         public Instant instant() {
             return current;
         }
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-SEC-1022")
+    @Test
+    @DisplayName("RFC 7239 Forwarded takes precedence over X-Forwarded-For and VIEWER is denied GET /api/{id}/source")
+    void forwardedHeaderPrecedenceAndViewerSourceDenied() {
+        MockHttpServletRequest bothHeaders = new MockHttpServletRequest();
+        bothHeaders.setRemoteAddr("127.0.0.1");
+        bothHeaders.addHeader("X-Forwarded-For", "198.51.100.11");
+        bothHeaders.addHeader("Forwarded", "for=203.0.113.22");
+        assertThat(SourceAddressKey.fromRequest(bothHeaders, true).value()).isEqualTo("203.0.113.22");
+
+        MockHttpServletRequest invalidForwardedFallback = new MockHttpServletRequest();
+        invalidForwardedFallback.setRemoteAddr("127.0.0.1");
+        invalidForwardedFallback.addHeader("Forwarded", "for=not-an-ip");
+        invalidForwardedFallback.addHeader("X-Forwarded-For", "198.51.100.33");
+        assertThat(SourceAddressKey.fromRequest(invalidForwardedFallback, true).value()).isEqualTo("198.51.100.33");
+
+        AdminRouteMatchers matchers = new AdminRouteMatchers();
+        MockHttpServletRequest sourceReq = new MockHttpServletRequest("GET", "/api/" + "a".repeat(48) + "/source");
+        sourceReq.setServletPath("/api/" + "a".repeat(48) + "/source");
+        assertThat(matchers.viewerAllowed().matches(sourceReq)).isFalse();
+        assertThat(matchers.operatorAllowed().matches(sourceReq)).isFalse();
+        assertThat(matchers.ownerOrDevice().matches(sourceReq)).isFalse();
     }
 }

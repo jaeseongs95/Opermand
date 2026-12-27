@@ -1463,3 +1463,96 @@ test('card.html supports ko-to-en host locale switching, stops polling on isErro
   assert.ok(ratio('#637694', '#141b26') >= 3.0);
   assert.ok(ratio('#637694', '#1c2536') >= 3.0);
 }));
+
+test('card.html ui/initialize handshake applies host theme/locale, sends initialized notification, and renders', veridgerCase('SSH_PORTAL-TC-UI-0264', async () => {
+  const h = harness();
+  const initReq = h.parentMessages.find(m => m.msg?.method === 'ui/initialize');
+  assert.ok(initReq, 'card must send ui/initialize on mount inside iframe');
+
+  h.onMessage({
+    source: h.parentWin,
+    data: {
+      jsonrpc: '2.0',
+      id: initReq.msg.id,
+      result: { hostContext: { theme: 'dark', locale: 'ko-KR' } },
+    },
+  });
+  await new Promise(r => setTimeout(r, 15));
+
+  assert.equal(h.warnings.length, 0, `unexpected ui/initialize warning: ${JSON.stringify(h.warnings)}`);
+  assert.equal(h.doc.documentElement.lang, 'ko');
+  const initialized = h.parentMessages.find(m => m.msg?.method === 'ui/notifications/initialized');
+  assert.ok(initialized, 'ui/notifications/initialized must be sent after ui/initialize');
+  assert.equal(h.elements.get('title').textContent, 'SSH 승인 및 요청 상세');
+  h.dispose();
+}));
+
+test('card.html ignores late ui/initialize reply after dispose() and after host-context-changed', veridgerCase('SSH_PORTAL-TC-UI-0265', async () => {
+  // 1. Late ui/initialize after dispose() is ignored
+  const hDisposed = harness();
+  const initReq1 = hDisposed.parentMessages.find(m => m.msg?.method === 'ui/initialize');
+  assert.ok(initReq1);
+  hDisposed.dispose();
+  hDisposed.onMessage({
+    source: hDisposed.parentWin,
+    data: {
+      jsonrpc: '2.0',
+      id: initReq1.msg.id,
+      result: { hostContext: { theme: 'dark', locale: 'ko-KR' } },
+    },
+  });
+  await new Promise(r => setTimeout(r, 15));
+  assert.equal(hDisposed.doc.documentElement.lang, 'en');
+  assert.equal(hDisposed.parentMessages.some(m => m.msg?.method === 'ui/notifications/initialized'), false);
+  assert.equal(hDisposed.warnings.length, 0);
+
+  // 2. Late ui/initialize after host-context-changed must not overwrite newer host context
+  const hRaced = harness();
+  const initReq2 = hRaced.parentMessages.find(m => m.msg?.method === 'ui/initialize');
+  assert.ok(initReq2);
+  hRaced.onMessage({
+    source: hRaced.parentWin,
+    data: { jsonrpc: '2.0', method: 'ui/notifications/host-context-changed', params: { locale: 'ko-KR' } },
+  });
+  assert.equal(hRaced.doc.documentElement.lang, 'ko');
+  hRaced.onMessage({
+    source: hRaced.parentWin,
+    data: {
+      jsonrpc: '2.0',
+      id: initReq2.msg.id,
+      result: { hostContext: { theme: 'light', locale: 'en-US' } },
+    },
+  });
+  await new Promise(r => setTimeout(r, 15));
+  assert.equal(hRaced.doc.documentElement.lang, 'ko', 'stale ui/initialize must not overwrite newer host-context-changed locale');
+  assert.equal(hRaced.parentMessages.some(m => m.msg?.method === 'ui/notifications/initialized'), false);
+  assert.equal(hRaced.warnings.length, 0);
+  hRaced.dispose();
+}));
+
+test('card.html button.danger and styles.css .btn.danger:hover/.tab-btn meet WCAG 2.2 light/dark contrast targets', veridgerCase('SSH_PORTAL-TC-UI-0266', () => {
+  const mixSrgb = (fgHex, pct, bgHex) => {
+    const parse = h => [1, 3, 5].map(i => Number.parseInt(h.slice(i, i + 2), 16));
+    const fg = parse(fgHex);
+    const bg = parse(bgHex);
+    return '#' + [0, 1, 2].map(i => Math.round(fg[i] * pct + bg[i] * (1 - pct)).toString(16).padStart(2, '0')).join('');
+  };
+  const cardDangerMatch = html.match(/button\.danger\s*\{([^}]+)}/);
+  assert.ok(cardDangerMatch);
+  assert.match(cardDangerMatch[1], /border-color:\s*var\(--red\)\s*;/);
+  assert.ok(contrastRatio('#bd2d42', '#ffffff') >= 3.0, 'card light button.danger border vs surface >= 3.0');
+  assert.ok(contrastRatio('#ff96a4', '#141b26') >= 3.0, 'card dark button.danger border vs surface >= 3.0');
+
+  const stylesCss = fs.readFileSync(path.resolve(currentDir, '../../main/resources/static/assets/styles.css'), 'utf8');
+  const hoverMatch = stylesCss.match(/\.btn\.danger:hover:not\(:disabled\)\s*\{([^}]+)}/);
+  assert.ok(hoverMatch);
+  const pctMatch = hoverMatch[1].match(/color-mix\(in srgb,\s*var\(--red\)\s+(\d+(?:\.\d+)?)%,\s*var\(--red-bg\)\)/);
+  assert.ok(pctMatch, 'expected color-mix rule for .btn.danger:hover:not(:disabled)');
+  const pct = Number(pctMatch[1]) / 100;
+  assert.ok(contrastRatio('#be123c', mixSrgb('#be123c', pct, '#fff1f2')) >= 4.5, 'admin light .btn.danger:hover text contrast >= 4.5');
+  assert.ok(contrastRatio('#fb7185', mixSrgb('#fb7185', pct, '#381822')) >= 4.5, 'admin dark .btn.danger:hover text contrast >= 4.5');
+
+  const tabMatch = stylesCss.match(/\.tab-btn\s*\{([^}]+)}/);
+  assert.ok(tabMatch);
+  assert.match(tabMatch[1], /border:\s*1px solid var\(--line-strong\)\s*;/);
+}));

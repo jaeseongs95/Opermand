@@ -92,6 +92,8 @@ export function el(tag, attrs = {}, ...children) {
       const eventName = key.slice(2).toLowerCase();
       const eventTarget = /** @type {any} */ (node);
       eventTarget.addEventListener(eventName, value);
+    } else if (key === 'spellcheck') {
+      node.setAttribute('spellcheck', value === false || value === 'false' ? 'false' : 'true');
     } else if (typeof value === 'boolean') {
       if (value) node.setAttribute(key, '');
     } else {
@@ -175,9 +177,29 @@ export async function runLocked(button, action, { syncDisabled = null } = {}) {
   }
 }
 
+const toastTimers = new WeakMap();
+
+function dismissToast(node) {
+  if (!node) {
+    return;
+  }
+  const timerId = toastTimers.get(node);
+  if (timerId !== undefined) {
+    globalThis.clearTimeout(timerId);
+    toastTimers.delete(node);
+  }
+  node.remove();
+}
+
 export function clearToasts() {
   const region = document.getElementById('toast-region');
-  region?.replaceChildren();
+  if (!region) {
+    return;
+  }
+  while (region.firstElementChild) {
+    dismissToast(region.firstElementChild);
+  }
+  region.replaceChildren();
 }
 
 export function showToast(message, kind = ALERT_TONE.INFO, durationMs = 2600) {
@@ -197,15 +219,16 @@ export function showToast(message, kind = ALERT_TONE.INFO, durationMs = 2600) {
     textContent: message,
   }, closeBtn);
   const timerId = globalThis.setTimeout(() => {
+    toastTimers.delete(toast);
     toast.remove();
   }, durationMs);
+  toastTimers.set(toast, timerId);
   closeBtn.addEventListener('click', () => {
-    globalThis.clearTimeout(timerId);
-    toast.remove();
+    dismissToast(toast);
   });
   region.append(toast);
   while (region.childElementCount > 4) {
-    region.firstElementChild?.remove();
+    dismissToast(region.firstElementChild);
   }
 }
 
@@ -541,6 +564,8 @@ export function mountStepUpPrompt(feedbackSlot, {
   const inlineErrSlot = el('div', { className: 'step-up-error' });
   const tokenInput = el('input', {
     type: 'password',
+    autocomplete: 'off',
+    spellcheck: false,
     placeholder: tr('stepUpTokenPlaceholder'),
     'aria-label': tr('stepUpTokenPlaceholder'),
   });

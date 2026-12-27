@@ -60,6 +60,9 @@ class SettingsContractTest {
         Map<String, String> expectedRemoved = new LinkedHashMap<>();
         contract.path("removedKeys").forEach(n -> expectedRemoved.put(n.path("key").asString(), n.path("reason").asString()));
         assertThat(catalog.removedKeys()).containsExactlyEntriesOf(expectedRemoved).hasSize(12);
+        java.util.regex.Pattern originPattern = java.util.regex.Pattern.compile(contract.path("originPattern").asString());
+        assertThat(originPattern.matcher("https://example.com").matches()).isTrue();
+        assertThat(originPattern.matcher("https://example.com\n").matches()).isFalse();
     }
 
     @VeridgerCase("SSH_PORTAL-TC-UNIT-4280")

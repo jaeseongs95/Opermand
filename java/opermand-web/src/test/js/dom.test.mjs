@@ -1038,3 +1038,49 @@ test('FakeElement supports removeAttribute hidden/id reset, classList mutations,
   assert.equal(form.id, '');
   assert.equal(container.querySelector('#target-manage-form'), null);
 }));
+
+test('clearToasts and >4 eviction cancel pending timers, and step-up password input sets autocomplete/spellcheck', veridgerCase('SSH_PORTAL-TC-UNIT-4381', () => {
+  const prevSetTimeout = globalThis.setTimeout;
+  const prevClearTimeout = globalThis.clearTimeout;
+  let nextId = 1;
+  const clearedIds = [];
+  const scheduled = new Map();
+  globalThis.setTimeout = (fn, ms) => {
+    const id = nextId++;
+    scheduled.set(id, { fn, ms });
+    return id;
+  };
+  globalThis.clearTimeout = id => {
+    clearedIds.push(id);
+    scheduled.delete(id);
+  };
+  try {
+    clearToasts();
+    clearedIds.length = 0;
+
+    // Adding 5 toasts evicts the 1st toast and cancels its timer immediately
+    for (let i = 1; i <= 5; i += 1) {
+      showToast(`msg-${i}`, ALERT_TONE.INFO, 5000);
+    }
+    assert.equal(toastRegion.childElementCount, 4);
+    assert.deepEqual(clearedIds, [1]);
+
+    // clearToasts cancels all 4 remaining timers
+    clearToasts();
+    assert.equal(toastRegion.childElementCount, 0);
+    assert.deepEqual(clearedIds.slice(1).sort((a, b) => a - b), [2, 3, 4, 5]);
+    assert.equal(scheduled.size, 0);
+
+    // Step-up token input carries autocomplete="off" and spellcheck=false
+    const slot = new FakeElement('div');
+    mountStepUpPrompt(slot, { authMode: ADMIN_AUTH_MODE.TOKEN, reauth: async () => {}, retryFn: async () => {} });
+    const pwInput = slot.queryAll(n => n.tagName === 'INPUT' && n.getAttribute('type') === 'password')[0];
+    assert.ok(pwInput);
+    assert.equal(pwInput.getAttribute('autocomplete'), 'off');
+    assert.equal(pwInput.getAttribute('spellcheck'), 'false');
+  } finally {
+    globalThis.setTimeout = prevSetTimeout;
+    globalThis.clearTimeout = prevClearTimeout;
+    clearToasts();
+  }
+}));

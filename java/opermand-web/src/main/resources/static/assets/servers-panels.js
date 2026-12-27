@@ -471,6 +471,8 @@ export async function renderServersView(
     });
     const authInput = el('input', {
       type: 'password',
+      autocomplete: 'off',
+      spellcheck: false,
       placeholder: t('desktopAuthValueLabel'),
       'aria-label': t('desktopAuthLabel'),
     });

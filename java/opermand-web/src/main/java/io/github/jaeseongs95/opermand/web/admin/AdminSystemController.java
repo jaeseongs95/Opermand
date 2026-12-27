@@ -163,7 +163,8 @@ public class AdminSystemController {
     }
 
     @PostMapping("/api/capacity")
-    public CapacityResponse setCapacity(HttpServletRequest request) {
+    public CapacityResponse setCapacity(HttpServletRequest request, Authentication authentication) {
+        helper.requireNoQueryString(request, RequestErrorCode.INVALID_OPERATION_INPUT.name());
         helper.requireContentTypeAndEncoding(request, "application/json", false, AdminApiErrorCode.JSON_REQUIRED.wireCode());
         JsonNode body = helper.readJsonObject(
             request,
@@ -171,6 +172,7 @@ public class AdminSystemController {
             AdminApiErrorCode.CAPACITY_BODY_TOO_LARGE.wireCode(),
             CapacityErrorCode.INVALID_CAPACITY_STATE.name()
         );
+        helper.reverifyPrincipal(request, authentication, AdminApiErrorCode.OWNER_REAUTH_REQUIRED.wireCode());
         helper.requireExactOrAllowedKeys(
             body,
             Set.of("queueCapacity", "maxConcurrency"),
@@ -193,7 +195,8 @@ public class AdminSystemController {
     }
 
     @PostMapping("/api/command-policy/review")
-    public PolicyReviewResponse reviewCommandPolicy(HttpServletRequest request) {
+    public PolicyReviewResponse reviewCommandPolicy(HttpServletRequest request, Authentication authentication) {
+        helper.requireNoQueryString(request, RequestErrorCode.INVALID_OPERATION_INPUT.name());
         helper.requireContentTypeAndEncoding(request, "application/json", false, AdminApiErrorCode.JSON_REQUIRED.wireCode());
         JsonNode body = helper.readJsonObject(
             request,
@@ -201,6 +204,7 @@ public class AdminSystemController {
             OperationErrorCode.OPERATION_TOO_LARGE.name(),
             AdminApiErrorCode.INVALID_JSON.wireCode()
         );
+        helper.reverifyPrincipal(request, authentication, AdminApiErrorCode.OWNER_REAUTH_REQUIRED.wireCode());
         helper.requireExactOrAllowedKeys(body, Set.of("policy", "expectedRevision"), Set.of(), RequestErrorCode.INVALID_OPERATION_INPUT.name());
         long expectedRevision = requireExpectedRevision(body);
         CommandPolicyDocument doc = parsePolicyDocument(body.get("policy"));
@@ -217,6 +221,7 @@ public class AdminSystemController {
 
     @PostMapping("/api/command-policy")
     public PolicySnapshotResponse setCommandPolicy(HttpServletRequest request, Authentication authentication) {
+        helper.requireNoQueryString(request, RequestErrorCode.INVALID_OPERATION_INPUT.name());
         helper.requireContentTypeAndEncoding(request, "application/json", false, AdminApiErrorCode.JSON_REQUIRED.wireCode());
         helper.requireStepUp(request, authentication);
         JsonNode body = helper.readJsonObject(

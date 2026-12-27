@@ -277,19 +277,28 @@ class UiToolDefinitionsTest {
                 }
             }
 
-            assertUiRefused(f.uiSpecs, "show-file-transfer", Map.of(
-                "direction", "bogus", "remotePath", "/tmp/up.txt", "target", "default"
-            ), "INVALID_OPERATION_INPUT");
+            if (isEmptyContext) {
+                assertUiRefused(f.uiSpecs, "show-file-transfer", Map.of(
+                    "direction", "bogus", "remotePath", "/tmp/up.txt", "target", "default"
+                ), "REQUEST_REFUSED");
+                assertUiRefused(f.uiSpecs, "show-file-transfer", Map.of(
+                    "direction", "upload", "remotePath", "/tmp/up.txt", "target", "default", "elevate", false, "overwrite", false
+                ), "REQUEST_REFUSED");
+            } else {
+                assertUiRefused(f.uiSpecs, "show-file-transfer", Map.of(
+                    "direction", "bogus", "remotePath", "/tmp/up.txt", "target", "default"
+                ), "INVALID_OPERATION_INPUT");
 
-            CallToolResult showFt = invokeRaw(f.uiSpecs, "show-file-transfer", Map.of(
-                "direction", "upload", "remotePath", "/tmp/up.txt", "target", "default", "elevate", false, "overwrite", false
-            ));
-            assertThat(showFt.isError()).isFalse();
-            assertThat(textJson(showFt).path("uiEnabled").asBoolean()).isFalse();
-            Map<?, ?> ftMeta = sshApprovalMeta(showFt);
-            assertThat(ftMeta.get("uiEnabled")).isEqualTo(false);
-            assertThat(ftMeta.containsKey("ticket")).isFalse();
-            assertThat(ftMeta.containsKey("bootstrapTicket")).isFalse();
+                CallToolResult showFt = invokeRaw(f.uiSpecs, "show-file-transfer", Map.of(
+                    "direction", "upload", "remotePath", "/tmp/up.txt", "target", "default", "elevate", false, "overwrite", false
+                ));
+                assertThat(showFt.isError()).isFalse();
+                assertThat(textJson(showFt).path("uiEnabled").asBoolean()).isFalse();
+                Map<?, ?> ftMeta = sshApprovalMeta(showFt);
+                assertThat(ftMeta.get("uiEnabled")).isEqualTo(false);
+                assertThat(ftMeta.containsKey("ticket")).isFalse();
+                assertThat(ftMeta.containsKey("bootstrapTicket")).isFalse();
+            }
 
             assertUiRefused(f.uiSpecs, "ui-decide-request", Map.of(
                 "id", pending.id().value(), "action", "approve", "ticket", pendingTicket
@@ -1548,6 +1557,34 @@ class UiToolDefinitionsTest {
         @Override
         public DiskSpace usable() {
             return new DiskSpace(10_000_000L);
+        }
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-INT-1184")
+    @Test
+    @DisplayName("ShowFileTransferMcpTool rejects unauthenticated callers and validates remotePath when target is omitted")
+    void showFileTransferRequiresAuthAndValidatesRemotePathWithoutTarget() {
+        Fixture f = new Fixture(true);
+        // 1. Unauthenticated call is refused fail-closed
+        SecurityContextHolder.clearContext();
+        assertUiRefused(f.uiSpecs, "show-file-transfer", Map.of(
+            "direction", "upload", "remotePath", "/tmp/file.txt"
+        ), "REQUEST_REFUSED");
+
+        // 2. Authenticated call without target accepts valid POSIX and Windows paths, rejects invalid paths
+        setRole(io.github.jaeseongs95.opermand.web.security.BearerTokenAuthenticationProvider.ROLE_OWNER, UI_OWNER);
+        CallToolResult posixOk = invokeRaw(f.uiSpecs, "show-file-transfer", Map.of(
+            "direction", "upload", "remotePath", "/tmp/file.txt"
+        ));
+        assertThat(posixOk.isError()).isFalse();
+        CallToolResult winOk = invokeRaw(f.uiSpecs, "show-file-transfer", Map.of(
+            "direction", "upload", "remotePath", "C:\\temp\\file.txt"
+        ));
+        assertThat(winOk.isError()).isFalse();
+        for (String badPath : List.of("relative/path.txt", "/tmp/../escape.txt", "/tmp/bad\u0000name", "  ")) {
+            assertUiRefused(f.uiSpecs, "show-file-transfer", Map.of(
+                "direction", "upload", "remotePath", badPath
+            ), "INVALID_REMOTE_PATH");
         }
     }
 }

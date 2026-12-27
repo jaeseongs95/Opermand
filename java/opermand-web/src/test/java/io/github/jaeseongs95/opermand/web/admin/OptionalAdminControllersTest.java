@@ -328,4 +328,83 @@ class OptionalAdminControllersTest {
         TargetSource source = TargetLookup.NotRegistered::new;
         return new HelperFixture(new AdminRequestHelper(mapper, deviceService, sessionAdapter, settings, targets, source), deviceService);
     }
+
+    @VeridgerCase("SSH_PORTAL-TC-INT-1182")
+    @Test
+    @DisplayName("Desktop and Environment endpoints reject mid-body credential revocation and non-empty query strings")
+    void desktopAndEnvironmentRejectMidBodyRevocationAndQueries() throws Exception {
+        HelperFixture fixture = minimalHelper();
+        AdminRequestHelper helper = fixture.helper();
+        BrowserSessionAdapter sessionAdapter = new BrowserSessionAdapter(FIXED_CLOCK);
+        java.util.concurrent.atomic.AtomicInteger desktopCalls = new java.util.concurrent.atomic.AtomicInteger();
+        DesktopAdminPort stubDesktop = (action, _, derivedOwnerId) -> {
+            desktopCalls.incrementAndGet();
+            return new DesktopAdminPort.DesktopActionView(action, "sess-1", 1L, "open", "default", "rev", 1000L, derivedOwnerId);
+        };
+        java.util.concurrent.atomic.AtomicInteger envMutations = new java.util.concurrent.atomic.AtomicInteger();
+        EnvironmentEditorPort stubEnv = new EnvironmentEditorPort() {
+            @Override public EnvironmentStateView get() { return new EnvironmentStateView(true, "rev-1", List.of()); }
+            @Override public EnvironmentMutationView save(String raw) { envMutations.incrementAndGet(); return new EnvironmentMutationView(true, false, "rev-2", "saved"); }
+            @Override public EnvironmentMutationView restart(String raw) { envMutations.incrementAndGet(); return new EnvironmentMutationView(true, true, "rev-3", "restart"); }
+        };
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(
+                new DesktopAdminController(stubDesktop, digester, helper),
+                new EnvironmentAdminController(stubEnv, helper)
+            )
+            .setControllerAdvice(new AdminExceptionHandler(new ResultPresenter(new HttpStatusTable())))
+            .build();
+
+        TestingAuthenticationToken ownerAuth = new TestingAuthenticationToken(new AdminPrincipal.OwnerSession("sub-race"), null, "ROLE_OWNER");
+        ownerAuth.setAuthenticated(true);
+        org.springframework.mock.web.MockHttpSession validSession = new org.springframework.mock.web.MockHttpSession();
+        sessionAdapter.markAuthenticated(validSession, FIXED_CLOCK.instant());
+
+        // Query strings rejected on Desktop and Environment (GET + POST)
+        mvc.perform(post("/api/desktop/open?x=1").principal(ownerAuth).session(validSession)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"target\":\"default\"}"))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("DESKTOP_INVALID_INPUT"));
+        mvc.perform(get("/api/environment?x=1"))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
+        for (String path : List.of("/api/environment", "/api/environment/restart")) {
+            mvc.perform(post(path + "?x=1").principal(ownerAuth).session(validSession)
+                    .contentType(MediaType.APPLICATION_JSON).content("{\"values\":{}}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
+        }
+
+        // Mid-body session invalidation rejected across all 3 body-mutating endpoints
+        for (String path : List.of("/api/desktop/open", "/api/environment", "/api/environment/restart")) {
+            org.springframework.mock.web.MockHttpSession raceSession = new org.springframework.mock.web.MockHttpSession();
+            sessionAdapter.markAuthenticated(raceSession, FIXED_CLOCK.instant());
+            String json = path.contains("desktop") ? "{\"target\":\"default\"}" : "{\"values\":{}}";
+            mvc.perform(post(path).principal(ownerAuth).session(raceSession)
+                    .contentType(MediaType.APPLICATION_JSON).content(json)
+                    .with(req -> {
+                        org.springframework.mock.web.MockHttpServletRequest wrapped =
+                            new org.springframework.mock.web.MockHttpServletRequest(req.getServletContext(), req.getMethod(), req.getRequestURI()) {
+                                private boolean invalidated;
+                                @Override
+                                public jakarta.servlet.ServletInputStream getInputStream() {
+                                    if (!invalidated) {
+                                        invalidated = true;
+                                        raceSession.invalidate();
+                                    }
+                                    return super.getInputStream();
+                                }
+                            };
+                        wrapped.setSession(raceSession);
+                        wrapped.setUserPrincipal(req.getUserPrincipal());
+                        wrapped.setContentType(req.getContentType());
+                        wrapped.setContent(json.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                        wrapped.setServletPath(req.getServletPath());
+                        return wrapped;
+                    }))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("OWNER_REAUTH_REQUIRED"));
+        }
+        assertThat(desktopCalls.get()).isZero();
+        assertThat(envMutations.get()).isZero();
+    }
 }

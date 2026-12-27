@@ -588,3 +588,29 @@ test('renderManagedTargetsPanel covers add/cancel form, validation errors, step-
   await renderManagedTargetsPanel(errContainer, {});
   assert.ok(errContainer.queryAll(n => n.textContent.includes('inventory down')).length > 0);
 }));
+
+test('renderManagedTargetsPanel retains loading-state while inventory request is pending and clears it on success and error', veridgerCase('SSH_PORTAL-TC-UI-0269', async () => {
+  const prevFetch = globalThis.fetch;
+  try {
+    let resolveOk;
+    globalThis.fetch = () => new Promise(resolve => { resolveOk = resolve; });
+    const okContainer = new FakeElement('div');
+    const pendingOk = renderManagedTargetsPanel(okContainer, {});
+    assert.equal(okContainer.queryAll(n => n.className.includes('loading-state')).length, 1, 'loading-state must stay visible while GET /api/targets/manage is in flight');
+    resolveOk(jsonResponse({ version: 1, updatedAt: '2026-12-27T00:00:00Z', targets: [], profiles: [] }));
+    await pendingOk;
+    assert.equal(okContainer.queryAll(n => n.className.includes('loading-state')).length, 0, 'loading-state must clear after success');
+
+    let resolveErr;
+    globalThis.fetch = () => new Promise(resolve => { resolveErr = resolve; });
+    const errContainer = new FakeElement('div');
+    const pendingErr = renderManagedTargetsPanel(errContainer, {});
+    assert.equal(errContainer.queryAll(n => n.className.includes('loading-state')).length, 1, 'loading-state must stay visible while error request is in flight');
+    resolveErr(jsonResponse({ detail: 'load boom' }, 500));
+    await pendingErr;
+    assert.equal(errContainer.queryAll(n => n.className.includes('loading-state')).length, 0, 'loading-state must clear after error');
+    assert.ok(errContainer.queryAll(n => n.getAttribute('role') === 'alert' && n.textContent.includes('load boom')).length === 1);
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+}));

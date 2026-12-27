@@ -699,7 +699,6 @@ export async function renderBridgeView(
         editorSlot.replaceChildren(el('section', { className: 'card' }, alertBox(ALERT_TONE.INFO, t('envUnavailable'))));
       } else {
         const msg = formatEnvError(err);
-        feedbackSlot.replaceChildren(alertBox(ALERT_TONE.ERROR, msg));
         const retryBtn = el('button', {
           type: 'button',
           className: 'btn secondary',

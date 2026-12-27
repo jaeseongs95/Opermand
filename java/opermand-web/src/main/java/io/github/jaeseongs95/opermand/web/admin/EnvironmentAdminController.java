@@ -13,6 +13,7 @@ import org.springframework.web.bind.annotation.RestController;
 import tools.jackson.databind.JsonNode;
 
 import io.github.jaeseongs95.opermand.domain.error.OperationErrorCode;
+import io.github.jaeseongs95.opermand.domain.error.RequestErrorCode;
 import io.github.jaeseongs95.opermand.web.error.AdminApiErrorCode;
 
 /**
@@ -34,12 +35,14 @@ public class EnvironmentAdminController {
     }
 
     @GetMapping("/api/environment")
-    public EnvironmentEditorPort.EnvironmentStateView getEnvironment() {
+    public EnvironmentEditorPort.EnvironmentStateView getEnvironment(HttpServletRequest request) {
+        helper.requireNoQueryString(request, RequestErrorCode.INVALID_OPERATION_INPUT.name());
         return editor.get();
     }
 
     @PostMapping("/api/environment")
     public EnvironmentEditorPort.EnvironmentMutationView saveEnvironment(HttpServletRequest request, Authentication authentication) {
+        helper.requireNoQueryString(request, RequestErrorCode.INVALID_OPERATION_INPUT.name());
         helper.requireStepUp(request, authentication);
         String json = readValidatedJsonBody(request);
         helper.reverifyPrincipal(request, authentication, AdminApiErrorCode.OWNER_REAUTH_REQUIRED.wireCode());
@@ -51,6 +54,7 @@ public class EnvironmentAdminController {
 
     @PostMapping("/api/environment/restart")
     public EnvironmentEditorPort.EnvironmentMutationView restartEnvironment(HttpServletRequest request, Authentication authentication) {
+        helper.requireNoQueryString(request, RequestErrorCode.INVALID_OPERATION_INPUT.name());
         helper.requireStepUp(request, authentication);
         String json = readValidatedJsonBody(request);
         helper.reverifyPrincipal(request, authentication, AdminApiErrorCode.OWNER_REAUTH_REQUIRED.wireCode());
@@ -58,7 +62,7 @@ public class EnvironmentAdminController {
     }
 
     private String readValidatedJsonBody(HttpServletRequest request) {
-        helper.requireContentTypeAndEncoding(request, "application/json", true, AdminApiErrorCode.JSON_REQUIRED.wireCode());
+        helper.requireContentTypeAndEncoding(request, "application/json", false, AdminApiErrorCode.JSON_REQUIRED.wireCode());
         byte[] raw = helper.readBoundedBytes(request, MAX_ENV_BODY_BYTES, OperationErrorCode.OPERATION_TOO_LARGE.name());
         return AdminRequestHelper.decodeStrictUtf8(raw, AdminApiErrorCode.INVALID_JSON.wireCode());
     }

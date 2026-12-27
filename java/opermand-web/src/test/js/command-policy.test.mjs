@@ -287,3 +287,71 @@ test('renderCommandPolicyPanel covers visual edits, rule switching, cancel remov
   await new Promise(r => setTimeout(r, 15));
   assert.ok(root.queryAll(n => n.textContent.includes('Revision mismatch')).length > 0);
 }));
+
+test('validatePolicyDoc rejects non-boolean values for actual boolean schema fields', veridgerCase('SSH_PORTAL-TC-UI-0267', async () => {
+  const prevFetch = globalThis.fetch;
+  let reviewCalls = 0;
+  try {
+    globalThis.fetch = async (url, opts = {}) => {
+      if (url === '/api/command-policy' && (!opts.method || opts.method === 'GET')) {
+        return jsonResponse({
+          revision: 1,
+          policy: {
+            targets: [
+              { targetId: 'alpha', os: 'linux', commands: ['ls'], deniedCommands: [] },
+            ],
+          },
+        });
+      }
+      if (url === '/api/command-policy/review') {
+        reviewCalls += 1;
+        return jsonResponse({ revision: 1, reviewToken: 'tok', addedTargets: [], removedTargets: [], changedTargets: [] });
+      }
+      return jsonResponse({}, 404);
+    };
+    const root = new FakeElement('div');
+    await renderCommandPolicyPanel(root, {
+      session: { mode: 'token', authenticated: true },
+      loadFallbackTargets: null,
+    });
+    const textareas = root.queryAll(n => n.tagName === 'TEXTAREA');
+    /** @type {any} */
+    const jsonArea = textareas.at(-1);
+    const applyBtn = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Apply JSON to editor')[0];
+    const reviewBtn = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === '1. Preview impact')[0];
+
+    for (const field of ['automaticUploads', 'automaticDownloads', 'automaticSudo', 'testServer']) {
+      for (const badVal of ['yes', 1, {}, []]) {
+        jsonArea.value = JSON.stringify({
+          targets: [{ targetId: 'alpha', os: 'linux', commands: ['ls'], deniedCommands: [], [field]: badVal }],
+        });
+        await applyBtn.click();
+        assert.equal(
+          root.queryAll(n => n.getAttribute('role') === 'alert').length,
+          1,
+          `Apply JSON must reject ${field}=${JSON.stringify(badVal)}`
+        );
+        await reviewBtn.click();
+        assert.equal(reviewCalls, 0, `Review request must be blocked for ${field}=${JSON.stringify(badVal)}`);
+      }
+    }
+
+    // Valid booleans and nulls pass schema validation
+    jsonArea.value = JSON.stringify({
+      targets: [{
+        targetId: 'alpha',
+        os: 'linux',
+        commands: ['ls'],
+        deniedCommands: [],
+        automaticUploads: true,
+        automaticDownloads: false,
+        automaticSudo: null,
+        testServer: false,
+      }],
+    });
+    await applyBtn.click();
+    assert.equal(root.queryAll(n => n.getAttribute('role') === 'alert').length, 0);
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+}));

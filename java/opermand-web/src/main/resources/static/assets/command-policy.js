@@ -308,7 +308,7 @@ export function renderCommandPolicyPanel(
       if (rule.sourceExecutionContract !== undefined && rule.sourceExecutionContract !== null && typeof rule.sourceExecutionContract !== 'string') {
         return false;
       }
-      for (const boolKey of ['allowAutoApproveUploads', 'allowAutoApproveDownloads', 'allowAutoApproveSudo', 'testServer']) {
+      for (const boolKey of ['automaticUploads', 'automaticDownloads', 'automaticSudo', 'testServer']) {
         if (rule[boolKey] !== undefined && rule[boolKey] !== null && typeof rule[boolKey] !== 'boolean') {
           return false;
         }
@@ -333,6 +333,10 @@ export function renderCommandPolicyPanel(
     feedbackSlot.replaceChildren();
     try {
       const parsed = JSON.parse(jsonArea.value);
+      if (!validatePolicyDoc(parsed)) {
+        feedbackSlot.replaceChildren(alertBox(ALERT_TONE.ERROR, t('policyJsonInvalidObject')));
+        return;
+      }
       const rev = await apiRequest('/api/command-policy/review', {
         method: 'POST',
         body: { policy: parsed, expectedRevision: revision },

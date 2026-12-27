@@ -727,7 +727,22 @@ public final class McpSecurityConfiguration {
             }
         }
 
+        private static boolean hasAllowedCharacterEncoding(HttpServletRequest request) {
+            String encoding = request.getCharacterEncoding();
+            if (encoding == null || encoding.isBlank()) {
+                return true;
+            }
+            try {
+                return StandardCharsets.UTF_8.equals(Charset.forName(encoding.trim()));
+            } catch (IllegalCharsetNameException | UnsupportedCharsetException ex) {
+                return false;
+            }
+        }
+
         private static boolean hasAllowedContentType(HttpServletRequest request) {
+            if (!hasAllowedCharacterEncoding(request)) {
+                return false;
+            }
             return switch (AdminRequestPolicy.readHeaderValue(request, HttpHeaders.CONTENT_TYPE)) {
                 case AdminRequestPolicy.HeaderValue.Absent ignored -> true;
                 case AdminRequestPolicy.HeaderValue.Duplicate ignored -> false;
@@ -740,7 +755,7 @@ public final class McpSecurityConfiguration {
                     if (BoundedBodyHttpServletRequest.FORM_URLENCODED.equals(base) || CONTENT_TYPE_JSON.equals(base)) {
                         yield AdminRequestPolicy.hasMediaType(request, base, false);
                     }
-                    yield true;
+                    yield false;
                 }
             };
         }
@@ -1074,10 +1089,13 @@ public final class McpSecurityConfiguration {
                 return StandardCharsets.UTF_8;
             }
             try {
-                return Charset.forName(encoding);
+                Charset charset = Charset.forName(encoding.trim());
+                if (!StandardCharsets.UTF_8.equals(charset)) {
+                    throw new MalformedFormBodyException("Unsupported character encoding");
+                }
+                return charset;
             } catch (IllegalCharsetNameException | UnsupportedCharsetException ex) {
-                // Unknown request encodings fall back to UTF-8 for compatibility with callers expecting getReader() UTF-8 fallback.
-                return StandardCharsets.UTF_8;
+                throw new MalformedFormBodyException("Unsupported character encoding");
             }
         }
     }

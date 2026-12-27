@@ -388,10 +388,10 @@ class AdminControllersCoverageTest {
 
         // Capacity valid & invalid branches
         mvc.perform(get("/api/capacity")).andExpect(status().isOk()).andExpect(jsonPath("$.version").value(1));
-        mvc.perform(post("/api/capacity").contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(post("/api/capacity").principal(ownerPrincipal).header(org.springframework.http.HttpHeaders.AUTHORIZATION, "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON)
             .content("{\"version\":1,\"queueCapacity\":50,\"maxConcurrency\":4,\"targets\":null}"))
             .andExpect(status().isOk()).andExpect(jsonPath("$.version").value(2));
-        mvc.perform(post("/api/capacity").contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(post("/api/capacity").principal(ownerPrincipal).header(org.springframework.http.HttpHeaders.AUTHORIZATION, "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON)
             .content("{\"expectedVersion\":2,\"queueCapacity\":50,\"maxConcurrency\":4,\"targets\":[{\"targetId\":\"default\",\"queueCapacity\":10,\"maxConcurrency\":null}]}"))
             .andExpect(status().isOk()).andExpect(jsonPath("$.version").value(3));
 
@@ -412,7 +412,7 @@ class AdminControllersCoverageTest {
             Map.entry("{\"version\":3,\"queueCapacity\":1.5,\"maxConcurrency\":4}", "INVALID_CAPACITY_STATE"),
             Map.entry("{\"version\":1e30,\"queueCapacity\":50,\"maxConcurrency\":4}", "INVALID_CAPACITY_STATE")
         )) {
-            mvc.perform(post("/api/capacity").contentType(MediaType.APPLICATION_JSON).content(badCap.getKey()))
+            mvc.perform(post("/api/capacity").principal(ownerPrincipal).header(org.springframework.http.HttpHeaders.AUTHORIZATION, "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON).content(badCap.getKey()))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value(badCap.getValue()));
         }
@@ -439,7 +439,7 @@ class AdminControllersCoverageTest {
             + "\"commands\":[\"ls\"],\"deniedCommands\":[\"rm\"],\"automaticUploads\":true,\"automaticDownloads\":false,"
             + "\"automaticSudo\":null,\"testServer\":false,\"sourceExecutionContract\":\"python-source-v1\"}"
             + "]},\"expectedRevision\":0}";
-        String reviewResp = mvc.perform(post("/api/command-policy/review").contentType(MediaType.APPLICATION_JSON).content(validPolicyJson))
+        String reviewResp = mvc.perform(post("/api/command-policy/review").principal(ownerPrincipal).header(org.springframework.http.HttpHeaders.AUTHORIZATION, "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON).content(validPolicyJson))
             .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         String reviewToken = JSON.readTree(reviewResp).path("reviewToken").asString();
 
@@ -463,13 +463,13 @@ class AdminControllersCoverageTest {
             .andExpect(jsonPath("$.code").value("OWNER_REAUTH_REQUIRED"));
 
         // Policy with Windows rule, fallback target resolution, and null targets -> empty doc
-        mvc.perform(post("/api/command-policy/review").contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(post("/api/command-policy/review").principal(ownerPrincipal).header(org.springframework.http.HttpHeaders.AUTHORIZATION, "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON)
             .content("{\"policy\":{\"targets\":null},\"expectedRevision\":1}"))
             .andExpect(status().isOk());
-        mvc.perform(post("/api/command-policy/review").contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(post("/api/command-policy/review").principal(ownerPrincipal).header(org.springframework.http.HttpHeaders.AUTHORIZATION, "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON)
             .content("{\"policy\":{\"targets\":[{\"targetId\":\"default\",\"sourceExecutionContract\":\"none\"}]},\"expectedRevision\":1}"))
             .andExpect(status().isOk());
-        mvc.perform(post("/api/command-policy/review").contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(post("/api/command-policy/review").principal(ownerPrincipal).header(org.springframework.http.HttpHeaders.AUTHORIZATION, "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON)
             .content("{\"policy\":{\"targets\":[{\"targetId\":\"win1\",\"targetConnection\":\"" + connHex + "\",\"profile\":\"rw\",\"os\":\"windows\",\"commands\":[\"dir.exe\"]}]},\"expectedRevision\":1}"))
             .andExpect(status().isOk());
 
@@ -502,7 +502,7 @@ class AdminControllersCoverageTest {
             "{\"policy\":{\"targets\":[{\"targetId\":\"default\",\"sourceExecutionContract\":\"ruby-v1\"}]},\"expectedRevision\":1}",
             "{\"policy\":{\"targets\":[{\"targetId\":\"default\"},{\"targetId\":\"default\"}]},\"expectedRevision\":1}"
         )) {
-            mvc.perform(post("/api/command-policy/review").contentType(MediaType.APPLICATION_JSON).content(badReview))
+            mvc.perform(post("/api/command-policy/review").principal(ownerPrincipal).header(org.springframework.http.HttpHeaders.AUTHORIZATION, "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON).content(badReview))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
         }
@@ -1287,10 +1287,10 @@ class AdminControllersCoverageTest {
 
         // ReconciliationAdminController
         mvc.perform(get("/api/operations/reconciliation")).andExpect(status().isOk());
-        mvc.perform(post("/api/operations/" + opUnkId.value() + "/reconcile").contentType(MediaType.APPLICATION_JSON).content("{\"outcome\":123}"))
+        mvc.perform(post("/api/operations/" + opUnkId.value() + "/reconcile").principal(ownerAuth).header("Authorization", "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON).content("{\"outcome\":123}"))
             .andExpect(status().isBadRequest())
             .andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
-        mvc.perform(post("/api/operations/" + opUnkId.value() + "/reconcile").contentType(MediaType.APPLICATION_JSON).content("{\"outcome\":\"bogus\"}"))
+        mvc.perform(post("/api/operations/" + opUnkId.value() + "/reconcile").principal(ownerAuth).header("Authorization", "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON).content("{\"outcome\":\"bogus\"}"))
             .andExpect(status().isBadRequest())
             .andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
         for (String outcome : List.of("completed", "failed", "never_ran")) {
@@ -1299,7 +1299,7 @@ class AdminControllersCoverageTest {
                 .get()
                 .extracting(io.github.jaeseongs95.opermand.web.presentation.ReconciliationOutcomeWire::wire)
                 .isEqualTo(outcome);
-            mvc.perform(post("/api/operations/" + opUnkId.value() + "/reconcile").contentType(MediaType.APPLICATION_JSON)
+            mvc.perform(post("/api/operations/" + opUnkId.value() + "/reconcile").principal(ownerAuth).header("Authorization", "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"outcome\":\"" + outcome + "\"}")).andExpect(status().isOk());
         }
         assertThat(io.github.jaeseongs95.opermand.web.presentation.ReconciliationOutcomeWire.fromWire(null)).isEmpty();
@@ -1316,15 +1316,15 @@ class AdminControllersCoverageTest {
             new ReconciliationEvidence.NeverRan()
         )).isEqualTo(io.github.jaeseongs95.opermand.web.presentation.ReconciliationOutcomeWire.NEVER_RAN);
         nextReconcile.set(new ReconcileOutcome.NotFound(opUnkId));
-        mvc.perform(post("/api/operations/" + opUnkId.value() + "/reconcile").contentType(MediaType.APPLICATION_JSON).content("{\"outcome\":\"failed\"}"))
+        mvc.perform(post("/api/operations/" + opUnkId.value() + "/reconcile").principal(ownerAuth).header("Authorization", "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON).content("{\"outcome\":\"failed\"}"))
             .andExpect(status().isNotFound())
             .andExpect(jsonPath("$.code").value("OPERATION_NOT_FOUND"));
         nextReconcile.set(new ReconcileOutcome.NotWaiting(opSrc));
-        mvc.perform(post("/api/operations/" + opUnkId.value() + "/reconcile").contentType(MediaType.APPLICATION_JSON).content("{\"outcome\":\"failed\"}"))
+        mvc.perform(post("/api/operations/" + opUnkId.value() + "/reconcile").principal(ownerAuth).header("Authorization", "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON).content("{\"outcome\":\"failed\"}"))
             .andExpect(status().isConflict())
             .andExpect(jsonPath("$.code").value("INVALID_OPERATION_TRANSITION"));
         nextReconcile.set(new ReconcileOutcome.Conflicted(opSrc));
-        mvc.perform(post("/api/operations/" + opUnkId.value() + "/reconcile").contentType(MediaType.APPLICATION_JSON).content("{\"outcome\":\"failed\"}"))
+        mvc.perform(post("/api/operations/" + opUnkId.value() + "/reconcile").principal(ownerAuth).header("Authorization", "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON).content("{\"outcome\":\"failed\"}"))
             .andExpect(status().isConflict())
             .andExpect(jsonPath("$.code").value("OPERATION_VERSION_CONFLICT"));
 
@@ -1632,25 +1632,25 @@ class AdminControllersCoverageTest {
 
         // Capacity accepts omitted targets & omitted per-target overrides, rejects target object missing targetId
         mvc.perform(get("/api/capacity")).andExpect(status().isOk());
-        mvc.perform(post("/api/capacity").contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(post("/api/capacity").principal(ownerPrincipal).header(org.springframework.http.HttpHeaders.AUTHORIZATION, "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"version\":1,\"queueCapacity\":50,\"maxConcurrency\":4}"))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.version").value(2));
-        mvc.perform(post("/api/capacity").contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(post("/api/capacity").principal(ownerPrincipal).header(org.springframework.http.HttpHeaders.AUTHORIZATION, "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"version\":2,\"queueCapacity\":50,\"maxConcurrency\":4,\"targets\":[{\"targetId\":\"default\"}]}"))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.version").value(3));
-        mvc.perform(post("/api/capacity").contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(post("/api/capacity").principal(ownerPrincipal).header(org.springframework.http.HttpHeaders.AUTHORIZATION, "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"version\":3,\"queueCapacity\":50,\"maxConcurrency\":4,\"targets\":[{}]}"))
             .andExpect(status().isBadRequest())
             .andExpect(jsonPath("$.code").value("INVALID_CAPACITY_TARGET"));
 
         // Policy review accepts empty policy object and omitted/null explicit connection fields, while rejecting non-string or partial explicit overrides
         String connHex = defTarget.connection().hex();
-        mvc.perform(post("/api/command-policy/review").contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(post("/api/command-policy/review").principal(ownerPrincipal).header(org.springframework.http.HttpHeaders.AUTHORIZATION, "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"policy\":{},\"expectedRevision\":0}"))
             .andExpect(status().isOk());
-        mvc.perform(post("/api/command-policy/review").contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(post("/api/command-policy/review").principal(ownerPrincipal).header(org.springframework.http.HttpHeaders.AUTHORIZATION, "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"policy\":{\"targets\":[{\"targetId\":\"default\",\"targetConnection\":null,\"profile\":null,\"os\":null,\"commands\":null,\"sourceExecutionContract\":null}]},\"expectedRevision\":0}"))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.policy.targets[0].targetId").value("default"));
@@ -1662,24 +1662,24 @@ class AdminControllersCoverageTest {
             "{\"targetId\":\"default\",\"targetConnection\":\"" + connHex + "\",\"profile\":\"rw\",\"os\":123}",
             "{\"targetId\":\"default\",\"os\":\"linux\"}"
         )) {
-            mvc.perform(post("/api/command-policy/review").contentType(MediaType.APPLICATION_JSON)
+            mvc.perform(post("/api/command-policy/review").principal(ownerPrincipal).header(org.springframework.http.HttpHeaders.AUTHORIZATION, "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON)
                     .content("{\"policy\":{\"targets\":[" + invalidOrPartialRule + "]},\"expectedRevision\":0}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
         }
-        mvc.perform(post("/api/command-policy/review").contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(post("/api/command-policy/review").principal(ownerPrincipal).header(org.springframework.http.HttpHeaders.AUTHORIZATION, "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"policy\":{\"targets\":[{}]},\"expectedRevision\":0}"))
             .andExpect(status().isBadRequest())
             .andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
-        mvc.perform(post("/api/command-policy/review").contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(post("/api/command-policy/review").principal(ownerPrincipal).header(org.springframework.http.HttpHeaders.AUTHORIZATION, "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"policy\":{\"targets\":[{\"targetId\":\"default\",\"commands\":[null]}]},\"expectedRevision\":0}"))
             .andExpect(status().isBadRequest())
             .andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
-        mvc.perform(post("/api/command-policy/review").contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(post("/api/command-policy/review").principal(ownerPrincipal).header(org.springframework.http.HttpHeaders.AUTHORIZATION, "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"policy\":{\"targets\":[]},\"expectedRevision\":18446744073709551617}"))
             .andExpect(status().isBadRequest())
             .andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
-        mvc.perform(post("/api/command-policy/review").contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(post("/api/command-policy/review").principal(ownerPrincipal).header(org.springframework.http.HttpHeaders.AUTHORIZATION, "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"policy\":{\"targets\":[{\"targetId\":\"default\",\"sourceExecutionContract\":\"unknown-contract\"}]},\"expectedRevision\":0}"))
             .andExpect(status().isBadRequest())
             .andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
@@ -3003,5 +3003,215 @@ class AdminControllersCoverageTest {
         public String getName() {
             return null;
         }
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-INT-1181")
+    @Test
+    @DisplayName("capacity, command-policy/review, and reconcile reject mid-body session invalidation and query strings")
+    void capacityPolicyReviewAndReconcileRejectMidBodyRevocationAndQueries() throws Exception {
+        ResolvedTarget defTarget = resolvedLinuxTarget();
+        ConfiguredTargets ct = () -> List.of(defTarget.target());
+        TargetSource source = id -> id.equals(defTarget.target().id()) ? new TargetLookup.Found(defTarget) : new TargetLookup.NotRegistered(id);
+        InMemoryMaintenanceStore maintStore = new InMemoryMaintenanceStore();
+        AtomicInteger capUpdates = new AtomicInteger();
+        AtomicInteger reconcileCalls = new AtomicInteger();
+        AtomicReference<CapacityState> capRow = new AtomicReference<>(new CapacityState(1L, new Capacity(100), new Capacity(8), List.of()));
+        CapacityService capService = new CapacityService(new RuntimeCapacityStore() {
+            @Override public Optional<CapacityState> read() { return Optional.ofNullable(capRow.get()); }
+            @Override public CapacityState initialize(CapacityState initial) {
+                capRow.compareAndSet(null, initial);
+                return capRow.get();
+            }
+            @Override public CapacityState compareAndSet(long expectedVersion, CapacityState next) {
+                capUpdates.incrementAndGet();
+                CapacityState saved = new CapacityState(expectedVersion + 1L, next.queueCapacity(), next.maxConcurrency(), next.targets());
+                capRow.set(saved);
+                return saved;
+            }
+        }, maintStore, ct, () -> 4);
+        AtomicReference<PolicySnapshot> policyRef = new AtomicReference<>(new PolicySnapshot(0L, CommandPolicyDocument.empty()));
+        CommandPolicyService policyService = newInMemoryPolicyService(policyRef, maintStore);
+        OperationQueueView emptyQueue = new OperationQueueView() {
+            @Override public StateCounts counts() { return StateCounts.none(); }
+            @Override public SchedulingView schedulingView(ConcurrencyLimits limits, Instant now, int limit) {
+                return new SchedulingView(List.of(), 0, Map.of(), 0, Map.of(), Set.of(), limits, now);
+            }
+            @Override public List<Operation> inStates(Set<OperationState> states, TargetFilter filter, int limit) {
+                return List.of();
+            }
+        };
+        MaintenanceService maintService = new MaintenanceService(maintStore, emptyQueue, CLOCK);
+        OwnerReconciliation recon = new OwnerReconciliation() {
+            @Override public ReconciliationBacklog backlog() { return new ReconciliationBacklog(0, 10); }
+            @Override public List<Operation> awaiting(TargetFilter target, int limit) { return List.of(); }
+            @Override public ReconcileOutcome reconcile(OperationId id, ReconciliationEvidence evidence) {
+                reconcileCalls.incrementAndGet();
+                return new ReconcileOutcome.NotFound(id);
+            }
+        };
+        InMemoryJournal journal = new InMemoryJournal();
+        OperationViewPresenter presenter = new OperationViewPresenter(
+            ct, source, (_, _) -> new PathPolicyDecision.NotApplicable(),
+            new InMemoryArtifactRegistry(), new InMemoryOutputManifestStore(), new InMemoryOutputPayloadStore(),
+            journal, CLOCK, emptyProvider(), emptyProvider()
+        );
+        AdminRequestHelper helper = newHelper(ct, source, new InMemoryDeviceStore());
+        ReleaseCheckPort releasePort = _ -> new ReleaseCheckPort.ReleaseStatusView("3.0.1", "3.0.1", false, ReleaseCheckStatus.UP_TO_DATE, ReleaseCheckPort.DEFAULT_RELEASE_URL, null, NOW.toEpochMilli());
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(
+                new AdminSystemController(releasePort, capService, policyService, maintService, emptyQueue, helper),
+                new ReconciliationAdminController(recon, presenter, helper, CLOCK)
+            )
+            .setControllerAdvice(new AdminExceptionHandler(new ResultPresenter(new HttpStatusTable())))
+            .build();
+
+        BrowserSessionAdapter sessionAdapter = new BrowserSessionAdapter(CLOCK);
+        TestingAuthenticationToken ownerAuth = new TestingAuthenticationToken(new AdminPrincipal.OwnerSession("race-admin"), null, "ROLE_OWNER");
+        ownerAuth.setAuthenticated(true);
+        org.springframework.mock.web.MockHttpSession validSession = new org.springframework.mock.web.MockHttpSession();
+        sessionAdapter.markAuthenticated(validSession, NOW);
+        String unkId = "a".repeat(48);
+
+        // Query strings rejected across GET/POST endpoints
+        mvc.perform(get("/api/operations/reconciliation?q=1"))
+            .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
+        for (String[] qp : List.of(
+            new String[] {"/api/capacity?q=1", "{\"version\":1,\"queueCapacity\":50,\"maxConcurrency\":4}"},
+            new String[] {"/api/command-policy/review?q=1", "{\"policy\":{},\"expectedRevision\":0}"},
+            new String[] {"/api/command-policy?q=1", "{\"policy\":{},\"expectedRevision\":0,\"reviewToken\":\"t\",\"acknowledged\":true}"},
+            new String[] {"/api/operations/" + unkId + "/reconcile?q=1", "{\"outcome\":\"failed\"}"}
+        )) {
+            mvc.perform(post(qp[0]).principal(ownerAuth).session(validSession)
+                    .contentType(MediaType.APPLICATION_JSON).content(qp[1]))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
+        }
+
+        // Mid-body session invalidation rejected across capacity, command-policy/review, and reconcile
+        for (String[] ep : List.of(
+            new String[] {"/api/capacity", "{\"version\":1,\"queueCapacity\":50,\"maxConcurrency\":4}"},
+            new String[] {"/api/command-policy/review", "{\"policy\":{},\"expectedRevision\":0}"},
+            new String[] {"/api/operations/" + unkId + "/reconcile", "{\"outcome\":\"failed\"}"}
+        )) {
+            org.springframework.mock.web.MockHttpSession raceSession = new org.springframework.mock.web.MockHttpSession();
+            sessionAdapter.markAuthenticated(raceSession, NOW);
+            mvc.perform(post(ep[0]).principal(ownerAuth).session(raceSession)
+                    .contentType(MediaType.APPLICATION_JSON).content(ep[1])
+                    .with(req -> {
+                        MockHttpServletRequest wrapped = new MockHttpServletRequest(req.getServletContext(), req.getMethod(), req.getRequestURI()) {
+                            private boolean invalidated;
+                            @Override
+                            public jakarta.servlet.ServletInputStream getInputStream() {
+                                if (!invalidated) {
+                                    invalidated = true;
+                                    raceSession.invalidate();
+                                }
+                                return super.getInputStream();
+                            }
+                        };
+                        wrapped.setSession(raceSession);
+                        wrapped.setUserPrincipal(req.getUserPrincipal());
+                        wrapped.setContentType(req.getContentType());
+                        wrapped.setContent(ep[1].getBytes(StandardCharsets.UTF_8));
+                        wrapped.setServletPath(req.getServletPath());
+                        return wrapped;
+                    }))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("OWNER_REAUTH_REQUIRED"));
+        }
+        assertThat(capUpdates.get()).isZero();
+        assertThat(reconcileCalls.get()).isZero();
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-INT-1186")
+    @Test
+    @DisplayName("DeviceTokenAdminController rejects mid-body revocation on POST /api/devices and query strings on devices/approve/deny")
+    void deviceIssuanceRejectsMidBodyRevocationAndQueryStringsRejected() throws Exception {
+        ResolvedTarget defTarget = resolvedLinuxTarget();
+        ConfiguredTargets ct = () -> List.of(defTarget.target());
+        TargetSource source = id -> id.equals(defTarget.target().id()) ? new TargetLookup.Found(defTarget) : new TargetLookup.NotRegistered(id);
+        CurrentTargets currentTargets = new CurrentTargets(source);
+        TargetPlatformRegistry platforms = new TargetPlatformRegistry(List.of(platform(TargetOs.LINUX), platform(TargetOs.WINDOWS)));
+        InMemoryMaintenanceStore maintStore = new InMemoryMaintenanceStore();
+        InMemoryDeviceStore deviceStore = new InMemoryDeviceStore();
+        DeviceTokenService deviceService = new DeviceTokenService(deviceStore, _ -> { }, DIGESTER, CLOCK, new SecureRandom());
+        AdminRequestHelper helper = newHelper(ct, source, deviceStore);
+        InMemoryJournal journal = new InMemoryJournal();
+        OperationIntake intake = newIntake(journal, maintStore, currentTargets, platforms, new OperationIdGenerator(new SecureRandom()));
+        SimpleAsyncTaskScheduler scheduler = trackedScheduler();
+        OperationWrites writes = new OperationWrites(journal, new OperationEvents(_ -> { }), new TerminalNotifier(null) {
+            @Override
+            public void ended(Operation op) {
+            }
+        }, new ExpiryTimers(scheduler, null));
+        OperationsService opsService = new OperationsService(
+            journal, currentTargets, new ChangeWaiters(scheduler, ConcurrencyLimits.defaults(), CLOCK),
+            new RunningExecutions(), writes, new OutcomeAudit(new AuditGate(_ -> { }), journal, CLOCK), CLOCK
+        );
+        OperationQueueView emptyQueue = new OperationQueueView() {
+            @Override public StateCounts counts() { return StateCounts.none(); }
+            @Override public SchedulingView schedulingView(ConcurrencyLimits limits, Instant now, int limit) {
+                return new SchedulingView(List.of(), 0, Map.of(), 0, Map.of(), Set.of(), limits, now);
+            }
+            @Override public List<Operation> inStates(Set<OperationState> states, TargetFilter filter, int limit) {
+                return List.of();
+            }
+        };
+        OperationViewPresenter presenter = new OperationViewPresenter(
+            ct, source, (_, _) -> new PathPolicyDecision.NotApplicable(),
+            new InMemoryArtifactRegistry(), new InMemoryOutputManifestStore(), new InMemoryOutputPayloadStore(),
+            journal, CLOCK, emptyProvider(), emptyProvider()
+        );
+        OperationAdminController opCtrl = new OperationAdminController(emptyQueue, journal, opsService, intake, new SourcePlanRegistry(10), presenter, helper);
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(new DeviceTokenAdminController(deviceService, helper), opCtrl)
+            .setControllerAdvice(new AdminExceptionHandler(new ResultPresenter(new HttpStatusTable())))
+            .build();
+
+        BrowserSessionAdapter sessionAdapter = new BrowserSessionAdapter(CLOCK);
+        TestingAuthenticationToken ownerAuth = new TestingAuthenticationToken(new AdminPrincipal.OwnerSession("race-dev"), null, "ROLE_OWNER");
+        ownerAuth.setAuthenticated(true);
+        org.springframework.mock.web.MockHttpSession validSession = new org.springframework.mock.web.MockHttpSession();
+        sessionAdapter.markAuthenticated(validSession, NOW);
+        String opId = "b".repeat(48);
+        String devId = "A".repeat(22);
+
+        // Query strings rejected on issueDevice, revokeDevice, approve, deny
+        for (String[] qp : List.of(
+            new String[] {"/api/devices?q=1", "{\"name\":\"laptop\"}"},
+            new String[] {"/api/devices/" + devId + "/revoke?q=1", "{}"},
+            new String[] {"/api/" + opId + "/approve?q=1", "{}"},
+            new String[] {"/api/" + opId + "/deny?q=1", "{}"}
+        )) {
+            mvc.perform(post(qp[0]).principal(ownerAuth).session(validSession)
+                    .contentType(MediaType.APPLICATION_JSON).content(qp[1]))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
+        }
+
+        // Mid-body session invalidation on POST /api/devices fails closed without issuing a token
+        org.springframework.mock.web.MockHttpSession raceSession = new org.springframework.mock.web.MockHttpSession();
+        sessionAdapter.markAuthenticated(raceSession, NOW);
+        String body = "{\"name\":\"laptop\"}";
+        mvc.perform(post("/api/devices").principal(ownerAuth).session(raceSession)
+                .contentType(MediaType.APPLICATION_JSON).content(body)
+                .with(req -> {
+                    MockHttpServletRequest wrapped = new MockHttpServletRequest(req.getServletContext(), req.getMethod(), req.getRequestURI()) {
+                        private boolean invalidated;
+                        @Override
+                        public jakarta.servlet.ServletInputStream getInputStream() {
+                            if (!invalidated) {
+                                invalidated = true;
+                                raceSession.invalidate();
+                            }
+                            return super.getInputStream();
+                        }
+                    };
+                    wrapped.setSession(raceSession);
+                    wrapped.setUserPrincipal(req.getUserPrincipal());
+                    wrapped.setContentType(req.getContentType());
+                    wrapped.setContent(body.getBytes(StandardCharsets.UTF_8));
+                    wrapped.setServletPath(req.getServletPath());
+                    return wrapped;
+                }))
+            .andExpect(status().isUnauthorized())
+            .andExpect(jsonPath("$.code").value("OWNER_REAUTH_REQUIRED"));
+        assertThat(deviceStore.listAll()).isEmpty();
     }
 }

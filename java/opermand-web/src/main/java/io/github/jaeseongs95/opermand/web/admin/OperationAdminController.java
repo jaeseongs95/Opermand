@@ -332,6 +332,7 @@ public class OperationAdminController {
         HttpServletRequest request,
         Authentication authentication
     ) {
+        helper.requireNoQueryString(request, RequestErrorCode.INVALID_OPERATION_INPUT.name());
         OperationId opId = new OperationId(id);
         journal.find(opId).ifPresent(op -> helper.requireStepUpIfHighRisk(request, authentication, op, commandClassifier));
         Operation queued = intake.approve(opId);
@@ -345,7 +346,8 @@ public class OperationAdminController {
     }
 
     @PostMapping("/api/{id:[a-f0-9]{48}}/deny")
-    public AdminOperationView deny(@PathVariable("id") String id) {
+    public AdminOperationView deny(@PathVariable("id") String id, HttpServletRequest request) {
+        helper.requireNoQueryString(request, RequestErrorCode.INVALID_OPERATION_INPUT.name());
         Operation denied = intake.deny(new OperationId(id));
         return presenter.presentAdminOperationView(denied, false, null);
     }

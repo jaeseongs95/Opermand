@@ -281,6 +281,12 @@ public class SessionProbeController {
         }
         ParsedToken parsed = readPresentedToken(request);
         if (parsed instanceof ParsedToken.Error(String code)) {
+            if (loginThrottle != null) {
+                long delay = loginThrottle.recordFailure(throttleKey);
+                if (delay > 0) {
+                    return throttledRefusal(delay);
+                }
+            }
             return refusal(HttpStatus.BAD_REQUEST, code);
         }
         String presentedToken = ((ParsedToken.Found) parsed).token();
@@ -383,6 +389,9 @@ public class SessionProbeController {
         if (parsed instanceof ParsedPolicyBody.Error(HttpStatus status, String code)) {
             return refusal(status, code);
         }
+        if (isOwnerSessionInvalid(request, authentication)) {
+            return refusal(HttpStatus.UNAUTHORIZED, WebLayerErrorCode.UNAUTHENTICATED.name());
+        }
         int ttlMinutes = ((ParsedPolicyBody.Valid) parsed).ttlMinutes();
         try {
             AdminSessionPolicy.validateTtlMinutes(ttlMinutes);
@@ -409,6 +418,9 @@ public class SessionProbeController {
         ParsedRevokeBody parsed = readRevokeBody(request);
         if (parsed instanceof ParsedRevokeBody.Error(HttpStatus status, String code)) {
             return refusal(status, code);
+        }
+        if (isOwnerSessionInvalid(request, authentication)) {
+            return refusal(HttpStatus.UNAUTHORIZED, WebLayerErrorCode.UNAUTHENTICATED.name());
         }
         String targetFamilyId = ((ParsedRevokeBody.Valid) parsed).familyId();
         String currentFamilyId = currentFamilyId(request);

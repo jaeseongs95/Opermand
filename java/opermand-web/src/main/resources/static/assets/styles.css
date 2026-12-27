@@ -619,7 +619,7 @@ body.is-unauthenticated .view-root {
 }
 
 .btn.danger:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--red) 16%, var(--red-bg));
+  background: color-mix(in srgb, var(--red) 8%, var(--red-bg));
 }
 
 .btn.small {
@@ -1028,7 +1028,7 @@ tbody tr:hover {
   font-weight: 600;
   color: var(--muted);
   background: var(--surface-2);
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-strong);
   cursor: pointer;
   transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
 }

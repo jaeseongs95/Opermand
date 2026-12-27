@@ -415,6 +415,7 @@ export function initCard(env = globalThis) {
     if (msg.method === 'ui/notifications/tool-result' && msg.params) {
       applyToolResult(msg.params);
     } else if (msg.method === 'ui/notifications/host-context-changed' && msg.params) {
+      hostContextSeq += 1;
       applyHostContext(msg.params);
       render();
     }
@@ -446,7 +447,10 @@ export function initCard(env = globalThis) {
       ensurePoll(state.job.id, true);
     }
   }
+  let disposed = false;
+  let hostContextSeq = 0;
   function dispose() {
+    disposed = true;
     if (typeof win.removeEventListener === 'function') {
       win.removeEventListener('message', onMessage);
       win.removeEventListener('pagehide', handlePageHide);
@@ -1085,12 +1089,13 @@ export function initCard(env = globalThis) {
   render();
   if (win.parent !== win) {
     const initContextSeq = state.contextSeq;
+    const initHostContextSeq = hostContextSeq;
     rpcRequest('ui/initialize', {
       appInfo: { name: 'Opermand Card', version: '4.5.4' },
       appCapabilities: {},
       protocolVersion: '2026-01-26',
     }).then(init => {
-      if (disposed || initContextSeq !== state.contextSeq) return;
+      if (disposed || initContextSeq !== state.contextSeq || initHostContextSeq !== hostContextSeq) return;
       applyHostContext(init?.hostContext);
       rpcNotify('ui/notifications/initialized', {});
       render();

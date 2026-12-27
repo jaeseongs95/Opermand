@@ -382,3 +382,56 @@ test('renderBridgeView renders unit hints, bool/url/secret/custom controls, read
     globalThis.setTimeout = origSetTimeout;
   }
 }));
+
+test('bridge view shows single alert on initial 500, clears alerts on Retry(200), and preserves save-success banner', veridgerCase('SSH_PORTAL-TC-UI-0268', async () => {
+  const prevFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async () => jsonResponse({ code: 'ENV_STORE_DOWN', detail: 'simulated 500' }, 500);
+    const root = new FakeElement('div');
+    await renderBridgeView(root, { session: { mode: 'token', authenticated: true } });
+    const initialAlerts = root.queryAll(n => n.getAttribute('role') === 'alert');
+    assert.equal(initialAlerts.length, 1, 'initial 500 must render exactly one alert');
+    assert.ok(initialAlerts[0].textContent.includes('simulated 500'));
+    assert.equal(root.queryAll(n => n.className.includes('loading-state')).length, 0, 'loading spinner must clear on 500');
+
+    const retryBtn = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Refresh')[0];
+    assert.ok(retryBtn);
+    globalThis.fetch = async () => jsonResponse({
+      revision: 'rev-recovered',
+      entries: [{ key: 'BRIDGE_DISPLAY_NAME', value: 'Portal', editable: true, secret: false, configured: true }],
+    });
+    await retryBtn.click();
+    await new Promise(r => setTimeout(r, 20));
+    assert.equal(root.queryAll(n => n.getAttribute('role') === 'alert').length, 0, 'Retry(200) must clear prior load error alert');
+    assert.equal(root.queryAll(n => n.className.includes('env-editor-card')).length, 1);
+
+    // Save success followed by reload retains success alert in feedbackSlot
+    const input = root.queryAll(n => n.className === 'env-control')[0];
+    const ack = root.queryAll(n => n.tagName === 'INPUT' && n.type === 'checkbox')[0];
+    const form = root.queryAll(n => n.tagName === 'FORM')[0];
+    assert.ok(form, 'expected environment settings form');
+    input.value = 'Portal Updated';
+    await input.dispatch('input');
+    ack.checked = true;
+    await ack.dispatch('change');
+    globalThis.fetch = async (url, opts = {}) => {
+      if (url === '/api/session') return jsonResponse({ mode: 'token', authenticated: true, csrfToken: 'csrf-b' });
+      if (url === '/api/environment' && opts.method === 'POST') {
+        return jsonResponse({ saved: true, message: 'Saved OK' });
+      }
+      if (url === '/api/environment') {
+        return jsonResponse({
+          revision: 'rev-after-save',
+          entries: [{ key: 'BRIDGE_DISPLAY_NAME', value: 'Portal Updated', editable: true, secret: false, configured: true }],
+        });
+      }
+      return jsonResponse({}, 404);
+    };
+    await form.dispatch('submit');
+    await new Promise(r => setTimeout(r, 20));
+    assert.ok(root.queryAll(n => n.className.includes('alert success') && n.textContent.includes('Saved OK')).length === 1);
+    assert.equal(root.queryAll(n => n.getAttribute('role') === 'alert').length, 0);
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+}));

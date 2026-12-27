@@ -125,7 +125,7 @@ public class StagedFileAdminController {
 
     private JsonNode readControlJson(HttpServletRequest request, Authentication authentication, Set<String> requiredKeys) {
         helper.requireNoQueryString(request, AdminApiErrorCode.INVALID_ARTIFACT_ROUTE.wireCode());
-        helper.requireContentTypeAndEncoding(request, "application/json", true, AdminApiErrorCode.UNSUPPORTED_ARTIFACT_CONTENT_TYPE.wireCode());
+        helper.requireContentTypeAndEncoding(request, "application/json", false, AdminApiErrorCode.UNSUPPORTED_ARTIFACT_CONTENT_TYPE.wireCode());
         JsonNode body = helper.readJsonObject(
             request,
             MAX_CONTROL_BODY_BYTES,

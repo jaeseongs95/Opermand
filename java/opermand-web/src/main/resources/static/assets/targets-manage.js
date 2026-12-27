@@ -17,6 +17,7 @@ import {
   alertBox,
   attachImeSafeEnter,
   createEmptyState,
+  createLoadingState,
   el,
   makeStatusPill,
   mountLiveStepUp,
@@ -225,7 +226,7 @@ export async function renderManagedTargetsPanel(
 ) {
   const feedbackSlot = el('div', { className: 'card-feedback' });
   const formSlot = el('div');
-  const listSlot = el('div');
+  const listSlot = el('div', {}, createLoadingState());
   /** @type {{ version?: any, targets?: any[], profiles?: any[] } | null} */
   let inventory = null;
   let formMode = null; // null | 'new' | targetId
@@ -697,7 +698,10 @@ export async function renderManagedTargetsPanel(
               if (err.code === API_ERROR_CODE.OWNER_REAUTH_REQUIRED) {
                 await showStepUpPrompt(performDetach, [confirmDetachBtn]);
               } else {
-                showErrorFeedback(feedbackSlot, err.message);
+                if (inventory === null) {
+        listSlot.replaceChildren();
+      }
+      showErrorFeedback(feedbackSlot, err.message);
               }
             }
           }
@@ -735,7 +739,10 @@ export async function renderManagedTargetsPanel(
               if (err.code === API_ERROR_CODE.OWNER_REAUTH_REQUIRED) {
                 await showStepUpPrompt(performTest, [testBtn]);
               } else {
-                showErrorFeedback(feedbackSlot, err.message);
+                if (inventory === null) {
+        listSlot.replaceChildren();
+      }
+      showErrorFeedback(feedbackSlot, err.message);
               }
             }
           }
@@ -767,7 +774,10 @@ export async function renderManagedTargetsPanel(
               if (err.code === API_ERROR_CODE.OWNER_REAUTH_REQUIRED) {
                 await showStepUpPrompt(performToggle, [toggleBtn]);
               } else {
-                showErrorFeedback(feedbackSlot, err.message);
+                if (inventory === null) {
+        listSlot.replaceChildren();
+      }
+      showErrorFeedback(feedbackSlot, err.message);
               }
             }
           }
@@ -850,6 +860,9 @@ export async function renderManagedTargetsPanel(
       if ((err.status === 403 || err.status === 404) && typeof loadFallbackTargets === 'function') {
         container.replaceChildren(loadFallbackTargets());
         return;
+      }
+      if (inventory === null) {
+        listSlot.replaceChildren();
       }
       showErrorFeedback(feedbackSlot, err.message);
     } finally {

@@ -140,9 +140,13 @@ class McpSecurityConfigurationTest {
         originWithEmptyConfig.addHeader(HttpHeaders.HOST, "localhost");
         originWithEmptyConfig.addHeader(HttpHeaders.ORIGIN, ADMIN_ORIGIN);
         MockHttpServletResponse emptyConfigResp = new MockHttpServletResponse();
-        withoutOrigin.doFilter(originWithEmptyConfig, emptyConfigResp, new MockFilterChain());
+        MockFilterChain emptyConfigChain = new MockFilterChain();
+        withoutOrigin.doFilter(originWithEmptyConfig, emptyConfigResp, emptyConfigChain);
+        assertThat(emptyConfigChain.getRequest()).isNull();
         assertThat(emptyConfigResp.getStatus()).isEqualTo(403);
         assertThat(emptyConfigResp.getContentAsString()).isEqualTo("{\"code\":\"ORIGIN_REJECTED\"}");
+        assertThat(emptyConfigResp.getHeader(HttpHeaders.CACHE_CONTROL)).isEqualTo("no-store");
+        assertThat(emptyConfigResp.getHeader("X-Content-Type-Options")).isEqualTo("nosniff");
 
         MockHttpServletRequest nonLoopbackWithoutOrigin = new MockHttpServletRequest("GET", "/health");
         nonLoopbackWithoutOrigin.setServletPath("/health");
@@ -264,9 +268,13 @@ class McpSecurityConfigurationTest {
             crossSite.addHeader(HttpHeaders.HOST, "127.0.0.1:39124");
             crossSite.addHeader("Sec-Fetch-Site", "cross-site");
             MockHttpServletResponse resp = new MockHttpServletResponse();
-            filter.doFilter(crossSite, resp, new MockFilterChain());
+            MockFilterChain crossChain = new MockFilterChain();
+            filter.doFilter(crossSite, resp, crossChain);
+            assertThat(crossChain.getRequest()).isNull();
             assertThat(resp.getStatus()).isEqualTo(403);
             assertThat(resp.getContentAsString()).isEqualTo("{\"code\":\"ORIGIN_REJECTED\"}");
+            assertThat(resp.getHeader(HttpHeaders.CACHE_CONTROL)).isEqualTo("no-store");
+            assertThat(resp.getHeader("X-Content-Type-Options")).isEqualTo("nosniff");
         }
 
         for (int i = 0; i < 11; i++) {
@@ -275,8 +283,13 @@ class McpSecurityConfigurationTest {
             noAuth.setRemoteAddr("127.0.0.1");
             noAuth.addHeader(HttpHeaders.HOST, "127.0.0.1:39124");
             MockHttpServletResponse resp = new MockHttpServletResponse();
-            filter.doFilter(noAuth, resp, new MockFilterChain());
+            MockFilterChain noAuthChain = new MockFilterChain();
+            filter.doFilter(noAuth, resp, noAuthChain);
+            assertThat(noAuthChain.getRequest()).isNull();
             assertThat(resp.getStatus()).isEqualTo(401);
+            assertThat(resp.getContentAsString()).isEmpty();
+            assertThat(resp.getHeader(HttpHeaders.CACHE_CONTROL)).isEqualTo("no-store");
+            assertThat(resp.getHeader("X-Content-Type-Options")).isEqualTo("nosniff");
         }
 
         MockHttpServletRequest validLocal = new MockHttpServletRequest("POST", "/mcp");
@@ -513,8 +526,13 @@ class McpSecurityConfigurationTest {
 
         HttpServletRequest singleNullHost = withSingleNullHeaderElement(baseHostReq, HttpHeaders.HOST);
         MockHttpServletResponse singleNullHostResp = new MockHttpServletResponse();
-        filter.doFilter(singleNullHost, singleNullHostResp, new MockFilterChain());
+        MockFilterChain singleNullHostChain = new MockFilterChain();
+        filter.doFilter(singleNullHost, singleNullHostResp, singleNullHostChain);
+        assertThat(singleNullHostChain.getRequest()).isNull();
         assertThat(singleNullHostResp.getStatus()).isEqualTo(403);
+        assertThat(singleNullHostResp.getContentAsString()).isEqualTo("{\"code\":\"ORIGIN_REJECTED\"}");
+        assertThat(singleNullHostResp.getHeader(HttpHeaders.CACHE_CONTROL)).isEqualTo("no-store");
+        assertThat(singleNullHostResp.getHeader("X-Content-Type-Options")).isEqualTo("nosniff");
 
         // Duplicate Authorization headers on /mcp are rejected fail-closed with 401
         MockHttpServletRequest dupAuthReq = new MockHttpServletRequest("POST", "/mcp");
@@ -527,6 +545,9 @@ class McpSecurityConfigurationTest {
         filter.doFilter(dupAuthReq, dupAuthResp, dupAuthChain);
         assertThat(dupAuthChain.getRequest()).isNull();
         assertThat(dupAuthResp.getStatus()).isEqualTo(401);
+        assertThat(dupAuthResp.getContentAsString()).isEmpty();
+        assertThat(dupAuthResp.getHeader(HttpHeaders.CACHE_CONTROL)).isEqualTo("no-store");
+        assertThat(dupAuthResp.getHeader("X-Content-Type-Options")).isEqualTo("nosniff");
 
         MockHttpServletRequest baseAuthReq = new MockHttpServletRequest("POST", "/mcp");
         baseAuthReq.setServletPath("/mcp");
@@ -555,6 +576,7 @@ class McpSecurityConfigurationTest {
         assertThat(hugeChain.getRequest()).isNull();
         assertThat(hugeResp.getStatus()).isEqualTo(400);
         assertThat(hugeResp.getContentAsString()).isEqualTo("{\"error\":\"invalid_request\"}");
+        assertRefusalNoCacheHeaders(hugeResp);
 
         // > MAX_DUPLICATE_KEY_VALUES occurrences of a single key -> 400 invalid_request
         MockHttpServletRequest dupKeyReq = new MockHttpServletRequest("POST", "/oauth/token");
@@ -658,8 +680,13 @@ class McpSecurityConfigurationTest {
             req.setServletPath("/health");
             req.setServerName(badServerName);
             MockHttpServletResponse resp = new MockHttpServletResponse();
-            filter.doFilter(req, resp, new MockFilterChain());
+            MockFilterChain badServerChain = new MockFilterChain();
+            filter.doFilter(req, resp, badServerChain);
+            assertThat(badServerChain.getRequest()).isNull();
             assertThat(resp.getStatus()).isEqualTo(403);
+            assertThat(resp.getContentAsString()).isEqualTo("{\"code\":\"ORIGIN_REJECTED\"}");
+            assertThat(resp.getHeader(HttpHeaders.CACHE_CONTROL)).isEqualTo("no-store");
+            assertThat(resp.getHeader("X-Content-Type-Options")).isEqualTo("nosniff");
         }
     }
 
@@ -932,6 +959,8 @@ class McpSecurityConfigurationTest {
         bodyLimitFilter.doFilter(declaredHuge, precheckResp, precheckChain);
         assertThat(precheckResp.getStatus()).isEqualTo(413);
         assertThat(precheckResp.getContentAsString()).isEqualTo("{\"code\":\"PAYLOAD_TOO_LARGE\"}");
+        assertThat(precheckResp.getHeader(HttpHeaders.CACHE_CONTROL)).isEqualTo("no-store");
+        assertThat(precheckResp.getHeader("X-Content-Type-Options")).isEqualTo("nosniff");
         assertThat(precheckChain.getRequest()).isNull();
         assertThat(precheckBytesRead.get()).isZero();
 
@@ -1008,8 +1037,8 @@ class McpSecurityConfigurationTest {
         assertThat(liedResp.getHeader("X-Content-Type-Options")).isEqualTo("nosniff");
         assertThat(liedBytesRead.get()).isLessThanOrEqualTo(McpSecurityConfiguration.MAX_MCP_REQUEST_BYTES + 8_192L);
 
-        // 7. Null, blank, and unknown charsets fall back to UTF-8 on getReader(), and non-positive maxBytes is rejected
-        for (String encoding : new String[] {null, "   ", "NO-SUCH-CHARSET-999"}) {
+        // 7. Null, blank, and UTF-8 charsets pass on getReader(), while invalid/non-UTF-8 charsets and unsupported media types fail closed
+        for (String encoding : new String[] {null, "   ", "UTF-8"}) {
             MockHttpServletRequest charsetReq = new MockHttpServletRequest("POST", "/mcp");
             charsetReq.setCharacterEncoding(encoding);
             charsetReq.setContent("{\"ok\":true}".getBytes(StandardCharsets.UTF_8));
@@ -1018,6 +1047,7 @@ class McpSecurityConfigurationTest {
             assertThat(charsetChain.getRequest()).isNotNull();
             assertThat(charsetChain.getRequest().getReader().readLine()).isEqualTo("{\"ok\":true}");
         }
+        assertRejectsUnsupportedCharsetsAndMediaTypes(bodyLimitFilter);
 
         assertThatThrownBy(() -> new McpSecurityConfiguration.McpRequestBodyLimitFilter(0L))
             .isInstanceOf(IllegalArgumentException.class);
@@ -1042,6 +1072,8 @@ class McpSecurityConfigurationTest {
         assertThat(crossSiteChain.getRequest()).isNull();
         assertThat(crossSiteResp.getStatus()).isEqualTo(403);
         assertThat(crossSiteResp.getContentAsString()).isEqualTo("{\"code\":\"ORIGIN_REJECTED\"}");
+        assertThat(crossSiteResp.getHeader(HttpHeaders.CACHE_CONTROL)).isEqualTo("no-store");
+        assertThat(crossSiteResp.getHeader("X-Content-Type-Options")).isEqualTo("nosniff");
 
         // 2. extractHostOnly rejects leading/trailing control characters before trim()
         for (String ctrlHost : List.of("\nlocalhost", "localhost\r", "\t127.0.0.1", "\u202Elocalhost")) {
@@ -1054,6 +1086,8 @@ class McpSecurityConfigurationTest {
             assertThat(ctrlHostChain.getRequest()).isNull();
             assertThat(ctrlHostResp.getStatus()).as("host=%s", ctrlHost).isEqualTo(403);
             assertThat(ctrlHostResp.getContentAsString()).isEqualTo("{\"code\":\"ORIGIN_REJECTED\"}");
+            assertThat(ctrlHostResp.getHeader(HttpHeaders.CACHE_CONTROL)).isEqualTo("no-store");
+            assertThat(ctrlHostResp.getHeader("X-Content-Type-Options")).isEqualTo("nosniff");
         }
 
         // 3. Malformed percent-encoding in OAuth query string returns RFC 6749 400 invalid_request on both POST and GET
@@ -1095,6 +1129,7 @@ class McpSecurityConfigurationTest {
             assertThat(chain.getRequest()).isNull();
             assertThat(resp.getStatus()).isEqualTo(400);
             assertThat(resp.getContentAsString()).isEqualTo("{\"error\":\"invalid_request\"}");
+            assertRefusalNoCacheHeaders(resp);
         }
 
         // 2. Empty pairs, oversized key/value, and %00/%0D/%0A/hidden chars -> 400 invalid_request
@@ -1120,6 +1155,7 @@ class McpSecurityConfigurationTest {
             assertThat(chain.getRequest()).isNull();
             assertThat(resp.getStatus()).as("badForm len=%d", badForm.length()).isEqualTo(400);
             assertThat(resp.getContentAsString()).isEqualTo("{\"error\":\"invalid_request\"}");
+            assertRefusalNoCacheHeaders(resp);
         }
 
         // 3. /mcp compressed Content-Encoding -> 415
@@ -1438,5 +1474,50 @@ class McpSecurityConfigurationTest {
             }
         };
         return new McpSecurityConfiguration().mcpSecurityFilterChain(settings, clockProvider).getFilters();
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-SEC-1021")
+    @Test
+    @DisplayName("McpRequestBodyLimitFilter and BoundedBodyHttpServletRequest reject invalid/non-UTF-8 charsets and unsupported media types")
+    void rejectsUnsupportedCharsetsAndMediaTypes() throws Exception {
+        Filter bodyLimitFilter = new McpSecurityConfiguration.McpRequestBodyLimitFilter(McpSecurityConfiguration.MAX_MCP_REQUEST_BYTES);
+        assertRejectsUnsupportedCharsetsAndMediaTypes(bodyLimitFilter);
+    }
+
+    private static void assertRejectsUnsupportedCharsetsAndMediaTypes(Filter bodyLimitFilter) throws Exception {
+        for (String encoding : List.of("NO-SUCH-CHARSET-999", "ISO-8859-1", "UTF-16")) {
+            MockHttpServletRequest req = new MockHttpServletRequest("POST", "/mcp");
+            req.setServletPath("/mcp");
+            req.setCharacterEncoding(encoding);
+            req.setContent("{\"ok\":true}".getBytes(StandardCharsets.UTF_8));
+            MockHttpServletResponse resp = new MockHttpServletResponse();
+            MockFilterChain chain = new MockFilterChain();
+            bodyLimitFilter.doFilter(req, resp, chain);
+            assertThat(chain.getRequest()).as("encoding=%s", encoding).isNull();
+            assertThat(resp.getStatus()).as("encoding=%s", encoding).isEqualTo(415);
+            assertThat(resp.getContentAsString()).isEqualTo("{\"code\":\"UNSUPPORTED_MEDIA_TYPE\"}");
+            assertRefusalNoCacheHeaders(resp);
+
+            MockHttpServletRequest directReq = new MockHttpServletRequest("POST", "/mcp");
+            directReq.setCharacterEncoding(encoding);
+            McpSecurityConfiguration.BoundedBodyHttpServletRequest wrapped =
+                new McpSecurityConfiguration.BoundedBodyHttpServletRequest(directReq, "{\"ok\":true}".getBytes(StandardCharsets.UTF_8));
+            assertThatThrownBy(wrapped::getReader)
+                .as("direct getReader encoding=%s", encoding)
+                .isInstanceOf(McpSecurityConfiguration.MalformedFormBodyException.class);
+        }
+        for (String badMediaType : List.of("text/plain", "application/xml", "multipart/form-data")) {
+            MockHttpServletRequest req = new MockHttpServletRequest("POST", "/mcp");
+            req.setServletPath("/mcp");
+            req.setContentType(badMediaType);
+            req.setContent("payload".getBytes(StandardCharsets.UTF_8));
+            MockHttpServletResponse resp = new MockHttpServletResponse();
+            MockFilterChain chain = new MockFilterChain();
+            bodyLimitFilter.doFilter(req, resp, chain);
+            assertThat(chain.getRequest()).as("mediaType=%s", badMediaType).isNull();
+            assertThat(resp.getStatus()).as("mediaType=%s", badMediaType).isEqualTo(415);
+            assertThat(resp.getContentAsString()).isEqualTo("{\"code\":\"UNSUPPORTED_MEDIA_TYPE\"}");
+            assertRefusalNoCacheHeaders(resp);
+        }
     }
 }

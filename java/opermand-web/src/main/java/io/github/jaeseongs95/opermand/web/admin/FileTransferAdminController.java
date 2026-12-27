@@ -335,7 +335,7 @@ public class FileTransferAdminController {
         String invalidFieldsCode
     ) {
         helper.requireNoQueryString(request, RequestErrorCode.INVALID_OPERATION_INPUT.name());
-        helper.requireContentTypeAndEncoding(request, "application/json", true, AdminApiErrorCode.JSON_REQUIRED.wireCode());
+        helper.requireContentTypeAndEncoding(request, "application/json", false, AdminApiErrorCode.JSON_REQUIRED.wireCode());
         JsonNode body = helper.readJsonObject(
             request,
             maxBytes,

@@ -942,6 +942,7 @@ class PublicToolDefinitionsTest {
         final AtomicBoolean refuseNextDirectBegin = new AtomicBoolean();
         final AtomicBoolean returnExistingOnSubmit = new AtomicBoolean();
         final AtomicReference<RuntimeException> failNextSubmit = new AtomicReference<>();
+        final AtomicReference<java.util.function.Function<CancelToken, CompletionStage<Observation>>> nextObserveHook = new AtomicReference<>();
         final AtomicReference<Throwable> nextObserveFailure = new AtomicReference<>();
         final StagedFileService stagedFiles;
         final List<McpTool> tools;
@@ -1077,6 +1078,10 @@ class PublicToolDefinitionsTest {
             ) {
                 @Override
                 public CompletionStage<Observation> observe(OperationId id, Duration wait, CancelToken cancel, OwnerId caller) {
+                    var hook = nextObserveHook.getAndSet(null);
+                    if (hook != null) {
+                        return hook.apply(cancel);
+                    }
                     Throwable fail = nextObserveFailure.getAndSet(null);
                     if (fail != null) {
                         return CompletableFuture.failedFuture(fail);
@@ -1759,6 +1764,67 @@ class PublicToolDefinitionsTest {
         @Override
         public DiskSpace usable() {
             return new DiskSpace(10_000_000L);
+        }
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-INT-1183")
+    @Test
+    @DisplayName("ObserveMcpTool cancels CancelSource and restores interrupt flag on wait interruption, and rejects timeout")
+    void observeMcpToolPropagatesCancelOnInterruptAndTimeout() {
+        ResolvedTarget linuxDefault = resolvedTarget("default", TargetOs.LINUX, true, new DesktopSettings.NoDesktop());
+        Fixture f = new Fixture(List.of(linuxDefault));
+        String revHex = linuxDefault.revision().hex();
+        try {
+            var auth = org.springframework.security.authentication.UsernamePasswordAuthenticationToken.authenticated(
+                new OwnerId("mcp:observer"), null, List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_MCP"))
+            );
+            var ctx = org.springframework.security.core.context.SecurityContextHolder.createEmptyContext();
+            ctx.setAuthentication(auth);
+            org.springframework.security.core.context.SecurityContextHolder.setContext(ctx);
+
+            CallToolResult created = invoke(f.specs, "submit", Map.of(
+                "kind", "command",
+                "operationKey", "obs-cancel-timeout-key-01",
+                "target", "default",
+                "expectedTargetRevision", revHex,
+                "command", "uname -a"
+            ));
+            assertThat(created.isError()).isFalse();
+            String opId = textJson(created).path("data").path("id").asString();
+
+            // (a) Interrupt path: cancels CancelSource and restores thread interrupt flag
+            java.util.concurrent.atomic.AtomicBoolean cancelled = new java.util.concurrent.atomic.AtomicBoolean();
+            f.nextObserveHook.set(cancel -> {
+                cancel.onCancel(() -> cancelled.set(true));
+                return new CompletableFuture<>();
+            });
+            Thread.currentThread().interrupt();
+            try {
+                CallToolResult res = invoke(f.specs, "observe", Map.of("id", opId, "waitMs", 5000));
+                assertError(res, "REQUEST_REFUSED");
+                assertThat(Thread.currentThread().isInterrupted()).isTrue();
+                assertThat(cancelled.get()).isTrue();
+            } finally {
+                Thread.interrupted();
+            }
+
+            // (b) Timeout path (synthetic, 0ms): cancels CancelSource and returns REQUEST_REFUSED
+            java.util.concurrent.atomic.AtomicBoolean timeoutCancelled = new java.util.concurrent.atomic.AtomicBoolean();
+            f.nextObserveHook.set(cancel -> {
+                cancel.onCancel(() -> timeoutCancelled.set(true));
+                return new CompletableFuture<>() {
+                    @Override
+                    public Observation get(long timeout, java.util.concurrent.TimeUnit unit)
+                        throws java.util.concurrent.TimeoutException {
+                        throw new java.util.concurrent.TimeoutException("synthetic-timeout");
+                    }
+                };
+            });
+            CallToolResult timeoutRes = invoke(f.specs, "observe", Map.of("id", opId, "waitMs", 5000));
+            assertError(timeoutRes, "REQUEST_REFUSED");
+            assertThat(timeoutCancelled.get()).isTrue();
+        } finally {
+            org.springframework.security.core.context.SecurityContextHolder.clearContext();
         }
     }
 }

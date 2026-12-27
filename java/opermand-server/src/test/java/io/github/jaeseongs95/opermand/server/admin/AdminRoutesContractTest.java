@@ -308,8 +308,9 @@ class AdminRoutesContractTest {
             // Verify AdminRouteMatchers is wired in admin context
             assertThat(portal.admin().getBean(AdminRouteMatchers.class)).isNotNull();
 
-            // Bidirectional parity: every live registered admin route pattern (excluding /error) matches a declared admin-routes.json entry
-            List<java.util.regex.Pattern> declaredAdminPatterns = new java.util.ArrayList<>();
+            // Bidirectional parity: every live registered (HTTP method, path) pair (excluding /error) matches admin-routes.json
+            record DeclaredRoute(String method, java.util.regex.Pattern pattern) { }
+            List<DeclaredRoute> declaredAdminRoutes = new java.util.ArrayList<>();
             for (JsonNode route : routes) {
                 if (!"admin".equals(route.path("port").asString())) {
                     continue;
@@ -318,19 +319,44 @@ class AdminRoutesContractTest {
                 if (!rawPattern.startsWith("^") || rawPattern.contains(" with query ")) {
                     continue;
                 }
-                declaredAdminPatterns.add(java.util.regex.Pattern.compile(rawPattern));
+                String rawMethod = route.path("method").asString("").trim().toUpperCase(java.util.Locale.ROOT);
+                declaredAdminRoutes.add(new DeclaredRoute(rawMethod, java.util.regex.Pattern.compile(rawPattern)));
             }
-            for (String pathPattern : registeredPaths) {
-                if ("/error".equals(pathPattern)) {
-                    continue;
+            for (RequestMappingInfo info : mapping.getHandlerMethods().keySet()) {
+                Set<String> methods = info.getMethodsCondition().getMethods().stream()
+                    .map(Enum::name)
+                    .collect(Collectors.toCollection(TreeSet::new));
+                for (String pathPattern : info.getPatternValues()) {
+                    if ("/error".equals(pathPattern)) {
+                        continue;
+                    }
+                    String sample = samplePathFor(pathPattern);
+                    if (methods.isEmpty()) {
+                        boolean matched = declaredAdminRoutes.stream().anyMatch(r -> r.pattern().matcher(sample).matches());
+                        assertThat(matched)
+                            .as("Live registered admin route %s (sample %s) must match an entry in admin-routes.json", pathPattern, sample)
+                            .isTrue();
+                    } else {
+                        for (String method : methods) {
+                            boolean matched = declaredAdminRoutes.stream().anyMatch(r ->
+                                r.pattern().matcher(sample).matches() && methodMatches(r.method(), method));
+                            assertThat(matched)
+                                .as("Live registered admin route %s %s (sample %s) must match method+path in admin-routes.json", method, pathPattern, sample)
+                                .isTrue();
+                        }
+                    }
                 }
-                String sample = samplePathFor(pathPattern);
-                boolean matched = declaredAdminPatterns.stream().anyMatch(p -> p.matcher(sample).matches());
-                assertThat(matched)
-                    .as("Live registered admin route %s (sample %s) must match an entry in admin-routes.json", pathPattern, sample)
-                    .isTrue();
             }
         }
+    }
+
+    private static boolean methodMatches(String declaredMethod, String liveMethod) {
+        if ("*".equals(declaredMethod) || declaredMethod.equals(liveMethod)) {
+            return true;
+        }
+        return java.util.Arrays.stream(declaredMethod.split("[/|,]"))
+            .map(String::trim)
+            .anyMatch(m -> m.equalsIgnoreCase(liveMethod));
     }
 
     private static String samplePathFor(String pattern) {

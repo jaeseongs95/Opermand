@@ -539,8 +539,10 @@ class SessionProbeControllerTest {
         hugeReauth.setContent(oversized);
         assertProblem(controller.reauth(hugeReauth, new MockHttpServletResponse(), ownerAuth()), HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
 
+        int badIp = 10;
         for (String badReauth : List.of("[]", "{", "{\"token\":\"a\"} trailing")) {
             MockHttpServletRequest req = new MockHttpServletRequest("POST", "/api/session/reauth");
+            req.setRemoteAddr("198.51.100." + (badIp++));
             req.setAttribute(AdminPersistentSessionService.REQ_ATTR_SESSION, liveFam);
             req.setContentType("application/json");
             req.setContent(badReauth.getBytes(StandardCharsets.UTF_8));
@@ -548,6 +550,7 @@ class SessionProbeControllerTest {
         }
         for (String badReauth : List.of("{\"token\":123}", "{\"other\":\"x\"}")) {
             MockHttpServletRequest req = new MockHttpServletRequest("POST", "/api/session/reauth");
+            req.setRemoteAddr("198.51.100." + (badIp++));
             req.setAttribute(AdminPersistentSessionService.REQ_ATTR_SESSION, liveFam);
             req.setContentType("application/json");
             req.setContent(badReauth.getBytes(StandardCharsets.UTF_8));
@@ -1265,5 +1268,86 @@ class SessionProbeControllerTest {
             assertThat(problem.getTitle()).isEqualTo(code);
             assertThat(problem.getProperties()).containsEntry("code", code).containsEntry("retryable", retryable);
         });
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-SEC-1020")
+    @Test
+    @DisplayName("policy and revoke reject mid-body session revocation and repeated malformed reauth bodies trigger LOGIN_THROTTLED")
+    void policyAndRevokeRejectMidBodyRevocationAndMalformedReauthThrottles() throws Exception {
+        var clock = new java.util.concurrent.atomic.AtomicReference<>(BASE_TIME);
+        Clock mutableClock = new Clock() {
+            @Override public ZoneOffset getZone() { return ZoneOffset.UTC; }
+            @Override public Clock withZone(java.time.ZoneId zone) { return this; }
+            @Override public Instant instant() { return clock.get(); }
+        };
+        var store = new io.github.jaeseongs95.opermand.app.session.InMemoryAdminSessionStore();
+        WebSecuritySettings tokenCfg = settings(AdminAuthMode.TOKEN);
+        AdminPersistentSessionService persistent = newPersistentService(tokenCfg, store, mutableClock);
+        LoginThrottle throttle = new LoginThrottle(mutableClock);
+        SessionProbeController ctrl = new SessionProbeController(
+            tokenCfg, new BrowserSessionAdapter(mutableClock), providerOf(persistent), providerOf(throttle), null
+        );
+        var auth = ownerAuth();
+
+        // 1. Mid-body session revocation on POST /api/session/policy must reject with 401 and leave policy unchanged
+        int beforeTtl = persistent.currentPolicy().ttlMinutes();
+        var policyFam = persistent.issueSession(new MockHttpServletRequest("POST", "/login/token"), new MockHttpServletResponse(), "owner", AdminAuthMode.TOKEN, BASE_TIME);
+        String policyBody = "{\"ttlMinutes\":240}";
+        MockHttpServletRequest policyReq = new MockHttpServletRequest("POST", "/api/session/policy") {
+            private boolean revoked;
+            @Override
+            public jakarta.servlet.ServletInputStream getInputStream() {
+                if (!revoked) {
+                    revoked = true;
+                    persistent.revokeFamily(policyFam.familyId(), "test-race");
+                }
+                return super.getInputStream();
+            }
+        };
+        policyReq.setAttribute(AdminPersistentSessionService.REQ_ATTR_SESSION, policyFam);
+        policyReq.setContentType("application/json");
+        policyReq.setContent(policyBody.getBytes(StandardCharsets.UTF_8));
+        assertProblem(ctrl.updatePolicy(policyReq, auth), HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED");
+        assertThat(persistent.currentPolicy().ttlMinutes()).isEqualTo(beforeTtl);
+
+        // 2. Mid-body session revocation on POST /api/session/revoke must reject with 401 and leave target family active
+        var callerFam = persistent.issueSession(new MockHttpServletRequest("POST", "/login/token"), new MockHttpServletResponse(), "owner", AdminAuthMode.TOKEN, BASE_TIME);
+        var targetFam = persistent.issueSession(new MockHttpServletRequest("POST", "/login/token"), new MockHttpServletResponse(), "owner", AdminAuthMode.TOKEN, BASE_TIME);
+        String revokeBody = "{\"familyId\":\"" + targetFam.familyId() + "\"}";
+        MockHttpServletRequest revokeReq = new MockHttpServletRequest("POST", "/api/session/revoke") {
+            private boolean revoked;
+            @Override
+            public jakarta.servlet.ServletInputStream getInputStream() {
+                if (!revoked) {
+                    revoked = true;
+                    persistent.revokeFamily(callerFam.familyId(), "test-race");
+                }
+                return super.getInputStream();
+            }
+        };
+        revokeReq.setAttribute(AdminPersistentSessionService.REQ_ATTR_SESSION, callerFam);
+        revokeReq.setContentType("application/json");
+        revokeReq.setContent(revokeBody.getBytes(StandardCharsets.UTF_8));
+        assertProblem(ctrl.revokeSession(revokeReq, new MockHttpServletResponse(), auth), HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED");
+        assertThat(persistent.isFamilyStillActive(targetFam)).isTrue();
+
+        // 3. Repeated malformed reauth bodies from the same IP trigger 429 LOGIN_THROTTLED
+        var liveFam = persistent.issueSession(new MockHttpServletRequest("POST", "/login/token"), new MockHttpServletResponse(), "owner", AdminAuthMode.TOKEN, BASE_TIME);
+        boolean sawThrottled = false;
+        for (int i = 0; i < LoginThrottle.FAILURE_THRESHOLD + 2; i++) {
+            MockHttpServletRequest badReq = new MockHttpServletRequest("POST", "/api/session/reauth");
+            badReq.setRemoteAddr("198.51.100.250");
+            badReq.setAttribute(AdminPersistentSessionService.REQ_ATTR_SESSION, liveFam);
+            badReq.setContentType("application/json");
+            badReq.setContent("{broken".getBytes(StandardCharsets.UTF_8));
+            ResponseEntity<Object> resp = ctrl.reauth(badReq, new MockHttpServletResponse(), auth);
+            if (resp.getStatusCode() == HttpStatus.TOO_MANY_REQUESTS) {
+                assertProblem(resp, HttpStatus.TOO_MANY_REQUESTS, "LOGIN_THROTTLED", true);
+                sawThrottled = true;
+                break;
+            }
+            assertProblem(resp, HttpStatus.BAD_REQUEST, "INVALID_JSON");
+        }
+        assertThat(sawThrottled).isTrue();
     }
 }

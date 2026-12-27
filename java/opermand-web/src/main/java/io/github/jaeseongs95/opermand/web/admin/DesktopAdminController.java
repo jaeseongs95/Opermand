@@ -46,6 +46,7 @@ public class DesktopAdminController {
     ) {
         DesktopAdminAction resolvedAction = DesktopAdminAction.fromWire(action)
             .orElseThrow(() -> new AdminApiException(HttpStatus.BAD_REQUEST, DesktopErrorCode.DESKTOP_INVALID_INPUT.name()));
+        helper.requireNoQueryString(request, DesktopErrorCode.DESKTOP_INVALID_INPUT.name());
         if (resolvedAction.requiresStepUp()) {
             helper.requireStepUp(request, authentication);
         }

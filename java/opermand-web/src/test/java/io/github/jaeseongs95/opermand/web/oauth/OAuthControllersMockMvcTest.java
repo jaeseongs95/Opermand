@@ -1737,11 +1737,17 @@ class OAuthControllersMockMvcTest {
     }
 
     private static String extractCodeQueryParam(String url) {
-        int q = url.indexOf('?');
-        for (String pair : url.substring(q + 1).split("&")) {
+        assertThat(url).as("redirect url must not be null").isNotNull();
+        int hash = url.indexOf('#');
+        String withoutFragment = hash >= 0 ? url.substring(0, hash) : url;
+        int q = withoutFragment.indexOf('?');
+        assertThat(q).as("redirect url must contain query string: %s", url).isGreaterThanOrEqualTo(0);
+        for (String pair : withoutFragment.substring(q + 1).split("&")) {
             int eq = pair.indexOf('=');
             if (eq > 0 && pair.substring(0, eq).equals("code")) {
-                return pair.substring(eq + 1);
+                String code = pair.substring(eq + 1);
+                assertThat(code).as("code query param must be non-blank").isNotBlank();
+                return code;
             }
         }
         throw new AssertionError("Missing query param code");
@@ -1937,7 +1943,7 @@ class OAuthControllersMockMvcTest {
         @Override public int denyAllPendingHandoffs(Instant now, String deniedBy) {
             int count = 0;
             for (AuthCodeRow r : List.copyOf(authCodes.values())) {
-                if (r.handedOffAt() == null && !r.handoffExpiresAt().isBefore(now)) {
+                if (r.handedOffAt() == null && r.handoffExpiresAt().isAfter(now)) {
                     authCodes.put(r.id(), new AuthCodeRow(r.id(), r.handoffHash(), null, r.clientId(), null, deniedBy, r.redirectUri(), r.clientState(), r.codeChallenge(), r.resourceUri(), r.grantedScopes(), r.issuedAt(), r.handoffExpiresAt(), now, null, now, null));
                     count++;
                 }
@@ -1947,7 +1953,7 @@ class OAuthControllersMockMvcTest {
         @Override public int denyPendingHandoffsByClient(OAuthClientId clientId, Instant now, String deniedBy) {
             int count = 0;
             for (AuthCodeRow r : List.copyOf(authCodes.values())) {
-                if (clientId.equals(r.clientId()) && r.handedOffAt() == null && !r.handoffExpiresAt().isBefore(now)) {
+                if (clientId.equals(r.clientId()) && r.handedOffAt() == null && r.handoffExpiresAt().isAfter(now)) {
                     authCodes.put(r.id(), new AuthCodeRow(r.id(), r.handoffHash(), null, r.clientId(), null, deniedBy, r.redirectUri(), r.clientState(), r.codeChallenge(), r.resourceUri(), r.grantedScopes(), r.issuedAt(), r.handoffExpiresAt(), now, null, now, null));
                     count++;
                 }
@@ -1995,5 +2001,70 @@ class OAuthControllersMockMvcTest {
         @Override public int deleteAuthCodesByIds(List<String> ids) { return 0; }
         @Override public List<String> findPrunableUnusedDcrClientIds(Instant createdBefore, int limit) { return List.of(); }
         @Override public int deleteClientById(String clientId) { return clients.remove(new OAuthClientId(clientId)) != null ? 1 : 0; }
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-SEC-1019")
+    @Test
+    @org.junit.jupiter.api.DisplayName("all 7 OAuth body-mutating endpoints reject mid-body session revocation and denyAllPendingHandoffs uses strict isAfter expiry")
+    void allSevenOAuthMutatingEndpointsRejectMidBodyRevocationAndHandoffExpiryIsStrict() throws Exception {
+        List<String[]> endpoints = List.of(
+            new String[] {"POST", "/api/oauth/consent/current", "{\"decision\":\"approve\",\"consentId\":\"c-1\"}"},
+            new String[] {"POST", "/api/oauth/clients", "{\"clientName\":\"Race\",\"redirectUris\":[\"http://127.0.0.1:9999/cb\"]}"},
+            new String[] {"PUT", "/api/oauth/clients/oc_race_client", "{\"clientName\":\"Race\",\"redirectUris\":[\"http://127.0.0.1:9999/cb\"]}"},
+            new String[] {"PUT", "/api/oauth/policy", "{\"accessTokenTtlSeconds\":600}"},
+            new String[] {"PUT", "/api/oauth/control/mode", "{\"mode\":\"OFF\"}"},
+            new String[] {"PUT", "/api/oauth/control/urls", "{\"publicUrl\":\"" + PUBLIC_URL + "\",\"authorizationUrl\":\"" + AUTH_URL + "\",\"adminMcpResourceUrl\":\"" + PUBLIC_URL + "\"}"},
+            new String[] {"POST", "/api/oauth/control/revoke-all", "{\"reason\":\"race\"}"}
+        );
+        int clientsBefore = repo.listClients().size();
+        var modeBefore = settings.mode();
+        long accessTtlBefore = policyHolder.current().accessTokenTtl().toSeconds();
+
+        for (String[] ep : endpoints) {
+            MockHttpSession raceSession = new MockHttpSession();
+            sessionAdapter.markAuthenticated(raceSession, FIXED_CLOCK.instant());
+            var builder = "PUT".equals(ep[0]) ? put(ep[1]) : post(ep[1]);
+            mockMvc.perform(builder.session(raceSession).principal(ownerAuth)
+                    .contentType(MediaType.APPLICATION_JSON).content(ep[2])
+                    .with(req -> {
+                        MockHttpServletRequest wrapped = new MockHttpServletRequest(req.getServletContext(), req.getMethod(), req.getRequestURI()) {
+                            private boolean invalidated;
+                            @Override
+                            public ServletInputStream getInputStream() {
+                                if (!invalidated) {
+                                    invalidated = true;
+                                    raceSession.invalidate();
+                                }
+                                return super.getInputStream();
+                            }
+                        };
+                        wrapped.setSession(raceSession);
+                        wrapped.setUserPrincipal(req.getUserPrincipal());
+                        wrapped.setContentType(req.getContentType());
+                        wrapped.setContent(ep[2].getBytes(StandardCharsets.UTF_8));
+                        wrapped.setServletPath(req.getServletPath());
+                        return wrapped;
+                    }))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("OWNER_REAUTH_REQUIRED"));
+        }
+        assertThat(repo.listClients()).hasSize(clientsBefore);
+        assertThat(settings.mode()).isEqualTo(modeBefore);
+        assertThat(policyHolder.current().accessTokenTtl().toSeconds()).isEqualTo(accessTtlBefore);
+
+        Instant boundary = FIXED_CLOCK.instant();
+        OAuthClientId cId = new OAuthClientId("oc_boundary_handoff");
+        repo.insertHandoff(new AuthCodeRow(
+            io.github.jaeseongs95.opermand.domain.oauth.OAuthAuthCodeId.random(), "hash-exact", null, cId, null, null,
+            "http://127.0.0.1:9999/cb", "st", "ch", PUBLIC_URL, "mcp:tools",
+            boundary.minusSeconds(60), boundary, null, null, null, null
+        ));
+        repo.insertHandoff(new AuthCodeRow(
+            io.github.jaeseongs95.opermand.domain.oauth.OAuthAuthCodeId.random(), "hash-future", null, cId, null, null,
+            "http://127.0.0.1:9999/cb", "st", "ch", PUBLIC_URL, "mcp:tools",
+            boundary.minusSeconds(60), boundary.plusSeconds(1), null, null, null, null
+        ));
+        assertThat(repo.denyPendingHandoffsByClient(cId, boundary, "owner")).isEqualTo(1);
+        assertThat(repo.denyAllPendingHandoffs(boundary, "owner")).isZero();
     }
 }

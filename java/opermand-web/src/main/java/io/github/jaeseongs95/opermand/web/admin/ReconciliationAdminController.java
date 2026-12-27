@@ -7,6 +7,7 @@ import java.util.Set;
 
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -54,7 +55,8 @@ public class ReconciliationAdminController {
     }
 
     @GetMapping("/api/operations/reconciliation")
-    public ReconciliationListResponse listUnknown() {
+    public ReconciliationListResponse listUnknown(HttpServletRequest request) {
+        helper.requireNoQueryString(request, RequestErrorCode.INVALID_OPERATION_INPUT.name());
         ReconciliationBacklog backlog = reconciliation.backlog();
         List<Operation> awaiting = reconciliation.awaiting(new TargetFilter.AnyTarget(), MAX_LIST_LIMIT);
         List<UnknownOperationSummary> summaries = awaiting.stream()
@@ -75,7 +77,8 @@ public class ReconciliationAdminController {
     }
 
     @PostMapping("/api/operations/{id:[a-f0-9]{48}}/reconcile")
-    public AdminOperationView reconcile(@PathVariable("id") String id, HttpServletRequest request) {
+    public AdminOperationView reconcile(@PathVariable("id") String id, HttpServletRequest request, Authentication authentication) {
+        helper.requireNoQueryString(request, RequestErrorCode.INVALID_OPERATION_INPUT.name());
         helper.requireContentTypeAndEncoding(request, "application/json", false, AdminApiErrorCode.JSON_REQUIRED.wireCode());
         JsonNode body = helper.readJsonObject(
             request,
@@ -83,6 +86,7 @@ public class ReconciliationAdminController {
             OperationErrorCode.OPERATION_TOO_LARGE.name(),
             AdminApiErrorCode.INVALID_JSON.wireCode()
         );
+        helper.reverifyPrincipal(request, authentication, AdminApiErrorCode.OWNER_REAUTH_REQUIRED.wireCode());
         helper.requireExactOrAllowedKeys(body, Set.of("outcome"), Set.of(), RequestErrorCode.INVALID_OPERATION_INPUT.name());
         JsonNode outcomeNode = body.get("outcome");
         if (outcomeNode == null || !outcomeNode.isString()) {
