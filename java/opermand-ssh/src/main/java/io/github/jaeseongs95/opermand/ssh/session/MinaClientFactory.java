@@ -1,6 +1,8 @@
 package io.github.jaeseongs95.opermand.ssh.session;
 
 import io.github.jaeseongs95.opermand.app.remote.SshSettings;
+import java.io.InterruptedIOException;
+import java.net.SocketTimeoutException;
 import org.apache.sshd.client.SshClient;
 import org.apache.sshd.client.auth.password.PasswordIdentityProvider;
 import org.apache.sshd.client.config.hosts.HostConfigEntryResolver;
@@ -40,5 +42,23 @@ public final class MinaClientFactory {
         client.setKeyIdentityProvider(keys);
         client.start();
         return client;
+    }
+
+    /**
+     * Restores the current thread's interrupt status when {@code error} represents thread interruption surfaced as a
+     * non-timeout {@link InterruptedIOException} or wrapping an {@link InterruptedException}.
+     *
+     * @return {@code true} if the interrupt flag was restored
+     */
+    public static boolean restoreIfInterrupted(Throwable error) {
+        int depth = 0;
+        for (Throwable cur = error; cur != null && depth < 32; cur = cur.getCause(), depth++) {
+            if (cur instanceof InterruptedException
+                || (cur instanceof InterruptedIOException && !(cur instanceof SocketTimeoutException))) {
+                Thread.currentThread().interrupt();
+                return true;
+            }
+        }
+        return false;
     }
 }

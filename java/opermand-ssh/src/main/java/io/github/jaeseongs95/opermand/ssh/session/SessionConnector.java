@@ -70,6 +70,7 @@ public final class SessionConnector {
             session.auth().verify(settings.connectTimeout());
             return new ConnectOutcome.Connected(client, session, hops);
         } catch (IOException | RuntimeException e) {
+            MinaClientFactory.restoreIfInterrupted(e);
             LOG.debug("A connection could not be made; the diagnosis of the attempt is the result", e);
             client.stop();
             return new ConnectOutcome.Failed(attempt.diagnose(hops));

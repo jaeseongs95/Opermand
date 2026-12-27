@@ -6,6 +6,10 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CharsetDecoder;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AccessDeniedException;
 import java.nio.file.FileStore;
@@ -177,8 +181,27 @@ public final class TestFiles {
                 truncated = true;
             }
         }
-        String text = buffer.toString(StandardCharsets.UTF_8);
+        byte[] raw = buffer.toByteArray();
+        String text = decodeUtf8Strict(raw, truncated);
         return truncated ? text + "\n<truncated>" : text;
+    }
+
+    private static String decodeUtf8Strict(byte[] raw, boolean allowTrailingPartialSequence) throws IOException {
+        CharsetDecoder decoder = StandardCharsets.UTF_8.newDecoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT);
+        int end = raw.length;
+        int maxTrim = allowTrailingPartialSequence ? Math.min(3, raw.length) : 0;
+        CharacterCodingException last = null;
+        for (int trim = 0; trim <= maxTrim; trim++) {
+            try {
+                decoder.reset();
+                return decoder.decode(ByteBuffer.wrap(raw, 0, end - trim)).toString();
+            } catch (CharacterCodingException ex) {
+                last = ex;
+            }
+        }
+        throw new IOException("Helper process output is not valid UTF-8", last);
     }
 
     private static UserPrincipal ownerRights(Path anyPath) throws IOException {

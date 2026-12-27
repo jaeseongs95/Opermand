@@ -541,6 +541,9 @@ class SftpChannelLeakTest {
                             graceful.get(5, TimeUnit.SECONDS);
                             forced.get(5, TimeUnit.SECONDS);
                         } catch (Exception ex) {
+                            if (ex instanceof InterruptedException) {
+                                Thread.currentThread().interrupt();
+                            }
                             releaseCloseDecision.countDown();
                             throw new IOException("race setup failed", ex);
                         }

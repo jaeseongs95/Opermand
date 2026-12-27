@@ -33,7 +33,7 @@ import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * The Windows PowerShell command line of {@link WindowsCommandWrapper} (S3-TP-04, S3-TP-05). The tests read the text the target would receive: the line is
- * {@code powershell.exe ... -EncodedCommand <base64 of UTF-16LE>}, and a user command's script is a gzip receiver that is unpacked here. The structural claims are
+ * {@code powershell.exe ... -EncodedCommand <base64 of UTF-16LE>}, and a user command's script is executed via the fixed stdin command receiver. The structural claims are
  * about the text, as in the 2.x tests; whether PowerShell accepts the text is the job of the Windows runs of the real-OpenSSH tests.
  *
  * <p>The 2.x checks of a plan object that was changed on the way (the manifest and the plan digest) have no counterpart: {@link PreparedCommand} is a value. Instead,
@@ -463,7 +463,10 @@ class WindowsCommandWrapperTest {
         PreparedCommand killCmd = wrapper.processTreeKillCommand(token);
         assertThat(killCmd.commandLine().length()).isLessThanOrEqualTo(8000);
         String decodedKill = decodedScript(killCmd);
-        assertThat(decodedKill).contains("Win32_Process").contains("taskkill.exe /PID $p.ProcessId /T /F").contains(token);
+        assertThat(decodedKill).contains("Win32_Process")
+            .contains("$tk=[IO.Path]::Combine($env:SystemRoot,'System32','taskkill.exe');")
+            .contains("& $tk /PID $p.ProcessId /T /F")
+            .contains(token);
 
         assertThatThrownBy(() -> wrapper.prepare(new CommandText("whoami.exe"), new WorkingDirectory.Default(), "bad;tag"))
             .isInstanceOf(IllegalArgumentException.class);
@@ -485,6 +488,69 @@ class WindowsCommandWrapperTest {
             assertThat(boundaryKill.commandLine().length()).isLessThanOrEqualTo(8000);
             assertThat(decodedScript(boundaryKill)).contains(boundaryToken);
         }
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-SEC-1015")
+    @Test
+    @DisplayName("processTreeKillCommand calls System32 taskkill.exe and fails closed on non-0/non-128 exit codes")
+    void processTreeKillCommandUsesAbsoluteTaskkillAndChecksExitCode() {
+        String token = Base64.getEncoder().encodeToString("$__opermandTag='tag-1234';".getBytes(StandardCharsets.UTF_16LE));
+        PreparedCommand kill = wrapper.processTreeKillCommand(token);
+        String script = decodedScript(kill);
+
+        assertThat(script)
+            .contains("$tk=[IO.Path]::Combine($env:SystemRoot,'System32','taskkill.exe');")
+            .contains("& $tk /PID $p.ProcessId /T /F *> $null;")
+            .contains("$rc=$LASTEXITCODE;")
+            .contains("if($rc -eq 0 -or $rc -eq 128){$killed++}else{$failed=1}")
+            .contains("if($failed -ne 0){exit 1};if($killed -eq 0){exit 3};exit 0")
+            .doesNotContain("& taskkill.exe");
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-SEC-1017")
+    @org.junit.jupiter.api.Tag("windows-only")
+    @Test
+    @DisplayName("processTreeKillCommand script propagates taskkill failure as exit 1, 0/128 as exit 0, and no match as exit 3 in PowerShell")
+    void processTreeKillCommandExitCodesInPowerShell() throws Exception {
+        String token = Base64.getEncoder().encodeToString("$__opermandTag='tag-1234';".getBytes(StandardCharsets.UTF_16LE));
+        String script = decodedScript(wrapper.processTreeKillCommand(token));
+        String psExe = io.github.jaeseongs95.opermand.ssh.profile.TestFiles.resolveWindowsSystemExecutable(
+            "System32", "WindowsPowerShell", "v1.0", "powershell.exe"
+        );
+        String cmdExe = io.github.jaeseongs95.opermand.ssh.profile.TestFiles.resolveWindowsSystemExecutable(
+            "System32", "cmd.exe"
+        );
+        String encodedCmd = Base64.getEncoder().encodeToString(cmdExe.getBytes(StandardCharsets.UTF_8));
+        String matchProc = "function Get-WmiObject($c){@([pscustomobject]@{ProcessId=999999;CommandLine=$tok})};";
+        String noMatchProc = "function Get-WmiObject($c){@()};";
+        for (int[] pair : new int[][] { {5, 1}, {0, 0}, {128, 0} }) {
+            int stubRc = pair[0];
+            int expected = pair[1];
+            String harness = "$stub=[Text.UTF8Encoding]::new($false,$true).GetString([Convert]::FromBase64String('" + encodedCmd + "'));"
+                + matchProc
+                + script.replace(
+                    "$tk=[IO.Path]::Combine($env:SystemRoot,'System32','taskkill.exe');",
+                    "$tk={param($a,$b,$c,$d) & $stub /c ('exit " + stubRc + "')};"
+                );
+            String encoded = Base64.getEncoder().encodeToString(harness.getBytes(StandardCharsets.UTF_16LE));
+            io.github.jaeseongs95.opermand.ssh.profile.TestFiles.HelperProcessResult res =
+                io.github.jaeseongs95.opermand.ssh.profile.TestFiles.runHelperProcess(
+                    new ProcessBuilder(psExe, "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded),
+                    new byte[0],
+                    20
+                );
+            assertThat(res.finished()).as("stubRc=%d out=%s", stubRc, res.output()).isTrue();
+            assertThat(res.exitCode()).as("stubRc=%d expected=%d out=%s", stubRc, expected, res.output()).isEqualTo(expected);
+        }
+        String emptyEncoded = Base64.getEncoder().encodeToString((noMatchProc + script).getBytes(StandardCharsets.UTF_16LE));
+        io.github.jaeseongs95.opermand.ssh.profile.TestFiles.HelperProcessResult emptyRes =
+            io.github.jaeseongs95.opermand.ssh.profile.TestFiles.runHelperProcess(
+                new ProcessBuilder(psExe, "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", emptyEncoded),
+                new byte[0],
+                20
+            );
+        assertThat(emptyRes.finished()).as("no-match out=%s", emptyRes.output()).isTrue();
+        assertThat(emptyRes.exitCode()).as("no-match out=%s", emptyRes.output()).isEqualTo(3);
     }
 
     // ---------------------------------------------------------------- helpers

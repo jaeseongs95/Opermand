@@ -428,7 +428,9 @@ class SessionBoundaryTest {
                 Setting.unset(), Setting.unset()));
         HopIdentities identities = new HopIdentities(new HopRouting(List.of(hop)), new ConnectAttempt());
         ClientSession liveSess = stubSession("u", new InetSocketAddress("127.0.0.1", 22), true);
-        assertThatThrownBy(() -> identities.loadKeys(liveSess)).isInstanceOf(Exception.class);
+        assertThatThrownBy(() -> identities.loadKeys(liveSess))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("base64");
 
         // 2. PooledSession tryRetireIfIdle cannot retire when a permit is leased
         java.util.concurrent.atomic.AtomicBoolean unfitCalled = new java.util.concurrent.atomic.AtomicBoolean();

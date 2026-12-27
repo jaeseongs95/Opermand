@@ -409,4 +409,26 @@ class X11PreflightCheckTest {
                     .doesNotContain(x11Dir.toString());
             });
     }
+
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4379")
+    @Test
+    @DisplayName("Symlink or NTFS junction at .X11-unix child directory is rejected without following")
+    void rejectsX11UnixDirectoryLink(@TempDir Path root) throws IOException, InterruptedException {
+        Path tmp = Files.createDirectory(root.resolve("tmp"));
+        Path outside = Files.createDirectory(root.resolve("outside-x11-target"));
+        Path x11Link = tmp.resolve(".X11-unix");
+        io.github.jaeseongs95.opermand.testing.TestFsLinks.createDirectoryLink(x11Link, outside);
+        try {
+            X11PreflightCheck check = new X11PreflightCheck(
+                tmp,
+                classifier,
+                _ -> new X11PreflightCheck.ModeResult.PosixMode(MODE_1777)
+            );
+            assertThatThrownBy(check::verify)
+                .isInstanceOf(DesktopFailureException.class)
+                .satisfies(ex -> assertThat(((DesktopFailureException) ex).diagnosticCode()).isEqualTo("DESKTOP_XVNC_START_FAILED"));
+        } finally {
+            Files.deleteIfExists(x11Link);
+        }
+    }
 }

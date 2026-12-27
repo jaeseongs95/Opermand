@@ -512,6 +512,7 @@ class VernacularRfbClientTest {
             assertOpenFails(factory, "127.0.0.1", srv.getLocalPort(), authRequired, new CancelSource(),
                 DesktopErrorCode.DESKTOP_AUTH_FAILED);
             accept.join(2000);
+            assertThat(accept.isAlive()).isFalse();
         }
 
         // 2. RFB 3.8 offering ONLY SecurityType.NONE (1) when allowNoneSecurity=false -> DESKTOP_AUTH_FAILED
@@ -533,6 +534,7 @@ class VernacularRfbClientTest {
             assertOpenFails(factory, "127.0.0.1", srv.getLocalPort(), authRequired, new CancelSource(),
                 DesktopErrorCode.DESKTOP_AUTH_FAILED);
             accept.join(2000);
+            assertThat(accept.isAlive()).isFalse();
         }
 
         // 3. RFB 3.8 oversized failure reasonLength (10MB > 4096) rejected before buffer allocation
@@ -554,6 +556,7 @@ class VernacularRfbClientTest {
             assertOpenFails(factory, "127.0.0.1", srv.getLocalPort(), authRequired, new CancelSource(),
                 DesktopErrorCode.DESKTOP_INVALID_FRAME);
             accept.join(2000);
+            assertThat(accept.isAlive()).isFalse();
         }
 
         // 4. RFB 3.8 ServerInit oversized desktop name length (> 4096) rejected before byte[] allocation
@@ -585,6 +588,7 @@ class VernacularRfbClientTest {
             assertOpenFails(factory, "127.0.0.1", srv.getLocalPort(), allowNone, new CancelSource(),
                 DesktopErrorCode.DESKTOP_INVALID_FRAME);
             accept.join(2000);
+            assertThat(accept.isAlive()).isFalse();
         }
     }
 
@@ -870,11 +874,10 @@ class VernacularRfbClientTest {
                     .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode())
                         .isEqualTo(DesktopErrorCode.DESKTOP_TRANSPORT_CLOSED));
                 assertThat(client.isClosed()).isTrue();
-                Instant stopDeadline = Clock.systemUTC().instant().plusSeconds(2);
+                long stopDeadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(2L);
                 boolean released = client.releaseHeldInputs();
-                while (released && Clock.systemUTC().instant().isBefore(stopDeadline)) {
-                    CountDownLatch pause = new CountDownLatch(1);
-                    assertThat(pause.await(15, TimeUnit.MILLISECONDS)).isFalse();
+                while (released && System.nanoTime() < stopDeadlineNanos) {
+                    Thread.onSpinWait();
                     released = client.releaseHeldInputs();
                 }
                 assertThat(released).isFalse();
@@ -1185,11 +1188,10 @@ class VernacularRfbClientTest {
         }
     }
 
-    private static void awaitCondition(java.util.function.BooleanSupplier condition) throws InterruptedException {
-        Instant deadline = Clock.systemUTC().instant().plusSeconds(5);
-        while (!condition.getAsBoolean() && Clock.systemUTC().instant().isBefore(deadline)) {
-            CountDownLatch pause = new CountDownLatch(1);
-            assertThat(pause.await(5, TimeUnit.MILLISECONDS)).isFalse();
+    private static void awaitCondition(java.util.function.BooleanSupplier condition) {
+        long deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(5L);
+        while (!condition.getAsBoolean() && System.nanoTime() < deadlineNanos) {
+            Thread.onSpinWait();
         }
         assertThat(condition.getAsBoolean()).isTrue();
     }
@@ -1747,6 +1749,7 @@ class VernacularRfbClientTest {
         boolean closeOnFrameRequest;
         boolean sendOversizedDesktopSize;
         boolean sendInvalidMessage;
+        private final Object eventLock = new Object();
         private final List<RecordedKey> keys = new CopyOnWriteArrayList<>();
         private final List<RecordedPointer> pointers = new CopyOnWriteArrayList<>();
         private final CountDownLatch closedLatch = new CountDownLatch(1);
@@ -1789,18 +1792,28 @@ class VernacularRfbClientTest {
         }
 
         void awaitEvents(int minTotal, Duration timeout) throws InterruptedException {
-            Instant deadline = Clock.systemUTC().instant().plus(timeout);
-            while (keys.size() + pointers.size() < minTotal && Clock.systemUTC().instant().isBefore(deadline)) {
-                CountDownLatch step = new CountDownLatch(1);
-                assertThat(step.await(15, TimeUnit.MILLISECONDS)).isFalse();
+            long deadlineNanos = System.nanoTime() + timeout.toNanos();
+            synchronized (eventLock) {
+                while (keys.size() + pointers.size() < minTotal) {
+                    long remainingNanos = deadlineNanos - System.nanoTime();
+                    if (remainingNanos <= 0L) {
+                        break;
+                    }
+                    eventLock.wait(remainingNanos / 1_000_000L, (int) (remainingNanos % 1_000_000L));
+                }
             }
         }
 
         void awaitKey(RecordedKey expected, Duration timeout) throws InterruptedException {
-            Instant deadline = Clock.systemUTC().instant().plus(timeout);
-            while (!keys.contains(expected) && Clock.systemUTC().instant().isBefore(deadline)) {
-                CountDownLatch step = new CountDownLatch(1);
-                assertThat(step.await(15, TimeUnit.MILLISECONDS)).isFalse();
+            long deadlineNanos = System.nanoTime() + timeout.toNanos();
+            synchronized (eventLock) {
+                while (!keys.contains(expected)) {
+                    long remainingNanos = deadlineNanos - System.nanoTime();
+                    if (remainingNanos <= 0L) {
+                        break;
+                    }
+                    eventLock.wait(remainingNanos / 1_000_000L, (int) (remainingNanos % 1_000_000L));
+                }
             }
         }
 
@@ -1967,12 +1980,18 @@ class VernacularRfbClientTest {
                         in.readUnsignedShort();
                         int keysym = in.readInt();
                         keys.add(new RecordedKey(down, keysym));
+                        synchronized (eventLock) {
+                            eventLock.notifyAll();
+                        }
                     }
                     case 5 -> { // PointerEvent
                         int mask = in.readUnsignedByte();
                         int x = in.readUnsignedShort();
                         int y = in.readUnsignedShort();
                         pointers.add(new RecordedPointer(mask, x, y));
+                        synchronized (eventLock) {
+                            eventLock.notifyAll();
+                        }
                     }
                     case 6 -> { // ClientCutText
                         in.readFully(new byte[3]);
@@ -2053,5 +2072,129 @@ class VernacularRfbClientTest {
             }
         };
         return new VernacularRfbClientFactory(classifier, (h, p, t) -> streamInitFailureSocket);
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4376")
+    @Test
+    @DisplayName("awaitFrame rejects null, zero, or negative timeout before incrementing observeWaiters or allocating pendingObserveFuture; connect/open/close handle Errors without leaks")
+    void awaitFrameValidatesTimeoutEagerlyAndLifecycleHandlesErrors() throws Exception {
+        // 1. Invalid timeout validation before synchronized(lock) leaves observeWaiters at 0 and performs 0 frame copies
+        com.shinyhut.vernacular.client.rendering.ImageBuffer buffer =
+            new com.shinyhut.vernacular.client.rendering.ImageBuffer(4, 3, false);
+        try (VernacularRfbClient client = new VernacularRfbClient(classifier, RfbSessionOptions.defaults(true))) {
+            client.onFramebufferUpdateStart();
+            assertThatThrownBy(() -> client.awaitFrame(null)).isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> client.awaitFrame(Duration.ZERO)).isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> client.awaitFrame(Duration.ofMillis(-5))).isInstanceOf(IllegalArgumentException.class);
+            assertThat(client.observeWaiters()).isZero();
+            client.onScreenUpdate(buffer);
+            assertThat(client.frameCopyCount()).isZero();
+        }
+
+        // 2. connect() closes connectedSocket when getInputStream() throws Error
+        AtomicBoolean rawSocketClosed = new AtomicBoolean();
+        Socket errorSocket = new Socket() {
+            @Override
+            public InputStream getInputStream() {
+                throw new AssertionError("stream error");
+            }
+
+            @Override
+            public OutputStream getOutputStream() {
+                return new ByteArrayOutputStream();
+            }
+
+            @Override
+            public synchronized void close() {
+                rawSocketClosed.set(true);
+            }
+        };
+        try (VernacularRfbClient client = new VernacularRfbClient(classifier, RfbSessionOptions.defaults(true))) {
+            assertThatThrownBy(() -> client.connect(errorSocket))
+                .isInstanceOf(AssertionError.class)
+                .hasMessage("stream error");
+            assertThat(rawSocketClosed.get()).isTrue();
+        }
+
+        // 3. open() closes socket if cancel.requested() throws Error after connect
+        AtomicBoolean postSocketClosed = new AtomicBoolean();
+        java.util.concurrent.atomic.AtomicInteger cancelCalls = new java.util.concurrent.atomic.AtomicInteger();
+        CancelToken throwOnSecondCancel = new CancelToken() {
+            @Override
+            public boolean requested() {
+                if (cancelCalls.incrementAndGet() == 2) {
+                    throw new AssertionError("cancel check boom after socket");
+                }
+                return false;
+            }
+
+            @Override
+            public java.util.concurrent.CompletionStage<Void> whenRequested() {
+                return new java.util.concurrent.CompletableFuture<>();
+            }
+        };
+        VernacularRfbClientFactory postSocketFactory = new VernacularRfbClientFactory(classifier, (_, _, _) -> new Socket() {
+            @Override
+            public synchronized void close() {
+                postSocketClosed.set(true);
+            }
+        });
+        assertThatThrownBy(() -> postSocketFactory.open("127.0.0.1", 5900, RfbSessionOptions.defaults(true), throwOnSecondCancel))
+            .isInstanceOf(AssertionError.class)
+            .hasMessage("cancel check boom after socket");
+        assertThat(postSocketClosed.get()).isTrue();
+
+        // 4. open() closes client if cancel.requested() throws Error after RFB connect
+        try (EmbeddedRfbServer server = new EmbeddedRfbServer(4, 3, false, false, false, false)) {
+            server.start();
+            java.util.concurrent.atomic.AtomicInteger cancelCalls2 = new java.util.concurrent.atomic.AtomicInteger();
+            CancelToken throwOnThirdCancel = new CancelToken() {
+                @Override
+                public boolean requested() {
+                    if (cancelCalls2.incrementAndGet() == 3) {
+                        throw new AssertionError("cancel check boom after client");
+                    }
+                    return false;
+                }
+
+                @Override
+                public java.util.concurrent.CompletionStage<Void> whenRequested() {
+                    return new java.util.concurrent.CompletableFuture<>();
+                }
+            };
+            assertThatThrownBy(() -> factory.open("127.0.0.1", server.port(), RfbSessionOptions.defaults(true), throwOnThirdCancel))
+                .isInstanceOf(AssertionError.class)
+                .hasMessage("cancel check boom after client");
+        }
+
+        // 5. close() preserves primary Error and attaches secondary RuntimeException from socket.close() as suppressed
+        VernacularRfbClient closeClient = new VernacularRfbClient(classifier, RfbSessionOptions.defaults(true));
+        com.shinyhut.vernacular.client.VernacularClient failingClient =
+            new com.shinyhut.vernacular.client.VernacularClient(new com.shinyhut.vernacular.client.VernacularConfig()) {
+                @Override
+                public void stop() {
+                    throw new AssertionError("client stop error");
+                }
+            };
+        closeClient.attachForTest(failingClient, new Socket() {
+            @Override
+            public boolean isClosed() {
+                return false;
+            }
+
+            @Override
+            public synchronized void close() {
+                throw new IllegalStateException("socket close boom");
+            }
+        });
+        assertThatThrownBy(closeClient::close)
+            .isInstanceOf(AssertionError.class)
+            .hasMessage("client stop error")
+            .satisfies(ex -> {
+                assertThat(ex.getSuppressed()).hasSize(1);
+                assertThat(ex.getSuppressed()[0])
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessage("socket close boom");
+            });
     }
 }

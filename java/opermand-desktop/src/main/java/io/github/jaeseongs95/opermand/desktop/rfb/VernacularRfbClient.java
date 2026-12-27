@@ -156,6 +156,13 @@ final class VernacularRfbClient implements RfbClientPort {
                 failure.addSuppressed(closeEx);
             }
             throw failure;
+        } catch (RuntimeException | Error ex) {
+            try {
+                closeQuietSocket(connectedSocket);
+            } catch (RuntimeException | Error closeEx) {
+                ex.addSuppressed(closeEx);
+            }
+            throw ex;
         }
         this.socket = guardedSocket;
         VernacularConfig config = buildVernacularConfig();
@@ -298,18 +305,26 @@ final class VernacularRfbClient implements RfbClientPort {
         if (!closed.compareAndSet(false, true)) {
             return;
         }
-        RuntimeException failure = null;
+        Throwable failure = null;
         try {
             VernacularClient activeClient = this.client;
             if (activeClient != null) {
                 try {
                     releaseInternalBeforeStop(activeClient);
+                } catch (RuntimeException | Error ex) {
+                    failure = ex;
                 } finally {
-                    activeClient.stop();
+                    try {
+                        activeClient.stop();
+                    } catch (RuntimeException | Error stopEx) {
+                        if (failure != null) {
+                            failure.addSuppressed(stopEx);
+                        } else {
+                            failure = stopEx;
+                        }
+                    }
                 }
             }
-        } catch (RuntimeException ex) {
-            failure = ex;
         } finally {
             Socket activeSocket = this.socket;
             if (activeSocket != null && !activeSocket.isClosed()) {
@@ -317,7 +332,7 @@ final class VernacularRfbClient implements RfbClientPort {
                     activeSocket.close();
                 } catch (IOException ex) {
                     LOG.debug("Ignoring non-fatal socket close error after RFB stop", ex);
-                } catch (RuntimeException ex) {
+                } catch (RuntimeException | Error ex) {
                     if (failure != null) {
                         failure.addSuppressed(ex);
                     } else {
@@ -337,8 +352,11 @@ final class VernacularRfbClient implements RfbClientPort {
                 }
             }
         }
+        if (failure instanceof Error error) {
+            throw error;
+        }
         if (failure != null) {
-            throw failure;
+            throw (RuntimeException) failure;
         }
     }
 
@@ -455,6 +473,11 @@ final class VernacularRfbClient implements RfbClientPort {
         }
     }
 
+    void attachForTest(VernacularClient activeClient, Socket activeSocket) {
+        this.client = activeClient;
+        this.socket = activeSocket;
+    }
+
     int observeWaiters() {
         synchronized (lock) {
             return observeWaiters;
@@ -468,6 +491,9 @@ final class VernacularRfbClient implements RfbClientPort {
     }
 
     RawSnapshot awaitFrame(Duration timeout) {
+        if (timeout == null || timeout.isZero() || timeout.isNegative()) {
+            throw new IllegalArgumentException("Observe timeout must be positive");
+        }
         CompletableFuture<RawSnapshot> waiter;
         synchronized (lock) {
             if (fatalFailure != null) {
@@ -492,9 +518,6 @@ final class VernacularRfbClient implements RfbClientPort {
                 pendingObserveFuture = new CompletableFuture<>();
             }
             waiter = pendingObserveFuture;
-        }
-        if (timeout == null || timeout.isZero() || timeout.isNegative()) {
-            throw new IllegalArgumentException("Observe timeout must be positive");
         }
         try {
             return waiter.get(clampDurationToLongMillis(timeout), TimeUnit.MILLISECONDS);

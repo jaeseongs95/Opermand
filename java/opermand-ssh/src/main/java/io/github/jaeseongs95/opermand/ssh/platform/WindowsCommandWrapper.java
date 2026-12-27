@@ -121,20 +121,24 @@ public final class WindowsCommandWrapper {
     }
 
     /**
-     * Builds the deterministic remote process-tree termination command ({@code taskkill.exe /PID ... /T /F}) for any
+     * Builds the deterministic remote process-tree termination command ({@code System32\taskkill.exe /PID ... /T /F}) for any
      * Windows {@code Win32_Process} whose command line contains {@code matchToken}, excluding the cleanup host {@code $PID}.
-     * Exit code {@code 0} means at least one matching tree was killed; {@code 3} means no matching process remained running.
+     * Exit code {@code 0} means every matching tree was terminated or already exited ({@code 128}); {@code 3} means no
+     * matching process remained running; {@code 1} means at least one {@code taskkill.exe} call failed.
      */
     public PreparedCommand processTreeKillCommand(String matchToken) {
         Objects.requireNonNull(matchToken, "matchToken");
         if (!BASE64_TOKEN_PATTERN.matcher(matchToken).matches()) {
             throw new IllegalArgumentException("Invalid Windows process match token");
         }
-        String script = "$tok='" + matchToken + "';$killed=0;"
+        String script = "$tok='" + matchToken + "';$killed=0;$failed=0;"
+            + "$tk=[IO.Path]::Combine($env:SystemRoot,'System32','taskkill.exe');"
             + "foreach($p in (Get-WmiObject Win32_Process)){"
             + "if($p.ProcessId -ne $PID -and $p.CommandLine -and $p.CommandLine.IndexOf($tok,[StringComparison]::Ordinal) -ge 0){"
-            + "$killed++;& taskkill.exe /PID $p.ProcessId /T /F *> $null}};"
-            + "if($killed -eq 0){exit 3};exit 0";
+            + "& $tk /PID $p.ProcessId /T /F *> $null;"
+            + "$rc=$LASTEXITCODE;"
+            + "if($rc -eq 0 -or $rc -eq 128){$killed++}else{$failed=1}}};"
+            + "if($failed -ne 0){exit 1};if($killed -eq 0){exit 3};exit 0";
         return wrap(script);
     }
 

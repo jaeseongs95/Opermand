@@ -362,30 +362,46 @@ class PlatformBoundaryTest {
         // Too many arguments (> 16)
         List<String> seventeen = java.util.Collections.nCopies(17, "x");
         assertThatThrownBy(() -> receiver.prepareLinux(source, new SourceArguments(seventeen), "/tmp", false))
-            .isInstanceOf(RequestRefusedException.class);
+            .isInstanceOf(RequestRefusedException.class)
+            .extracting(e -> ((RequestRefusedException) e).code())
+            .isEqualTo(RequestErrorCode.INVALID_OPERATION_INPUT);
 
         // Argument > 512 bytes
         assertThatThrownBy(() -> receiver.prepareLinux(source, new SourceArguments(List.of("x".repeat(513))), "/tmp", false))
-            .isInstanceOf(RequestRefusedException.class);
+            .isInstanceOf(RequestRefusedException.class)
+            .extracting(e -> ((RequestRefusedException) e).code())
+            .isEqualTo(RequestErrorCode.INVALID_OPERATION_INPUT);
 
         // Argument with CR or LF
         assertThatThrownBy(() -> receiver.prepareLinux(source, new SourceArguments(List.of("a\rb")), "/tmp", false))
-            .isInstanceOf(RequestRefusedException.class);
+            .isInstanceOf(RequestRefusedException.class)
+            .extracting(e -> ((RequestRefusedException) e).code())
+            .isEqualTo(RequestErrorCode.INVALID_OPERATION_INPUT);
         assertThatThrownBy(() -> receiver.prepareLinux(source, new SourceArguments(List.of("a\nb")), "/tmp", false))
-            .isInstanceOf(RequestRefusedException.class);
+            .isInstanceOf(RequestRefusedException.class)
+            .extracting(e -> ((RequestRefusedException) e).code())
+            .isEqualTo(RequestErrorCode.INVALID_OPERATION_INPUT);
 
         // Arguments JSON > 4096 bytes (10 args * 450 bytes = 4500+ bytes)
         List<String> bigJson = java.util.Collections.nCopies(10, "x".repeat(450));
         assertThatThrownBy(() -> receiver.prepareLinux(source, new SourceArguments(bigJson), "/tmp", false))
-            .isInstanceOf(RequestRefusedException.class);
+            .isInstanceOf(RequestRefusedException.class)
+            .extracting(e -> ((RequestRefusedException) e).code())
+            .isEqualTo(RequestErrorCode.INVALID_OPERATION_INPUT);
 
         // Invalid POSIX cwd: relative, > 512 bytes, control char
         assertThatThrownBy(() -> receiver.prepareLinux(source, SourceArguments.none(), "relative/dir", false))
-            .isInstanceOf(RequestRefusedException.class);
+            .isInstanceOf(RequestRefusedException.class)
+            .extracting(e -> ((RequestRefusedException) e).code())
+            .isEqualTo(RequestErrorCode.INVALID_OPERATION_INPUT);
         assertThatThrownBy(() -> receiver.prepareLinux(source, SourceArguments.none(), "/" + "a".repeat(512), false))
-            .isInstanceOf(RequestRefusedException.class);
+            .isInstanceOf(RequestRefusedException.class)
+            .extracting(e -> ((RequestRefusedException) e).code())
+            .isEqualTo(RequestErrorCode.INVALID_OPERATION_INPUT);
         assertThatThrownBy(() -> receiver.prepareLinux(source, SourceArguments.none(), "/tmp/\u0007bad", false))
-            .isInstanceOf(RequestRefusedException.class);
+            .isInstanceOf(RequestRefusedException.class)
+            .extracting(e -> ((RequestRefusedException) e).code())
+            .isEqualTo(RequestErrorCode.INVALID_OPERATION_INPUT);
     }
 
     @VeridgerCase("SSH_PORTAL-TC-SEC-0665")

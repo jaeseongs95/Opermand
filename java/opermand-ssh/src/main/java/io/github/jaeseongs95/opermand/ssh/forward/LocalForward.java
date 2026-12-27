@@ -3,6 +3,7 @@ package io.github.jaeseongs95.opermand.ssh.forward;
 import io.github.jaeseongs95.opermand.app.remote.ForwardHandle;
 import io.github.jaeseongs95.opermand.domain.operation.CleanupState;
 import io.github.jaeseongs95.opermand.ssh.session.ChannelLease;
+import io.github.jaeseongs95.opermand.ssh.session.MinaClientFactory;
 import java.io.Closeable;
 import java.io.IOException;
 import java.io.InputStream;
@@ -170,6 +171,7 @@ final class LocalForward implements ForwardHandle {
             }
             halfClose.run();
         } catch (IOException e) {
+            MinaClientFactory.restoreIfInterrupted(e);
             failed = true;
             LOG.debug("The pump {} of a forward ended with an I/O failure; the connection is closed", direction, e);
         } finally {

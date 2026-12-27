@@ -160,6 +160,9 @@ public final class SshSessionPool implements InitializingBean, DisposableBean, S
             return new Pick.Stale();
         }
         if (pooled.restedFor(settings.idleProbeAfter()) && !isAlive(pooled)) {
+            if (Thread.currentThread().isInterrupted()) {
+                return new Pick.Ready(new AcquireResult.Cancelled());
+            }
             pooled.unfit();
             return new Pick.Stale();
         }
@@ -266,6 +269,7 @@ public final class SshSessionPool implements InitializingBean, DisposableBean, S
             session.request(PROBE_REQUEST, request, probeTimeout);
             return true;
         } catch (IOException | RuntimeException e) {
+            MinaClientFactory.restoreIfInterrupted(e);
             LOG.debug("The probe of a session did not get an answer; the session is dead", e);
             return false;
         }

@@ -505,6 +505,23 @@ public final class DesktopSessionCoordinator {
                 }
             }
             throw ex;
+        } catch (RuntimeException | Error ex) {
+            synchronized (session.ioLock) {
+                if (enteredObserve) {
+                    session.activeObserveCount = Math.max(0, session.activeObserveCount - 1);
+                    enteredObserve = false;
+                }
+                if (!session.closed) {
+                    try {
+                        disposeLocked(session, false, false, false);
+                    } catch (RuntimeException | Error disposeEx) {
+                        ex.addSuppressed(disposeEx);
+                    } finally {
+                        persistClosed = true;
+                    }
+                }
+            }
+            throw ex;
         } finally {
             if (enteredObserve) {
                 synchronized (session.ioLock) {
@@ -838,8 +855,13 @@ public final class DesktopSessionCoordinator {
                 try {
                     session.client.sendInput(actions);
                 } catch (RuntimeException | Error ex) {
-                    disposeLocked(session, false, false, false);
-                    persistClosed = true;
+                    try {
+                        disposeLocked(session, false, false, false);
+                    } catch (RuntimeException | Error disposeEx) {
+                        ex.addSuppressed(disposeEx);
+                    } finally {
+                        persistClosed = true;
+                    }
                     throw ex;
                 }
                 session.idleExpiresAt = minInstant(session.expiresAt, clock.instant().plus(settings.idleTtl()));

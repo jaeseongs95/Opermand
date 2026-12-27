@@ -246,8 +246,23 @@ public final class OwnedForwardRegistry {
     public List<TeardownReceipt> teardownAll() {
         List<String> ids = List.copyOf(sessions.keySet());
         List<TeardownReceipt> receipts = new ArrayList<>(ids.size());
+        Throwable primaryFailure = null;
         for (String id : ids) {
-            receipts.add(teardownSession(id, false));
+            try {
+                receipts.add(teardownSession(id, false));
+            } catch (RuntimeException | Error ex) {
+                if (primaryFailure == null) {
+                    primaryFailure = ex;
+                } else {
+                    primaryFailure.addSuppressed(ex);
+                }
+            }
+        }
+        if (primaryFailure instanceof Error error) {
+            throw error;
+        }
+        if (primaryFailure != null) {
+            throw (RuntimeException) primaryFailure;
         }
         return List.copyOf(receipts);
     }

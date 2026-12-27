@@ -84,7 +84,18 @@ public final class VernacularRfbClientFactory implements RfbClientFactory {
                 ex
             );
         }
-        if (cancel.requested()) {
+        boolean cancelledAfterSocket;
+        try {
+            cancelledAfterSocket = cancel.requested();
+        } catch (RuntimeException | Error ex) {
+            try {
+                closeQuietly(socket);
+            } catch (RuntimeException | Error closeEx) {
+                ex.addSuppressed(closeEx);
+            }
+            throw ex;
+        }
+        if (cancelledAfterSocket) {
             closeQuietly(socket);
             throw new DesktopFailureException(
                 classifier.classify(DesktopErrorCode.DESKTOP_CLOSED, false, ExecutionAttempt.NOT_ATTEMPTED, "")
@@ -101,7 +112,18 @@ public final class VernacularRfbClientFactory implements RfbClientFactory {
             }
             throw ex;
         }
-        if (cancel.requested()) {
+        boolean cancelledAfterConnect;
+        try {
+            cancelledAfterConnect = cancel.requested();
+        } catch (RuntimeException | Error ex) {
+            try {
+                client.close();
+            } catch (RuntimeException | Error closeEx) {
+                ex.addSuppressed(closeEx);
+            }
+            throw ex;
+        }
+        if (cancelledAfterConnect) {
             client.close();
             throw new DesktopFailureException(
                 classifier.classify(DesktopErrorCode.DESKTOP_CLOSED, false, ExecutionAttempt.UNKNOWN, "")

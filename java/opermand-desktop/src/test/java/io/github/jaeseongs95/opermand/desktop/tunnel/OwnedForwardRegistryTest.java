@@ -386,6 +386,53 @@ class OwnedForwardRegistryTest {
         assertThat(registry.activeForwardCount("sess-multi-error")).isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4377")
+    @Test
+    @DisplayName("teardownAll isolates per-session Error/RuntimeException, tears down remaining sessions, and attaches suppressed failures")
+    void teardownAllIsolatesSessionErrorsAndSuppressesSecondaryFailures() {
+        OwnedForwardRegistry registry = new OwnedForwardRegistry(classifier, fixedClock);
+        AtomicInteger secondSessionReleases = new AtomicInteger();
+        registry.register("sess-all-1", new ForwardHandle() {
+            @Override
+            public int localPort() {
+                return 43301;
+            }
+
+            @Override
+            public CleanupState release() {
+                throw new AssertionError("first session fatal error");
+            }
+        });
+        registry.register("sess-all-2", new ForwardHandle() {
+            @Override
+            public int localPort() {
+                return 43302;
+            }
+
+            @Override
+            public CleanupState release() {
+                secondSessionReleases.incrementAndGet();
+                throw new AssertionError("second session fatal error");
+            }
+        });
+        AtomicInteger thirdSessionReleases = new AtomicInteger();
+        registry.register("sess-all-3", handle(43303, CleanupState.COMPLETE, thirdSessionReleases));
+
+        assertThatThrownBy(registry::teardownAll)
+            .isInstanceOf(AssertionError.class)
+            .satisfies(ex -> {
+                assertThat(ex.getSuppressed()).hasSize(1);
+                assertThat(ex.getSuppressed()[0]).isInstanceOf(AssertionError.class);
+                String combined = ex.getMessage() + "|" + ex.getSuppressed()[0].getMessage();
+                assertThat(combined).contains("first session fatal error").contains("second session fatal error");
+            });
+        assertThat(secondSessionReleases.get()).isEqualTo(1);
+        assertThat(thirdSessionReleases.get()).isEqualTo(1);
+        assertThat(registry.activeForwardCount("sess-all-1")).isZero();
+        assertThat(registry.activeForwardCount("sess-all-2")).isZero();
+        assertThat(registry.activeForwardCount("sess-all-3")).isZero();
+    }
+
     private static void assertOpenAndTrackFails(
         OwnedForwardRegistry registry,
         String sessionId,

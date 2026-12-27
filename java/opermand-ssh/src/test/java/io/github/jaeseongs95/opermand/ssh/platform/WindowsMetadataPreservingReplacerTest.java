@@ -341,6 +341,60 @@ class WindowsMetadataPreservingReplacerTest {
         MetadataPreservingReplacer.Outcome badTempPattern = realReplacer.replace(
             TARGET, new WindowsRemotePath(targetFile.toString()), "not-opermand-temp.txt", ".opermand-bak-ffffffffffffffff", TransferLimits.defaults());
         assertThat(badTempPattern).isEqualTo(new MetadataPreservingReplacer.Refused(TransferErrorCode.UNSAFE_PATH, new FileDiagnostic.None()));
+
+        // 6. Extracted TakeOwnership catch block skips only UnauthorizedAccessException / PrivilegeNotHeldException and exits 6 otherwise
+        RecordingExecutor capture = new RecordingExecutor(ExecutionOutcome.exited(0, List.of()));
+        newReplacer(capture).replace(TARGET, new WindowsRemotePath(targetFile.toString()), TEMP_NAME, BACKUP_NAME, TransferLimits.defaults());
+        String takeOwnershipClause = extractTakeOwnershipStatement(capture.stdins.getFirst());
+        String unexpectedOut = runLocalPowerShellExpectExit(
+            takeOwnershipClause.replaceFirst("try\\{.*?\\}catch", "try{throw [InvalidOperationException]::new('boom')}catch") + ";exit 0", 6);
+        assertThat(unexpectedOut).isNotNull();
+        runLocalPowerShellExpectExit(
+            takeOwnershipClause.replaceFirst("try\\{.*?\\}catch", "try{throw [Security.AccessControl.PrivilegeNotHeldException]::new('SeTakeOwnershipPrivilege')}catch") + ";exit 0", 0);
+        runLocalPowerShellExpectExit(
+            takeOwnershipClause.replaceFirst("try\\{.*?\\}catch", "try{throw [UnauthorizedAccessException]::new('denied')}catch") + ";exit 0", 0);
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-SEC-1016")
+    @Test
+    @DisplayName("TakeOwnership grant catches only UnauthorizedAccessException and PrivilegeNotHeldException and fails closed with exit 6 otherwise")
+    void takeOwnershipCatchNarrowsExceptionsAndFailsClosed() {
+        RecordingExecutor executor = new RecordingExecutor(ExecutionOutcome.exited(0, List.of()));
+        WindowsMetadataPreservingReplacer replacer = newReplacer(executor);
+
+        replacer.replace(TARGET, PATH, TEMP_NAME, BACKUP_NAME, TransferLimits.defaults());
+
+        String statement = extractTakeOwnershipStatement(executor.stdins.getFirst());
+        assertThat(statement)
+            .contains("catch [UnauthorizedAccessException],[Security.AccessControl.PrivilegeNotHeldException]")
+            .contains("catch{exit 6}")
+            .doesNotContain("catch{}");
+    }
+
+    private static String extractTakeOwnershipStatement(String script) {
+        String prefix = "try{$fi=New-Object IO.FileInfo($src);";
+        int start = script.indexOf(prefix);
+        assertThat(start).as("Missing TakeOwnership try block in script: %s", script).isNotNegative();
+        int replaceIdx = script.indexOf("try{[IO.File]::Replace", start);
+        assertThat(replaceIdx).as("Missing File.Replace statement after TakeOwnership block in script: %s", script).isGreaterThan(start);
+        String statement = script.substring(start, replaceIdx).stripTrailing();
+        return statement.endsWith(";") ? statement.substring(0, statement.length() - 1) : statement;
+    }
+
+    private static String runLocalPowerShellExpectExit(String script, int expectedExit) throws IOException, InterruptedException {
+        String psExe = io.github.jaeseongs95.opermand.ssh.profile.TestFiles.resolveWindowsSystemExecutable(
+            "System32", "WindowsPowerShell", "v1.0", "powershell.exe"
+        );
+        String encoded = Base64.getEncoder().encodeToString(script.getBytes(StandardCharsets.UTF_16LE));
+        io.github.jaeseongs95.opermand.ssh.profile.TestFiles.HelperProcessResult result =
+            io.github.jaeseongs95.opermand.ssh.profile.TestFiles.runHelperProcess(
+                new ProcessBuilder(psExe, "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded),
+                new byte[0],
+                20
+            );
+        assertThat(result.finished()).as("Local PowerShell helper output: %s", result.output()).isTrue();
+        assertThat(result.exitCode()).as("Local PowerShell helper exit value; output: %s", result.output()).isEqualTo(expectedExit);
+        return result.output();
     }
 
     private static MetadataPreservingReplacer.Outcome replaceWith(ExecutionOutcome outcome) {

@@ -1541,6 +1541,9 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                     }
                     // Parameter and arithmetic expansion can itself contain executable syntax.
                     if (at(index + 1) == '{' || at(index + 1) == '(') {
+                        if (containsPrivilegeWrapper(source.substring(index))) {
+                            usesSudo = true;
+                        }
                         markIncomplete();
                         return null;
                     }
@@ -1562,6 +1565,9 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                     }
                     String program = source.substring(index + 1, end);
                     if (program.indexOf('\\') >= 0) {
+                        if (containsPrivilegeWrapper(program)) {
+                            usesSudo = true;
+                        }
                         markIncomplete();
                         return null;
                     }

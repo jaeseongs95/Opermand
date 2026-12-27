@@ -489,4 +489,59 @@ class SshSessionPoolTest {
         }
         assertThat(runEchoOk().outcome().verdict()).isEqualTo(OperationState.COMPLETED);
     }
+
+    @VeridgerCase("SSH_PORTAL-TC-INT-1176")
+    @Test
+    @DisplayName("restoreIfInterrupted restores interrupt status only on non-timeout InterruptedIOException or InterruptedException causes, and an interrupted idle probe cancels without evicting or reconnecting")
+    void interruptedIdleProbeRestoresFlagAndCancelsWithoutEvictingOrReconnecting() throws Exception {
+        // 1. Unit contract of MinaClientFactory.restoreIfInterrupted
+        assertThat(MinaClientFactory.restoreIfInterrupted(new java.net.SocketTimeoutException("timeout"))).isFalse();
+        assertThat(Thread.currentThread().isInterrupted()).isFalse();
+        assertThat(MinaClientFactory.restoreIfInterrupted(new java.io.InterruptedIOException("interrupted"))).isTrue();
+        assertThat(Thread.interrupted()).isTrue();
+        assertThat(MinaClientFactory.restoreIfInterrupted(new IOException("wrap", new InterruptedException("cause")))).isTrue();
+        assertThat(Thread.interrupted()).isTrue();
+
+        // 2. Pool pick() behavior when idle probe throws non-timeout InterruptedIOException
+        startAll(settings(SshSettings.DEFAULT_HEARTBEAT_INTERVAL, SshSettings.DEFAULT_IDLE_PROBE_AFTER, 4));
+        ProfileAlias profile = new ProfileAlias(ALIAS);
+        ClientSession liveSession = (ClientSession) java.lang.reflect.Proxy.newProxyInstance(
+            ClientSession.class.getClassLoader(),
+            new Class<?>[] {ClientSession.class},
+            (p, m, a) -> switch (m.getName()) {
+                case "isOpen" -> true;
+                case "createBuffer" -> new org.apache.sshd.common.util.buffer.ByteArrayBuffer();
+                case "request" -> throw new java.io.InterruptedIOException("probe interrupted");
+                case "toString" -> "interrupt-probe-session";
+                case "hashCode" -> System.identityHashCode(p);
+                case "equals" -> p == a[0];
+                default -> null;
+            }
+        );
+        PooledSession pooled = new PooledSession(
+            liveSession,
+            org.apache.sshd.client.SshClient.setUpDefaultClient(),
+            false,
+            4,
+            3,
+            adapter.clock(),
+            _ -> { }
+        );
+        java.util.concurrent.CompletableFuture<SshSessionPool.SlotValue> slot =
+            java.util.concurrent.CompletableFuture.completedFuture(new SshSessionPool.SlotValue.Live(pooled));
+        adapter.pool().slots().put(profile, slot);
+        adapter.clock().advance(SshSettings.DEFAULT_IDLE_PROBE_AFTER.plusSeconds(1));
+
+        AcquireResult result = adapter.pool().acquire(profile, new CancelSource());
+        try {
+            assertThat(result).isInstanceOf(AcquireResult.Cancelled.class);
+            assertThat(Thread.currentThread().isInterrupted()).isTrue();
+            assertThat(pooled.isClosedOrRetired()).as("healthy session must not be evicted on interrupted probe").isFalse();
+            assertThat(adapter.pool().slots().get(profile)).isSameAs(slot);
+            assertThat(server.acceptedConnections().size()).as("must not open a reconnect socket").isZero();
+        } finally {
+            Thread.interrupted();
+            adapter.pool().slots().remove(profile, slot);
+        }
+    }
 }

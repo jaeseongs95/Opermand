@@ -681,38 +681,40 @@ class DesktopSessionCoordinatorTest {
         assertThat(opened.state()).isEqualTo(DesktopSessionState.OPEN);
         clock.advance(Duration.ofSeconds(110));
 
-        var exec = java.util.concurrent.Executors.newFixedThreadPool(2);
-        try {
-            java.util.concurrent.Future<DesktopSessionSnapshot> statusFuture = exec.submit(
-                () -> coordinator.status(OWNER_1, opened.sessionId(), opened.epoch())
-            );
-            assertThat(statusEnteredIoLock.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+        try (ExecutorService exec = Executors.newFixedThreadPool(2)) {
+            try {
+                java.util.concurrent.Future<DesktopSessionSnapshot> statusFuture = exec.submit(
+                    () -> coordinator.status(OWNER_1, opened.sessionId(), opened.epoch())
+                );
+                assertThat(statusEnteredIoLock.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
 
-            java.util.concurrent.atomic.AtomicReference<Thread> reaperThread = new java.util.concurrent.atomic.AtomicReference<>();
-            java.util.concurrent.Future<Integer> reapFuture = exec.submit(() -> {
-                reaperThread.set(Thread.currentThread());
-                return coordinator.reapExpiredSessions();
-            });
-            long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
-            while (System.nanoTime() < deadline) {
-                Thread t = reaperThread.get();
-                if (t != null && t.getState() == Thread.State.BLOCKED) {
-                    break;
+                java.util.concurrent.atomic.AtomicReference<Thread> reaperThread = new java.util.concurrent.atomic.AtomicReference<>();
+                java.util.concurrent.Future<Integer> reapFuture = exec.submit(() -> {
+                    reaperThread.set(Thread.currentThread());
+                    return coordinator.reapExpiredSessions();
+                });
+                long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
+                while (System.nanoTime() < deadline) {
+                    Thread t = reaperThread.get();
+                    if (t != null && t.getState() == Thread.State.BLOCKED) {
+                        break;
+                    }
+                    Thread.onSpinWait();
                 }
-                Thread.onSpinWait();
-            }
-            assertThat(reaperThread.get()).isNotNull();
-            assertThat(reaperThread.get().getState()).isEqualTo(Thread.State.BLOCKED);
-            allowStatusToExtend.countDown();
+                assertThat(reaperThread.get()).isNotNull();
+                assertThat(reaperThread.get().getState()).isEqualTo(Thread.State.BLOCKED);
+                allowStatusToExtend.countDown();
 
-            DesktopSessionSnapshot extended = statusFuture.get(5, java.util.concurrent.TimeUnit.SECONDS);
-            assertThat(reapFuture.get(5, java.util.concurrent.TimeUnit.SECONDS)).isZero();
-            assertThat(extended.idleExpiresAt()).isGreaterThan(opened.idleExpiresAt());
-            assertThat(coordinator.activeSessionCount()).isEqualTo(1);
-            assertThat(coordinator.status(OWNER_1, opened.sessionId(), opened.epoch()).state()).isEqualTo(DesktopSessionState.OPEN);
-        } finally {
-            allowStatusToExtend.countDown();
-            exec.shutdownNow();
+                DesktopSessionSnapshot extended = statusFuture.get(5, java.util.concurrent.TimeUnit.SECONDS);
+                assertThat(reapFuture.get(5, java.util.concurrent.TimeUnit.SECONDS)).isZero();
+                assertThat(extended.idleExpiresAt()).isGreaterThan(opened.idleExpiresAt());
+                assertThat(coordinator.activeSessionCount()).isEqualTo(1);
+                assertThat(coordinator.status(OWNER_1, opened.sessionId(), opened.epoch()).state()).isEqualTo(DesktopSessionState.OPEN);
+            } finally {
+                allowStatusToExtend.countDown();
+                exec.shutdownNow();
+                assertThat(exec.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
+            }
         }
         assertThat(coordinator.close(OWNER_1, opened.sessionId(), opened.epoch()).teardown().isClean()).isTrue();
 
@@ -743,21 +745,25 @@ class DesktopSessionCoordinatorTest {
             classifier, digester, clock, testSettings(tmpDir)
         );
         DesktopSessionSnapshot s2 = coord2.open(OWNER_1, target.target().id(), target.revision(), new RequestKey("op-race-open-000003"));
-        var exec2 = java.util.concurrent.Executors.newFixedThreadPool(2);
-        try {
-            java.util.concurrent.Future<ObserveResult> obsFuture = exec2.submit(
-                () -> coord2.observe(OWNER_1, s2.sessionId(), s2.epoch())
-            );
-            assertThat(observeStarted.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
-            assertThat(coord2.reapExpiredSessions()).isZero();
-            assertThat(coord2.activeSessionCount()).isEqualTo(1);
-            allowObserveToReturn.countDown();
-            assertThatThrownBy(() -> obsFuture.get(5, java.util.concurrent.TimeUnit.SECONDS))
-                .hasCauseInstanceOf(DesktopFailureException.class);
-            assertThat(coord2.activeSessionCount()).isZero();
-        } finally {
-            allowObserveToReturn.countDown();
-            exec2.shutdownNow();
+        try (ExecutorService exec2 = Executors.newFixedThreadPool(2)) {
+            try {
+                java.util.concurrent.Future<ObserveResult> obsFuture = exec2.submit(
+                    () -> coord2.observe(OWNER_1, s2.sessionId(), s2.epoch())
+                );
+                assertThat(observeStarted.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+                assertThat(coord2.reapExpiredSessions()).isZero();
+                assertThat(coord2.activeSessionCount()).isEqualTo(1);
+                allowObserveToReturn.countDown();
+                assertThatThrownBy(() -> obsFuture.get(5, java.util.concurrent.TimeUnit.SECONDS))
+                    .hasCauseInstanceOf(DesktopFailureException.class)
+                    .satisfies(ex -> assertThat(((DesktopFailureException) ex.getCause()).errorCode())
+                        .isEqualTo(DesktopErrorCode.DESKTOP_EXPIRED));
+                assertThat(coord2.activeSessionCount()).isZero();
+            } finally {
+                allowObserveToReturn.countDown();
+                exec2.shutdownNow();
+                assertThat(exec2.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
+            }
         }
         // Absolute expiresAt overrides extended idleExpiresAt in reapExpiredSessions
         DesktopSessionSnapshot s3 = coordinator.open(OWNER_1, target.target().id(), target.revision(), new RequestKey("op-race-open-000004"));
@@ -833,7 +839,9 @@ class DesktopSessionCoordinatorTest {
                 closeAllFuture.get(5, java.util.concurrent.TimeUnit.SECONDS);
                 assertThatThrownBy(() -> openFuture.get(5, java.util.concurrent.TimeUnit.SECONDS))
                     .isInstanceOf(java.util.concurrent.ExecutionException.class)
-                    .hasCauseInstanceOf(DesktopFailureException.class);
+                    .hasCauseInstanceOf(DesktopFailureException.class)
+                    .satisfies(ex -> assertThat(((DesktopFailureException) ex.getCause()).errorCode())
+                        .isEqualTo(DesktopErrorCode.DESKTOP_CLOSED));
                 assertThat(closeAllReturnedBeforeReserve.get()).isFalse();
                 assertThat(reserveDoneAtCloseAllReturn.get())
                     .as("closeAll must wait for an in-flight admissionLock reservation before snapshotting sessions")
@@ -989,31 +997,33 @@ class DesktopSessionCoordinatorTest {
             registry, new X11PreflightCheck(tmpDir, classifier),
             classifier, digester, baseClock, testSettings(tmpDir)
         );
-        var exec = java.util.concurrent.Executors.newFixedThreadPool(2);
-        try {
-            RequestKey opKey = new RequestKey("op-tombstone-window-1");
-            java.util.concurrent.Future<DesktopSessionSnapshot> openFuture = exec.submit(
-                () -> coordinator.open(OWNER_1, target.target().id(), target.revision(), opKey)
-            );
-            assertThat(atOpenAndTrack.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
-            DesktopLeaseRecord lease = leaseStore.findByOperationKey(opKey).orElseThrow();
+        try (ExecutorService exec = Executors.newFixedThreadPool(2)) {
+            try {
+                RequestKey opKey = new RequestKey("op-tombstone-window-1");
+                java.util.concurrent.Future<DesktopSessionSnapshot> openFuture = exec.submit(
+                    () -> coordinator.open(OWNER_1, target.target().id(), target.revision(), opKey)
+                );
+                assertThat(atOpenAndTrack.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+                DesktopLeaseRecord lease = leaseStore.findByOperationKey(opKey).orElseThrow();
 
-            CloseResult closeResult = coordinator.close(OWNER_1, lease.sessionId(), lease.epoch());
-            assertThat(closeResult.teardown().isClean()).isTrue();
-            allowOpenAndTrack.countDown();
+                CloseResult closeResult = coordinator.close(OWNER_1, lease.sessionId(), lease.epoch());
+                assertThat(closeResult.teardown().isClean()).isTrue();
+                allowOpenAndTrack.countDown();
 
-            assertThatThrownBy(() -> openFuture.get(5, java.util.concurrent.TimeUnit.SECONDS))
-                .hasCauseInstanceOf(DesktopFailureException.class)
-                .satisfies(ex -> assertThat(((DesktopFailureException) ex.getCause()).errorCode())
-                    .isEqualTo(DesktopErrorCode.DESKTOP_CLOSED));
-            assertThat(fwdOpens.get()).isZero();
-            assertThat(fwdReleases.get()).isZero();
-            assertThat(registry.activeForwardCount(lease.sessionId())).isZero();
-            assertThat(coordinator.activeSessionCount()).isZero();
-            assertThat(leaseStore.countOpen()).isZero();
-        } finally {
-            allowOpenAndTrack.countDown();
-            exec.shutdownNow();
+                assertThatThrownBy(() -> openFuture.get(5, java.util.concurrent.TimeUnit.SECONDS))
+                    .hasCauseInstanceOf(DesktopFailureException.class)
+                    .satisfies(ex -> assertThat(((DesktopFailureException) ex.getCause()).errorCode())
+                        .isEqualTo(DesktopErrorCode.DESKTOP_CLOSED));
+                assertThat(fwdOpens.get()).isZero();
+                assertThat(fwdReleases.get()).isZero();
+                assertThat(registry.activeForwardCount(lease.sessionId())).isZero();
+                assertThat(coordinator.activeSessionCount()).isZero();
+                assertThat(leaseStore.countOpen()).isZero();
+            } finally {
+                allowOpenAndTrack.countDown();
+                exec.shutdownNow();
+                assertThat(exec.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
+            }
         }
     }
 
@@ -1073,30 +1083,32 @@ class DesktopSessionCoordinatorTest {
             classifier, digester, clock, testSettings(tmpDir), resolver
         );
 
-        var exec = java.util.concurrent.Executors.newFixedThreadPool(2);
-        try {
-            RequestKey opKey = new RequestKey("op-late-fwd-race-0001");
-            java.util.concurrent.Future<DesktopSessionSnapshot> openFuture = exec.submit(
-                () -> coordinator.open(OWNER_1, target.target().id(), target.revision(), opKey)
-            );
-            assertThat(resolveEntered.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
-            DesktopLeaseRecord lease = leaseStore.findByOperationKey(opKey).orElseThrow();
+        try (ExecutorService exec = Executors.newFixedThreadPool(2)) {
+            try {
+                RequestKey opKey = new RequestKey("op-late-fwd-race-0001");
+                java.util.concurrent.Future<DesktopSessionSnapshot> openFuture = exec.submit(
+                    () -> coordinator.open(OWNER_1, target.target().id(), target.revision(), opKey)
+                );
+                assertThat(resolveEntered.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+                DesktopLeaseRecord lease = leaseStore.findByOperationKey(opKey).orElseThrow();
 
-            CloseResult closeResult = coordinator.close(OWNER_1, lease.sessionId(), lease.epoch());
-            assertThat(closeResult.teardown().isClean()).isTrue();
-            allowResolveFinish.countDown();
+                CloseResult closeResult = coordinator.close(OWNER_1, lease.sessionId(), lease.epoch());
+                assertThat(closeResult.teardown().isClean()).isTrue();
+                allowResolveFinish.countDown();
 
-            assertThatThrownBy(() -> openFuture.get(5, java.util.concurrent.TimeUnit.SECONDS))
-                .hasCauseInstanceOf(DesktopFailureException.class)
-                .satisfies(ex -> assertThat(((DesktopFailureException) ex.getCause()).errorCode())
-                    .isEqualTo(DesktopErrorCode.DESKTOP_CLOSED));
-            assertThat(registry.activeForwardCount(lease.sessionId())).isZero();
-            assertThat(fwdReleases.get()).isEqualTo(fwdOpens.get());
-            assertThat(coordinator.activeSessionCount()).isZero();
-            assertThat(leaseStore.countOpen()).isZero();
-        } finally {
-            allowResolveFinish.countDown();
-            exec.shutdownNow();
+                assertThatThrownBy(() -> openFuture.get(5, java.util.concurrent.TimeUnit.SECONDS))
+                    .hasCauseInstanceOf(DesktopFailureException.class)
+                    .satisfies(ex -> assertThat(((DesktopFailureException) ex.getCause()).errorCode())
+                        .isEqualTo(DesktopErrorCode.DESKTOP_CLOSED));
+                assertThat(registry.activeForwardCount(lease.sessionId())).isZero();
+                assertThat(fwdReleases.get()).isEqualTo(fwdOpens.get());
+                assertThat(coordinator.activeSessionCount()).isZero();
+                assertThat(leaseStore.countOpen()).isZero();
+            } finally {
+                allowResolveFinish.countDown();
+                exec.shutdownNow();
+                assertThat(exec.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
+            }
         }
     }
 
@@ -1145,31 +1157,33 @@ class DesktopSessionCoordinatorTest {
             classifier, digester, clock, testSettings(tmpDir)
         );
 
-        var exec = java.util.concurrent.Executors.newFixedThreadPool(2);
-        try {
-            RequestKey opKey = new RequestKey("op-mid-fwd-race-00001");
-            java.util.concurrent.Future<DesktopSessionSnapshot> openFuture = exec.submit(
-                () -> coordinator.open(OWNER_1, target.target().id(), target.revision(), opKey)
-            );
-            assertThat(fwdOpenEntered.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
-            DesktopLeaseRecord lease = leaseStore.findByOperationKey(opKey).orElseThrow();
+        try (ExecutorService exec = Executors.newFixedThreadPool(2)) {
+            try {
+                RequestKey opKey = new RequestKey("op-mid-fwd-race-00001");
+                java.util.concurrent.Future<DesktopSessionSnapshot> openFuture = exec.submit(
+                    () -> coordinator.open(OWNER_1, target.target().id(), target.revision(), opKey)
+                );
+                assertThat(fwdOpenEntered.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+                DesktopLeaseRecord lease = leaseStore.findByOperationKey(opKey).orElseThrow();
 
-            CloseResult closeResult = coordinator.close(OWNER_1, lease.sessionId(), lease.epoch());
-            assertThat(closeResult.teardown().isClean()).isTrue();
-            allowFwdOpenReturn.countDown();
+                CloseResult closeResult = coordinator.close(OWNER_1, lease.sessionId(), lease.epoch());
+                assertThat(closeResult.teardown().isClean()).isTrue();
+                allowFwdOpenReturn.countDown();
 
-            assertThatThrownBy(() -> openFuture.get(5, java.util.concurrent.TimeUnit.SECONDS))
-                .hasCauseInstanceOf(DesktopFailureException.class)
-                .satisfies(ex -> assertThat(((DesktopFailureException) ex.getCause()).errorCode())
-                    .isEqualTo(DesktopErrorCode.DESKTOP_CLOSED));
-            assertThat(fwdOpens.get()).isEqualTo(1);
-            assertThat(fwdReleases.get()).isEqualTo(1);
-            assertThat(registry.activeForwardCount(lease.sessionId())).isZero();
-            assertThat(coordinator.activeSessionCount()).isZero();
-            assertThat(leaseStore.countOpen()).isZero();
-        } finally {
-            allowFwdOpenReturn.countDown();
-            exec.shutdownNow();
+                assertThatThrownBy(() -> openFuture.get(5, java.util.concurrent.TimeUnit.SECONDS))
+                    .hasCauseInstanceOf(DesktopFailureException.class)
+                    .satisfies(ex -> assertThat(((DesktopFailureException) ex.getCause()).errorCode())
+                        .isEqualTo(DesktopErrorCode.DESKTOP_CLOSED));
+                assertThat(fwdOpens.get()).isEqualTo(1);
+                assertThat(fwdReleases.get()).isEqualTo(1);
+                assertThat(registry.activeForwardCount(lease.sessionId())).isZero();
+                assertThat(coordinator.activeSessionCount()).isZero();
+                assertThat(leaseStore.countOpen()).isZero();
+            } finally {
+                allowFwdOpenReturn.countDown();
+                exec.shutdownNow();
+                assertThat(exec.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
+            }
         }
     }
 
@@ -1643,7 +1657,8 @@ class DesktopSessionCoordinatorTest {
         nextSendError.set(new RuntimeException("send boom"));
         assertThatThrownBy(() -> rfbCoord.input(OWNER_1, snap2.sessionId(), 1L, obs2.frameId(), 1L, 1L, "send-k1",
             new DesktopActions(List.of(new DesktopAction.KeyAction(0x41, true)))))
-            .isInstanceOf(RuntimeException.class);
+            .isExactlyInstanceOf(RuntimeException.class)
+            .hasMessage("send boom");
         assertThat(rfbCoord.activeSessionCount()).isZero();
 
         // Missing/wrong-epoch close & shutdown blocks new opens
@@ -2262,35 +2277,47 @@ class DesktopSessionCoordinatorTest {
             registry, new X11PreflightCheck(tmpDir, classifier), classifier, digester, clock, testSettings(tmpDir)
         );
         RequestKey sameKey = new RequestKey("op-conc-open-0000001");
-        var exec = java.util.concurrent.Executors.newFixedThreadPool(2);
-        try {
-            java.util.concurrent.Future<DesktopSessionSnapshot> f1 = exec.submit(
-                () -> coord.open(OWNER_1, rfb.target().id(), rfb.revision(), sameKey)
-            );
-            assertThat(openEntered.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
-            java.util.concurrent.Future<DesktopSessionSnapshot> f2 = exec.submit(
-                () -> coord.open(OWNER_1, rfb.target().id(), rfb.revision(), sameKey)
-            );
-            assertThatThrownBy(() -> f2.get(50, java.util.concurrent.TimeUnit.MILLISECONDS))
-                .isInstanceOf(java.util.concurrent.TimeoutException.class);
-            allowOpenFinish.countDown();
-            DesktopSessionSnapshot s1 = f1.get(5, java.util.concurrent.TimeUnit.SECONDS);
-            DesktopSessionSnapshot s2 = f2.get(5, java.util.concurrent.TimeUnit.SECONDS);
-            assertThat(s2.sessionId()).isEqualTo(s1.sessionId());
+        try (ExecutorService exec = Executors.newFixedThreadPool(2)) {
+            try {
+                java.util.concurrent.Future<DesktopSessionSnapshot> f1 = exec.submit(
+                    () -> coord.open(OWNER_1, rfb.target().id(), rfb.revision(), sameKey)
+                );
+                assertThat(openEntered.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+                AtomicReference<Thread> secondThread = new AtomicReference<>();
+                java.util.concurrent.Future<DesktopSessionSnapshot> f2 = exec.submit(() -> {
+                    secondThread.set(Thread.currentThread());
+                    return coord.open(OWNER_1, rfb.target().id(), rfb.revision(), sameKey);
+                });
+                long waitDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5L);
+                while (System.nanoTime() < waitDeadline) {
+                    Thread t = secondThread.get();
+                    if (t != null && (t.getState() == Thread.State.WAITING || t.getState() == Thread.State.TIMED_WAITING || t.getState() == Thread.State.BLOCKED)) {
+                        break;
+                    }
+                    Thread.onSpinWait();
+                }
+                assertThat(secondThread.get()).isNotNull();
+                assertThat(f2.isDone()).isFalse();
+                allowOpenFinish.countDown();
+                DesktopSessionSnapshot s1 = f1.get(5, java.util.concurrent.TimeUnit.SECONDS);
+                DesktopSessionSnapshot s2 = f2.get(5, java.util.concurrent.TimeUnit.SECONDS);
+                assertThat(s2.sessionId()).isEqualTo(s1.sessionId());
 
-            ObserveResult obs = coord.observe(OWNER_1, s1.sessionId(), s1.epoch());
-            DesktopSessionCoordinator.InputOutcome outcome = coord.inputWithSnapshot(
-                OWNER_1, s1.sessionId(), s1.epoch(), obs.frameId(), obs.geometryRevision(), 1L, "inp-atomic-1",
-                new DesktopActions(List.of(new DesktopAction.KeyAction(0x41, true)))
-            );
-            assertThat(outcome.receipt().sequence()).isEqualTo(1L);
-            assertThat(outcome.session().nextInputSequence()).isEqualTo(2L);
-            assertThat(outcome.session().lastInputReceipt()).isEqualTo(outcome.receipt());
-            coord.close(OWNER_1, s1.sessionId(), s1.epoch());
-            assertThat(registry.teardownSession(s1.sessionId(), false).closedForwards()).isZero();
-        } finally {
-            allowOpenFinish.countDown();
-            exec.shutdownNow();
+                ObserveResult obs = coord.observe(OWNER_1, s1.sessionId(), s1.epoch());
+                DesktopSessionCoordinator.InputOutcome outcome = coord.inputWithSnapshot(
+                    OWNER_1, s1.sessionId(), s1.epoch(), obs.frameId(), obs.geometryRevision(), 1L, "inp-atomic-1",
+                    new DesktopActions(List.of(new DesktopAction.KeyAction(0x41, true)))
+                );
+                assertThat(outcome.receipt().sequence()).isEqualTo(1L);
+                assertThat(outcome.session().nextInputSequence()).isEqualTo(2L);
+                assertThat(outcome.session().lastInputReceipt()).isEqualTo(outcome.receipt());
+                coord.close(OWNER_1, s1.sessionId(), s1.epoch());
+                assertThat(registry.teardownSession(s1.sessionId(), false).closedForwards()).isZero();
+            } finally {
+                allowOpenFinish.countDown();
+                exec.shutdownNow();
+                assertThat(exec.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
+            }
         }
     }
 
@@ -2624,15 +2651,17 @@ class DesktopSessionCoordinatorTest {
         ));
         assertDesktopError(() -> coordinator.observe(OWNER_1, s6.sessionId(), s6.epoch()), DesktopErrorCode.DESKTOP_TRANSPORT_CLOSED);
 
-        // 7. Unchecked non-DesktopFailureException in observe() decrements activeObserveCount in finally so idle reap succeeds
+        // 7. Unchecked non-DesktopFailureException in observe() disposes the session and persists CLOSED immediately
         DesktopSessionSnapshot s7 = coordinator.open(OWNER_1, rfb.target().id(), rfb.revision(), new RequestKey("op-obs-runtime-00001"));
         observeThrow.set(new IllegalStateException("unexpected encoder crash"));
         assertThatThrownBy(() -> coordinator.observe(OWNER_1, s7.sessionId(), s7.epoch()))
             .isInstanceOf(IllegalStateException.class)
             .hasMessage("unexpected encoder crash");
-        clock.advance(Duration.ofMinutes(3));
-        assertThat(coordinator.reapExpiredSessions()).isEqualTo(1);
         assertThat(coordinator.activeSessionCount()).isZero();
+        assertThat(leaseStore.findBySessionId(s7.sessionId()))
+            .hasValueSatisfying(rec -> assertThat(rec.state()).isEqualTo(DesktopLeaseState.CLOSED));
+        clock.advance(Duration.ofMinutes(3));
+        assertThat(coordinator.reapExpiredSessions()).isZero();
     }
 
     @VeridgerCase("SSH_PORTAL-TC-UNIT-3554")
@@ -3127,29 +3156,31 @@ class DesktopSessionCoordinatorTest {
             resolver
         );
 
-        ExecutorService exec = Executors.newFixedThreadPool(1);
-        try {
-            Future<DesktopSessionSnapshot> openFuture = exec.submit(
-                () -> coordinator.open(OWNER_1, xvncTarget.target().id(), xvncTarget.revision(), new RequestKey("op-xvnc-race-0000001"))
-            );
-            assertThat(resolveEntered.await(5, TimeUnit.SECONDS)).isTrue();
+        try (ExecutorService exec = Executors.newFixedThreadPool(1)) {
+            try {
+                Future<DesktopSessionSnapshot> openFuture = exec.submit(
+                    () -> coordinator.open(OWNER_1, xvncTarget.target().id(), xvncTarget.revision(), new RequestKey("op-xvnc-race-0000001"))
+                );
+                assertThat(resolveEntered.await(5, TimeUnit.SECONDS)).isTrue();
 
-            // Close all sessions while resolveEndpoint() is still in flight (managedEndpoint is still null)
-            coordinator.closeAll();
-            assertThat(releaseCalls.get()).isZero();
+                // Close all sessions while resolveEndpoint() is still in flight (managedEndpoint is still null)
+                coordinator.closeAll();
+                assertThat(releaseCalls.get()).isZero();
 
-            // Let resolveEndpoint() return; open() must notice fresh.closed under ioLock and release the endpoint
-            allowResolveReturn.countDown();
-            assertThatThrownBy(() -> openFuture.get(5, TimeUnit.SECONDS))
-                .isInstanceOf(ExecutionException.class)
-                .cause()
-                .isInstanceOf(DesktopFailureException.class)
-                .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_CLOSED));
-            assertThat(releaseCalls.get()).isEqualTo(1);
-            assertThat(leaseStore.countOpen()).isZero();
-        } finally {
-            allowResolveReturn.countDown();
-            exec.shutdownNow();
+                // Let resolveEndpoint() return; open() must notice fresh.closed under ioLock and release the endpoint
+                allowResolveReturn.countDown();
+                assertThatThrownBy(() -> openFuture.get(5, TimeUnit.SECONDS))
+                    .isInstanceOf(ExecutionException.class)
+                    .cause()
+                    .isInstanceOf(DesktopFailureException.class)
+                    .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_CLOSED));
+                assertThat(releaseCalls.get()).isEqualTo(1);
+                assertThat(leaseStore.countOpen()).isZero();
+            } finally {
+                allowResolveReturn.countDown();
+                exec.shutdownNow();
+                assertThat(exec.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
+            }
         }
     }
 
@@ -4679,5 +4710,131 @@ class DesktopSessionCoordinatorTest {
                 }
             };
         };
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4378")
+    @Test
+    @DisplayName("sendInput and observe persist CLOSED lease and preserve primary exception with suppressed dispose failure when client or teardown throws")
+    void sendInputAndObservePersistClosedAndSuppressSecondaryDisposeFailure(@TempDir Path tmpDir) {
+        MutableClock clock = new MutableClock();
+        InMemoryLeaseStore leaseStore = new InMemoryLeaseStore();
+        DesktopLeaseService leaseService = new DesktopLeaseService(leaseStore, digester, clock);
+        ResolvedTarget rfb = resolvedRfbTarget("linux-rfb-err", 5900, Toggle.ON);
+        AtomicReference<Throwable> sendFailure = new AtomicReference<>();
+        AtomicReference<Throwable> observeFailure = new AtomicReference<>();
+        AtomicReference<Throwable> releaseFailure = new AtomicReference<>();
+        AtomicReference<Throwable> closeFailure = new AtomicReference<>();
+
+        DesktopSessionCoordinator coordinator = new DesktopSessionCoordinator(
+            leaseService,
+            _ -> new TargetLookup.Found(rfb),
+            simpleForwarder(45988),
+            (_, _, _, _) -> {
+                FakeRfbClient delegate = new FakeRfbClient(classifier);
+                return new RfbClientPort() {
+                    @Override
+                    public DesktopFrame observe(Duration timeout) {
+                        Throwable err = observeFailure.getAndSet(null);
+                        if (err instanceof Error e) {
+                            throw e;
+                        }
+                        if (err instanceof RuntimeException r) {
+                            throw r;
+                        }
+                        return delegate.observe(timeout);
+                    }
+
+                    @Override
+                    public void sendInput(DesktopActions actions) {
+                        Throwable err = sendFailure.getAndSet(null);
+                        if (err instanceof Error e) {
+                            throw e;
+                        }
+                        if (err instanceof RuntimeException r) {
+                            throw r;
+                        }
+                        delegate.sendInput(actions);
+                    }
+
+                    @Override
+                    public boolean releaseHeldInputs() {
+                        Throwable err = releaseFailure.getAndSet(null);
+                        if (err instanceof Error e) {
+                            throw e;
+                        }
+                        if (err instanceof RuntimeException r) {
+                            throw r;
+                        }
+                        return delegate.releaseHeldInputs();
+                    }
+
+                    @Override
+                    public DesktopReadiness readState(Instant observedAt) {
+                        return delegate.readState(observedAt);
+                    }
+
+                    @Override
+                    public boolean isClosed() {
+                        return delegate.isClosed();
+                    }
+
+                    @Override
+                    public void close() {
+                        Throwable err = closeFailure.getAndSet(null);
+                        if (err instanceof Error e) {
+                            throw e;
+                        }
+                        if (err instanceof RuntimeException r) {
+                            throw r;
+                        }
+                        delegate.close();
+                    }
+                };
+            },
+            new OwnedForwardRegistry(classifier, clock),
+            new X11PreflightCheck(tmpDir, classifier),
+            classifier,
+            digester,
+            clock,
+            testSettings(tmpDir)
+        );
+
+        // 1. sendInput throws AssertionError AND disposeLocked close() throws AssertionError ->
+        //    primary AssertionError propagates with suppressed secondary failure and persistent lease is CLOSED.
+        DesktopSessionSnapshot s1 = coordinator.open(OWNER_1, rfb.target().id(), rfb.revision(), new RequestKey("op-send-err-close-01"));
+        ObserveResult o1 = coordinator.observe(OWNER_1, s1.sessionId(), s1.epoch());
+        sendFailure.set(new AssertionError("primary send error"));
+        closeFailure.set(new AssertionError("secondary dispose failure"));
+        assertThatThrownBy(() -> coordinator.input(OWNER_1, s1.sessionId(), s1.epoch(), o1.frameId(), 1L, 1L, "k-err-1",
+            new DesktopActions(List.of(new DesktopAction.KeyAction(0x41, true)))))
+            .isInstanceOf(AssertionError.class)
+            .hasMessage("primary send error")
+            .satisfies(ex -> {
+                assertThat(ex.getSuppressed()).hasSize(1);
+                assertThat(ex.getSuppressed()[0])
+                    .isInstanceOf(AssertionError.class)
+                    .hasMessage("secondary dispose failure");
+            });
+        assertThat(coordinator.activeSessionCount()).isZero();
+        assertThat(leaseStore.findBySessionId(s1.sessionId()))
+            .hasValueSatisfying(rec -> assertThat(rec.state()).isEqualTo(DesktopLeaseState.CLOSED));
+
+        // 2. observe throws AssertionError AND disposeLocked close throws AssertionError ->
+        //    primary AssertionError propagates with suppressed secondary failure, session disposed, lease CLOSED.
+        DesktopSessionSnapshot s2 = coordinator.open(OWNER_1, rfb.target().id(), rfb.revision(), new RequestKey("op-obs-err-close-002"));
+        observeFailure.set(new AssertionError("primary observe error"));
+        closeFailure.set(new AssertionError("secondary observe dispose failure"));
+        assertThatThrownBy(() -> coordinator.observe(OWNER_1, s2.sessionId(), s2.epoch()))
+            .isInstanceOf(AssertionError.class)
+            .hasMessage("primary observe error")
+            .satisfies(ex -> {
+                assertThat(ex.getSuppressed()).hasSize(1);
+                assertThat(ex.getSuppressed()[0])
+                    .isInstanceOf(AssertionError.class)
+                    .hasMessage("secondary observe dispose failure");
+            });
+        assertThat(coordinator.activeSessionCount()).isZero();
+        assertThat(leaseStore.findBySessionId(s2.sessionId()))
+            .hasValueSatisfying(rec -> assertThat(rec.state()).isEqualTo(DesktopLeaseState.CLOSED));
     }
 }

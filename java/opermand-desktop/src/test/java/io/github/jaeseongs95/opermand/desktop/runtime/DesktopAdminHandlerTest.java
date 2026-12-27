@@ -208,6 +208,10 @@ class DesktopAdminHandlerTest {
         assertInvalidInput(handler, "input",
             "{\"sessionId\":\"s\",\"epoch\":1,\"frameId\":\"f\",\"geometryRevision\":1,\"sequence\":1,\"requestKey\":\"k1\",\"actions\":[{\"type\":\"pointer\",\"x\":999999999999,\"y\":0,\"buttons\":0}]}", "admin:1");
         assertInvalidInput(handler, "input",
+            "{\"sessionId\":\"s\",\"epoch\":1,\"frameId\":\"f\",\"geometryRevision\":1,\"sequence\":1,\"requestKey\":\"k1\",\"actions\":[{\"type\":\"pointer\",\"x\":9223372036854775808,\"y\":0,\"buttons\":0}]}", "admin:1");
+        assertInvalidInput(handler, "input",
+            "{\"sessionId\":\"s\",\"epoch\":1,\"frameId\":\"f\",\"geometryRevision\":1,\"sequence\":1,\"requestKey\":\"k1\",\"actions\":[{\"type\":\"pointer\",\"x\":-9223372036854775809,\"y\":0,\"buttons\":0}]}", "admin:1");
+        assertInvalidInput(handler, "input",
             "{\"sessionId\":\"s\",\"epoch\":1,\"frameId\":\"f\",\"geometryRevision\":1,\"sequence\":1,\"requestKey\":\"k1\",\"actions\":[{\"type\":\"pointer\",\"x\":-1,\"y\":0,\"buttons\":0}]}", "admin:1");
         assertInvalidInput(handler, "input",
             "{\"sessionId\":\"s\",\"epoch\":1,\"frameId\":\"f\",\"geometryRevision\":1,\"sequence\":1,\"requestKey\":\"k1\",\"actions\":[{\"type\":\"text\",\"text\":\"" + "x".repeat(5000) + "\"}]}", "admin:1");
@@ -436,16 +440,17 @@ class DesktopAdminHandlerTest {
 
         @Override
         public boolean closeIfOpen(String sessionId, long expectedVersion, Instant closedAt) {
-            DesktopLeaseRecord current = bySession.get(sessionId);
-            if (current == null || current.state() != DesktopLeaseState.OPEN || current.version() != expectedVersion) {
-                return false;
-            }
-            bySession.put(sessionId, new DesktopLeaseRecord(
-                current.sessionId(), current.operationKey(), current.inputDigest(), current.targetId(),
-                current.targetRevision(), current.backend(), current.epoch(), DesktopLeaseState.CLOSED,
-                current.openedAt(), current.expiresAt(), closedAt, current.version() + 1L
-            ));
-            return true;
+            return bySession.computeIfPresent(sessionId, (_, current) -> {
+                if (current.state() != DesktopLeaseState.OPEN || current.version() != expectedVersion) {
+                    return current;
+                }
+                return new DesktopLeaseRecord(
+                    current.sessionId(), current.operationKey(), current.inputDigest(), current.targetId(),
+                    current.targetRevision(), current.backend(), current.epoch(), DesktopLeaseState.CLOSED,
+                    current.openedAt(), current.expiresAt(), closedAt, current.version() + 1L
+                );
+            }) != null && bySession.get(sessionId).state() == DesktopLeaseState.CLOSED
+                && bySession.get(sessionId).version() == expectedVersion + 1L;
         }
 
         @Override

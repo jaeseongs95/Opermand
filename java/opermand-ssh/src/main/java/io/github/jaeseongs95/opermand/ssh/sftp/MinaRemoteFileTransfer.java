@@ -24,6 +24,7 @@ import io.github.jaeseongs95.opermand.app.remote.UploadResult;
 import io.github.jaeseongs95.opermand.domain.error.TransferErrorCode;
 import io.github.jaeseongs95.opermand.domain.operation.CleanupState;
 import io.github.jaeseongs95.opermand.domain.path.RemotePath;
+import io.github.jaeseongs95.opermand.ssh.session.MinaClientFactory;
 import java.io.IOException;
 import java.time.Clock;
 import java.util.EnumSet;
@@ -475,6 +476,7 @@ public class MinaRemoteFileTransfer implements RemoteFileTransfer {
             lease.openAccepted();
             return new Attempt.Ready(client);
         } catch (IOException e) {
+            MinaClientFactory.restoreIfInterrupted(e);
             if (!lease.session().isOpen()) {
                 return lostBeforeWork(lease, watch, e);
             }

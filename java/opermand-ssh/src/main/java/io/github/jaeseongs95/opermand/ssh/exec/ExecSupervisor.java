@@ -17,6 +17,7 @@ import io.github.jaeseongs95.opermand.domain.operation.SignalDelivery;
 import io.github.jaeseongs95.opermand.domain.operation.StreamCapture;
 import io.github.jaeseongs95.opermand.domain.operation.Truncation;
 import io.github.jaeseongs95.opermand.ssh.session.ChannelLease;
+import io.github.jaeseongs95.opermand.ssh.session.MinaClientFactory;
 import java.io.Closeable;
 import java.io.IOException;
 import java.io.OutputStream;
@@ -636,6 +637,7 @@ final class ExecSupervisor implements SupervisedExecChannel.Events {
                 input.flush();
             }
         } catch (IOException e) {
+            MinaClientFactory.restoreIfInterrupted(e);
             LOG.debug("The standard input of a command could not be written; the command is stopped", e);
             requestStop(StopReason.INPUT_FAILED);
         } finally {

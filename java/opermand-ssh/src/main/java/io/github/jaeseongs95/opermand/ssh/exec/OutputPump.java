@@ -6,6 +6,7 @@ import io.github.jaeseongs95.opermand.app.remote.OutputSink;
 import io.github.jaeseongs95.opermand.app.remote.SinkResult;
 import io.github.jaeseongs95.opermand.domain.operation.StreamCapture;
 import io.github.jaeseongs95.opermand.domain.operation.Truncation;
+import io.github.jaeseongs95.opermand.ssh.session.MinaClientFactory;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.Arrays;
@@ -99,6 +100,7 @@ final class OutputPump {
                 }
             }
         } catch (IOException e) {
+            MinaClientFactory.restoreIfInterrupted(e);
             // The channel ended abnormally: what was read is what there is, and the capture says that the stream was not read to its end; the
             // supervisor decides what the end of the execution means.
             readFailed.set(true);

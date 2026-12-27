@@ -15,6 +15,7 @@ import io.github.jaeseongs95.opermand.domain.id.StreamDigest;
 import io.github.jaeseongs95.opermand.domain.operation.CleanupState;
 import io.github.jaeseongs95.opermand.domain.operation.OverwriteMode;
 import io.github.jaeseongs95.opermand.domain.path.WindowsRemotePath;
+import io.github.jaeseongs95.opermand.ssh.session.MinaClientFactory;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.EnumSet;
@@ -429,6 +430,7 @@ public class SftpUploader {
         try {
             fresh = channels.open(lease.session());
         } catch (IOException e) {
+            MinaClientFactory.restoreIfInterrupted(e);
             LOG.warn("A channel for removing the temporary file of a stopped upload could not be opened; the session is discarded and the file may remain", e);
             lease.discard();
             return CleanupState.INCOMPLETE;
