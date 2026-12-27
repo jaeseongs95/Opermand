@@ -351,6 +351,12 @@ class HookLauncherTest {
         try (HookLauncher.WatcherLock wl = HookLauncher.tryAcquireWatcherAliveLock(realAlive).orElseThrow()) {
             assertThat(wl).isNotNull();
             AclFileAttributeView realAcl = Files.getFileAttributeView(realAlive, AclFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
+            boolean aclRequired = java.util.Arrays.stream(System.getProperty("portal.test.require", "").split(","))
+                .map(String::strip)
+                .anyMatch("acl"::equals);
+            if (aclRequired) {
+                assertThat(realAcl).as("Windows ACL view must be available when -Pportal.test.require=acl").isNotNull();
+            }
             if (realAcl != null) {
                 assertThat(realAcl.getAcl()).hasSize(1);
                 assertThat(realAcl.getAcl().getFirst().principal()).isEqualTo(realAcl.getOwner());

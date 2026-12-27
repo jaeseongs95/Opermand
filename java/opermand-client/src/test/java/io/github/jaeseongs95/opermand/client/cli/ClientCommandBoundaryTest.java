@@ -387,11 +387,13 @@ class ClientCommandBoundaryTest {
             "record", "--inbox", inboxFile.toString(), "--host", "codex", "--session", "s-fmt",
             "--request-id", "a".repeat(48), "--receipt", "r-null-meta", "--claim", "c-null-meta"
         ).exitCode()).isZero();
+        // CLI record rejects control characters in target fail-closed; sanitizer helper cleans raw strings.
         assertThat(runWith(env, InputStream.nullInputStream(), noopObserver(), noopRunner(),
             "record", "--inbox", inboxFile.toString(), "--host", "codex", "--session", "s-ctrl",
             "--request-id", "b".repeat(48), "--target", "srv\r\n\u0007\u007F1",
             "--receipt", "r-ctrl", "--claim", "c-ctrl"
-        ).exitCode()).isZero();
+        ).exitCode()).isNotZero();
+        assertThat(ClientCommand.sanitizeSingleLine("srv\r\n\u0007\u007F1")).isEqualTo("srv    1");
 
         // Standard host output with event == null omits "event" key.
         CliResult noEventOut = runWith(env, streamOf("{\"session_id\":\"s-fmt\"}"), noopObserver(), noopRunner(),
@@ -401,12 +403,12 @@ class ClientCommandBoundaryTest {
         assertThat(noEventJson.has("event")).isFalse();
         assertThat(noEventJson.path("notices")).hasSize(1);
 
-        // UserPromptSubmit and SessionStart emit hookSpecificOutput and sanitize control characters to single line.
-        CliResult promptOut = runWith(env, streamOf("{\"session_id\":\"s-ctrl\",\"hook_event_name\":\"UserPromptSubmit\"}"),
+        // UserPromptSubmit and SessionStart emit hookSpecificOutput for validly recorded notices without control characters.
+        CliResult promptOut = runWith(env, streamOf("{\"session_id\":\"s-fmt\",\"hook_event_name\":\"UserPromptSubmit\"}"),
             noopObserver(), noopRunner(), "--inbox", inboxFile.toString(), "--host", "codex");
         assertThat(promptOut.exitCode()).isZero();
         String addCtx = JSON.readTree(promptOut.out()).path("hookSpecificOutput").path("additionalContext").asString();
-        assertThat(addCtx).contains("srv    1").doesNotContain("\r").doesNotContain("\u0007").doesNotContain("\u007F");
+        assertThat(addCtx).contains("a".repeat(48)).doesNotContain("\r").doesNotContain("\u0007").doesNotContain("\u007F");
 
         CliResult sessionStartOut = runWith(env, streamOf("{\"session_id\":\"s-fmt\",\"hook_event_name\":\"SessionStart\"}"),
             noopObserver(), noopRunner(), "--inbox", inboxFile.toString(), "--host", "codex");
@@ -636,24 +638,29 @@ class ClientCommandBoundaryTest {
     void resolveClientJarPathReturnsNullWithoutThrowingForSymlinkJar(@TempDir Path dir) throws Exception {
         Path realJar = Files.writeString(dir.resolve("real-client.jar"), "jar-bytes");
         Path symlinkJar = Files.createSymbolicLink(dir.resolve("link-client.jar"), realJar);
-        StandardEnvironment symlinkEnv = envOf(Map.of("java.class.path", symlinkJar.toString()));
-        ByteArrayOutputStream outBuf = new ByteArrayOutputStream();
-        ByteArrayOutputStream errBuf = new ByteArrayOutputStream();
-        ClientCommand cmd = new ClientCommand(
-            symlinkEnv,
-            JSON,
-            FIXED_CLOCK,
-            new PrintStream(outBuf, true, StandardCharsets.UTF_8),
-            new PrintStream(errBuf, true, StandardCharsets.UTF_8),
-            streamOf(""),
-            stubUploadTransport(),
-            noopObserver(),
-            new Sha256Digester(),
-            noopRunner(),
-            _ -> {}
-        );
-        assertThat(cmd.resolveClientJarPath()).isNull();
-        assertThat(ClientCommand.validateRegularJarCandidate(realJar)).isEqualTo(realJar.toAbsolutePath().normalize());
+        try {
+            StandardEnvironment symlinkEnv = envOf(Map.of("java.class.path", symlinkJar.toString()));
+            ByteArrayOutputStream outBuf = new ByteArrayOutputStream();
+            ByteArrayOutputStream errBuf = new ByteArrayOutputStream();
+            try (ClientCommand cmd = new ClientCommand(
+                symlinkEnv,
+                JSON,
+                FIXED_CLOCK,
+                new PrintStream(outBuf, true, StandardCharsets.UTF_8),
+                new PrintStream(errBuf, true, StandardCharsets.UTF_8),
+                streamOf(""),
+                stubUploadTransport(),
+                noopObserver(),
+                new Sha256Digester(),
+                noopRunner(),
+                _ -> {}
+            )) {
+                assertThat(cmd.resolveClientJarPath()).isNull();
+                assertThat(ClientCommand.validateRegularJarCandidate(realJar)).isEqualTo(realJar.toAbsolutePath().normalize());
+            }
+        } finally {
+            Files.deleteIfExists(symlinkJar);
+        }
     }
 
     @VeridgerCase("SSH_PORTAL-TC-CLI-0076")
@@ -670,7 +677,8 @@ class ClientCommandBoundaryTest {
         AtomicInteger waitCall = new AtomicInteger();
         SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("cli-cur-");
         exec.setVirtualThreads(true);
-        try (DaemonIpcServer mockServer = new DaemonIpcServer(stateDir, JSON, fs, exec, req -> {
+        try (exec;
+             DaemonIpcServer mockServer = new DaemonIpcServer(stateDir, JSON, fs, exec, req -> {
             if ("wait_next".equals(req.path("command").asString(""))) {
                 int c = waitCall.incrementAndGet();
                 if (c == 1) {
@@ -950,23 +958,25 @@ class ClientCommandBoundaryTest {
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessageContaining("Unsupported terminal outcome: BOGUS_STATE");
 
-        io.github.jaeseongs95.opermand.client.upload.HttpUploadTransport transport =
-            new io.github.jaeseongs95.opermand.client.upload.HttpUploadTransport(
-                java.net.http.HttpClient.newHttpClient(),
-                JSON,
-                _ -> Map.of("Connection", "keep-alive-secret-val")
-            );
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> transport.begin(
-            URI.create("http://127.0.0.1:1"),
-            "Bearer valid-token-123",
-            new RequestKey("rk-restricted-hdr"),
-            new FileName("sample.txt"),
-            5L,
-            new Digest("a".repeat(64))
-        ))
-            .isInstanceOf(IllegalArgumentException.class)
-            .hasMessageContaining("Invalid HTTP header: Connection")
-            .hasMessageNotContaining("keep-alive-secret-val");
+        try (java.net.http.HttpClient httpClient = java.net.http.HttpClient.newHttpClient()) {
+            io.github.jaeseongs95.opermand.client.upload.HttpUploadTransport transport =
+                new io.github.jaeseongs95.opermand.client.upload.HttpUploadTransport(
+                    httpClient,
+                    JSON,
+                    _ -> Map.of("Connection", "keep-alive-secret-val")
+                );
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> transport.begin(
+                URI.create("http://127.0.0.1:1"),
+                "Bearer valid-token-123",
+                new RequestKey("rk-restricted-hdr"),
+                new FileName("sample.txt"),
+                5L,
+                new Digest("a".repeat(64))
+            ))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Invalid HTTP header: Connection")
+                .hasMessageNotContaining("keep-alive-secret-val");
+        }
     }
 
     @VeridgerCase("SSH_PORTAL-TC-CLI-0079")
@@ -1425,5 +1435,114 @@ class ClientCommandBoundaryTest {
     }
 
     private record CliResult(int exitCode, String out, String err) {
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0118")
+    @Test
+    @DisplayName("Raw CLI options and sibling value parsers reject control/NUL/CRLF/outer-whitespace padding instead of trimming")
+    void rawOptionsAndSiblingParsersRejectTrimBypass(@TempDir Path tempDir) throws Exception {
+        // CLI options
+        Path okFile = tempDir.resolve("ok.txt");
+        CliResult badOrigin = runWith(envOf(Map.of()), InputStream.nullInputStream(), noopObserver(), noopRunner(),
+            "upload", "--origin", "\0https://example.test\r\n ", "--file", okFile.toString(), "--operation-key", "op_key_0123456789");
+        assertThat(badOrigin.exitCode()).isNotZero();
+        CliResult badStateDir = runWith(envOf(Map.of()), InputStream.nullInputStream(), noopObserver(), noopRunner(),
+            "doctor", "--state-dir", "\0" + tempDir + "\r\n ");
+        assertThat(badStateDir.exitCode()).isNotZero();
+        CliResult badKey = runWith(envOf(Map.of()), InputStream.nullInputStream(), noopObserver(), noopRunner(),
+            "upload", "--origin", "https://example.test", "--file", okFile.toString(), "--operation-key", " op_key_0123456789\n");
+        assertThat(badKey.exitCode()).isNotZero();
+
+        // Sibling parsers
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+            () -> io.github.jaeseongs95.opermand.client.TerminalOperationStates.parseState("\0completed\r\n"))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThat(HookEvent.fromWire("\0PostToolUse\r\n")).isEmpty();
+        assertThat(HookEvent.fromWire(" PostToolUse ")).isEmpty();
+        assertThat(io.github.jaeseongs95.opermand.client.watch.WatchStopReason.fromWire("\0TERMINAL\r\n")).isEmpty();
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> new io.github.jaeseongs95.opermand.client.inbox.CompletionNotice(
+            "rcpt", "claim", "codex", "\0sess-1\r\n", "req", "", "", "COMPLETED", 0, true, "2026-12-06T00:00:00Z", null
+        )).isInstanceOf(IllegalArgumentException.class);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> new io.github.jaeseongs95.opermand.client.watch.WatchRouteConfig.Route(
+            "\0prod\r\n", "https://example.test", null, null, null, List.of(), List.of()
+        )).isInstanceOf(IllegalArgumentException.class);
+        try (io.github.jaeseongs95.opermand.client.daemon.DaemonStateStore store =
+                 io.github.jaeseongs95.opermand.client.daemon.DaemonStateStore.tryOpen(
+                     tempDir.resolve("trim-store"), JSON, FIXED_CLOCK, new SafeFilesystem()).orElseThrow()) {
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> store.registerWatch("\0prod\r\n", "codex", "sess-1", "a".repeat(48), null, "srv-1"))
+                .isInstanceOf(IllegalArgumentException.class);
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> store.registerWatch("prod", "codex", "sess-1", "\0" + "a".repeat(48) + "\r\n", null, "srv-1"))
+                .isInstanceOf(IllegalArgumentException.class);
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> store.registerWatch("prod", "codex", "sess-1", "a".repeat(48), null, "\0srv-1\r\n"))
+                .isInstanceOf(IllegalArgumentException.class);
+        }
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0119")
+    @Test
+    @DisplayName("runAck fails immediately when running daemon returns ok:false without falling through to legacy inbox.ack")
+    void runAckRefusesLegacyFallthroughOnDaemonRejection(@TempDir Path tempDir) throws Exception {
+        Path stateDir = Files.createDirectories(tempDir.resolve("ack-state"));
+        Path inboxFile = tempDir.resolve("inbox.jsonl");
+        io.github.jaeseongs95.opermand.client.inbox.CompletionInbox inbox =
+            new io.github.jaeseongs95.opermand.client.inbox.CompletionInbox(inboxFile, JSON, FIXED_CLOCK);
+        inbox.record(new io.github.jaeseongs95.opermand.client.inbox.CompletionNotice(
+            "rcpt-1", "claim-1", "codex", "sess-1", "a".repeat(48), "", "srv-1", "COMPLETED", 0, true, "2026-12-06T00:00:00Z", null
+        ));
+        try (SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("ack-ipc-")) {
+            exec.setVirtualThreads(true);
+            try (DaemonIpcServer server = new DaemonIpcServer(
+                     stateDir, JSON, new SafeFilesystem(), exec,
+                     req -> Map.of("ok", false, "error", "ACK_DENIED", "message", "daemon rejected ack"))) {
+                assertThat(server.transport()).isNotBlank();
+                CliResult res = runWith(envOf(Map.of()), InputStream.nullInputStream(), noopObserver(), noopRunner(),
+                    "ack", "--state-dir", stateDir.toString(), "--inbox", inboxFile.toString(),
+                    "--host", "codex", "--session", "sess-1", "--receipt", "rcpt-1", "--claim", "claim-1");
+                assertThat(res.exitCode()).isNotZero();
+                assertThat(res.err()).contains("daemon rejected ack");
+                assertThat(inbox.listPending("codex", "sess-1"))
+                    .extracting(io.github.jaeseongs95.opermand.client.inbox.CompletionNotice::receipt)
+                    .containsExactly("rcpt-1");
+            }
+        }
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0120")
+    @Test
+    @DisplayName("formatNoticeSummary sanitizes BiDi, ZWSP, line/paragraph separators, and supplementary plane FORMAT code points")
+    void sanitizeAndFormatNoticeSummaryStripHiddenAndSupplementaryChars() {
+        String dirty = "req\u202Eabc\u200Bdef\u2028ghi\u2029jkl\uDB40\uDC01end";
+        String clean = ClientCommand.sanitizeSingleLine(dirty);
+        assertThat(clean)
+            .doesNotContain("\u202E")
+            .doesNotContain("\u200B")
+            .doesNotContain("\u2028")
+            .doesNotContain("\u2029")
+            .doesNotContain("\uDB40\uDC01")
+            .contains("req")
+            .contains("end");
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0121")
+    @Test
+    @DisplayName("ClientCommand.runDaemon closes its SimpleAsyncTaskExecutor cleanly on already-running exit and ClientCommand implements AutoCloseable")
+    void runDaemonClosesExecutorAndClientCommandIsAutoCloseable(@TempDir Path tempDir) throws Exception {
+        Path stateDir = Files.createDirectories(tempDir.resolve("daemon-close-state"));
+        Path inboxFile = tempDir.resolve("inbox.jsonl");
+        try (io.github.jaeseongs95.opermand.client.daemon.DaemonStateStore held =
+                 io.github.jaeseongs95.opermand.client.daemon.DaemonStateStore.tryOpen(
+                     stateDir, JSON, FIXED_CLOCK, new SafeFilesystem()).orElseThrow()) {
+            assertThat(held.activeWatches()).isEmpty();
+            try (ClientCommand cmd = new ClientCommand(
+                envOf(Map.of()), JSON, FIXED_CLOCK,
+                new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8),
+                new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8),
+                new ByteArrayInputStream(new byte[0]),
+                stubUploadTransport(), new Sha256Digester(), noopRunner()
+            )) {
+                int rc = cmd.run(new String[]{"daemon", "--state-dir", stateDir.toString(), "--inbox", inboxFile.toString()});
+                assertThat(rc).isZero();
+            }
+        }
     }
 }

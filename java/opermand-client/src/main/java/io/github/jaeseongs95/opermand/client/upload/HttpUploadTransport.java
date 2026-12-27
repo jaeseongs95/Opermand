@@ -59,7 +59,7 @@ public final class HttpUploadTransport implements UploadTransport {
         Duration requestTimeout
     ) {
         this.httpClient = Objects.requireNonNull(httpClient, "httpClient");
-        this.jsonMapper = Objects.requireNonNull(jsonMapper, "jsonMapper");
+        this.jsonMapper = ClientHttpSupport.strictJsonMapper(Objects.requireNonNull(jsonMapper, "jsonMapper"));
         this.extraHeadersProvider = Objects.requireNonNull(extraHeadersProvider, "extraHeadersProvider");
         Objects.requireNonNull(requestTimeout, "requestTimeout");
         if (requestTimeout.isNegative() || requestTimeout.isZero()) {

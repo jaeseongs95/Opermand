@@ -33,7 +33,11 @@ public final class TerminalOperationStates {
     /** Parses a wire state name (case-insensitive) into an {@link OperationState}. */
     public static OperationState parseState(String wireState) {
         Objects.requireNonNull(wireState, "wireState");
-        String normalized = wireState.trim().toUpperCase(Locale.ROOT);
+        if (wireState.isBlank()) {
+            throw new IllegalArgumentException("Unrecognized operation state: " + wireState);
+        }
+        ClientHttpSupport.rejectControlOrOuterWhitespace(wireState, "operation state");
+        String normalized = wireState.toUpperCase(Locale.ROOT);
         for (OperationState candidate : OperationState.values()) {
             if (candidate.name().equals(normalized)) {
                 return candidate;

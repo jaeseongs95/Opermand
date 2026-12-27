@@ -25,9 +25,7 @@ import io.github.jaeseongs95.opermand.client.watch.WakeOutcome;
  */
 public final class AntigravitySidecarRelay {
 
-    private static final Pattern UUID_PATTERN = Pattern.compile(
-        "^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[1-8][a-fA-F0-9]{3}-[89abAB][a-fA-F0-9]{3}-[a-fA-F0-9]{12}$"
-    );
+    private static final Pattern UUID_PATTERN = io.github.jaeseongs95.opermand.client.ClientHttpSupport.UUID_PATTERN;
     private static final long DEFAULT_LEASE_MS = 8_000L;
     private static final long DEFAULT_WAIT_MS = 15_000L;
     private static final long DISCONNECTED_RETRY_MS = 500L;

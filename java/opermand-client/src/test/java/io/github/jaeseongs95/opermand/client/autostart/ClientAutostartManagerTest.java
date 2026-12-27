@@ -308,16 +308,20 @@ class ClientAutostartManagerTest {
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessageContaining("backslash");
 
-        // Leading or trailing whitespace would be silently truncated by systemd unit parser
+        // Leading or trailing whitespace is rejected by both AutostartConfig and formatSystemdWorkingDirectory
         Path leadingSpaceDir = absoluteSyntheticPath(" /opt/opermand");
-        AutostartConfig leadingSpaceCfg = new AutostartConfig("opermand-watch", exe, List.of(), home, leadingSpaceDir);
-        assertThatThrownBy(() -> manager.renderSystemdUserUnit(leadingSpaceCfg))
+        assertThatThrownBy(() -> new AutostartConfig("opermand-watch", exe, List.of(), home, leadingSpaceDir))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("whitespace");
+        assertThatThrownBy(() -> ClientAutostartManager.formatSystemdWorkingDirectory(leadingSpaceDir))
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessageContaining("whitespace");
 
         Path trailingSpaceDir = absoluteSyntheticPath("/opt/opermand ");
-        AutostartConfig trailingSpaceCfg = new AutostartConfig("opermand-watch", exe, List.of(), home, trailingSpaceDir);
-        assertThatThrownBy(() -> manager.renderSystemdUserUnit(trailingSpaceCfg))
+        assertThatThrownBy(() -> new AutostartConfig("opermand-watch", exe, List.of(), home, trailingSpaceDir))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("whitespace");
+        assertThatThrownBy(() -> ClientAutostartManager.formatSystemdWorkingDirectory(trailingSpaceDir))
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessageContaining("whitespace");
 
@@ -428,6 +432,19 @@ class ClientAutostartManagerTest {
                 default -> throw new AssertionError("Unexpected Path method: " + method.getName());
             }
         );
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0122")
+    @Test
+    @DisplayName("AutostartConfig and formatSystemdWorkingDirectory reject supplementary-plane FORMAT code point U+E0001")
+    void rejectsSupplementaryFormatCodePoint(@TempDir Path tempDir) {
+        String tag = "\uDB40\uDC01"; // U+E0001 LANGUAGE TAG (Character.FORMAT)
+        Path exe = tempDir.resolve("bin/opermand").toAbsolutePath();
+        Path abs = tempDir.toAbsolutePath();
+        assertThatThrownBy(() -> new AutostartConfig("opermand-watch", exe, List.of("a" + tag + "b"), abs, abs))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> ClientAutostartManager.formatSystemdWorkingDirectory(absoluteSyntheticPath("/opt/a" + tag + "b")))
+            .isInstanceOf(IllegalArgumentException.class);
     }
 
     private static final class RecordingRunner implements CommandRunner {

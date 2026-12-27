@@ -79,6 +79,8 @@ class TestClientFsLinksTest {
             "\\\\?\\C:\\Windows",
             "\\\\.\\C:\\Windows",
             "\\\\server\\share\\Windows",
+            "\\/server\\share\\Windows",
+            "/\\server\\share\\Windows",
             "C:\\..\\Windows",
             "C:\\Windows.",
             "C:\\Win \\sub",

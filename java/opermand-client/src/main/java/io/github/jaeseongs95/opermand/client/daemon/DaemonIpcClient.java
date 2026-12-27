@@ -21,6 +21,7 @@ import java.util.Optional;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import io.github.jaeseongs95.opermand.client.ClientHttpSupport;
 import io.github.jaeseongs95.opermand.client.fs.SafeFilesystem;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
@@ -51,7 +52,7 @@ public final class DaemonIpcClient {
         this.fs.validatePathSyntax(stateDir);
         this.stateDir = stateDir.toAbsolutePath().normalize();
         this.fs.validatePathSyntax(this.stateDir);
-        this.jsonMapper = Objects.requireNonNull(jsonMapper, "jsonMapper");
+        this.jsonMapper = ClientHttpSupport.strictJsonMapper(Objects.requireNonNull(jsonMapper, "jsonMapper"));
         this.readTimeoutBufferMs = Math.clamp(readTimeoutBufferMs, 50L, 30_000L);
     }
 

@@ -32,8 +32,8 @@ public final class HttpOperationObserver implements OperationObserver {
 
     public static final long MAX_SERVER_WAIT_MS = 60_000L;
     private static final long REQUEST_TIMEOUT_BUFFER_MS = 15_000L;
-    private static final Pattern HEX48 = Pattern.compile("^[a-f0-9]{48}$");
-    private static final Pattern OPERATION_KEY = Pattern.compile("^[A-Za-z0-9_.:-]{16,128}$");
+    private static final Pattern HEX48 = ClientHttpSupport.HEX48_PATTERN;
+    private static final Pattern OPERATION_KEY = ClientHttpSupport.OPERATION_KEY_PATTERN;
 
     private final HttpClient httpClient;
     private final JsonMapper jsonMapper;
@@ -49,7 +49,7 @@ public final class HttpOperationObserver implements OperationObserver {
         Function<URI, Map<String, String>> extraHeadersProvider
     ) {
         this.httpClient = Objects.requireNonNull(httpClient, "httpClient");
-        this.jsonMapper = Objects.requireNonNull(jsonMapper, "jsonMapper");
+        this.jsonMapper = ClientHttpSupport.strictJsonMapper(Objects.requireNonNull(jsonMapper, "jsonMapper"));
         this.extraHeadersProvider = Objects.requireNonNull(extraHeadersProvider, "extraHeadersProvider");
     }
 

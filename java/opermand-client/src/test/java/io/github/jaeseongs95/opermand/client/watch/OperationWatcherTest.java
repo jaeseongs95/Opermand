@@ -58,12 +58,9 @@ class OperationWatcherTest {
             exchange.close();
         });
         server.start();
-        try {
+        try (HttpClient httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build()) {
             URI origin = URI.create("http://127.0.0.1:" + server.getAddress().getPort());
-            HttpOperationObserver observer = new HttpOperationObserver(
-                HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build(),
-                JSON
-            );
+            HttpOperationObserver observer = new HttpOperationObserver(httpClient, JSON);
 
             responseStatus.set(200);
             responseBody.set("""

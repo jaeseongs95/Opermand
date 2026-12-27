@@ -58,8 +58,8 @@ public final class DaemonStateStore implements Closeable {
     private static final long DEFAULT_WATCH_TTL_SECONDS = 24L * 3600L;
 
     private static final Pattern SNAP_PATTERN = Pattern.compile("^state\\.(\\d+)\\.snap$");
-    private static final Pattern HEX48 = Pattern.compile("^[a-f0-9]{48}$");
-    private static final Pattern OP_KEY_PATTERN = Pattern.compile("^[A-Za-z0-9_.:-]{16,128}$");
+    private static final Pattern HEX48 = io.github.jaeseongs95.opermand.client.ClientHttpSupport.HEX48_PATTERN;
+    private static final Pattern OP_KEY_PATTERN = io.github.jaeseongs95.opermand.client.ClientHttpSupport.OPERATION_KEY_PATTERN;
     private static final Pattern TARGET_PATTERN = Pattern.compile("^[a-zA-Z0-9._-]{1,64}$");
     private static final Pattern ROUTE_PATTERN = Pattern.compile("^[a-zA-Z0-9._-]{1,64}$");
     private static final Pattern SESSION_PATTERN = Pattern.compile("^[A-Za-z0-9._:-]{1,128}$");
@@ -95,7 +95,7 @@ public final class DaemonStateStore implements Closeable {
         FileLock daemonLock
     ) throws IOException {
         this.stateDir = stateDir;
-        this.jsonMapper = jsonMapper;
+        this.jsonMapper = io.github.jaeseongs95.opermand.client.ClientHttpSupport.strictJsonMapper(jsonMapper);
         this.clock = clock;
         this.fs = fs;
         this.lockChannel = lockChannel;
@@ -733,8 +733,11 @@ public final class DaemonStateStore implements Closeable {
             throw new IllegalStateException("Daemon snapshot root must be a JSON object");
         }
         this.nextSeq = Math.max(this.nextSeq, root.path("nextSeq").asLong(0L));
-        JsonNode watchesNode = root.path("watches");
-        if (watchesNode.isArray()) {
+        JsonNode watchesNode = root.get("watches");
+        if (watchesNode != null) {
+            if (!watchesNode.isArray()) {
+                throw new IllegalStateException("Daemon snapshot 'watches' must be a JSON array");
+            }
             for (JsonNode n : watchesNode) {
                 if (n == null || !n.isObject()) {
                     throw new IllegalStateException("Daemon snapshot watch entry must be a JSON object");
@@ -746,8 +749,11 @@ public final class DaemonStateStore implements Closeable {
                 watchesById.put(entry.watchId(), entry);
             }
         }
-        JsonNode noticesNode = root.path("notices");
-        if (noticesNode.isArray()) {
+        JsonNode noticesNode = root.get("notices");
+        if (noticesNode != null) {
+            if (!noticesNode.isArray()) {
+                throw new IllegalStateException("Daemon snapshot 'notices' must be a JSON array");
+            }
             for (JsonNode n : noticesNode) {
                 if (n == null || !n.isObject()) {
                     throw new IllegalStateException("Daemon snapshot notice entry must be a JSON object");
@@ -885,36 +891,67 @@ public final class DaemonStateStore implements Closeable {
         pruneWatchesToLimit(maxRetainedWatches);
 
         long nextGen = generation + 1L;
+        Path nextWal = stateDir.resolve("state." + nextGen + ".wal");
         Path nextSnap = stateDir.resolve("state." + nextGen + ".snap");
         String snapJson = buildBoundedSnapshotJson(nextGen);
-        fs.writeAtomicFsync(nextSnap, snapJson);
 
         long prevGen = generation;
         FileChannel nextChannel = null;
+        boolean createdNextWal = false;
+        boolean committed = false;
         try {
-            Path nextWal = stateDir.resolve("state." + nextGen + ".wal");
             fs.rejectReparsePoint(nextWal, false);
+            createdNextWal = !Files.exists(nextWal, LinkOption.NOFOLLOW_LINKS);
             nextChannel = FileChannel.open(nextWal, StandardOpenOption.CREATE, StandardOpenOption.READ, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
             fs.applyOwnerFilePermissions(nextWal);
+            fs.writeAtomicFsync(nextSnap, snapJson);
             FileChannel previousChannel = walChannel;
             walChannel = nextChannel;
             nextChannel = null;
             generation = nextGen;
             walRecordsSinceSnapshot = 0;
+            committed = true;
             if (previousChannel != null) {
-                previousChannel.close();
-            }
-            Files.deleteIfExists(stateDir.resolve("state." + prevGen + ".wal"));
-            Files.deleteIfExists(stateDir.resolve("state." + prevGen + ".snap"));
-        } catch (IOException ex) {
-            if (nextChannel != null) {
                 try {
-                    nextChannel.close();
+                    previousChannel.close();
                 } catch (IOException closeEx) {
-                    ex.addSuppressed(closeEx);
+                    LOG.warn("Failed closing previous daemon WAL generation {} after rotation to {}", prevGen, nextGen, closeEx);
                 }
             }
-            throw new UncheckedIOException("Failed rotating daemon WAL generation " + nextGen, ex);
+            try {
+                Files.deleteIfExists(stateDir.resolve("state." + prevGen + ".wal"));
+            } catch (IOException deleteEx) {
+                LOG.warn("Failed deleting previous daemon WAL generation {} after rotation to {}", prevGen, nextGen, deleteEx);
+            }
+            try {
+                Files.deleteIfExists(stateDir.resolve("state." + prevGen + ".snap"));
+            } catch (IOException deleteEx) {
+                LOG.warn("Failed deleting previous daemon snapshot generation {} after rotation to {}", prevGen, nextGen, deleteEx);
+            }
+        } catch (IOException | RuntimeException | Error ex) {
+            if (!committed) {
+                if (nextChannel != null) {
+                    try {
+                        nextChannel.close();
+                    } catch (IOException closeEx) {
+                        ex.addSuppressed(closeEx);
+                    }
+                }
+                if (createdNextWal) {
+                    try {
+                        Files.deleteIfExists(nextWal);
+                    } catch (IOException deleteEx) {
+                        ex.addSuppressed(deleteEx);
+                    }
+                }
+            }
+            if (ex instanceof IOException ioEx) {
+                throw new UncheckedIOException("Failed rotating daemon WAL generation " + nextGen, ioEx);
+            }
+            if (ex instanceof RuntimeException runtimeEx) {
+                throw runtimeEx;
+            }
+            throw (Error) ex;
         }
     }
 
@@ -1083,11 +1120,14 @@ public final class DaemonStateStore implements Closeable {
     }
 
     private static String normalizeRouteName(String routeName) {
-        String value = routeName == null || routeName.isBlank() ? "default" : routeName.trim();
-        if (!ROUTE_PATTERN.matcher(value).matches()) {
+        if (routeName == null || routeName.isBlank()) {
+            return "default";
+        }
+        io.github.jaeseongs95.opermand.client.ClientHttpSupport.rejectControlOrOuterWhitespace(routeName, "routeName");
+        if (!ROUTE_PATTERN.matcher(routeName).matches()) {
             throw new IllegalArgumentException("Invalid routeName: " + routeName);
         }
-        return value;
+        return routeName;
     }
 
     private static String requireHex48(String id) {
@@ -1101,29 +1141,30 @@ public final class DaemonStateStore implements Closeable {
         if (id == null || id.isBlank()) {
             return null;
         }
-        return requireHex48(id.trim());
+        io.github.jaeseongs95.opermand.client.ClientHttpSupport.rejectControlOrOuterWhitespace(id, "requestId");
+        return requireHex48(id);
     }
 
     private static String normalizeOptionalOperationKey(String key) {
         if (key == null || key.isBlank()) {
             return null;
         }
-        String trimmed = key.trim();
-        if (!OP_KEY_PATTERN.matcher(trimmed).matches()) {
+        io.github.jaeseongs95.opermand.client.ClientHttpSupport.rejectControlOrOuterWhitespace(key, "operationKey");
+        if (!OP_KEY_PATTERN.matcher(key).matches()) {
             throw new IllegalArgumentException("Invalid operationKey: " + key);
         }
-        return trimmed;
+        return key;
     }
 
     private static String normalizeOptionalTarget(String target) {
         if (target == null || target.isBlank()) {
             return null;
         }
-        String trimmed = target.trim();
-        if (!TARGET_PATTERN.matcher(trimmed).matches()) {
+        io.github.jaeseongs95.opermand.client.ClientHttpSupport.rejectControlOrOuterWhitespace(target, "target");
+        if (!TARGET_PATTERN.matcher(target).matches()) {
             throw new IllegalArgumentException("Invalid target: " + target);
         }
-        return trimmed;
+        return target;
     }
 
     private static String requireTerminalOutcome(String outcome) {

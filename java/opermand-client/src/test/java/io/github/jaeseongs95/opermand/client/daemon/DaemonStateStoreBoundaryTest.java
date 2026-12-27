@@ -160,7 +160,7 @@ class DaemonStateStoreBoundaryTest {
 
     @VeridgerCase("SSH_PORTAL-TC-UNIT-3910")
     @Test
-    @DisplayName("DaemonStateStore selects highest snapshot generation, ignores missing arrays/directory snapshots, handles unknown WAL ops, and preserves corrupt retention timestamps")
+    @DisplayName("DaemonStateStore selects highest snapshot generation, tolerates absent arrays, rejects directory snapshots, handles unknown WAL ops, and preserves corrupt retention timestamps")
     void snapshotGenerationWalUnknownOpAndCorruptRetentionRecovery(@TempDir Path dir) throws Exception {
         // 1. Multi-generation snapshot selection (1, 3, 2) + missing watches/notices arrays
         Path multiGenDir = dir.resolve("multi-gen");
@@ -315,13 +315,15 @@ class DaemonStateStoreBoundaryTest {
             store.wrapWalChannelForTest(_ -> realWalRef.get());
         }
 
-        // 2. walChannel.close() failure during compactNow() wraps in UncheckedIOException
+        // 2. previousChannel.close() failure after generation 2 commit is non-fatal (logs warning) and leaves gen 2 healthy
         Path rotateFailDir = dir.resolve("wal-rotate-fail");
         try (DaemonStateStore store = DaemonStateStore.tryOpen(rotateFailDir, json, fixedClock, fs).orElseThrow()) {
             store.wrapWalChannelForTest(ch -> new FaultInjectingFileChannel(ch, false, false, true));
-            assertThatThrownBy(store::compactNow)
-                .isInstanceOf(UncheckedIOException.class)
-                .hasMessageContaining("Failed rotating daemon WAL generation");
+            org.assertj.core.api.Assertions.assertThatCode(store::compactNow).doesNotThrowAnyException();
+            assertThat(Files.isRegularFile(rotateFailDir.resolve("state.2.snap"))).isTrue();
+            assertThat(Files.isRegularFile(rotateFailDir.resolve("state.2.wal"))).isTrue();
+            store.registerWatch("prod", "codex", SESSION_A, OP_ID_A, null, "srv-1");
+            assertThat(store.activeWatches()).hasSize(1);
         }
 
         // 3. walChannel.close() failure during close() propagates IOException AND still releases daemon.lock
@@ -422,6 +424,61 @@ class DaemonStateStoreBoundaryTest {
             assertThat(Files.isRegularFile(snapFile)).isTrue();
             assertThat(Files.size(snapFile)).isLessThanOrEqualTo(900L);
             assertThat(store.listPending("codex", SESSION_A, 0L).size() + store.activeWatches().size()).isGreaterThanOrEqualTo(1);
+        }
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4380")
+    @Test
+    @DisplayName("DaemonStateStore rejects payload:null WAL entries, non-array snapshot fields, and WAL open failure without orphan snapshot")
+    void rejectsNullPayloadNonArraySnapshotAndRecoversFromWalOpenFailure(@TempDir Path dir) throws Exception {
+        // 1. Non-array watches / notices in snapshot fail closed
+        Path badSnapDir = Files.createDirectories(dir.resolve("bad-snap-array"));
+        Files.writeString(badSnapDir.resolve("state.1.snap"), "{\"generation\":1,\"nextSeq\":1,\"watches\":\"corrupt\",\"notices\":[]}", StandardCharsets.UTF_8);
+        assertThatThrownBy(() -> DaemonStateStore.tryOpen(badSnapDir, json, fixedClock, fs))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("watches");
+
+        Path badNoticesDir = Files.createDirectories(dir.resolve("bad-snap-notices"));
+        Files.writeString(badNoticesDir.resolve("state.1.snap"), "{\"generation\":1,\"nextSeq\":1,\"watches\":[],\"notices\":{}}", StandardCharsets.UTF_8);
+        assertThatThrownBy(() -> DaemonStateStore.tryOpen(badNoticesDir, json, fixedClock, fs))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("notices");
+
+        // 2. WAL record with "payload": null or non-object payload passes CRC32C and fails closed during replay (truncated cleanly)
+        Path nullPayloadDir = Files.createDirectories(dir.resolve("null-payload-wal"));
+        try (DaemonStateStore store = DaemonStateStore.tryOpen(nullPayloadDir, json, fixedClock, fs).orElseThrow()) {
+            store.registerWatch("prod", "codex", SESSION_A, "a".repeat(48), null, "srv-1");
+        }
+        Path wal1 = nullPayloadDir.resolve("state.1.wal");
+        long sizeBeforeCorrupt = Files.size(wal1);
+        byte[] nullPayloadBytes = "{\"op\":\"UPSERT_WATCH\",\"payload\":null}".getBytes(StandardCharsets.UTF_8);
+        try (FileChannel ch = FileChannel.open(wal1, StandardOpenOption.WRITE, StandardOpenOption.APPEND)) {
+            writeWalFrame(ch, nullPayloadBytes);
+        }
+        try (DaemonStateStore reopened = DaemonStateStore.tryOpen(nullPayloadDir, json, fixedClock, fs).orElseThrow()) {
+            assertThat(reopened.activeWatches()).hasSize(1);
+        }
+        assertThat(Files.size(wal1)).isEqualTo(sizeBeforeCorrupt);
+
+        byte[] strPayloadBytes = "{\"op\":\"UPSERT_WATCH\",\"payload\":\"bad\"}".getBytes(StandardCharsets.UTF_8);
+        try (FileChannel ch = FileChannel.open(wal1, StandardOpenOption.WRITE, StandardOpenOption.APPEND)) {
+            writeWalFrame(ch, strPayloadBytes);
+        }
+        try (DaemonStateStore reopened = DaemonStateStore.tryOpen(nullPayloadDir, json, fixedClock, fs).orElseThrow()) {
+            assertThat(reopened.activeWatches()).hasSize(1);
+        }
+        assertThat(Files.size(wal1)).isEqualTo(sizeBeforeCorrupt);
+
+        // 3. Compaction failure when state.2.wal is a directory must NOT leave an orphan state.2.snap and writes keep working on gen 1
+        Path failRotateDir = Files.createDirectories(dir.resolve("fail-rotate"));
+        try (DaemonStateStore store = DaemonStateStore.tryOpen(failRotateDir, json, fixedClock, fs).orElseThrow()) {
+            store.registerWatch("prod", "codex", SESSION_A, "b".repeat(48), null, "srv-1");
+            Files.createDirectory(failRotateDir.resolve("state.2.wal"));
+            assertThatThrownBy(store::compactNow).isInstanceOfAny(IllegalArgumentException.class, UncheckedIOException.class);
+            assertThat(Files.exists(failRotateDir.resolve("state.2.snap"))).isFalse();
+            store.registerWatch("prod", "codex", SESSION_A, "c".repeat(48), null, "srv-2");
+            assertThat(store.activeWatches()).hasSize(2);
+            Files.delete(failRotateDir.resolve("state.2.wal"));
         }
     }
 

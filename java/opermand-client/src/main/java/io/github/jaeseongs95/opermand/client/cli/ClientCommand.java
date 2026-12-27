@@ -79,7 +79,7 @@ import io.github.jaeseongs95.opermand.domain.operation.OperationState;
 /**
  * Command and hook dispatcher for the Opermand 3.x PC client CLI.
  */
-public final class ClientCommand {
+public final class ClientCommand implements AutoCloseable {
 
     private static final Logger LOG = LoggerFactory.getLogger(ClientCommand.class);
     public static final long MAX_WAIT_TIMEOUT_MS = 86_340_000L;
@@ -100,8 +100,8 @@ public final class ClientCommand {
         "BRIDGE_DEVICE_TOKEN",
         "CF_ACCESS_CLIENT_SECRET"
     );
-    private static final java.util.regex.Pattern HEX48_ID = java.util.regex.Pattern.compile("^[a-f0-9]{48}$");
-    private static final java.util.regex.Pattern OPERATION_KEY_ID = java.util.regex.Pattern.compile("^[A-Za-z0-9_.:-]{16,128}$");
+    private static final java.util.regex.Pattern HEX48_ID = ClientHttpSupport.HEX48_PATTERN;
+    private static final java.util.regex.Pattern OPERATION_KEY_ID = ClientHttpSupport.OPERATION_KEY_PATTERN;
     private static final Set<String> ANTIGRAVITY_NON_CONTINUABLE_STOP_REASONS = Set.of(
         "USER_CANCELED",
         "ERROR",
@@ -164,8 +164,8 @@ public final class ClientCommand {
     private final long daemonWaitSliceMs;
     private final LongSupplier nanoClock;
     private final TerminalOperationStates terminalStates = new TerminalOperationStates();
-    private final SafeFilesystem safeFs = new SafeFilesystem();
     private static final SafeFilesystem SHARED_SAFE_FS = new SafeFilesystem();
+    private final SafeFilesystem safeFs = SHARED_SAFE_FS;
 
     public ClientCommand(Environment environment, JsonMapper jsonMapper, Clock clock, PrintStream out, PrintStream err, InputStream in) {
         this.environment = Objects.requireNonNull(environment, "environment");
@@ -216,11 +216,15 @@ public final class ClientCommand {
             out,
             err,
             in,
-            uploadTransport,
-            new HttpOperationObserver(HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).build(), jsonMapper),
+            Objects.requireNonNull(uploadTransport, "uploadTransport"),
+            null,
+            true,
+            false,
             digester,
             commandRunner,
-            Thread::sleep
+            Thread::sleep,
+            DEFAULT_DAEMON_WAIT_SLICE_MS,
+            System::nanoTime
         );
     }
 
@@ -299,21 +303,71 @@ public final class ClientCommand {
         long daemonWaitSliceMs,
         LongSupplier nanoClock
     ) {
+        this(
+            environment,
+            jsonMapper,
+            clock,
+            out,
+            err,
+            in,
+            Objects.requireNonNull(uploadTransport, "uploadTransport"),
+            Objects.requireNonNull(operationObserver, "operationObserver"),
+            true,
+            true,
+            digester,
+            commandRunner,
+            watcherSleeper,
+            daemonWaitSliceMs,
+            nanoClock
+        );
+    }
+
+    private ClientCommand(
+        Environment environment,
+        JsonMapper jsonMapper,
+        Clock clock,
+        PrintStream out,
+        PrintStream err,
+        InputStream in,
+        UploadTransport uploadTransport,
+        OperationObserver operationObserver,
+        boolean customUploadTransport,
+        boolean customOperationObserver,
+        Digester digester,
+        CommandRunner commandRunner,
+        OperationWatcher.Sleeper watcherSleeper,
+        long daemonWaitSliceMs,
+        LongSupplier nanoClock
+    ) {
         this.environment = Objects.requireNonNull(environment, "environment");
         this.jsonMapper = ClientHttpSupport.strictJsonMapper(Objects.requireNonNull(jsonMapper, "jsonMapper"));
         this.clock = Objects.requireNonNull(clock, "clock");
         this.out = Objects.requireNonNull(out, "out");
         this.err = Objects.requireNonNull(err, "err");
         this.in = Objects.requireNonNull(in, "in");
-        this.uploadTransport = Objects.requireNonNull(uploadTransport, "uploadTransport");
-        this.operationObserver = Objects.requireNonNull(operationObserver, "operationObserver");
-        this.customUploadTransport = true;
-        this.customOperationObserver = true;
+        this.uploadTransport = uploadTransport;
+        this.operationObserver = operationObserver;
+        this.customUploadTransport = customUploadTransport;
+        this.customOperationObserver = customOperationObserver;
         this.digester = Objects.requireNonNull(digester, "digester");
         this.commandRunner = Objects.requireNonNull(commandRunner, "commandRunner");
         this.watcherSleeper = Objects.requireNonNull(watcherSleeper, "watcherSleeper");
         this.daemonWaitSliceMs = Math.clamp(daemonWaitSliceMs, 1L, 60_000L);
         this.nanoClock = Objects.requireNonNull(nanoClock, "nanoClock");
+    }
+
+    @Override
+    public void close() {
+        HttpClient client;
+        synchronized (this) {
+            client = defaultHttpClient;
+            defaultHttpClient = null;
+            defaultUploadTransport = null;
+            defaultOperationObserver = null;
+        }
+        if (client != null) {
+            client.close();
+        }
     }
 
     static boolean isFastHookInvocation(String[] args) {
@@ -663,7 +717,7 @@ public final class ClientCommand {
                 args.add(safeTokenFile.toString());
             } else if (endpoint.tokenEnv() != null && !endpoint.tokenEnv().isBlank()) {
                 args.add("--token-env");
-                args.add(endpoint.tokenEnv().trim());
+                args.add(endpoint.tokenEnv());
             }
             if (endpoint.cloudflared() != null && !endpoint.cloudflared().isBlank()) {
                 String cfRaw = endpoint.cloudflared();
@@ -831,8 +885,7 @@ public final class ClientCommand {
         if (!provider.isConfigured()) {
             return lazyOperationObserver();
         }
-        HttpClient httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).build();
-        return new HttpOperationObserver(httpClient, jsonMapper, provider);
+        return new HttpOperationObserver(lazyHttpClient(), jsonMapper, provider);
     }
 
     private UploadTransport resolveUploadTransport(ParsedArgs parsed) {
@@ -843,8 +896,7 @@ public final class ClientCommand {
         if (!provider.isConfigured()) {
             return lazyUploadTransport();
         }
-        HttpClient httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).build();
-        return new HttpUploadTransport(httpClient, jsonMapper, provider);
+        return new HttpUploadTransport(lazyHttpClient(), jsonMapper, provider);
     }
 
     private WatchRouteConfig loadOptionalWatchConfigSafely(ParsedArgs parsed) {
@@ -1184,27 +1236,29 @@ public final class ClientCommand {
         CompletionInbox inbox = new CompletionInbox(inboxPath, jsonMapper, clock);
         SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("opermand-daemon-");
         exec.setVirtualThreads(true);
-
-        Optional<ResidentDaemon> started = ResidentDaemon.tryStart(
-            stateDir, routeConfig, defaultObserver, routeObserverResolver, waker, inbox, environment, clock, safeFs, exec, jsonMapper
-        );
-        if (started.isEmpty()) {
+        try {
+            Optional<ResidentDaemon> started = ResidentDaemon.tryStart(
+                stateDir, routeConfig, defaultObserver, routeObserverResolver, waker, inbox, environment, clock, safeFs, exec, jsonMapper
+            );
+            if (started.isEmpty()) {
+                out.println(writeJson(Map.of("ok", true, "alreadyRunning", true, "stateDir", stateDir.toString())));
+                return 0;
+            }
+            try (ResidentDaemon daemon = started.orElseThrow()) {
+                out.println(writeJson(Map.of(
+                    "ok", true,
+                    "started", true,
+                    "stateDir", stateDir.toString(),
+                    "transport", daemon.transport()
+                )));
+                runWithShutdownHook(daemon::awaitShutdown, daemon::close);
+                return 0;
+            } catch (IOException ex) {
+                writeError("DAEMON_IO_ERROR", ex.getMessage());
+                return 1;
+            }
+        } finally {
             exec.close();
-            out.println(writeJson(Map.of("ok", true, "alreadyRunning", true, "stateDir", stateDir.toString())));
-            return 0;
-        }
-        try (ResidentDaemon daemon = started.orElseThrow()) {
-            out.println(writeJson(Map.of(
-                "ok", true,
-                "started", true,
-                "stateDir", stateDir.toString(),
-                "transport", daemon.transport()
-            )));
-            runWithShutdownHook(daemon::awaitShutdown, daemon::close);
-            return 0;
-        } catch (IOException ex) {
-            writeError("DAEMON_IO_ERROR", ex.getMessage());
-            return 1;
         }
     }
 
@@ -1493,7 +1547,9 @@ public final class ClientCommand {
             if (!Files.isRegularFile(cursorFile, LinkOption.NOFOLLOW_LINKS)) {
                 return 0L;
             }
-            long parsedVal = parsePidOrNegative(SHARED_SAFE_FS.readBoundedUtf8File(cursorFile, MAX_CURSOR_FILE_BYTES).trim());
+            long parsedVal = parsePidOrNegative(BearerTokens.stripTrailingLineEndings(
+                SHARED_SAFE_FS.readBoundedUtf8File(cursorFile, MAX_CURSOR_FILE_BYTES)
+            ));
             return Math.max(0L, parsedVal);
         } catch (UncheckedIOException | IllegalArgumentException ex) {
             LOG.debug("Unable to read wait cursor for host '{}' session '{}'", host, sessionId, ex);
@@ -1887,8 +1943,8 @@ public final class ClientCommand {
             if (raw.length == 0) {
                 return new HookContext(null, null, null, null, null, null, false);
             }
-            String text = SafeFilesystem.decodeStrictUtf8(raw, "hook stdin payload").trim();
-            if (text.isEmpty()) {
+            String text = SafeFilesystem.decodeStrictUtf8(raw, "hook stdin payload");
+            if (text.isBlank()) {
                 return new HookContext(null, null, null, null, null, null, false);
             }
             JsonNode node = jsonMapper.readTree(text);
@@ -2123,7 +2179,7 @@ public final class ClientCommand {
             return Optional.empty();
         }
         try {
-            JsonNode parsed = jsonMapper.readTree(raw.trim());
+            JsonNode parsed = jsonMapper.readTree(raw);
             return parsed != null && parsed.isObject() ? Optional.of(parsed) : Optional.empty();
         } catch (JacksonException ex) {
             return Optional.empty();
@@ -2191,10 +2247,11 @@ public final class ClientCommand {
     }
 
     private static String formatNoticeSummary(CompletionNotice notice) {
-        String targetPart = notice.target() != null && !notice.target().isBlank() ? " on " + notice.target() : "";
-        return "Operation " + notice.requestId() + targetPart
-            + " finished: " + notice.outcome() + " (exitCode=" + notice.exitCode() + "). "
-            + "Call observe(id=" + notice.requestId() + ", includeOutput=true) to inspect output, then ack receipt/claim.";
+        String reqId = sanitizeSingleLine(notice.requestId());
+        String targetPart = notice.target() != null && !notice.target().isBlank() ? " on " + sanitizeSingleLine(notice.target()) : "";
+        return "Operation " + reqId + targetPart
+            + " finished: " + sanitizeSingleLine(notice.outcome()) + " (exitCode=" + notice.exitCode() + "). "
+            + "Call observe(id=" + reqId + ", includeOutput=true) to inspect output, then ack receipt/claim.";
     }
 
     private static String formatHostNoticeMessage(List<CompletionNotice> notices) {
@@ -2349,7 +2406,8 @@ public final class ClientCommand {
         if (value == null || value.isBlank()) {
             throw new IllegalArgumentException("Missing required option: " + flagName);
         }
-        return value.trim();
+        ClientHttpSupport.rejectControlOrOuterWhitespace(value, flagName);
+        return value;
     }
 
     private static String firstNonBlankRaw(String primary, String fallback) {
@@ -2363,13 +2421,7 @@ public final class ClientCommand {
     }
 
     private static String firstNonBlank(String primary, String fallback) {
-        if (primary != null && !primary.isBlank()) {
-            return primary.trim();
-        }
-        if (fallback != null && !fallback.isBlank()) {
-            return fallback.trim();
-        }
-        return null;
+        return firstNonBlankRaw(primary, fallback);
     }
 
     private void writeError(String code, String message) {

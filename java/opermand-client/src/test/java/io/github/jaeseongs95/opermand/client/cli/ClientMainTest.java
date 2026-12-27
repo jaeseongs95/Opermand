@@ -893,7 +893,7 @@ class ClientMainTest {
 
     @VeridgerCase("SSH_PORTAL-TC-CLI-0087")
     @Test
-    @DisplayName("Covers doctor route/daemon status, watch --route validation, autostart register/unregister, waiter PID slot, and daemon-backed ack")
+    @DisplayName("Covers doctor route/daemon status, watch --route validation, autostart register/unregister, waiter FileLock slot, and daemon-backed ack")
     void doctorWatchRouteAutostartAndDaemonAckBoundaries(@TempDir Path tempDir) throws Exception {
         Path stateDir = tempDir.resolve("state");
         Path inboxFile = stateDir.resolve("completion-inbox.jsonl");
@@ -1033,7 +1033,9 @@ class ClientMainTest {
             }
         };
         org.springframework.core.task.SimpleAsyncTaskExecutor exec = new org.springframework.core.task.SimpleAsyncTaskExecutor("cli-daemon-");
-        try (io.github.jaeseongs95.opermand.client.daemon.ResidentDaemon daemon =
+        exec.setVirtualThreads(true);
+        try (exec;
+             io.github.jaeseongs95.opermand.client.daemon.ResidentDaemon daemon =
                  io.github.jaeseongs95.opermand.client.daemon.ResidentDaemon.tryStart(
                      stateDir, loadedCfg, stubObs,
                      new io.github.jaeseongs95.opermand.client.watch.CompletionWaker(env, JSON, mockRunner),
@@ -1066,7 +1068,7 @@ class ClientMainTest {
 
     @VeridgerCase("SSH_PORTAL-TC-CLI-0088")
     @Test
-    @DisplayName("Covers hook tool_response envelope variants, token source validation, origin guards, waiter PID slots, and custom event output")
+    @DisplayName("Covers hook tool_response envelope variants, token source validation, origin guards, waiter FileLock slots, and custom event output")
     void hookEnvelopesTokenSourcesWaiterSlotsAndCustomEventBoundaries(@TempDir Path tempDir) throws Exception {
         Path inboxFile = tempDir.resolve("env-state").resolve("completion-inbox.jsonl");
         Path fakeJar = tempDir.resolve("opermand-client.jar");
@@ -1428,7 +1430,11 @@ class ClientMainTest {
         Files.writeString(outsideBin.resolve("java"), "bin", StandardCharsets.UTF_8);
         Path linkBin = tempDir.resolve("link-bin");
         Files.createSymbolicLink(linkBin, outsideBin);
-        assertThat(ClientCommand.selectBackgroundJavaBinary(linkBin.resolve("java"))).isNull();
+        try {
+            assertThat(ClientCommand.selectBackgroundJavaBinary(linkBin.resolve("java"))).isNull();
+        } finally {
+            Files.deleteIfExists(linkBin);
+        }
     }
 
     @VeridgerCase("SSH_PORTAL-TC-CLI-0092")
@@ -1450,8 +1456,10 @@ class ClientMainTest {
         java.util.concurrent.atomic.AtomicInteger waitCalls = new java.util.concurrent.atomic.AtomicInteger();
         org.springframework.core.task.SimpleAsyncTaskExecutor exec =
             new org.springframework.core.task.SimpleAsyncTaskExecutor("mono-ipc-");
+        exec.setVirtualThreads(true);
 
-        try (io.github.jaeseongs95.opermand.client.daemon.DaemonIpcServer mockSrv =
+        try (exec;
+             io.github.jaeseongs95.opermand.client.daemon.DaemonIpcServer mockSrv =
                  new io.github.jaeseongs95.opermand.client.daemon.DaemonIpcServer(stateDir, JSON, fs, exec, req -> {
                      String cmd = req.path("command").asString("");
                      if ("wait_next".equals(cmd)) {
@@ -1483,7 +1491,7 @@ class ClientMainTest {
                      }
                      return Map.of("ok", true);
                  })) {
-            java.util.Objects.requireNonNull(mockSrv);
+            assertThat(mockSrv.transport()).isIn("unix", "loopback");
             ByteArrayOutputStream outBuf = new ByteArrayOutputStream();
             ByteArrayOutputStream errBuf = new ByteArrayOutputStream();
             ClientCommand waitCmd = new ClientCommand(
@@ -1584,10 +1592,14 @@ class ClientMainTest {
         java.nio.channels.FileLock heldLock = lockCh.lock();
         java.util.concurrent.atomic.AtomicReference<io.github.jaeseongs95.opermand.client.daemon.DaemonIpcServer> srvRef =
             new java.util.concurrent.atomic.AtomicReference<>();
-        try (io.github.jaeseongs95.opermand.client.daemon.DaemonIpcServer oneShotSrv =
-                new io.github.jaeseongs95.opermand.client.daemon.DaemonIpcServer(lockStateDir, JSON, fs, exec, req -> {
+        org.springframework.core.task.SimpleAsyncTaskExecutor exec2 =
+            new org.springframework.core.task.SimpleAsyncTaskExecutor("lock-stop-ipc-");
+        exec2.setVirtualThreads(true);
+        try (exec2;
+             io.github.jaeseongs95.opermand.client.daemon.DaemonIpcServer oneShotSrv =
+                new io.github.jaeseongs95.opermand.client.daemon.DaemonIpcServer(lockStateDir, JSON, fs, exec2, req -> {
                     if ("shutdown".equals(req.path("command").asString(""))) {
-                        exec.execute(() -> {
+                        exec2.execute(() -> {
                             try {
                                 srvRef.get().close();
                             } catch (java.io.IOException ex) {
@@ -1639,10 +1651,14 @@ class ClientMainTest {
         fs.ensureOwnerDirectory(noLockDir);
         java.util.concurrent.atomic.AtomicReference<io.github.jaeseongs95.opermand.client.daemon.DaemonIpcServer> noLockSrvRef =
             new java.util.concurrent.atomic.AtomicReference<>();
-        try (io.github.jaeseongs95.opermand.client.daemon.DaemonIpcServer noLockSrv =
-                new io.github.jaeseongs95.opermand.client.daemon.DaemonIpcServer(noLockDir, JSON, fs, exec, req -> {
+        org.springframework.core.task.SimpleAsyncTaskExecutor exec3 =
+            new org.springframework.core.task.SimpleAsyncTaskExecutor("no-lock-ipc-");
+        exec3.setVirtualThreads(true);
+        try (exec3;
+             io.github.jaeseongs95.opermand.client.daemon.DaemonIpcServer noLockSrv =
+                new io.github.jaeseongs95.opermand.client.daemon.DaemonIpcServer(noLockDir, JSON, fs, exec3, req -> {
                     if ("shutdown".equals(req.path("command").asString(""))) {
-                        exec.execute(() -> {
+                        exec3.execute(() -> {
                             try {
                                 noLockSrvRef.get().close();
                             } catch (java.io.IOException ex) {
@@ -1739,10 +1755,14 @@ class ClientMainTest {
         Files.createDirectories(dirLockStop.resolve("daemon.lock"));
         java.util.concurrent.atomic.AtomicReference<io.github.jaeseongs95.opermand.client.daemon.DaemonIpcServer> dirLockSrvRef =
             new java.util.concurrent.atomic.AtomicReference<>();
-        try (io.github.jaeseongs95.opermand.client.daemon.DaemonIpcServer dirLockSrv =
-                new io.github.jaeseongs95.opermand.client.daemon.DaemonIpcServer(dirLockStop, JSON, fs, exec, req -> {
+        org.springframework.core.task.SimpleAsyncTaskExecutor exec4 =
+            new org.springframework.core.task.SimpleAsyncTaskExecutor("dir-lock-ipc-");
+        exec4.setVirtualThreads(true);
+        try (exec4;
+             io.github.jaeseongs95.opermand.client.daemon.DaemonIpcServer dirLockSrv =
+                new io.github.jaeseongs95.opermand.client.daemon.DaemonIpcServer(dirLockStop, JSON, fs, exec4, req -> {
                     if ("shutdown".equals(req.path("command").asString(""))) {
-                        exec.execute(() -> {
+                        exec4.execute(() -> {
                             try {
                                 dirLockSrvRef.get().close();
                             } catch (java.io.IOException ex) {
@@ -1808,18 +1828,22 @@ class ClientMainTest {
 
         io.github.jaeseongs95.opermand.client.TestClientFsLinks.createDirectoryLink(linkedParent, outsideTarget);
         io.github.jaeseongs95.opermand.client.TestClientFsLinks.createDirectoryLink(linkedWaiters, outsideWaiters);
+        try {
+            // Direct linked stateDir and nested child under linked ancestor must both fail closed (false)
+            assertThat(ClientCommand.isDaemonLockReleased(linkedParent)).isFalse();
+            assertThat(ClientCommand.isDaemonLockReleased(linkedParent.resolve("nested"))).isFalse();
 
-        // Direct linked stateDir and nested child under linked ancestor must both fail closed (false)
-        assertThat(ClientCommand.isDaemonLockReleased(linkedParent)).isFalse();
-        assertThat(ClientCommand.isDaemonLockReleased(linkedParent.resolve("nested"))).isFalse();
-
-        // --wait with junction/symlink waiters directory must fail closed without creating any lock file in outsideWaiters
-        Path junctionInbox = linkedWaitersParent.resolve("inbox.jsonl");
-        InvocationResult junctionWait = invoke(testEnv(Map.of()), InputStream.nullInputStream(), new StubTransport(),
-            "--inbox", junctionInbox.toString(), "--host", "claude-code", "--session", "s-junc", "--wait", "--wait-timeout-ms", "100");
-        assertThat(junctionWait.exitCode).isZero();
-        try (var stream = Files.list(outsideWaiters)) {
-            assertThat(stream.toList()).isEmpty();
+            // --wait with junction/symlink waiters directory must fail closed without creating any lock file in outsideWaiters
+            Path junctionInbox = linkedWaitersParent.resolve("inbox.jsonl");
+            InvocationResult junctionWait = invoke(testEnv(Map.of()), InputStream.nullInputStream(), new StubTransport(),
+                "--inbox", junctionInbox.toString(), "--host", "claude-code", "--session", "s-junc", "--wait", "--wait-timeout-ms", "100");
+            assertThat(junctionWait.exitCode).isZero();
+            try (var stream = Files.list(outsideWaiters)) {
+                assertThat(stream.toList()).isEmpty();
+            }
+        } finally {
+            Files.deleteIfExists(linkedWaiters);
+            Files.deleteIfExists(linkedParent);
         }
     }
 

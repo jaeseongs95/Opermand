@@ -66,11 +66,30 @@ class CompletionInboxTest {
         CompletionInbox inbox = new CompletionInbox(inboxFile, new JsonMapper(), Clock.systemUTC());
         CompletionInbox writerInbox = new CompletionInbox(inboxFile, new JsonMapper(), Clock.systemUTC());
 
-        CompletableFuture.runAsync(() -> writerInbox.record(new CompletionNotice(
-            "rcpt-async", "claim-async", "claude-code", "sess-wait", "req-wait", "", "", "COMPLETED", 0, true, "2026-12-02T03:00:00Z", null
-        )), CompletableFuture.delayedExecutor(80, TimeUnit.MILLISECONDS));
-
+        java.util.concurrent.atomic.AtomicReference<Thread> waiterThread = new java.util.concurrent.atomic.AtomicReference<>();
+        java.util.concurrent.CountDownLatch waiterStarted = new java.util.concurrent.CountDownLatch(1);
+        CompletableFuture<Void> writer = CompletableFuture.runAsync(() -> {
+            try {
+                assertThat(waiterStarted.await(5, TimeUnit.SECONDS)).isTrue();
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+                while (System.nanoTime() < deadline) {
+                    Thread t = waiterThread.get();
+                    if (t != null && (t.getState() == Thread.State.WAITING || t.getState() == Thread.State.TIMED_WAITING)) {
+                        break;
+                    }
+                    Thread.onSpinWait();
+                }
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+            }
+            writerInbox.record(new CompletionNotice(
+                "rcpt-async", "claim-async", "claude-code", "sess-wait", "req-wait", "", "", "COMPLETED", 0, true, "2026-12-02T03:00:00Z", null
+            ));
+        });
+        waiterThread.set(Thread.currentThread());
+        waiterStarted.countDown();
         List<CompletionNotice> arrived = inbox.waitForPending("claude-code", "sess-wait", 3_000L);
+        writer.join();
         assertThat(arrived).extracting(CompletionNotice::receipt).containsExactly("rcpt-async");
     }
 
@@ -175,11 +194,14 @@ class CompletionInboxTest {
             tempDir.resolve("inbox-junction"),
             realTarget
         );
-
-        Path throughJunction = junction.resolve("sub").resolve("inbox.jsonl");
-        assertThatThrownBy(() -> CompletionInbox.validateSafePath(throughJunction))
-            .isInstanceOf(IllegalArgumentException.class)
-            .hasMessageContaining("Symbolic link or reparse point");
+        try {
+            Path throughJunction = junction.resolve("sub").resolve("inbox.jsonl");
+            assertThatThrownBy(() -> CompletionInbox.validateSafePath(throughJunction))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Symbolic link or reparse point");
+        } finally {
+            java.nio.file.Files.deleteIfExists(junction);
+        }
 
         Path aclInboxFile = tempDir.resolve("acl-box").resolve("inbox.jsonl");
         CompletionInbox aclInbox = new CompletionInbox(aclInboxFile, new JsonMapper(), FIXED_CLOCK);

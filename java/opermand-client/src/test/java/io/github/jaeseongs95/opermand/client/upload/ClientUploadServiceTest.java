@@ -74,17 +74,19 @@ class ClientUploadServiceTest {
             server.start();
 
             URI origin = URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/");
-            HttpUploadTransport transport = new HttpUploadTransport(HttpClient.newHttpClient(), mapper);
-            ClientUploadService service = new ClientUploadService(transport, digester, 512);
+            try (HttpClient httpClient = HttpClient.newHttpClient()) {
+                HttpUploadTransport transport = new HttpUploadTransport(httpClient, mapper);
+                ClientUploadService service = new ClientUploadService(transport, digester, 512);
 
-            RequestKey opKey = new RequestKey("upload-test-key-0001");
-            ClientUploadService.StagedUploadResult result = service.upload(origin, "Bearer tok-123", opKey, uploadFile);
+                RequestKey opKey = new RequestKey("upload-test-key-0001");
+                ClientUploadService.StagedUploadResult result = service.upload(origin, "Bearer tok-123", opKey, uploadFile);
 
-            assertThat(result.uuid()).isEqualTo(ArtifactUuid.parse(UUID_TEXT));
-            assertThat(result.size()).isEqualTo(payload.length);
-            assertThat(result.sha256()).isEqualTo(digester.digest(payload));
-            assertThat(authSeen.get()).isEqualTo("Bearer tok-123");
-            assertThat(chunks.size()).isEqualTo((payload.length + 511) / 512);
+                assertThat(result.uuid()).isEqualTo(ArtifactUuid.parse(UUID_TEXT));
+                assertThat(result.size()).isEqualTo(payload.length);
+                assertThat(result.sha256()).isEqualTo(digester.digest(payload));
+                assertThat(authSeen.get()).isEqualTo("Bearer tok-123");
+                assertThat(chunks.size()).isEqualTo((payload.length + 511) / 512);
+            }
         } finally {
             server.stop(0);
         }
@@ -116,42 +118,44 @@ class ClientUploadServiceTest {
         assertThatThrownBy(() -> new ClientUploadService(notReady, digester).upload(URI.create("https://approve.example.test"), "Bearer t", new RequestKey("upload-test-key-0005"), tempDir))
             .isInstanceOf(IllegalArgumentException.class);
 
-        HttpUploadTransport transport = new HttpUploadTransport(HttpClient.newHttpClient(), mapper);
-        assertThatThrownBy(() -> transport.complete(URI.create("ftp://invalid"), "Bearer t", uuid))
-            .isInstanceOf(IllegalArgumentException.class);
+        try (HttpClient httpClient = HttpClient.newHttpClient()) {
+            HttpUploadTransport transport = new HttpUploadTransport(httpClient, mapper);
+            assertThatThrownBy(() -> transport.complete(URI.create("ftp://invalid"), "Bearer t", uuid))
+                .isInstanceOf(IllegalArgumentException.class);
 
-        HttpServer errorServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        try {
-            errorServer.createContext("/api/artifacts", exchange -> {
-                byte[] resp = "{\"error\":\"denied\"}".getBytes(StandardCharsets.UTF_8);
-                exchange.sendResponseHeaders(403, resp.length);
-                exchange.getResponseBody().write(resp);
-                exchange.close();
-            });
-            errorServer.start();
-            URI origin = URI.create("http://127.0.0.1:" + errorServer.getAddress().getPort());
-            assertThatThrownBy(() -> transport.begin(origin, "Bearer t", new RequestKey("upload-test-key-0006"), new FileName("a.txt"), 5, digester.digestUtf8("hello")))
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("403");
-        } finally {
-            errorServer.stop(0);
-        }
+            HttpServer errorServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+            try {
+                errorServer.createContext("/api/artifacts", exchange -> {
+                    byte[] resp = "{\"error\":\"denied\"}".getBytes(StandardCharsets.UTF_8);
+                    exchange.sendResponseHeaders(403, resp.length);
+                    exchange.getResponseBody().write(resp);
+                    exchange.close();
+                });
+                errorServer.start();
+                URI origin = URI.create("http://127.0.0.1:" + errorServer.getAddress().getPort());
+                assertThatThrownBy(() -> transport.begin(origin, "Bearer t", new RequestKey("upload-test-key-0006"), new FileName("a.txt"), 5, digester.digestUtf8("hello")))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("403");
+            } finally {
+                errorServer.stop(0);
+            }
 
-        HttpServer badJsonServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        try {
-            badJsonServer.createContext("/api/artifacts", exchange -> {
-                byte[] resp = "{\"chunkCount\":\"wrong\"}".getBytes(StandardCharsets.UTF_8);
-                exchange.sendResponseHeaders(200, resp.length);
-                exchange.getResponseBody().write(resp);
-                exchange.close();
-            });
-            badJsonServer.start();
-            URI origin = URI.create("http://127.0.0.1:" + badJsonServer.getAddress().getPort());
-            assertThatThrownBy(() -> transport.stat(origin, "Bearer t", uuid)).isInstanceOf(IllegalStateException.class);
-            assertThatThrownBy(() -> transport.putChunk(origin, "Bearer t", uuid, 0, new byte[] {1, 2}, digester.digest(new byte[] {1, 2})))
-                .isInstanceOf(IllegalStateException.class);
-        } finally {
-            badJsonServer.stop(0);
+            HttpServer badJsonServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+            try {
+                badJsonServer.createContext("/api/artifacts", exchange -> {
+                    byte[] resp = "{\"chunkCount\":\"wrong\"}".getBytes(StandardCharsets.UTF_8);
+                    exchange.sendResponseHeaders(200, resp.length);
+                    exchange.getResponseBody().write(resp);
+                    exchange.close();
+                });
+                badJsonServer.start();
+                URI origin = URI.create("http://127.0.0.1:" + badJsonServer.getAddress().getPort());
+                assertThatThrownBy(() -> transport.stat(origin, "Bearer t", uuid)).isInstanceOf(IllegalStateException.class);
+                assertThatThrownBy(() -> transport.putChunk(origin, "Bearer t", uuid, 0, new byte[] {1, 2}, digester.digest(new byte[] {1, 2})))
+                    .isInstanceOf(IllegalStateException.class);
+            } finally {
+                badJsonServer.stop(0);
+            }
         }
         // Upload rejects POSIX symlinks, NTFS junctions, and mixed-slash UNC paths, and times out on stalled servers
         Path targetDir = Files.createDirectories(tempDir.resolve("real-upload-dir"));
@@ -172,9 +176,10 @@ class ClientUploadServiceTest {
             .upload(URI.create("https://approve.example.test"), "Bearer t", new RequestKey("upload-test-key-0008"), Path.of("\\/server/share/file.bin")))
             .isInstanceOf(IllegalArgumentException.class);
 
-        try (java.net.ServerSocket stalled = new java.net.ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress())) {
+        try (java.net.ServerSocket stalled = new java.net.ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress());
+             HttpClient shortClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build()) {
             HttpUploadTransport shortTimeoutTransport = new HttpUploadTransport(
-                HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build(),
+                shortClient,
                 mapper,
                 _ -> Map.of(),
                 Duration.ofMillis(150)

@@ -32,8 +32,9 @@ final class ClientCliRunner {
 
     int run(String[] args) {
         if (ClientCommand.isFastHookInvocation(args)) {
-            return new ClientCommand(new StandardEnvironment(), ClientHttpSupport.strictJsonMapper(JsonMapper.shared()), Clock.systemUTC(), out, err, in)
-                .run(args);
+            try (ClientCommand command = new ClientCommand(new StandardEnvironment(), ClientHttpSupport.strictJsonMapper(JsonMapper.shared()), Clock.systemUTC(), out, err, in)) {
+                return command.run(args);
+            }
         }
         Invocation invocation = new Invocation(args, out, err, in);
         SpringApplication application = new SpringApplication(ClientCliConfiguration.class);

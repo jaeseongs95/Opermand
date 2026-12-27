@@ -46,7 +46,22 @@ import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 class DaemonIpcServerBoundaryTest {
 
     private static final Logger LOG = LoggerFactory.getLogger(DaemonIpcServerBoundaryTest.class);
-    private static final AtomicInteger SHORT_DIR_SEQ = new AtomicInteger();
+    private final List<SimpleAsyncTaskExecutor> testExecutors = new ArrayList<>();
+
+    private SimpleAsyncTaskExecutor newVirtualExecutor(String prefix) {
+        SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor(prefix);
+        exec.setVirtualThreads(true);
+        testExecutors.add(exec);
+        return exec;
+    }
+
+    @org.junit.jupiter.api.AfterEach
+    void closeTestExecutors() {
+        for (SimpleAsyncTaskExecutor exec : testExecutors) {
+            exec.close();
+        }
+        testExecutors.clear();
+    }
 
     private final JsonMapper json = JsonMapper.builder().build();
     private final SafeFilesystem fs = new SafeFilesystem();
@@ -107,8 +122,7 @@ class DaemonIpcServerBoundaryTest {
     @DisplayName("DaemonIpcServer drops excess connections above 64 slots and survives malformed JSON frames")
     void dropsExcessConnectionsBeyondSlotCapAndSurvivesMalformedJson(@TempDir Path dir) throws Exception {
         Path stateDir = dir.resolve("cap-and-malformed");
-        SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("ipc-cap-");
-        exec.setVirtualThreads(true);
+        SimpleAsyncTaskExecutor exec = newVirtualExecutor("ipc-cap-");
 
         try (DaemonIpcServer server = new DaemonIpcServer(
             stateDir, json, fs, exec,
@@ -165,8 +179,7 @@ class DaemonIpcServerBoundaryTest {
     @Test
     @DisplayName("DaemonIpcServer replaces stale regular d.sock file and fails closed without loopback fallback when d.sock is a directory")
     void handlesStaleRegularSocketAndDirectoryFallbackUnderShortPath(@TempDir Path dir) throws Exception {
-        SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("ipc-unix-");
-        exec.setVirtualThreads(true);
+        SimpleAsyncTaskExecutor exec = newVirtualExecutor("ipc-unix-");
 
         // Case 1: Pre-existing stale regular file at d.sock is removed before binding AF_UNIX.
         Path staleDir = createShortTempDir("st");
@@ -241,8 +254,7 @@ class DaemonIpcServerBoundaryTest {
     @DisplayName("DaemonIpcServer.close() propagates endpoint cleanup IOException while still closing the listener")
     void closePropagatesEndpointCleanupFailureWhileClosingListener(@TempDir Path dir) throws Exception {
         Path stateDir = dir.resolve("close-error-state");
-        SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("ipc-close-");
-        exec.setVirtualThreads(true);
+        SimpleAsyncTaskExecutor exec = newVirtualExecutor("ipc-close-");
 
         DaemonIpcServer server = new DaemonIpcServer(stateDir, json, fs, exec, _ -> Map.of("ok", true));
         Path ep = server.endpointFile();
@@ -393,8 +405,7 @@ class DaemonIpcServerBoundaryTest {
     void malformedJsonFrameAndAcceptBackoffBoundaries(@TempDir Path dir) throws Exception {
         Path stateDir = dir.resolve("ipc-malformed-json");
         fs.ensureOwnerDirectory(stateDir);
-        SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("ipc-json-");
-        exec.setVirtualThreads(true);
+        SimpleAsyncTaskExecutor exec = newVirtualExecutor("ipc-json-");
         try (DaemonIpcServer server = new DaemonIpcServer(stateDir, json, fs, exec, _ -> Map.of("ok", true, "pong", true))) {
             JsonNode ep = json.readTree(Files.readString(server.endpointFile(), StandardCharsets.UTF_8));
             boolean isUnix = "unix".equals(ep.path("transport").asString(""));

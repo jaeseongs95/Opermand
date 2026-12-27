@@ -27,9 +27,10 @@ class ClientCliConfiguration {
     ) {
         return _ -> {
             ClientCliRunner.Invocation invocation = invocationProvider.getObject();
-            ClientCommand command = new ClientCommand(environment, jsonMapper, clientClock, invocation.out(), invocation.err(), invocation.in());
-            int code = command.run(invocation.rawArgs());
-            invocation.setExitCode(code);
+            try (ClientCommand command = new ClientCommand(environment, jsonMapper, clientClock, invocation.out(), invocation.err(), invocation.in())) {
+                int code = command.run(invocation.rawArgs());
+                invocation.setExitCode(code);
+            }
         };
     }
 }

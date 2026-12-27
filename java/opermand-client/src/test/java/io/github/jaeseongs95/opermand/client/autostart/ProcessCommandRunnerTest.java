@@ -54,7 +54,7 @@ class ProcessCommandRunnerTest {
     @VeridgerCase("SSH_PORTAL-TC-CLI-0061")
     @Test
     @DisplayName("scrubEnvironment preserves only explicitly requested client auth keys while removing other sensitive variables")
-    void scrubEnvironmentPreservesExplicitDaemonKeysAndScrubsOthers(@TempDir Path workDir) {
+    void scrubEnvironmentPreservesExplicitDaemonKeysAndScrubsOthers(@TempDir Path workDir) throws Exception {
         java.util.Map<String, String> defaultEnv = new java.util.LinkedHashMap<>();
         defaultEnv.put("OPERMAND_DEVICE_TOKEN", "dev-tok");
         defaultEnv.put("BRIDGE_DEVICE_TOKEN", "legacy-dev-tok");
@@ -207,16 +207,83 @@ class ProcessCommandRunnerTest {
         assertThat(ProcessCommandRunner.isForbiddenPreservedEnvKey("OPERMAND_CUSTOM_ROUTE_TOKEN")).isTrue();
         assertThat(ProcessCommandRunner.isForbiddenPreservedEnvKey("OPERMAND_PROD_ROUTE_TOKEN")).isFalse();
 
-        // Real spawnDetached overload with preserveEnvKeys runs cleanly
-        ProcessCommandRunner runner = new ProcessCommandRunner();
+        // Real spawnDetached overload with preserveEnvKeys verifies preserved key passes and forbidden key is scrubbed
+        Path envDumpFile = workDir.resolve("detached-env.txt");
         String javaExe = ProcessHandle.current().info().command().orElseThrow();
-        long pid = runner.spawnDetached(
-            List.of(javaExe, "-version"),
-            workDir,
-            java.util.Set.of("OPERMAND_DEVICE_TOKEN", "BRIDGE_DEVICE_TOKEN", "CF_ACCESS_CLIENT_SECRET")
-        );
-        assertThat(pid).isPositive();
-        ProcessHandle.of(pid).ifPresent(ph -> ph.onExit().orTimeout(5, java.util.concurrent.TimeUnit.SECONDS).join());
+        String cp = System.getProperty("java.class.path");
+        Process parentProc = spawnDetachedProbeParent(javaExe, cp, envDumpFile);
+        String parentOut;
+        try (InputStream pIn = parentProc.getInputStream()) {
+            assertThat(parentProc.waitFor(10, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            parentOut = new String(pIn.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        }
+        assertThat(parentProc.exitValue()).as("DetachedEnvProbeParent output: %s", parentOut).isZero();
+        long deadlineNanos = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(10);
+        while ((!Files.isRegularFile(envDumpFile) || Files.size(envDumpFile) == 0L) && System.nanoTime() < deadlineNanos) {
+            Thread.onSpinWait();
+        }
+        assertThat(Files.isRegularFile(envDumpFile)).isTrue();
+        String dumped = Files.readString(envDumpFile, java.nio.charset.StandardCharsets.UTF_8).strip();
+        assertThat(dumped).contains("KEEP=kept-route-val")
+            .contains("FORBIDDEN=null")
+            .contains("SECRET=null");
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0123")
+    @Test
+    @DisplayName("runStartedProcess invokes terminator exactly once when waitFor times out and process stays alive")
+    void runStartedProcessTerminatesOnceOnTimeout() {
+        java.util.concurrent.atomic.AtomicInteger terminateCalls = new java.util.concurrent.atomic.AtomicInteger();
+        Process stubborn = new Process() {
+            @Override public java.io.OutputStream getOutputStream() { return java.io.OutputStream.nullOutputStream(); }
+            @Override public InputStream getInputStream() { return InputStream.nullInputStream(); }
+            @Override public InputStream getErrorStream() { return InputStream.nullInputStream(); }
+            @Override public int waitFor() { return -1; }
+            @Override public boolean waitFor(long timeout, java.util.concurrent.TimeUnit unit) { return false; }
+            @Override public int exitValue() { throw new IllegalThreadStateException("still alive"); }
+            @Override public void destroy() { }
+            @Override public boolean isAlive() { return true; }
+        };
+        try (org.springframework.core.task.SimpleAsyncTaskExecutor exec =
+                 new org.springframework.core.task.SimpleAsyncTaskExecutor("proc-once-")) {
+            exec.setVirtualThreads(true);
+            ProcessCommandRunner runner = new ProcessCommandRunner(exec, 50L, _ -> {}, _ -> terminateCalls.incrementAndGet());
+            assertThatThrownBy(() -> runner.runStartedProcess(() -> stubborn, "stubborn-cmd"))
+                .isInstanceOf(CommandTimeoutException.class);
+            assertThat(terminateCalls.get()).isEqualTo(1);
+        }
+    }
+
+    private static Process spawnDetachedProbeParent(String javaExe, String cp, Path dumpFile) throws IOException {
+        ProcessBuilder pb = new ProcessBuilder(javaExe, "-cp", cp, DetachedEnvProbeParent.class.getName(), javaExe, cp, dumpFile.toString());
+        java.util.Map<String, String> env = pb.environment();
+        env.put("OPERMAND_PROD_ROUTE_TOKEN", "kept-route-val");
+        env.put("JAVA_TOOL_OPTIONS", "-Dprobe.java.tool=1");
+        env.put("BRIDGE_ADMIN_TOKEN", "must-drop-admin");
+        pb.redirectErrorStream(true);
+        return pb.start();
+    }
+
+    public static final class DetachedEnvProbeParent {
+        static void main(String[] args) throws Exception {
+            ProcessCommandRunner runner = new ProcessCommandRunner();
+            Path dumpFile = Path.of(args[2]);
+            long pid = runner.spawnDetached(
+                List.of(args[0], "-cp", args[1], DetachedEnvDumpChild.class.getName(), dumpFile.toString()),
+                dumpFile.getParent(),
+                java.util.Set.of("OPERMAND_PROD_ROUTE_TOKEN", "JAVA_TOOL_OPTIONS", "BRIDGE_ADMIN_TOKEN")
+            );
+            ProcessHandle.of(pid).ifPresent(ph -> ph.onExit().orTimeout(5, java.util.concurrent.TimeUnit.SECONDS).join());
+        }
+    }
+
+    public static final class DetachedEnvDumpChild {
+        static void main(String[] args) throws IOException {
+            String out = "KEEP=" + System.getenv("OPERMAND_PROD_ROUTE_TOKEN")
+                + ",FORBIDDEN=" + System.getenv("JAVA_TOOL_OPTIONS")
+                + ",SECRET=" + System.getenv("BRIDGE_ADMIN_TOKEN");
+            Files.writeString(Path.of(args[0]), out, java.nio.charset.StandardCharsets.UTF_8);
+        }
     }
 
     @VeridgerCase("SSH_PORTAL-TC-CLI-0062")

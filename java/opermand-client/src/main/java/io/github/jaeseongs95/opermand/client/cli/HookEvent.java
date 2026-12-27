@@ -30,9 +30,8 @@ public enum HookEvent {
         if (raw == null || raw.isBlank()) {
             return Optional.empty();
         }
-        String trimmed = raw.trim();
         for (HookEvent candidate : values()) {
-            if (candidate.wire.equals(trimmed)) {
+            if (candidate.wire.equals(raw)) {
                 return Optional.of(candidate);
             }
         }

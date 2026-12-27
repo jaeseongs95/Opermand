@@ -51,6 +51,23 @@ import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 @VeridgerKind("INT")
 class ResidentDaemonAndRelayTest {
 
+    private final List<SimpleAsyncTaskExecutor> testExecutors = new ArrayList<>();
+
+    private SimpleAsyncTaskExecutor newVirtualExecutor(String prefix) {
+        SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor(prefix);
+        exec.setVirtualThreads(true);
+        testExecutors.add(exec);
+        return exec;
+    }
+
+    @org.junit.jupiter.api.AfterEach
+    void closeTestExecutors() {
+        for (SimpleAsyncTaskExecutor exec : testExecutors) {
+            exec.close();
+        }
+        testExecutors.clear();
+    }
+
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final String OP_ID = "a".repeat(48);
     private static final String OP_KEY = "daemon_e2e_key_0001";
@@ -155,7 +172,7 @@ class ResidentDaemonAndRelayTest {
             "ANTIGRAVITY_CSRF_TOKEN", "csrf-secret"
         ));
         CompletionWaker waker = new CompletionWaker(agyEnv, JSON, fakeRunner);
-        SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("test-daemon-");
+        SimpleAsyncTaskExecutor exec = newVirtualExecutor("test-daemon-");
 
         try (ResidentDaemon daemon = ResidentDaemon.tryStart(
             stateDir, routeConfig, stubObserver, waker, inbox, agyEnv, clock, fs, exec, JSON
@@ -287,7 +304,7 @@ class ResidentDaemonAndRelayTest {
 
         StandardEnvironment env = envOf(Map.of("PATH", binDir.toString()));
         CompletionWaker waker = new CompletionWaker(env, JSON, codexRunner);
-        SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("test-daemon2-");
+        SimpleAsyncTaskExecutor exec = newVirtualExecutor("test-daemon2-");
 
         try (ResidentDaemon daemon = ResidentDaemon.tryStart(
             stateDir, routeConfig, legacyServerObserver, waker, inbox, env, clock, fs, exec, JSON
@@ -466,7 +483,7 @@ class ResidentDaemonAndRelayTest {
         // Even with global OPERMAND_DEVICE_TOKEN set, "isolated" route with missing tokenFile must NOT leak global token.
         StandardEnvironment env = envOf(Map.of("OPERMAND_DEVICE_TOKEN", "global-fallback-secret"));
         CompletionWaker waker = new CompletionWaker(env, JSON, noopRunner);
-        SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("test-daemon3-");
+        SimpleAsyncTaskExecutor exec = newVirtualExecutor("test-daemon3-");
 
         Path watchConfigFile = dir.resolve("watch3.json");
         Files.writeString(watchConfigFile, """
@@ -484,7 +501,7 @@ class ResidentDaemonAndRelayTest {
             """.formatted(validTok.toString().replace("\\", "\\\\")), StandardCharsets.UTF_8);
 
         try (ResidentDaemon daemon = ResidentDaemon.tryStart(
-            stateDir, routeConfig, observer, waker, inbox, env, clock, fs, exec, JSON
+            stateDir, routeConfig, observer, null, waker, inbox, env, clock, fs, exec, JSON, false
         ).orElseThrow()) {
             // 1. Explicit tokenFile missing -> must NOT call observer with OPERMAND_DEVICE_TOKEN
             daemon.store().registerWatch("isolated", "codex", CODEX_SESSION, OP_ID, null, "srv-1");
@@ -616,7 +633,7 @@ class ResidentDaemonAndRelayTest {
             }
         };
         CompletionWaker waker = new CompletionWaker(agyEnv, JSON, flakyThenOkRunner);
-        SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("test-fast-wake-");
+        SimpleAsyncTaskExecutor exec = newVirtualExecutor("test-fast-wake-");
 
         try (ResidentDaemon daemon = ResidentDaemon.tryStart(
             stateDir, routeConfig, noopObserver, waker, inbox, agyEnv, clock, fs, exec, JSON
@@ -629,10 +646,16 @@ class ResidentDaemonAndRelayTest {
             DaemonStateStore.RecordOutcome rec1;
             java.util.Optional<DaemonStateStore.NoticeEntry> fastClaimed;
             try (java.util.concurrent.ExecutorService claimExec = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+                java.util.concurrent.atomic.AtomicReference<Thread> waiterThread = new java.util.concurrent.atomic.AtomicReference<>();
                 java.util.concurrent.CompletableFuture<java.util.Optional<DaemonStateStore.NoticeEntry>> claimFuture =
-                    java.util.concurrent.CompletableFuture.supplyAsync(() -> daemon.store().claimNextWake("antigravity", 8_000L, 15_000L), claimExec);
-                awaitCondition(() -> !claimFuture.isDone(), 1_000L);
-                java.util.concurrent.locks.LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(40L));
+                    java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+                        waiterThread.set(Thread.currentThread());
+                        return daemon.store().claimNextWake("antigravity", 8_000L, 15_000L);
+                    }, claimExec);
+                awaitCondition(() -> {
+                    Thread t = waiterThread.get();
+                    return t != null && (t.getState() == Thread.State.WAITING || t.getState() == Thread.State.TIMED_WAITING);
+                }, 2_000L);
                 rec1 = daemon.store().recordTerminalNotice(
                     "test", "antigravity", AGY_SESSION, "d".repeat(48), "fast_wake_key_0001", "default", "COMPLETED", 0
                 );
@@ -782,7 +805,7 @@ class ResidentDaemonAndRelayTest {
             }
             """, StandardCharsets.UTF_8);
 
-        SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("test-bounds-");
+        SimpleAsyncTaskExecutor exec = newVirtualExecutor("test-bounds-");
         try (ResidentDaemon daemon = ResidentDaemon.tryStart(
             stateDir, routeConfig, authRecordingObserver, waker, inbox, env, clock, fs, exec, JSON
         ).orElseThrow()) {
@@ -1042,7 +1065,7 @@ class ResidentDaemonAndRelayTest {
 
         // Relay default pollIntervalMs=0 and INVALID_WAKE_UUID / suppressed release_wake error handling via custom DaemonIpcServer
         Path customIpcDir = dir.resolve("custom-ipc");
-        SimpleAsyncTaskExecutor customExec = new SimpleAsyncTaskExecutor("custom-ipc-");
+        SimpleAsyncTaskExecutor customExec = newVirtualExecutor("custom-ipc-");
         java.util.concurrent.atomic.AtomicInteger customClaims = new java.util.concurrent.atomic.AtomicInteger();
         java.util.concurrent.atomic.AtomicReference<String> reportedReason = new java.util.concurrent.atomic.AtomicReference<>();
         try (DaemonIpcServer customSrv = new DaemonIpcServer(customIpcDir, JSON, fs, customExec, req -> {
@@ -1063,7 +1086,7 @@ class ResidentDaemonAndRelayTest {
             }
             return Map.of("ok", true);
         })) {
-            java.util.Objects.requireNonNull(customSrv);
+            assertThat(customSrv.transport()).isIn("unix", "loopback");
             AntigravitySidecarRelay customRelay = createCorruptingRelay(customIpcDir, env, fs);
             assertThat(customRelay.pollOnce()).isTrue();
             assertThat(reportedReason.get()).isEqualTo("INVALID_WAKE_UUID");
@@ -1076,9 +1099,9 @@ class ResidentDaemonAndRelayTest {
 
         // Custom IPC server returning ok=false exercises negative IPC branches and default relay host/pollIntervalMs=0 interruption
         Path negIpcDir = dir.resolve("neg-ipc");
-        SimpleAsyncTaskExecutor negExec = new SimpleAsyncTaskExecutor("neg-ipc-");
+        SimpleAsyncTaskExecutor negExec = newVirtualExecutor("neg-ipc-");
         try (DaemonIpcServer negSrv = new DaemonIpcServer(negIpcDir, JSON, fs, negExec, _ -> Map.of("ok", false))) {
-            java.util.Objects.requireNonNull(negSrv);
+            assertThat(negSrv.transport()).isIn("unix", "loopback");
             assertThat(runCli(
                 new String[]{"daemon", "--stop", "--state-dir", negIpcDir.toString(), "--inbox", inboxFile.toString()},
                 "", failSpawnEnv, throwingSpawnRunner
@@ -1187,7 +1210,7 @@ class ResidentDaemonAndRelayTest {
             @Override public long spawnDetached(List<String> command, Path workingDirectory) { return 1L; }
         };
         StandardEnvironment env = envOf(Map.of());
-        SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("starve-test-");
+        SimpleAsyncTaskExecutor exec = newVirtualExecutor("starve-test-");
         try (ResidentDaemon daemon = ResidentDaemon.tryStart(
             stateDir, routeConfig, chunkObserver,
             new CompletionWaker(env, JSON, noopRunner),
@@ -1280,15 +1303,13 @@ class ResidentDaemonAndRelayTest {
             @Override public Instant instant() { return clockRef.get(); }
         };
 
-        try (java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newCachedThreadPool()) {
-            CountDownLatch watchLoopGate = new CountDownLatch(1);
+        try (SimpleAsyncTaskExecutor pool = new SimpleAsyncTaskExecutor("rd-legacy-")) {
+            pool.setVirtualThreads(true);
             try (ResidentDaemon daemon = ResidentDaemon.tryStart(
-                stateDir, routeConfig, legacyObserver,
+                stateDir, routeConfig, legacyObserver, ignored -> legacyObserver,
                 new CompletionWaker(env, JSON, wakeRunner),
-                null, env, mutableClock, new SafeFilesystem(),
-                ResidentDaemonBoundaryTest.createWatchLoopGatedExecutor(pool::execute, watchLoopGate), JSON
+                null, env, mutableClock, new SafeFilesystem(), pool, JSON, false
             ).orElseThrow()) {
-            try {
             DaemonIpcClient ipc = new DaemonIpcClient(stateDir, JSON, new SafeFilesystem());
 
             // Dynamic override rejection over IPC (static-trust boundary)
@@ -1360,12 +1381,6 @@ class ResidentDaemonAndRelayTest {
             assertThat(emptyClaim.path("hasNotice").asBoolean()).isFalse();
             assertThat(ipc.send("report_wake", Map.of("receipt", "missing-rcpt", "wakeState", "REQUESTED")).orElseThrow().path("ok").asBoolean()).isTrue();
             assertThat(ipc.send("release_wake", Map.of("receipt", "missing-rcpt", "retryAfterMs", 500)).orElseThrow().path("ok").asBoolean()).isTrue();
-            } finally {
-                watchLoopGate.countDown();
-            }
-            } finally {
-                pool.shutdown();
-                assertThat(pool.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
             }
         }
     }
@@ -1384,13 +1399,13 @@ class ResidentDaemonAndRelayTest {
 
         // 1. Server returns ok=false (e.g., UNAUTHORIZED) -> relay must sleep retryBackoffMs instead of tight 0ms spin
         Path errIpcDir = dir.resolve("err-backoff-ipc");
-        SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("relay-backoff-");
+        SimpleAsyncTaskExecutor exec = newVirtualExecutor("relay-backoff-");
         AtomicInteger errCalls = new AtomicInteger();
         try (DaemonIpcServer srv = new DaemonIpcServer(errIpcDir, JSON, fs, exec, _ -> {
             errCalls.incrementAndGet();
             return Map.of("ok", false, "error", "UNAUTHORIZED");
         })) {
-            java.util.Objects.requireNonNull(srv);
+            assertThat(srv.transport()).isIn("unix", "loopback");
             AntigravitySidecarRelay relay = new AntigravitySidecarRelay(new DaemonIpcClient(errIpcDir, JSON, fs), waker, null, 80L);
             java.util.concurrent.CountDownLatch stop = new java.util.concurrent.CountDownLatch(1);
             try (java.util.concurrent.ExecutorService loopExec = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
@@ -1410,7 +1425,7 @@ class ResidentDaemonAndRelayTest {
             emptyCalls.incrementAndGet();
             return Map.of("ok", true, "hasNotice", false);
         })) {
-            java.util.Objects.requireNonNull(srv);
+            assertThat(srv.transport()).isIn("unix", "loopback");
             AntigravitySidecarRelay relay = new AntigravitySidecarRelay(new DaemonIpcClient(fastEmptyDir, JSON, fs), waker, null, 80L);
             java.util.concurrent.CountDownLatch stop = new java.util.concurrent.CountDownLatch(1);
             try (java.util.concurrent.ExecutorService loopExec = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
@@ -1456,7 +1471,7 @@ class ResidentDaemonAndRelayTest {
             @Override public ObservedOperation observeById(URI o, String a, String id, long w) { throw new AssertionError(); }
             @Override public ObservedOperation observeByKey(URI o, String a, String k, long w) { throw new AssertionError(); }
         };
-        SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("strict-route-");
+        SimpleAsyncTaskExecutor exec = newVirtualExecutor("strict-route-");
         try (ResidentDaemon daemon = ResidentDaemon.tryStart(
             stateDir, routeConfig, unusedObs, new CompletionWaker(env, JSON, noopRunner),
             new CompletionInbox(inboxFile, JSON, clock), env, clock, fs, exec, JSON
@@ -1624,7 +1639,7 @@ class ResidentDaemonAndRelayTest {
             @Override public ObservedOperation observeById(URI o, String a, String id, long w) { throw new AssertionError(); }
             @Override public ObservedOperation observeByKey(URI o, String a, String k, long w) { throw new AssertionError(); }
         };
-        SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("seq-reset-");
+        SimpleAsyncTaskExecutor exec = newVirtualExecutor("seq-reset-");
 
         // Phase 1: advance daemon seq to 5 and let ClientCommand record cursor=5 on disk
         try (ResidentDaemon firstDaemon = ResidentDaemon.tryStart(
@@ -1736,10 +1751,10 @@ class ResidentDaemonAndRelayTest {
         };
 
         SafeFilesystem fs = new SafeFilesystem();
-        SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("iso-codex-");
+        SimpleAsyncTaskExecutor exec = newVirtualExecutor("iso-codex-");
         try (ResidentDaemon daemon = ResidentDaemon.tryStart(
-            stateDir, multiCfg, isolatingObserver, new CompletionWaker(env, JSON, flakyCodexRunner),
-            new CompletionInbox(inboxFile, JSON, mutableClock), env, mutableClock, fs, exec, JSON
+            stateDir, multiCfg, isolatingObserver, null, new CompletionWaker(env, JSON, flakyCodexRunner),
+            new CompletionInbox(inboxFile, JSON, mutableClock), env, mutableClock, fs, exec, JSON, false
         ).orElseThrow()) {
             daemon.store().registerWatch("bad-route", "claude-code", CLAUDE_SESSION, "1".repeat(48), null, "srv-bad");
             daemon.store().registerWatch("good-route", "codex", CODEX_SESSION, "2".repeat(48), null, "srv-good");
@@ -1904,7 +1919,11 @@ class ResidentDaemonAndRelayTest {
         Files.writeString(outsideSecret.resolve("route.tok"), "SYMLINK-BYPASS-SECRET\n", StandardCharsets.UTF_8);
         Path linkDir = dir.resolve("link-secret");
         Files.createSymbolicLink(linkDir, outsideSecret);
-        assertRouteTokenRejectedThroughLink(dir.resolve("posix-link-state"), linkDir.resolve("route.tok"));
+        try {
+            assertRouteTokenRejectedThroughLink(dir.resolve("posix-link-state"), linkDir.resolve("route.tok"));
+        } finally {
+            Files.deleteIfExists(linkDir);
+        }
     }
 
     @VeridgerCase("SSH_PORTAL-TC-INT-0475")
@@ -2272,9 +2291,9 @@ class ResidentDaemonAndRelayTest {
             @Override public CommandResult run(List<String> command) { return new CommandResult(0, "", ""); }
             @Override public long spawnDetached(List<String> command, Path workDir) { return 0L; }
         };
-        SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("link-tok-");
+        SimpleAsyncTaskExecutor exec = newVirtualExecutor("link-tok-");
         try (ResidentDaemon daemon = ResidentDaemon.tryStart(
-            stateDir, cfg, recordingObs, new CompletionWaker(env, JSON, noop), null, env, clock, fs, exec, JSON
+            stateDir, cfg, recordingObs, null, new CompletionWaker(env, JSON, noop), null, env, clock, fs, exec, JSON, false
         ).orElseThrow()) {
             daemon.store().registerWatch("junc-route", "claude-code", CLAUDE_SESSION, "c".repeat(48), null, "srv");
             daemon.pollOnce(20L);
@@ -2339,7 +2358,7 @@ class ResidentDaemonAndRelayTest {
             @Override public ObservedOperation observeByKey(URI o, String a, String k, long w) { throw new AssertionError(); }
         };
 
-        SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("batch-id-");
+        SimpleAsyncTaskExecutor exec = newVirtualExecutor("batch-id-");
         try (ResidentDaemon daemon = ResidentDaemon.tryStart(
             stateDir,
             cfg,
@@ -2351,7 +2370,8 @@ class ResidentDaemonAndRelayTest {
             clock,
             fs,
             exec,
-            JSON
+            JSON,
+            false
         ).orElseThrow()) {
             daemon.store().registerWatch("routeA", "claude-code", CLAUDE_SESSION, id1, "k1-0123456789abcdef", "srv");
             daemon.store().registerWatch("routeA", "claude-code", CLAUDE_SESSION, id2, "k2-0123456789abcdef", "srv");
@@ -2602,25 +2622,16 @@ class ResidentDaemonAndRelayTest {
         SafeFilesystem fs = new SafeFilesystem();
         WatchRouteConfig routeConfig = WatchRouteConfig.load(watchCfg, JSON);
         StandardEnvironment env = envOf(Map.of());
-        java.util.concurrent.CountDownLatch loopGate = new java.util.concurrent.CountDownLatch(1);
-        org.springframework.core.task.TaskExecutor gatedExec = createGatedVirtualExecutor("rd-backoff-", loopGate);
         CommandRunner noopRunner = new CommandRunner() {
-            @Override
-            public CommandResult run(List<String> command) {
-                return new CommandResult(0, "", "");
-            }
-
-            @Override
-            public long spawnDetached(List<String> command, Path workingDirectory) {
-                return -1L;
-            }
+            @Override public CommandResult run(List<String> command) { return new CommandResult(0, "", ""); }
+            @Override public long spawnDetached(List<String> command, Path workingDirectory) { return -1L; }
         };
-
-        try (ResidentDaemon daemon = ResidentDaemon.tryStart(
-            stateDir, routeConfig, observer, new CompletionWaker(env, JSON, noopRunner),
-            null, env, mutableClock, fs, gatedExec, JSON
-        ).orElseThrow()) {
-            try {
+        try (SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("rd-backoff-")) {
+            exec.setVirtualThreads(true);
+            try (ResidentDaemon daemon = ResidentDaemon.tryStart(
+                stateDir, routeConfig, observer, ignored -> observer, new CompletionWaker(env, JSON, noopRunner),
+                null, env, mutableClock, fs, exec, JSON, false
+            ).orElseThrow()) {
                 // 1. All-failing routes return positive sleep delay instead of 0ms spin.
                 daemon.store().registerWatch("authfail", "claude-code", CLAUDE_SESSION, "a".repeat(48), null, "srv");
                 daemon.store().registerWatch("flaky", "claude-code", CLAUDE_SESSION, "b".repeat(48), null, "srv");
@@ -2668,8 +2679,6 @@ class ResidentDaemonAndRelayTest {
                 assertThat(daemon.pollOnceWithNextDelayMs(10L)).isZero();
                 assertThat(authCalls.get()).isEqualTo(3);
                 assertThat(healthyCalls.get()).isEqualTo(2);
-            } finally {
-                loopGate.countDown();
             }
         }
     }
@@ -2710,25 +2719,5 @@ class ResidentDaemonAndRelayTest {
         );
         int code = cmd.run(args);
         return new CliOutput(code, outBuf.toString(StandardCharsets.UTF_8), errBuf.toString(StandardCharsets.UTF_8));
-    }
-
-    private static org.springframework.core.task.TaskExecutor createGatedVirtualExecutor(
-        String threadNamePrefix,
-        java.util.concurrent.CountDownLatch loopGate
-    ) {
-        org.springframework.core.task.SimpleAsyncTaskExecutor baseExec = new org.springframework.core.task.SimpleAsyncTaskExecutor(threadNamePrefix);
-        baseExec.setVirtualThreads(true);
-        return task -> baseExec.execute(() -> {
-            try {
-                // Keep background watchLoop and IPC tasks off the caller thread; park until test assertions complete.
-                boolean released = loopGate.await(5, TimeUnit.SECONDS);
-                if (!released) {
-                    Thread.currentThread().interrupt();
-                }
-            } catch (InterruptedException ex) {
-                Thread.currentThread().interrupt();
-            }
-            task.run();
-        });
     }
 }

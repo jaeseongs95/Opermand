@@ -348,12 +348,17 @@ class CompletionWakerTest {
         Files.writeString(realBinDir.resolve("codex.js"), "ok", StandardCharsets.UTF_8);
         Path linkedManagedRoot = tempDir.resolve("managed-linked");
         Files.createDirectories(linkedManagedRoot);
-        io.github.jaeseongs95.opermand.client.TestClientFsLinks.createDirectoryLink(linkedManagedRoot.resolve("bin"), realBinDir);
-        assertThat(new CompletionWaker(envOf(Map.of(
-            "CODEX_MANAGED_PACKAGE_ROOT", linkedManagedRoot.toString(),
-            "PATH", tempDir.toString()
-        )), JSON, fixedRun(new CommandRunner.CommandResult(0, "", ""))).wake("codex", SESSION_UUID, RECEIPT_UUID, null))
-            .isEqualTo(CompletionWaker.WakeResult.unavailable("CODEX_EXECUTABLE_MISSING"));
+        Path binLink = linkedManagedRoot.resolve("bin");
+        io.github.jaeseongs95.opermand.client.TestClientFsLinks.createDirectoryLink(binLink, realBinDir);
+        try {
+            assertThat(new CompletionWaker(envOf(Map.of(
+                "CODEX_MANAGED_PACKAGE_ROOT", linkedManagedRoot.toString(),
+                "PATH", tempDir.toString()
+            )), JSON, fixedRun(new CommandRunner.CommandResult(0, "", ""))).wake("codex", SESSION_UUID, RECEIPT_UUID, null))
+                .isEqualTo(CompletionWaker.WakeResult.unavailable("CODEX_EXECUTABLE_MISSING"));
+        } finally {
+            Files.deleteIfExists(binLink);
+        }
 
         // Colon-separated PATH with empty, whitespace-only, and nonexistent segments and null-message runtime failure / null stderr
         Path posixBin = tempDir.resolve("posix-bin");

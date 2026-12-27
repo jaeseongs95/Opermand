@@ -19,6 +19,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
 import java.util.function.LongConsumer;
+import java.util.function.Supplier;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -40,26 +41,32 @@ public final class ProcessCommandRunner implements CommandRunner {
     private final TaskExecutor streamExecutor;
     private final long timeoutMillis;
     private final LongConsumer cleanupWaiter;
+    private final Consumer<Process> processTerminator;
 
     public ProcessCommandRunner() {
-        this(defaultStreamExecutor(), TIMEOUT_SECONDS * 1_000L, ProcessCommandRunner::defaultCleanupWait);
+        this(defaultStreamExecutor(), TIMEOUT_SECONDS * 1_000L, ProcessCommandRunner::defaultCleanupWait, null);
     }
 
     public ProcessCommandRunner(TaskExecutor streamExecutor) {
-        this(streamExecutor, TIMEOUT_SECONDS * 1_000L, ProcessCommandRunner::defaultCleanupWait);
+        this(streamExecutor, TIMEOUT_SECONDS * 1_000L, ProcessCommandRunner::defaultCleanupWait, null);
     }
 
     ProcessCommandRunner(TaskExecutor streamExecutor, long timeoutMillis) {
-        this(streamExecutor, timeoutMillis, ProcessCommandRunner::defaultCleanupWait);
+        this(streamExecutor, timeoutMillis, ProcessCommandRunner::defaultCleanupWait, null);
     }
 
     ProcessCommandRunner(TaskExecutor streamExecutor, long timeoutMillis, LongConsumer cleanupWaiter) {
+        this(streamExecutor, timeoutMillis, cleanupWaiter, null);
+    }
+
+    ProcessCommandRunner(TaskExecutor streamExecutor, long timeoutMillis, LongConsumer cleanupWaiter, Consumer<Process> processTerminator) {
         this.streamExecutor = Objects.requireNonNull(streamExecutor, "streamExecutor");
         if (timeoutMillis <= 0L) {
             throw new IllegalArgumentException("timeoutMillis must be positive");
         }
         this.timeoutMillis = timeoutMillis;
         this.cleanupWaiter = Objects.requireNonNull(cleanupWaiter, "cleanupWaiter");
+        this.processTerminator = processTerminator != null ? processTerminator : this::destroyAndAwaitTermination;
     }
 
     private static void defaultCleanupWait(long millis) {
@@ -97,14 +104,24 @@ public final class ProcessCommandRunner implements CommandRunner {
         if (command.isEmpty()) {
             throw new IllegalArgumentException("command must not be empty");
         }
+        ProcessBuilder pb = new ProcessBuilder(command);
+        envScrubber.accept(pb.environment());
+        return runStartedProcess(() -> {
+            try {
+                return pb.start();
+            } catch (IOException ex) {
+                throw new UncheckedIOException("Failed running command: " + command.getFirst(), ex);
+            }
+        }, command.getFirst());
+    }
+
+    CommandResult runStartedProcess(Supplier<Process> starter, String commandLabel) {
         Process process = null;
         boolean cleanupAttempted = false;
         CompletableFuture<String> stdoutFuture = null;
         CompletableFuture<String> stderrFuture = null;
         try {
-            ProcessBuilder pb = new ProcessBuilder(command);
-            envScrubber.accept(pb.environment());
-            process = pb.start();
+            process = starter.get();
             closeQuietly(process.getOutputStream());
 
             Process started = process;
@@ -119,26 +136,24 @@ public final class ProcessCommandRunner implements CommandRunner {
 
             boolean finished = process.waitFor(timeoutMillis, TimeUnit.MILLISECONDS);
             if (!finished) {
-                destroyAndAwaitTermination(process);
+                processTerminator.accept(process);
                 cleanupAttempted = true;
                 closeQuietly(process.getInputStream());
                 closeQuietly(process.getErrorStream());
                 stdoutFuture.cancel(true);
                 stderrFuture.cancel(true);
-                throw new CommandTimeoutException("Command timed out after " + timeoutMillis + "ms: " + command.getFirst());
+                throw new CommandTimeoutException("Command timed out after " + timeoutMillis + "ms: " + commandLabel);
             }
             String stdout = awaitStream(stdoutFuture, "stdout");
             String stderr = awaitStream(stderrFuture, "stderr");
             return new CommandResult(process.exitValue(), stdout, stderr);
-        } catch (IOException ex) {
-            throw new UncheckedIOException("Failed running command: " + command.getFirst(), ex);
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
-            throw new IllegalStateException("Interrupted running command: " + command.getFirst(), ex);
+            throw new IllegalStateException("Interrupted running command: " + commandLabel, ex);
         } finally {
             if (process != null) {
                 if (!cleanupAttempted && (process.isAlive() || hasAliveDescendant(process))) {
-                    destroyAndAwaitTermination(process);
+                    processTerminator.accept(process);
                 }
                 closeQuietly(process.getOutputStream());
                 closeQuietly(process.getInputStream());

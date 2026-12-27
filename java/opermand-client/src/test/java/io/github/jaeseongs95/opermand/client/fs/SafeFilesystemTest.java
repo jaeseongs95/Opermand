@@ -458,6 +458,24 @@ class SafeFilesystemTest {
         assertThat(table.approximateSize()).isEqualTo(1);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-1018")
+    @Test
+    @DisplayName("validatePathSyntax(Path) rejects BiDi U+202E, control characters, and outer whitespace identically to String overload")
+    void validatePathSyntaxPathRejectsHiddenControlAndOuterWhitespace(@TempDir Path tempDir) {
+        for (String bad : List.of(
+            tempDir.toAbsolutePath() + "\\file\u202Etxt",
+            tempDir.toAbsolutePath() + "\\bad\u200Bname",
+            tempDir.toAbsolutePath() + "\\bad\nname",
+            " " + tempDir.toAbsolutePath() + "\\lead",
+            tempDir.toAbsolutePath() + "\\trail "
+        )) {
+            Path synthetic = TestClientFsLinks.syntheticPath(bad);
+            assertThatThrownBy(() -> fs.validatePathSyntax(synthetic))
+                .as("validatePathSyntax(Path: %s)", bad)
+                .isInstanceOf(IllegalArgumentException.class);
+        }
+    }
+
     private static void createDirectoryLinkCrossPlatform(Path linkDir, Path targetDir) throws IOException, InterruptedException {
         io.github.jaeseongs95.opermand.client.TestClientFsLinks.createDirectoryLink(linkDir, targetDir);
     }

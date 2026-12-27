@@ -31,6 +31,23 @@ import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 @VeridgerKind("INT")
 class DaemonStateStoreAndIpcTest {
 
+    private final List<SimpleAsyncTaskExecutor> testExecutors = new java.util.ArrayList<>();
+
+    private SimpleAsyncTaskExecutor newVirtualExecutor(String prefix) {
+        SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor(prefix);
+        exec.setVirtualThreads(true);
+        testExecutors.add(exec);
+        return exec;
+    }
+
+    @org.junit.jupiter.api.AfterEach
+    void closeTestExecutors() {
+        for (SimpleAsyncTaskExecutor exec : testExecutors) {
+            exec.close();
+        }
+        testExecutors.clear();
+    }
+
     private static final Logger LOG = LoggerFactory.getLogger(DaemonStateStoreAndIpcTest.class);
     private static final String OP_ID = "a".repeat(48);
     private static final String OP_KEY = "daemon_wal_test_key_0001";
@@ -112,7 +129,7 @@ class DaemonStateStoreAndIpcTest {
     @DisplayName("DaemonIpcServer authenticates per-boot nonce, rejects bad nonces, and works across AF_UNIX or loopback")
     void ipcServerRoundTripAndAuthRejection(@TempDir Path dir) throws Exception {
         Path stateDir = dir.resolve("ipc");
-        SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("test-ipc-");
+        SimpleAsyncTaskExecutor exec = newVirtualExecutor("test-ipc-");
         try (DaemonIpcServer server = new DaemonIpcServer(stateDir, json, fs, exec, req -> {
             String cmd = req.path("command").asString("");
             return Map.of("ok", true, "echo", cmd);
@@ -152,7 +169,7 @@ class DaemonStateStoreAndIpcTest {
 
         // Long state directory path (> 100 UTF-8 bytes) forces loopback TCP listener fallback
         Path longStateDir = dir.resolve("seg_" + "x".repeat(95)).resolve("ipc_loopback");
-        SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("test-ipc-loop-");
+        SimpleAsyncTaskExecutor exec = newVirtualExecutor("test-ipc-loop-");
         try (DaemonIpcServer server = new DaemonIpcServer(longStateDir, json, fs, exec, req -> {
             String cmd = req.path("command").asString("");
             return switch (cmd) {
@@ -229,16 +246,28 @@ class DaemonStateStoreAndIpcTest {
             assertThat(store.claimNextWake("antigravity", 5_000L, 40L)).isEmpty();
             assertThat(store.waitForPendingAfter("antigravity", SESSION_A, 0L, 40L)).isEmpty();
 
-            // Async terminal notice wakes long-polling claimNextWake immediately
+            // Async terminal notice wakes long-polling claimNextWake immediately once waiter blocks
+            java.util.concurrent.atomic.AtomicReference<Thread> claimWaiter = new java.util.concurrent.atomic.AtomicReference<>();
+            java.util.concurrent.CountDownLatch claimStarted = new java.util.concurrent.CountDownLatch(1);
             Thread producer = Thread.ofVirtual().start(() -> {
                 try {
-                    boolean _ = new java.util.concurrent.CountDownLatch(1).await(40L, java.util.concurrent.TimeUnit.MILLISECONDS);
+                    assertThat(claimStarted.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+                    long waitDeadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
+                    while (System.nanoTime() < waitDeadline) {
+                        Thread t = claimWaiter.get();
+                        if (t != null && (t.getState() == Thread.State.WAITING || t.getState() == Thread.State.TIMED_WAITING)) {
+                            break;
+                        }
+                        Thread.onSpinWait();
+                    }
                 } catch (InterruptedException ie) {
                     Thread.currentThread().interrupt();
                 }
                 store.updateWatchProgress(w.watchId(), OP_ID, OP_KEY, "srv-1", 2L, "TERMINAL_RECORDED");
                 store.recordTerminalNotice("prod", "antigravity", SESSION_A, OP_ID, OP_KEY, "srv-1", "COMPLETED", 0);
             });
+            claimWaiter.set(Thread.currentThread());
+            claimStarted.countDown();
             Optional<DaemonStateStore.NoticeEntry> claimed = store.claimNextWake("antigravity", 10_000L, 5_000L);
             producer.join();
             assertThat(claimed).isPresent();
@@ -258,11 +287,21 @@ class DaemonStateStoreAndIpcTest {
             java.util.concurrent.atomic.AtomicBoolean wasInterrupted = new java.util.concurrent.atomic.AtomicBoolean(false);
             java.util.concurrent.atomic.AtomicReference<Optional<DaemonStateStore.NoticeEntry>> interruptedResult =
                 new java.util.concurrent.atomic.AtomicReference<>();
+            java.util.concurrent.CountDownLatch waiterStarted = new java.util.concurrent.CountDownLatch(1);
             Thread waiter = Thread.ofVirtual().start(() -> {
+                waiterStarted.countDown();
                 interruptedResult.set(store.claimNextWake("antigravity", 5_000L, 10_000L));
                 wasInterrupted.set(Thread.currentThread().isInterrupted());
             });
-            assertThat(new java.util.concurrent.CountDownLatch(1).await(40L, java.util.concurrent.TimeUnit.MILLISECONDS)).isFalse();
+            assertThat(waiterStarted.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            long waiterDeadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
+            while (System.nanoTime() < waiterDeadline) {
+                if (waiter.getState() == Thread.State.WAITING || waiter.getState() == Thread.State.TIMED_WAITING) {
+                    break;
+                }
+                Thread.onSpinWait();
+            }
+            assertThat(waiter.getState()).isIn(Thread.State.WAITING, Thread.State.TIMED_WAITING);
             waiter.interrupt();
             waiter.join();
             assertThat(interruptedResult.get()).isEmpty();
@@ -439,8 +478,7 @@ class DaemonStateStoreAndIpcTest {
     @DisplayName("DaemonIpcServer reaps 64 idle unauthenticated connections on read timeout and DaemonIpcClient bounds hung reads")
     void ipcServerReapsSlowlorisConnectionsAndClientBoundsHungReads(@TempDir Path dir) throws Exception {
         Path stateDir = dir.resolve("slowloris-state");
-        SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("slowloris-ipc-");
-        exec.setVirtualThreads(true);
+        SimpleAsyncTaskExecutor exec = newVirtualExecutor("slowloris-ipc-");
         try (DaemonIpcServer server = new DaemonIpcServer(
             stateDir,
             json,
@@ -790,7 +828,7 @@ class DaemonStateStoreAndIpcTest {
     @DisplayName("DaemonIpcServer safely handles null IllegalArgumentException messages and WAL append recovers after I/O failure")
     void nullIpcErrorMessageAndWalRollback(@TempDir Path dir) throws Exception {
         Path ipcDir = dir.resolve("null-msg-ipc");
-        SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("test-ipc-null-");
+        SimpleAsyncTaskExecutor exec = newVirtualExecutor("test-ipc-null-");
         try (DaemonIpcServer server = new DaemonIpcServer(ipcDir, json, fs, exec, _ -> {
             throw new IllegalArgumentException((String) null);
         })) {

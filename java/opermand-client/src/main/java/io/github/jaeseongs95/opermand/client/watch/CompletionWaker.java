@@ -33,9 +33,7 @@ import io.github.jaeseongs95.opermand.client.fs.SafeFilesystem;
 public final class CompletionWaker {
 
     private static final Logger LOG = LoggerFactory.getLogger(CompletionWaker.class);
-    private static final Pattern UUID_PATTERN = Pattern.compile(
-        "^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[1-8][a-fA-F0-9]{3}-[89abAB][a-fA-F0-9]{3}-[a-fA-F0-9]{12}$"
-    );
+    private static final Pattern UUID_PATTERN = io.github.jaeseongs95.opermand.client.ClientHttpSupport.UUID_PATTERN;
     private static final SafeFilesystem SAFE_FS = new SafeFilesystem();
 
     private final Environment environment;
@@ -259,7 +257,8 @@ public final class CompletionWaker {
         if (value == null || value.isBlank()) {
             return null;
         }
-        return value.trim();
+        io.github.jaeseongs95.opermand.client.ClientHttpSupport.rejectControlOrOuterWhitespace(value, "environment value");
+        return value;
     }
 
     public record WakeResult(WakeOutcome state, String reasonCode) {

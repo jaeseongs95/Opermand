@@ -208,7 +208,9 @@ public final class HookLauncher {
         if (!SAFE_FS.isSafeRegularFile(pidFile)) {
             return null;
         }
-        return ResidentRecord.parse(SAFE_FS.readBoundedUtf8File(pidFile, MAX_PID_FILE_BYTES).trim()).orElse(null);
+        return ResidentRecord.parse(io.github.jaeseongs95.opermand.client.BearerTokens.stripTrailingLineEndings(
+            SAFE_FS.readBoundedUtf8File(pidFile, MAX_PID_FILE_BYTES)
+        )).orElse(null);
     }
 
     static boolean isVerifiedProcessAlive(ResidentRecord record, AutostartConfig config) {
@@ -287,10 +289,10 @@ public final class HookLauncher {
                 return Optional.empty();
             }
             try {
-                long parsedPid = Long.parseLong(raw.substring(0, firstBar).trim());
-                long parsedStart = Long.parseLong(raw.substring(firstBar + 1, secondBar).trim());
-                String exec = raw.substring(secondBar + 1).trim();
-                if (parsedPid <= 0L || parsedStart < 0L || exec.isEmpty()) {
+                long parsedPid = Long.parseLong(raw.substring(0, firstBar));
+                long parsedStart = Long.parseLong(raw.substring(firstBar + 1, secondBar));
+                String exec = raw.substring(secondBar + 1);
+                if (parsedPid <= 0L || parsedStart < 0L || exec.isBlank()) {
                     return Optional.empty();
                 }
                 return Optional.of(new ResidentRecord(parsedPid, parsedStart, exec));

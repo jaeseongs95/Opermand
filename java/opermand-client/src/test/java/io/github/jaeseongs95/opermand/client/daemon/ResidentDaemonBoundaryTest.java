@@ -45,6 +45,23 @@ import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 @VeridgerKind("INT")
 class ResidentDaemonBoundaryTest {
 
+    private final List<SimpleAsyncTaskExecutor> testExecutors = new java.util.ArrayList<>();
+
+    private SimpleAsyncTaskExecutor newVirtualExecutor(String prefix) {
+        SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor(prefix);
+        exec.setVirtualThreads(true);
+        testExecutors.add(exec);
+        return exec;
+    }
+
+    @org.junit.jupiter.api.AfterEach
+    void closeTestExecutors() {
+        for (SimpleAsyncTaskExecutor exec : testExecutors) {
+            exec.close();
+        }
+        testExecutors.clear();
+    }
+
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final String SESSION_ID = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
     private static final Clock FIXED_CLOCK = Clock.fixed(Instant.parse("2026-12-06T09:00:00Z"), ZoneOffset.UTC);
@@ -70,8 +87,7 @@ class ResidentDaemonBoundaryTest {
         };
 
         SafeFilesystem fs = new SafeFilesystem();
-        SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("rd-null-");
-        exec.setVirtualThreads(true);
+        SimpleAsyncTaskExecutor exec = newVirtualExecutor("rd-null-");
         try (ResidentDaemon daemon = ResidentDaemon.tryStart(
             stateDir, null, countingObserver, null,
             new CompletionWaker(env, JSON, noopRunner()), null, env, FIXED_CLOCK, fs, exec, JSON
@@ -122,8 +138,7 @@ class ResidentDaemonBoundaryTest {
         };
 
         SafeFilesystem fs = new SafeFilesystem();
-        SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("rd-tok-");
-        exec.setVirtualThreads(true);
+        SimpleAsyncTaskExecutor exec = newVirtualExecutor("rd-tok-");
         try (ResidentDaemon daemon = ResidentDaemon.tryStart(
             stateDir, cfg, obs, _ -> null,
             new CompletionWaker(blankEnv, JSON, noopRunner()), null, blankEnv, FIXED_CLOCK, fs, exec, JSON
@@ -224,23 +239,20 @@ class ResidentDaemonBoundaryTest {
         };
 
         SafeFilesystem fs = new SafeFilesystem();
-        SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("rd-batch-");
-        exec.setVirtualThreads(true);
-        CountDownLatch watchLoopGate = new CountDownLatch(1);
+        SimpleAsyncTaskExecutor exec = newVirtualExecutor("rd-batch-");
         try (ResidentDaemon daemon = ResidentDaemon.tryStart(
-            stateDir, cfg, edgeObserver, new CompletionWaker(env, JSON, noopRunner()),
-            null, env, FIXED_CLOCK, fs, createWatchLoopGatedExecutor(exec, watchLoopGate), JSON
+            stateDir, cfg, edgeObserver, ignored -> edgeObserver, new CompletionWaker(env, JSON, noopRunner()),
+            null, env, FIXED_CLOCK, fs, exec, JSON, false
         ).orElseThrow()) {
-            try {
-                daemon.store().registerWatch("prod", "claude-code", SESSION_ID, null, keyOnly, "srv-fallback");
-                daemon.store().registerWatch("prod", "claude-code", SESSION_ID, idUnchanged, null, "srv-keep");
-                daemon.store().registerWatch("prod", "claude-code", SESSION_ID, idUnknown, null, "srv-u");
-                daemon.store().registerWatch("prod", "claude-code", SESSION_ID, idChangedNullOp, null, "srv-n");
-                daemon.store().registerWatch("prod", "claude-code", SESSION_ID, idOtherStatus, null, "srv-o");
+            daemon.store().registerWatch("prod", "claude-code", SESSION_ID, null, keyOnly, "srv-fallback");
+            daemon.store().registerWatch("prod", "claude-code", SESSION_ID, idUnchanged, null, "srv-keep");
+            daemon.store().registerWatch("prod", "claude-code", SESSION_ID, idUnknown, null, "srv-u");
+            daemon.store().registerWatch("prod", "claude-code", SESSION_ID, idChangedNullOp, null, "srv-n");
+            daemon.store().registerWatch("prod", "claude-code", SESSION_ID, idOtherStatus, null, "srv-o");
 
-                // Round 0: items == null -> no notices recorded, watches remain active.
-                daemon.pollOnce(10L);
-                assertThat(daemon.store().listPending("claude-code", SESSION_ID, 0L)).isEmpty();
+            // Round 0: items == null -> no notices recorded, watches remain active.
+            daemon.pollOnce(10L);
+            assertThat(daemon.store().listPending("claude-code", SESSION_ID, 0L)).isEmpty();
 
                 // Round 1: processes key-only CHANGED (failed=true -> exitCode=-1, fallback key & target),
                 // UNKNOWN terminal (keeps watch ACTIVE!), UNCHANGED (updates version), and ignores null/null-op/NOT_FOUND.
@@ -271,9 +283,6 @@ class ResidentDaemonBoundaryTest {
                     .singleElement()
                     .extracting(DaemonStateStore.WatchEntry::lastSeenVersion)
                     .isEqualTo(6L);
-            } finally {
-                watchLoopGate.countDown();
-            }
         }
     }
 
@@ -318,35 +327,29 @@ class ResidentDaemonBoundaryTest {
         AtomicInteger round = new AtomicInteger();
         OperationObserver obs = createBlankIdBatchObserver(keyWithBlankId, round);
 
-        SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("rd-blank-");
-        exec.setVirtualThreads(true);
-        CountDownLatch watchLoopGate = new CountDownLatch(1);
+        SimpleAsyncTaskExecutor exec = newVirtualExecutor("rd-blank-");
         try (ResidentDaemon daemon = ResidentDaemon.tryStart(
-            stateDir, cfg, obs, new CompletionWaker(env, JSON, noopRunner()),
-            null, env, FIXED_CLOCK, fs, createWatchLoopGatedExecutor(exec, watchLoopGate), JSON
+            stateDir, cfg, obs, ignored -> obs, new CompletionWaker(env, JSON, noopRunner()),
+            null, env, FIXED_CLOCK, fs, exec, JSON, false
         ).orElseThrow()) {
-            try {
-                daemon.pollOnce(10L);
-                assertThat(daemon.store().activeWatches())
-                    .filteredOn(w -> "w-blank-id".equals(w.watchId()))
-                    .singleElement()
-                    .extracting(DaemonStateStore.WatchEntry::lastSeenVersion)
-                    .isEqualTo(5L);
-                assertThat(daemon.store().activeWatches())
-                    .filteredOn(w -> "w-blank-key".equals(w.watchId()))
-                    .singleElement()
-                    .extracting(DaemonStateStore.WatchEntry::lastSeenVersion)
-                    .isEqualTo(0L);
+            daemon.pollOnce(10L);
+            assertThat(daemon.store().activeWatches())
+                .filteredOn(w -> "w-blank-id".equals(w.watchId()))
+                .singleElement()
+                .extracting(DaemonStateStore.WatchEntry::lastSeenVersion)
+                .isEqualTo(5L);
+            assertThat(daemon.store().activeWatches())
+                .filteredOn(w -> "w-blank-key".equals(w.watchId()))
+                .singleElement()
+                .extracting(DaemonStateStore.WatchEntry::lastSeenVersion)
+                .isEqualTo(0L);
 
-                daemon.pollOnce(10L);
-                assertThat(daemon.store().activeWatches())
-                    .filteredOn(w -> "w-blank-id".equals(w.watchId()))
-                    .singleElement()
-                    .extracting(DaemonStateStore.WatchEntry::lastSeenVersion)
-                    .isEqualTo(7L);
-            } finally {
-                watchLoopGate.countDown();
-            }
+            daemon.pollOnce(10L);
+            assertThat(daemon.store().activeWatches())
+                .filteredOn(w -> "w-blank-id".equals(w.watchId()))
+                .singleElement()
+                .extracting(DaemonStateStore.WatchEntry::lastSeenVersion)
+                .isEqualTo(7L);
         }
     }
 
@@ -387,27 +390,21 @@ class ResidentDaemonBoundaryTest {
         };
 
         SafeFilesystem fs = new SafeFilesystem();
-        SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("rd-leg-");
-        exec.setVirtualThreads(true);
-        CountDownLatch watchLoopGate = new CountDownLatch(1);
+        SimpleAsyncTaskExecutor exec = newVirtualExecutor("rd-leg-");
         try (ResidentDaemon daemon = ResidentDaemon.tryStart(
-            stateDir, cfg, legacyErrObserver, new CompletionWaker(env, JSON, noopRunner()),
-            null, env, FIXED_CLOCK, fs, createWatchLoopGatedExecutor(exec, watchLoopGate), JSON
+            stateDir, cfg, legacyErrObserver, ignored -> legacyErrObserver, new CompletionWaker(env, JSON, noopRunner()),
+            null, env, FIXED_CLOCK, fs, exec, JSON, false
         ).orElseThrow()) {
-            try {
-                daemon.store().registerWatch("leg", "codex", SESSION_ID, id503, null, "srv");
-                daemon.store().registerWatch("leg", "codex", SESSION_ID, id404, null, "srv");
-                daemon.store().registerWatch("leg", "codex", SESSION_ID, id409, null, "srv");
-                daemon.store().registerWatch("leg", "codex", SESSION_ID, id400, null, "srv");
-                daemon.store().registerWatch("leg", "codex", SESSION_ID, id403, null, "srv");
+            daemon.store().registerWatch("leg", "codex", SESSION_ID, id503, null, "srv");
+            daemon.store().registerWatch("leg", "codex", SESSION_ID, id404, null, "srv");
+            daemon.store().registerWatch("leg", "codex", SESSION_ID, id409, null, "srv");
+            daemon.store().registerWatch("leg", "codex", SESSION_ID, id400, null, "srv");
+            daemon.store().registerWatch("leg", "codex", SESSION_ID, id403, null, "srv");
 
-                daemon.pollOnce(10L);
-                assertThat(daemon.store().activeWatches())
-                    .extracting(DaemonStateStore.WatchEntry::requestId)
-                    .containsExactlyInAnyOrder(id503, id404, id409, id403);
-            } finally {
-                watchLoopGate.countDown();
-            }
+            daemon.pollOnce(10L);
+            assertThat(daemon.store().activeWatches())
+                .extracting(DaemonStateStore.WatchEntry::requestId)
+                .containsExactlyInAnyOrder(id503, id404, id409, id403);
         }
     }
 
@@ -580,8 +577,7 @@ class ResidentDaemonBoundaryTest {
     @DisplayName("ResidentDaemon uses BRIDGE_DEVICE_TOKEN fallback, ignores malformed tokens, isolates per-route crashes, and survives transient watchLoop exceptions")
     void legacyTokenFallbackInvalidTokenRejectionRouteIsolationAndWatchLoopBackoff(@TempDir Path dir) throws Exception {
         SafeFilesystem fs = new SafeFilesystem();
-        SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("rd-resilience-");
-        exec.setVirtualThreads(true);
+        SimpleAsyncTaskExecutor exec = newVirtualExecutor("rd-resilience-");
 
         // 1. Legacy BRIDGE_DEVICE_TOKEN fallback + per-route crash isolation + malformed token rejection
         Path stateDir1 = dir.resolve("fallback-and-isolation");
@@ -619,25 +615,20 @@ class ResidentDaemonBoundaryTest {
             @Override public ObservedOperation observeByKey(URI o, String a, String k, long w) { throw new AssertionError(); }
         };
 
-        CountDownLatch part1WatchLoopGate = new CountDownLatch(1);
         try (ResidentDaemon daemon = ResidentDaemon.tryStart(
-            stateDir1, multiCfg, routeAwareObserver, new CompletionWaker(legacyEnv, JSON, noopRunner()),
-            null, legacyEnv, FIXED_CLOCK, fs, createWatchLoopGatedExecutor(exec, part1WatchLoopGate), JSON
+            stateDir1, multiCfg, routeAwareObserver, ignored -> routeAwareObserver, new CompletionWaker(legacyEnv, JSON, noopRunner()),
+            null, legacyEnv, FIXED_CLOCK, fs, exec, JSON, false
         ).orElseThrow()) {
-            try {
-                daemon.store().registerWatch("crashing-route", "claude-code", SESSION_ID, "1".repeat(48), null, "srv-crash");
-                daemon.store().registerWatch("healthy-route", "claude-code", SESSION_ID, "2".repeat(48), null, "srv-ok");
-                daemon.store().registerWatch("bad-tok-route", "claude-code", SESSION_ID, "3".repeat(48), null, "srv-bad");
+            daemon.store().registerWatch("crashing-route", "claude-code", SESSION_ID, "1".repeat(48), null, "srv-crash");
+            daemon.store().registerWatch("healthy-route", "claude-code", SESSION_ID, "2".repeat(48), null, "srv-ok");
+            daemon.store().registerWatch("bad-tok-route", "claude-code", SESSION_ID, "3".repeat(48), null, "srv-bad");
 
-                daemon.pollOnce(10L);
-                assertThat(capturedAuth.get()).isEqualTo("Bearer legacy-bridge-tok");
-                assertThat(badRouteCalls.get()).isZero();
-                assertThat(daemon.store().listPending("claude-code", SESSION_ID, 0L))
-                    .extracting(DaemonStateStore.NoticeEntry::requestId)
-                    .containsExactly("2".repeat(48));
-            } finally {
-                part1WatchLoopGate.countDown();
-            }
+            daemon.pollOnce(10L);
+            assertThat(capturedAuth.get()).isEqualTo("Bearer legacy-bridge-tok");
+            assertThat(badRouteCalls.get()).isZero();
+            assertThat(daemon.store().listPending("claude-code", SESSION_ID, 0L))
+                .extracting(DaemonStateStore.NoticeEntry::requestId)
+                .containsExactly("2".repeat(48));
         }
 
         // 2. Transient RuntimeException inside watchLoop iteration is caught, logged with sanitization, and daemon stays alive
@@ -726,31 +717,25 @@ class ResidentDaemonBoundaryTest {
         };
 
         SafeFilesystem fs = new SafeFilesystem();
-        SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("rd-envpol-");
-        exec.setVirtualThreads(true);
-        CountDownLatch watchLoopGate = new CountDownLatch(1);
+        SimpleAsyncTaskExecutor exec = newVirtualExecutor("rd-envpol-");
         try (ResidentDaemon daemon = ResidentDaemon.tryStart(
-            dir.resolve("env-policy-state"), validCfg, capturingObserver, new CompletionWaker(env, JSON, noopRunner()),
-            null, env, FIXED_CLOCK, fs, createWatchLoopGatedExecutor(exec, watchLoopGate), JSON
+            dir.resolve("env-policy-state"), validCfg, capturingObserver, ignored -> capturingObserver, new CompletionWaker(env, JSON, noopRunner()),
+            null, env, FIXED_CLOCK, fs, exec, JSON, false
         ).orElseThrow()) {
-            try {
-                assertThat(daemon.resolveTokenFromEnv("safe", null)).isNull();
-                assertThat(daemon.resolveTokenFromEnv("safe", "   ")).isNull();
-                for (String key : forbiddenEnvs) {
-                    assertThat(daemon.resolveTokenFromEnv("safe", key))
-                        .as("resolveTokenFromEnv should refuse %s", key)
-                        .isNull();
-                }
-                assertThat(daemon.resolveTokenFromEnv("safe", "OPERMAND_STAGING_ROUTE_TOKEN"))
-                    .isEqualTo("legit-route-token-42");
-
-                daemon.store().registerWatch("safe", "claude-code", SESSION_ID, "a".repeat(48), null, "srv");
-                daemon.pollOnce(10L);
-                assertThat(observedAuthHeaders).contains("Bearer legit-route-token-42");
-                assertThat(observedAuthHeaders).noneMatch(h -> h.contains("sensitive-value-"));
-            } finally {
-                watchLoopGate.countDown();
+            assertThat(daemon.resolveTokenFromEnv("safe", null)).isNull();
+            assertThat(daemon.resolveTokenFromEnv("safe", "   ")).isNull();
+            for (String key : forbiddenEnvs) {
+                assertThat(daemon.resolveTokenFromEnv("safe", key))
+                    .as("resolveTokenFromEnv should refuse %s", key)
+                    .isNull();
             }
+            assertThat(daemon.resolveTokenFromEnv("safe", "OPERMAND_STAGING_ROUTE_TOKEN"))
+                .isEqualTo("legit-route-token-42");
+
+            daemon.store().registerWatch("safe", "claude-code", SESSION_ID, "a".repeat(48), null, "srv");
+            daemon.pollOnce(10L);
+            assertThat(observedAuthHeaders).contains("Bearer legit-route-token-42");
+            assertThat(observedAuthHeaders).noneMatch(h -> h.contains("sensitive-value-"));
         }
     }
 
@@ -759,8 +744,7 @@ class ResidentDaemonBoundaryTest {
     @DisplayName("ResidentDaemon logs sanitized WARN on unsafe token file and retries batch watch after 5m backoff on transient 404/405")
     void warnsWithoutSecretsOnUnsafeTokenFileAndRetriesBatchAfterBackoff(@TempDir Path dir) throws Exception {
         SafeFilesystem fs = new SafeFilesystem();
-        SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("rd-ipc-");
-        exec.setVirtualThreads(true);
+        SimpleAsyncTaskExecutor exec = newVirtualExecutor("rd-ipc-");
 
         // 1. Unsafe tokenFile (symlink/junction or oversized) emits sanitized WARN without leaking raw path/contents
         Path realDir = Files.createDirectories(dir.resolve("real-tok-dir"));
@@ -784,18 +768,13 @@ class ResidentDaemonBoundaryTest {
                 @Override public ObservedOperation observeById(URI o, String a, String id, long w) { throw new AssertionError(); }
                 @Override public ObservedOperation observeByKey(URI o, String a, String k, long w) { throw new AssertionError(); }
             };
-            CountDownLatch part1LoopGate = new CountDownLatch(1);
             try (ResidentDaemon daemon = ResidentDaemon.tryStart(
-                dir.resolve("unsafe-tok-state"), unsafeCfg, noopObs,
+                dir.resolve("unsafe-tok-state"), unsafeCfg, noopObs, ignored -> noopObs,
                 new CompletionWaker(emptyEnv, JSON, noopRunner()), null, emptyEnv, FIXED_CLOCK, fs,
-                createWatchLoopGatedExecutor(exec, part1LoopGate), JSON
+                exec, JSON, false
             ).orElseThrow()) {
-                try {
-                    daemon.store().registerWatch("unsafe-tok", "codex", SESSION_ID, "a".repeat(48), null, "srv");
-                    daemon.pollOnce(10L);
-                } finally {
-                    part1LoopGate.countDown();
-                }
+                daemon.store().registerWatch("unsafe-tok", "codex", SESSION_ID, "a".repeat(48), null, "srv");
+                daemon.pollOnce(10L);
             }
             assertThat(appender.list).anyMatch(e ->
                 e.getLevel() == ch.qos.logback.classic.Level.WARN
@@ -840,48 +819,105 @@ class ResidentDaemonBoundaryTest {
             new WatchRouteConfig.Route("retry-batch", "https://retry.example.test", null, "OPERMAND_PROD_ROUTE_TOKEN", null, List.of(), List.of())
         ), null);
         StandardEnvironment batchEnv = envOf(Map.of("OPERMAND_PROD_ROUTE_TOKEN", "tok-retry"));
-        CountDownLatch loopGate = new CountDownLatch(1);
         try (ResidentDaemon daemon = ResidentDaemon.tryStart(
-            dir.resolve("retry-batch-state"), batchCfg, recoveringObs,
+            dir.resolve("retry-batch-state"), batchCfg, recoveringObs, ignored -> recoveringObs,
             new CompletionWaker(batchEnv, JSON, noopRunner()), null, batchEnv, mutableClock, fs,
-            createWatchLoopGatedExecutor(exec, loopGate), JSON
+            exec, JSON, false
         ).orElseThrow()) {
-            try {
-                daemon.store().registerWatch("retry-batch", "codex", SESSION_ID, "b".repeat(48), null, "srv");
-                daemon.pollOnce(10L);
-                assertThat(batchCalls.get()).isEqualTo(1);
-                // Within 5m backoff window: skips watchBatch
-                nowRef.set(nowRef.get().plusSeconds(60L));
-                daemon.pollOnce(10L);
-                assertThat(batchCalls.get()).isEqualTo(1);
-                // After 5m backoff window: retries watchBatch and recovers
-                nowRef.set(nowRef.get().plusSeconds(300L));
-                daemon.pollOnce(10L);
-                assertThat(batchCalls.get()).isEqualTo(2);
-            } finally {
-                loopGate.countDown();
+            daemon.store().registerWatch("retry-batch", "codex", SESSION_ID, "b".repeat(48), null, "srv");
+            daemon.pollOnce(10L);
+            assertThat(batchCalls.get()).isEqualTo(1);
+            // Within 5m backoff window: skips watchBatch
+            nowRef.set(nowRef.get().plusSeconds(60L));
+            daemon.pollOnce(10L);
+            assertThat(batchCalls.get()).isEqualTo(1);
+            // After 5m backoff window: retries watchBatch and recovers
+            nowRef.set(nowRef.get().plusSeconds(300L));
+            daemon.pollOnce(10L);
+            assertThat(batchCalls.get()).isEqualTo(2);
+        }
+        exec.close();
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-INT-1179")
+    @Test
+    @DisplayName("executeCodexWake preserves the original waker Throwable and attaches releaseWakeLease failure as suppressed")
+    void executeCodexWakePreservesPrimaryAndSuppressesReleaseFailure(@TempDir Path dir) throws Exception {
+        Path stateDir = dir.resolve("codex-wake-err");
+        WatchRouteConfig cfg = new WatchRouteConfig(List.of(), null);
+        SafeFilesystem fs = new SafeFilesystem();
+        Path fakeExe = Files.writeString(dir.resolve("codex.exe"), "stub", StandardCharsets.UTF_8);
+        StandardEnvironment wakeEnv = envOf(Map.of("OPERMAND_WAKE_EXECUTABLE", fakeExe.toString()));
+        OperationObserver noopObs = new OperationObserver() {
+            @Override public ObservedOperation observeById(URI o, String a, String id, long w) { throw new AssertionError(); }
+            @Override public ObservedOperation observeByKey(URI o, String a, String k, long w) { throw new AssertionError(); }
+        };
+        CommandRunner throwingRunner = new CommandRunner() {
+            @Override public CommandResult run(List<String> command) { throw new AssertionError("primary codex wake boom"); }
+            @Override public long spawnDetached(List<String> command, Path workingDirectory) { return 1L; }
+        };
+        try (SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("rd-wake-err-")) {
+            exec.setVirtualThreads(true);
+            try (ResidentDaemon daemon = ResidentDaemon.tryStart(
+                stateDir, cfg, noopObs, ignored -> noopObs, new CompletionWaker(wakeEnv, JSON, throwingRunner),
+                null, wakeEnv, FIXED_CLOCK, fs, exec, JSON, false
+            ).orElseThrow()) {
+                daemon.store().recordTerminalNotice("prod", "codex", SESSION_ID, "a".repeat(48), "k-codex-wake-0001", "srv", "COMPLETED", 0);
+                DaemonStateStore.NoticeEntry claimed = daemon.store().claimNextWake(
+                    io.github.jaeseongs95.opermand.client.HostKind.CODEX, 10_000L
+                ).orElseThrow();
+                daemon.store().wrapWalChannelForTest(delegate -> {
+                    try {
+                        delegate.close();
+                    } catch (java.io.IOException ignored) {
+                        // Force subsequent WAL append in releaseWakeLease to fail with ClosedChannelException.
+                    }
+                    return delegate;
+                });
+                assertThatThrownBy(() -> daemon.executeCodexWake(claimed))
+                    .isInstanceOf(AssertionError.class)
+                    .hasMessage("primary codex wake boom")
+                    .satisfies(ex -> {
+                        assertThat(ex.getSuppressed()).hasSize(1);
+                        assertThat(ex.getSuppressed()[0]).isInstanceOf(java.io.UncheckedIOException.class);
+                    });
             }
         }
     }
 
-    static TaskExecutor createWatchLoopGatedExecutor(TaskExecutor baseExec, CountDownLatch watchLoopGate) {
-        AtomicInteger submissions = new AtomicInteger();
-        return task -> {
-            if (submissions.incrementAndGet() == 2) {
-                baseExec.execute(() -> {
-                    try {
-                        if (!watchLoopGate.await(5, TimeUnit.SECONDS)) {
-                            Thread.currentThread().interrupt();
-                        }
-                    } catch (InterruptedException ex) {
-                        Thread.currentThread().interrupt();
-                    }
-                    task.run();
-                });
-                return;
+    @VeridgerCase("SSH_PORTAL-TC-INT-1180")
+    @Test
+    @DisplayName("ResidentDaemon.tryStart with startWatchLoop=false executes pollOnce strictly manually with no background task-order coupling")
+    void manualPollOnceRunsDeterministicallyWithoutWatchLoop(@TempDir Path dir) throws Exception {
+        Path stateDir = dir.resolve("manual-poll-state");
+        WatchRouteConfig cfg = new WatchRouteConfig(List.of(
+            new WatchRouteConfig.Route("m", "https://manual.example.test", null, "OPERMAND_PROD_ROUTE_TOKEN", null, List.of(), List.of())
+        ), null);
+        StandardEnvironment env = envOf(Map.of("OPERMAND_PROD_ROUTE_TOKEN", "tok"));
+        AtomicInteger batchCalls = new AtomicInteger();
+        OperationObserver obs = new OperationObserver() {
+            @Override
+            public BatchWatchResult watchBatch(URI o, String a, List<BatchWatchTarget> targets, long w) {
+                batchCalls.incrementAndGet();
+                return new BatchWatchResult(true, List.of(), false);
             }
-            baseExec.execute(task);
+            @Override public ObservedOperation observeById(URI o, String a, String id, long w) { throw new AssertionError(); }
+            @Override public ObservedOperation observeByKey(URI o, String a, String k, long w) { throw new AssertionError(); }
         };
+        try (SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("rd-manual-")) {
+            exec.setVirtualThreads(true);
+            try (ResidentDaemon daemon = ResidentDaemon.tryStart(
+                stateDir, cfg, obs, ignored -> obs, new CompletionWaker(env, JSON, noopRunner()),
+                null, env, FIXED_CLOCK, new SafeFilesystem(), exec, JSON, false
+            ).orElseThrow()) {
+                daemon.store().registerWatch("m", "claude-code", SESSION_ID, "c".repeat(48), null, "srv");
+                assertThat(batchCalls.get()).isZero();
+                daemon.pollOnce(10L);
+                assertThat(batchCalls.get()).isEqualTo(1);
+                daemon.pollOnce(10L);
+                assertThat(batchCalls.get()).isEqualTo(2);
+            }
+        }
     }
 
     private static OperationObserver createBlankIdBatchObserver(String keyWithBlankId, AtomicInteger round) {

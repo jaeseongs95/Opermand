@@ -50,61 +50,62 @@ class HttpOperationObserverTest {
     @Test
     @DisplayName("Enforces HTTPS or loopback HTTP origin and validates 48-hex requestId and operationKey format")
     void originAndIdentifierValidation() {
-        HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
-        HttpOperationObserver observer = new HttpOperationObserver(client, JSON);
+        try (HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build()) {
+            HttpOperationObserver observer = new HttpOperationObserver(client, JSON);
 
-        assertThatThrownBy(() -> observer.observeById(URI.create("http://example.com"), "Bearer tok", OP_ID, 0L))
-            .isInstanceOf(IllegalArgumentException.class)
-            .hasMessageContaining("Non-loopback origins must use https");
-        assertThatThrownBy(() -> observer.observeById(URI.create("ftp://127.0.0.1"), "Bearer tok", OP_ID, 0L))
-            .isInstanceOf(IllegalArgumentException.class)
-            .hasMessageContaining("https (or http for loopback)");
-        assertThatThrownBy(() -> observer.observeById(URI.create("https://portal.example.test"), "Bearer tok", "A".repeat(48), 0L))
-            .isInstanceOf(IllegalArgumentException.class)
-            .hasMessageContaining("48 lowercase hex");
-        assertThatThrownBy(() -> observer.observeById(URI.create("https://portal.example.test"), "Bearer tok", null, 0L))
-            .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> observer.observeByKey(URI.create("https://portal.example.test"), "Bearer tok", "short", 0L))
-            .isInstanceOf(IllegalArgumentException.class)
-            .hasMessageContaining("Invalid operationKey format");
-        assertThatThrownBy(() -> observer.observeByKey(URI.create("https://portal.example.test"), "Bearer tok", null, 0L))
-            .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> observer.observeById(URI.create("http://example.com"), "Bearer tok", OP_ID, 0L))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Non-loopback origins must use https");
+            assertThatThrownBy(() -> observer.observeById(URI.create("ftp://127.0.0.1"), "Bearer tok", OP_ID, 0L))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("https (or http for loopback)");
+            assertThatThrownBy(() -> observer.observeById(URI.create("https://portal.example.test"), "Bearer tok", "A".repeat(48), 0L))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("48 lowercase hex");
+            assertThatThrownBy(() -> observer.observeById(URI.create("https://portal.example.test"), "Bearer tok", null, 0L))
+                .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> observer.observeByKey(URI.create("https://portal.example.test"), "Bearer tok", "short", 0L))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Invalid operationKey format");
+            assertThatThrownBy(() -> observer.observeByKey(URI.create("https://portal.example.test"), "Bearer tok", null, 0L))
+                .isInstanceOf(IllegalArgumentException.class);
 
-        assertThat(observer.watchBatch(URI.create("http://localhost:8080"), "Bearer tok", List.of(), 100L))
-            .isEqualTo(new BatchWatchResult(true, List.of(), false));
-        assertThat(observer.watchBatch(URI.create("http://[::1]:8080"), "Bearer tok", List.of(), 100L))
-            .isEqualTo(new BatchWatchResult(true, List.of(), false));
+            assertThat(observer.watchBatch(URI.create("http://localhost:8080"), "Bearer tok", List.of(), 100L))
+                .isEqualTo(new BatchWatchResult(true, List.of(), false));
+            assertThat(observer.watchBatch(URI.create("http://[::1]:8080"), "Bearer tok", List.of(), 100L))
+                .isEqualTo(new BatchWatchResult(true, List.of(), false));
 
-        // Control characters in Authorization header are rejected without ever echoing the secret token
-        String badAuth = "Bearer SECRET_OBS_TOKEN_42\r\nX-Injected: 1";
-        assertThatThrownBy(() -> observer.observeById(URI.create("https://portal.example.test"), badAuth, OP_ID, 0L))
-            .isInstanceOf(IllegalArgumentException.class)
-            .hasMessageNotContaining("SECRET_OBS_TOKEN_42")
-            .hasMessageNotContaining("X-Injected");
-        assertThatThrownBy(() -> observer.observeByKey(URI.create("https://portal.example.test"), badAuth, OP_KEY, 0L))
-            .isInstanceOf(IllegalArgumentException.class)
-            .hasMessageNotContaining("SECRET_OBS_TOKEN_42");
-        assertThatThrownBy(() -> observer.watchBatch(URI.create("https://portal.example.test"), badAuth, List.of(new BatchWatchTarget(OP_ID, null, 0L)), 0L))
-            .isInstanceOf(IllegalArgumentException.class)
-            .hasMessageNotContaining("SECRET_OBS_TOKEN_42");
+            // Control characters in Authorization header are rejected without ever echoing the secret token
+            String badAuth = "Bearer SECRET_OBS_TOKEN_42\r\nX-Injected: 1";
+            assertThatThrownBy(() -> observer.observeById(URI.create("https://portal.example.test"), badAuth, OP_ID, 0L))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageNotContaining("SECRET_OBS_TOKEN_42")
+                .hasMessageNotContaining("X-Injected");
+            assertThatThrownBy(() -> observer.observeByKey(URI.create("https://portal.example.test"), badAuth, OP_KEY, 0L))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageNotContaining("SECRET_OBS_TOKEN_42");
+            assertThatThrownBy(() -> observer.watchBatch(URI.create("https://portal.example.test"), badAuth, List.of(new BatchWatchTarget(OP_ID, null, 0L)), 0L))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageNotContaining("SECRET_OBS_TOKEN_42");
 
-        // Extra headers provider returning restricted JDK header name or CRLF-injected secret is rejected without echoing values
-        HttpOperationObserver restrictedHeaderObserver = new HttpOperationObserver(
-            client, JSON, _ -> Map.of("Connection", "close-secret-val")
-        );
-        assertThatThrownBy(() -> restrictedHeaderObserver.observeById(URI.create("https://portal.example.test"), "Bearer tok", OP_ID, 0L))
-            .isInstanceOf(IllegalArgumentException.class)
-            .hasMessage("Invalid HTTP header: Connection")
-            .hasMessageNotContaining("close-secret-val");
+            // Extra headers provider returning restricted JDK header name or CRLF-injected secret is rejected without echoing values
+            HttpOperationObserver restrictedHeaderObserver = new HttpOperationObserver(
+                client, JSON, _ -> Map.of("Connection", "close-secret-val")
+            );
+            assertThatThrownBy(() -> restrictedHeaderObserver.observeById(URI.create("https://portal.example.test"), "Bearer tok", OP_ID, 0L))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Invalid HTTP header: Connection")
+                .hasMessageNotContaining("close-secret-val");
 
-        HttpOperationObserver injectedHeaderObserver = new HttpOperationObserver(
-            client, JSON, _ -> Map.of("CF-Access-Client-Secret", "TOP_SECRET_CF_99\r\nX-Injected: 1")
-        );
-        assertThatThrownBy(() -> injectedHeaderObserver.observeById(URI.create("https://portal.example.test"), "Bearer tok", OP_ID, 0L))
-            .isInstanceOf(IllegalArgumentException.class)
-            .hasMessageContaining("CF-Access-Client-Secret")
-            .hasMessageNotContaining("TOP_SECRET_CF_99")
-            .hasMessageNotContaining("X-Injected");
+            HttpOperationObserver injectedHeaderObserver = new HttpOperationObserver(
+                client, JSON, _ -> Map.of("CF-Access-Client-Secret", "TOP_SECRET_CF_99\r\nX-Injected: 1")
+            );
+            assertThatThrownBy(() -> injectedHeaderObserver.observeById(URI.create("https://portal.example.test"), "Bearer tok", OP_ID, 0L))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("CF-Access-Client-Secret")
+                .hasMessageNotContaining("TOP_SECRET_CF_99")
+                .hasMessageNotContaining("X-Injected");
+        }
     }
 
     @VeridgerCase("SSH_PORTAL-TC-INT-0499")
@@ -123,10 +124,9 @@ class HttpOperationObserverTest {
             reply(exchange, statusToReturn.get(), bodyToReturn.get());
         });
         server.start();
-        try {
+        try (HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build()) {
             int port = server.getAddress().getPort();
             URI originWithSlash = URI.create("http://127.0.0.1:" + port + "/");
-            HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
             HttpOperationObserver observer = new HttpOperationObserver(client, JSON, _ -> Map.of("X-Custom", "hdr-1"));
 
             // 1. Standard {ok:true, data:{...}} envelope with nested execution.exitCode
@@ -231,9 +231,8 @@ class HttpOperationObserverTest {
             reply(exchange, statusToReturn.get(), bodyToReturn.get());
         });
         server.start();
-        try {
+        try (HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build()) {
             URI origin = URI.create("http://127.0.0.1:" + server.getAddress().getPort());
-            HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
             HttpOperationObserver observer = new HttpOperationObserver(client, JSON, _ -> null);
 
             List<BatchWatchTarget> targets = List.of(
@@ -384,9 +383,8 @@ class HttpOperationObserverTest {
         server.start();
         int port = server.getAddress().getPort();
         URI origin = URI.create("http://127.0.0.1:" + port);
-        HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).followRedirects(HttpClient.Redirect.NEVER).build();
-        HttpOperationObserver observer = new HttpOperationObserver(client, JSON, cfProvider);
-        try {
+        try (HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).followRedirects(HttpClient.Redirect.NEVER).build()) {
+            HttpOperationObserver observer = new HttpOperationObserver(client, JSON, cfProvider);
             // First call gets 302 on cf-jwt-1, invalidates cache, fetches cf-jwt-2, and succeeds with 200!
             ObservedOperation refreshed = observer.observeById(origin, "Bearer t1", OP_ID, 10L);
             assertThat(refreshed.state()).isEqualTo("COMPLETED");
@@ -413,100 +411,232 @@ class HttpOperationObserverTest {
             } finally {
                 boolean _ = Thread.interrupted();
             }
+
+            // Unreachable port surfaces NETWORK_ERROR (retryable=true)
+            int closedPort;
+            try (ServerSocket ss = new ServerSocket(0, 1, InetAddress.getByAddress(new byte[]{127, 0, 0, 1}))) {
+                closedPort = ss.getLocalPort();
+            }
+            URI deadOrigin = URI.create("http://127.0.0.1:" + closedPort);
+            assertThatThrownBy(() -> observer.observeById(deadOrigin, "Bearer t1", OP_ID, 10L))
+                .isInstanceOfSatisfying(OperationObserveException.class, ex -> {
+                    assertThat(ex.errorCode()).isEqualTo("NETWORK_ERROR");
+                    assertThat(ex.retryable()).isTrue();
+                });
         } finally {
             server.stop(0);
         }
+    }
 
-        // Unreachable port surfaces NETWORK_ERROR (retryable=true)
-        int closedPort;
-        try (ServerSocket ss = new ServerSocket(0, 1, InetAddress.getByAddress(new byte[]{127, 0, 0, 1}))) {
-            closedPort = ss.getLocalPort();
+    @VeridgerCase("SSH_PORTAL-TC-INT-1177")
+    @Test
+    @DisplayName("All five JSON parsers and ClientCommand 9-arg constructor reject duplicate keys and trailing tokens")
+    void allParsersRejectDuplicateKeysAndTrailingTokens(@TempDir Path tempDir) throws Exception {
+        AtomicReference<String> responseBody = new AtomicReference<>("{\"ok\":false,\"ok\":true,\"state\":\"COMPLETED\"}");
+        com.sun.net.httpserver.HttpServer server = com.sun.net.httpserver.HttpServer.create(
+            new java.net.InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        server.createContext("/", ex -> {
+            byte[] body = responseBody.get().getBytes(StandardCharsets.UTF_8);
+            ex.getResponseHeaders().add("Content-Type", "application/json");
+            ex.sendResponseHeaders(200, body.length);
+            try (java.io.OutputStream os = ex.getResponseBody()) {
+                os.write(body);
+            }
+        });
+        server.start();
+        try (HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build()) {
+            URI origin = URI.create("http://127.0.0.1:" + server.getAddress().getPort());
+            // 1. HttpOperationObserver (duplicate keys + trailing tokens)
+            HttpOperationObserver observer = new HttpOperationObserver(client, new JsonMapper());
+            assertThatThrownBy(() -> observer.observeById(origin, "Bearer tok", OP_ID, 0L))
+                .isInstanceOf(OperationObserveException.class);
+            // 2. HttpUploadTransport (duplicate keys)
+            io.github.jaeseongs95.opermand.client.upload.HttpUploadTransport uploader =
+                new io.github.jaeseongs95.opermand.client.upload.HttpUploadTransport(client, new JsonMapper());
+            assertThatThrownBy(() -> uploader.stat(
+                origin, "Bearer tok", io.github.jaeseongs95.opermand.domain.id.ArtifactUuid.parse("11111111-2222-4333-8444-555555555555")))
+                .isInstanceOf(RuntimeException.class);
+            // 2b. Trailing tokens on HTTP JSON parsers
+            responseBody.set("{\"ok\":true,\"state\":\"COMPLETED\"} trailing");
+            assertThatThrownBy(() -> observer.observeById(origin, "Bearer tok", OP_ID, 0L))
+                .isInstanceOf(OperationObserveException.class);
+            assertThatThrownBy(() -> uploader.stat(
+                origin, "Bearer tok", io.github.jaeseongs95.opermand.domain.id.ArtifactUuid.parse("11111111-2222-4333-8444-555555555555")))
+                .isInstanceOf(RuntimeException.class);
+            responseBody.set("{\"ok\":false,\"ok\":true,\"state\":\"COMPLETED\"}");
+            // 3. DaemonIpcClient endpoint file duplicate key + trailing token
+            Path stateDir = Files.createDirectories(tempDir.resolve("dup-ipc"));
+            Files.writeString(stateDir.resolve("daemon.endpoint"),
+                "{\"transport\":\"tcp\",\"port\":1,\"port\":2,\"nonce\":\"abc\"}", StandardCharsets.UTF_8);
+            io.github.jaeseongs95.opermand.client.daemon.DaemonIpcClient ipc =
+                new io.github.jaeseongs95.opermand.client.daemon.DaemonIpcClient(stateDir, new JsonMapper(),
+                    new io.github.jaeseongs95.opermand.client.fs.SafeFilesystem());
+            assertThat(ipc.send("status", Map.of())).isEmpty();
+            Files.writeString(stateDir.resolve("daemon.endpoint"),
+                "{\"transport\":\"tcp\",\"port\":1,\"nonce\":\"abc\"} trailing", StandardCharsets.UTF_8);
+            assertThat(ipc.send("status", Map.of())).isEmpty();
+            // 4. DaemonStateStore snapshot duplicate key + trailing token
+            Path snapDir = Files.createDirectories(tempDir.resolve("dup-snap"));
+            Files.writeString(snapDir.resolve("state.1.snap"),
+                "{\"generation\":1,\"generation\":2,\"nextSeq\":0,\"watches\":[],\"notices\":[]}", StandardCharsets.UTF_8);
+            assertThatThrownBy(() -> io.github.jaeseongs95.opermand.client.daemon.DaemonStateStore.tryOpen(
+                snapDir, new JsonMapper(), java.time.Clock.systemUTC(), new io.github.jaeseongs95.opermand.client.fs.SafeFilesystem()))
+                .isInstanceOf(RuntimeException.class);
+            Path trailSnapDir = Files.createDirectories(tempDir.resolve("trail-snap"));
+            Files.writeString(trailSnapDir.resolve("state.1.snap"),
+                "{\"generation\":1,\"nextSeq\":0,\"watches\":[],\"notices\":[]} trailing", StandardCharsets.UTF_8);
+            assertThatThrownBy(() -> io.github.jaeseongs95.opermand.client.daemon.DaemonStateStore.tryOpen(
+                trailSnapDir, new JsonMapper(), java.time.Clock.systemUTC(), new io.github.jaeseongs95.opermand.client.fs.SafeFilesystem()))
+                .isInstanceOf(RuntimeException.class);
+            // 5. CompletionInbox duplicate key + trailing token
+            Path inboxFile = tempDir.resolve("dup-inbox.jsonl");
+            Files.writeString(inboxFile,
+                "{\"receipt\":\"r1\",\"receipt\":\"r2\",\"claim\":\"c\",\"host\":\"codex\",\"sessionId\":\"s\",\"requestId\":\"q\",\"outcome\":\"COMPLETED\",\"exitCode\":0,\"terminal\":true,\"createdAt\":\"2026-12-06T00:00:00Z\"}\n",
+                StandardCharsets.UTF_8);
+            io.github.jaeseongs95.opermand.client.inbox.CompletionInbox inbox =
+                new io.github.jaeseongs95.opermand.client.inbox.CompletionInbox(inboxFile, new JsonMapper(), java.time.Clock.systemUTC());
+            assertThatThrownBy(() -> inbox.listPending("codex", "s"))
+                .isInstanceOf(RuntimeException.class);
+            Path trailInboxFile = tempDir.resolve("trail-inbox.jsonl");
+            Files.writeString(trailInboxFile,
+                "{\"receipt\":\"r1\",\"claim\":\"c\",\"host\":\"codex\",\"sessionId\":\"s\",\"requestId\":\"q\",\"outcome\":\"COMPLETED\",\"exitCode\":0,\"terminal\":true,\"createdAt\":\"2026-12-06T00:00:00Z\"} trailing\n",
+                StandardCharsets.UTF_8);
+            io.github.jaeseongs95.opermand.client.inbox.CompletionInbox trailInbox =
+                new io.github.jaeseongs95.opermand.client.inbox.CompletionInbox(trailInboxFile, new JsonMapper(), java.time.Clock.systemUTC());
+            assertThatThrownBy(() -> trailInbox.listPending("codex", "s"))
+                .isInstanceOf(RuntimeException.class);
+            // 6. ClientCommand 9-arg ctor uses strictJsonMapper and rejects duplicate-key COMPLETED (never reaches terminal)
+            java.io.ByteArrayOutputStream outBuf = new java.io.ByteArrayOutputStream();
+            java.io.ByteArrayOutputStream errBuf = new java.io.ByteArrayOutputStream();
+            org.springframework.core.env.StandardEnvironment env = new org.springframework.core.env.StandardEnvironment();
+            env.getPropertySources().remove(org.springframework.core.env.StandardEnvironment.SYSTEM_PROPERTIES_PROPERTY_SOURCE_NAME);
+            env.getPropertySources().remove(org.springframework.core.env.StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME);
+            env.getPropertySources().addFirst(new org.springframework.core.env.MapPropertySource("test", Map.of("OPERMAND_DEVICE_TOKEN", "tok-secret-0123456789")));
+            try (io.github.jaeseongs95.opermand.client.cli.ClientCommand cmd =
+                     new io.github.jaeseongs95.opermand.client.cli.ClientCommand(
+                         env, new JsonMapper(),
+                         java.time.Clock.systemUTC(),
+                         new java.io.PrintStream(outBuf, true, StandardCharsets.UTF_8),
+                         new java.io.PrintStream(errBuf, true, StandardCharsets.UTF_8),
+                         new java.io.ByteArrayInputStream(new byte[0]),
+                         uploader, new io.github.jaeseongs95.opermand.domain.id.Sha256Digester(),
+                         new io.github.jaeseongs95.opermand.client.autostart.ProcessCommandRunner())) {
+                int rc = cmd.run(new String[]{"watch", "--origin", origin.toString(), "--token-env", "OPERMAND_DEVICE_TOKEN",
+                    "--inbox", tempDir.resolve("obs-inbox.jsonl").toString(),
+                    "--wait-timeout-ms", "100",
+                    "--host", "codex", "--session", "s1", OP_ID});
+                String watchOut = outBuf.toString(StandardCharsets.UTF_8);
+                String watchErr = errBuf.toString(StandardCharsets.UTF_8);
+                assertThat(rc).as("watch rc=%s out=%s err=%s", rc, watchOut, watchErr).isZero();
+                assertThat(watchOut)
+                    .contains("\"reachedTerminal\":false")
+                    .contains("\"stopReason\":\"TIMEOUT\"")
+                    .doesNotContain("\"COMPLETED\"");
+            }
+        } finally {
+            server.stop(0);
         }
-        URI deadOrigin = URI.create("http://127.0.0.1:" + closedPort);
-        assertThatThrownBy(() -> observer.observeById(deadOrigin, "Bearer t1", OP_ID, 10L))
-            .isInstanceOfSatisfying(OperationObserveException.class, ex -> {
-                assertThat(ex.errorCode()).isEqualTo("NETWORK_ERROR");
-                assertThat(ex.retryable()).isTrue();
-            });
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-INT-1178")
+    @Test
+    @DisplayName("ClientHttpSupport rejects path-bearing origins and out-of-range TCP ports (0, 65536, 99999)")
+    void rejectsPathOriginsAndInvalidTcpPorts() {
+        io.github.jaeseongs95.opermand.client.ClientHttpSupport support =
+            new io.github.jaeseongs95.opermand.client.ClientHttpSupport();
+        for (String bad : List.of(
+            "https://example.test/api",
+            "https://example.test:0",
+            "https://example.test:65536",
+            "https://example.test:99999"
+        )) {
+            assertThatThrownBy(() -> support.parseHttpOrigin(bad))
+                .as("parseHttpOrigin(%s)", bad)
+                .isInstanceOf(IllegalArgumentException.class);
+        }
+        assertThat(support.parseHttpOrigin("https://example.test:443").getPort()).isEqualTo(443);
+        assertThat(support.parseHttpOrigin("http://127.0.0.1:1").getPort()).isEqualTo(1);
+        assertThat(support.parseHttpOrigin("https://example.test:65535").getPort()).isEqualTo(65535);
     }
 
     @VeridgerCase("SSH_PORTAL-TC-INT-0502")
     @Test
     @DisplayName("Enforces strict origin parity, reserved/duplicate extra-header blocking, bounded response reads, and sanitized NETWORK_ERROR messages")
     void enforcesHttpOriginHeadersBoundsAndErrorSanitization() throws Exception {
-        HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
-        HttpOperationObserver observer = new HttpOperationObserver(client, JSON);
-        io.github.jaeseongs95.opermand.client.upload.HttpUploadTransport uploader =
-            new io.github.jaeseongs95.opermand.client.upload.HttpUploadTransport(client, JSON);
+        try (HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build()) {
+            HttpOperationObserver observer = new HttpOperationObserver(client, JSON);
+            io.github.jaeseongs95.opermand.client.upload.HttpUploadTransport uploader =
+                new io.github.jaeseongs95.opermand.client.upload.HttpUploadTransport(client, JSON);
 
-        for (URI badOrigin : List.of(
-            URI.create("https://user:pass@example.test"),
-            URI.create("https://example.test?q=1"),
-            URI.create("https://example.test#frag"),
-            URI.create("https:///nohost")
-        )) {
-            assertThatThrownBy(() -> observer.observeById(badOrigin, "Bearer tok", OP_ID, 0L))
-                .as("observer reject %s", badOrigin)
-                .isInstanceOf(IllegalArgumentException.class);
-            assertThatThrownBy(() -> uploader.stat(
-                badOrigin, "Bearer tok", io.github.jaeseongs95.opermand.domain.id.ArtifactUuid.parse("11111111-2222-4333-8444-555555555555")
-            ))
-                .as("uploader reject %s", badOrigin)
-                .isInstanceOf(IllegalArgumentException.class);
-        }
-
-        for (String reserved : List.of("Authorization", "Host")) {
-            HttpOperationObserver obsReserved = new HttpOperationObserver(client, JSON, _ -> Map.of(reserved, "override-val"));
-            assertThatThrownBy(() -> obsReserved.observeById(URI.create("https://portal.example.test"), "Bearer tok", OP_ID, 0L))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("Invalid HTTP header: " + reserved)
-                .hasMessageNotContaining("override-val");
-
-            io.github.jaeseongs95.opermand.client.upload.HttpUploadTransport upReserved =
-                new io.github.jaeseongs95.opermand.client.upload.HttpUploadTransport(client, JSON, _ -> Map.of(reserved, "override-val"));
-            assertThatThrownBy(() -> upReserved.stat(
-                URI.create("https://portal.example.test"), "Bearer tok",
-                io.github.jaeseongs95.opermand.domain.id.ArtifactUuid.parse("11111111-2222-4333-8444-555555555555")
-            ))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("Invalid HTTP header: " + reserved)
-                .hasMessageNotContaining("override-val");
-        }
-
-        // Case-insensitive duplicate extra headers rejected
-        Map<String, String> dupHeaders = new java.util.LinkedHashMap<>();
-        dupHeaders.put("X-Dup", "v1");
-        dupHeaders.put("x-dup", "v2");
-        HttpOperationObserver dupObs = new HttpOperationObserver(client, JSON, _ -> dupHeaders);
-        assertThatThrownBy(() -> dupObs.observeById(URI.create("https://portal.example.test"), "Bearer tok", OP_ID, 0L))
-            .isInstanceOf(IllegalArgumentException.class)
-            .hasMessageContaining("Duplicate HTTP header");
-
-        // Oversized HTTP response (> 1 MiB) is rejected by bounded BodySubscriber without OOM
-        HttpServer bigServer = HttpServer.create(new InetSocketAddress(InetAddress.getByAddress(new byte[]{127, 0, 0, 1}), 0), 0);
-        bigServer.createContext("/api/", exchange -> {
-            byte[] oversized = new byte[1_048_576 + 1024];
-            java.util.Arrays.fill(oversized, (byte) 'a');
-            exchange.getResponseHeaders().set("Content-Type", "application/json");
-            exchange.sendResponseHeaders(200, oversized.length);
-            try (OutputStream os = exchange.getResponseBody()) {
-                os.write(oversized);
-            } catch (IOException ignored) {
-                // Client cancels subscription immediately upon crossing the byte ceiling.
-            } finally {
-                exchange.close();
+            for (URI badOrigin : List.of(
+                URI.create("https://user:pass@example.test"),
+                URI.create("https://example.test?q=1"),
+                URI.create("https://example.test#frag"),
+                URI.create("https:///nohost")
+            )) {
+                assertThatThrownBy(() -> observer.observeById(badOrigin, "Bearer tok", OP_ID, 0L))
+                    .as("observer reject %s", badOrigin)
+                    .isInstanceOf(IllegalArgumentException.class);
+                assertThatThrownBy(() -> uploader.stat(
+                    badOrigin, "Bearer tok", io.github.jaeseongs95.opermand.domain.id.ArtifactUuid.parse("11111111-2222-4333-8444-555555555555")
+                ))
+                    .as("uploader reject %s", badOrigin)
+                    .isInstanceOf(IllegalArgumentException.class);
             }
-        });
-        bigServer.start();
-        try {
-            URI bigOrigin = URI.create("http://127.0.0.1:" + bigServer.getAddress().getPort());
-            assertThatThrownBy(() -> observer.observeById(bigOrigin, "Bearer tok", OP_ID, 100L))
-                .isInstanceOfSatisfying(OperationObserveException.class, ex -> {
-                    assertThat(ex.errorCode()).isEqualTo("NETWORK_ERROR");
-                    assertThat(ex.retryable()).isTrue();
-                });
-        } finally {
-            bigServer.stop(0);
+
+            for (String reserved : List.of("Authorization", "Host")) {
+                HttpOperationObserver obsReserved = new HttpOperationObserver(client, JSON, _ -> Map.of(reserved, "override-val"));
+                assertThatThrownBy(() -> obsReserved.observeById(URI.create("https://portal.example.test"), "Bearer tok", OP_ID, 0L))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("Invalid HTTP header: " + reserved)
+                    .hasMessageNotContaining("override-val");
+
+                io.github.jaeseongs95.opermand.client.upload.HttpUploadTransport upReserved =
+                    new io.github.jaeseongs95.opermand.client.upload.HttpUploadTransport(client, JSON, _ -> Map.of(reserved, "override-val"));
+                assertThatThrownBy(() -> upReserved.stat(
+                    URI.create("https://portal.example.test"), "Bearer tok",
+                    io.github.jaeseongs95.opermand.domain.id.ArtifactUuid.parse("11111111-2222-4333-8444-555555555555")
+                ))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("Invalid HTTP header: " + reserved)
+                    .hasMessageNotContaining("override-val");
+            }
+
+            // Case-insensitive duplicate extra headers rejected
+            Map<String, String> dupHeaders = new java.util.LinkedHashMap<>();
+            dupHeaders.put("X-Dup", "v1");
+            dupHeaders.put("x-dup", "v2");
+            HttpOperationObserver dupObs = new HttpOperationObserver(client, JSON, _ -> dupHeaders);
+            assertThatThrownBy(() -> dupObs.observeById(URI.create("https://portal.example.test"), "Bearer tok", OP_ID, 0L))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Duplicate HTTP header");
+
+            // Oversized HTTP response (> 1 MiB) is rejected by bounded BodySubscriber without OOM
+            HttpServer bigServer = HttpServer.create(new InetSocketAddress(InetAddress.getByAddress(new byte[]{127, 0, 0, 1}), 0), 0);
+            bigServer.createContext("/api/", exchange -> {
+                byte[] oversized = new byte[1_048_576 + 1024];
+                java.util.Arrays.fill(oversized, (byte) 'a');
+                exchange.getResponseHeaders().set("Content-Type", "application/json");
+                exchange.sendResponseHeaders(200, oversized.length);
+                try (OutputStream os = exchange.getResponseBody()) {
+                    os.write(oversized);
+                } catch (IOException ignored) {
+                    // Client cancels subscription immediately upon crossing the byte ceiling.
+                } finally {
+                    exchange.close();
+                }
+            });
+            bigServer.start();
+            try {
+                URI bigOrigin = URI.create("http://127.0.0.1:" + bigServer.getAddress().getPort());
+                assertThatThrownBy(() -> observer.observeById(bigOrigin, "Bearer tok", OP_ID, 100L))
+                    .isInstanceOfSatisfying(OperationObserveException.class, ex -> {
+                        assertThat(ex.errorCode()).isEqualTo("NETWORK_ERROR");
+                        assertThat(ex.retryable()).isTrue();
+                    });
+            } finally {
+                bigServer.stop(0);
+            }
         }
 
         // NETWORK_ERROR message sanitizes Bearer secrets from IOException

@@ -113,27 +113,7 @@ public final class SafeFilesystem {
     }
 
     private static void rejectControlOrOuterWhitespace(String value, String label) {
-        int first = value.codePointAt(0);
-        int last = Character.codePointBefore(value, value.length());
-        if (isSpaceLikeCodePoint(first) || isSpaceLikeCodePoint(last)) {
-            throw new IllegalArgumentException(label + " must not have leading or trailing whitespace");
-        }
-        value.codePoints().forEach(cp -> {
-            if (cp == 0) {
-                throw new IllegalArgumentException(label + " must not contain NUL byte");
-            }
-            int type = Character.getType(cp);
-            if (Character.isISOControl(cp)
-                || type == Character.FORMAT
-                || type == Character.LINE_SEPARATOR
-                || type == Character.PARAGRAPH_SEPARATOR) {
-                throw new IllegalArgumentException(label + " must not contain control or hidden characters");
-            }
-        });
-    }
-
-    private static boolean isSpaceLikeCodePoint(int cp) {
-        return Character.isWhitespace(cp) || Character.isSpaceChar(cp) || cp == '\ufeff';
+        io.github.jaeseongs95.opermand.client.ClientHttpSupport.rejectControlOrOuterWhitespace(value, label);
     }
 
     /**
@@ -150,6 +130,7 @@ public final class SafeFilesystem {
             throw new IllegalArgumentException("Path must not be blank");
         }
         rejectUnsafeRawPrefix(raw);
+        rejectControlOrOuterWhitespace(raw, "Path");
         for (int i = 0; i < path.getNameCount(); i++) {
             String segment = path.getName(i).toString();
             if ("..".equals(segment)) {

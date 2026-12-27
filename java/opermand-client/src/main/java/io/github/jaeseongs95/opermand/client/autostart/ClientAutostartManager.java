@@ -205,17 +205,16 @@ public final class ClientAutostartManager {
             throw new IllegalArgumentException("Systemd WorkingDirectory must not contain double quotes");
         }
         StringBuilder sb = new StringBuilder(raw.length());
-        for (int i = 0; i < raw.length(); i++) {
-            char ch = raw.charAt(i);
-            if (isUnsafeControlOrFormatChar(ch)) {
+        raw.codePoints().forEach(cp -> {
+            if (isUnsafeControlOrFormatCodePoint(cp)) {
                 throw new IllegalArgumentException("Systemd WorkingDirectory must not contain control characters");
             }
-            if (ch == '%') {
+            if (cp == '%') {
                 sb.append("%%");
             } else {
-                sb.append(ch);
+                sb.appendCodePoint(cp);
             }
-        }
+        });
         return sb.toString();
     }
 
@@ -281,10 +280,6 @@ public final class ClientAutostartManager {
 
     private static boolean hasControlChars(String text) {
         return text.codePoints().anyMatch(ClientAutostartManager::isUnsafeControlOrFormatCodePoint);
-    }
-
-    private static boolean isUnsafeControlOrFormatChar(char ch) {
-        return isUnsafeControlOrFormatCodePoint(ch);
     }
 
     private static boolean isUnsafeControlOrFormatCodePoint(int cp) {

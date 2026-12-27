@@ -233,24 +233,25 @@ class CloudflareAccessHeaderProviderTest {
             Clock clock = Clock.fixed(Instant.parse("2026-12-03T12:00:00Z"), ZoneOffset.UTC);
             CloudflareAccessHeaderProvider provider = new CloudflareAccessHeaderProvider(fakeCf, null, null, runner, clock);
 
-            HttpClient httpClient = HttpClient.newHttpClient();
-            HttpOperationObserver observer = new HttpOperationObserver(httpClient, JSON, provider);
-            OperationObserver.ObservedOperation obs = observer.observeById(origin, "Bearer dev-token", opId, 1000L);
-            assertThat(obs.state()).isEqualTo("completed");
-            assertThat(obs.exitCode()).isEqualTo(0);
-            assertThat(cfInvocations.get()).isEqualTo(2);
+            try (HttpClient httpClient = HttpClient.newHttpClient()) {
+                HttpOperationObserver observer = new HttpOperationObserver(httpClient, JSON, provider);
+                OperationObserver.ObservedOperation obs = observer.observeById(origin, "Bearer dev-token", opId, 1000L);
+                assertThat(obs.state()).isEqualTo("completed");
+                assertThat(obs.exitCode()).isEqualTo(0);
+                assertThat(cfInvocations.get()).isEqualTo(2);
 
-            HttpUploadTransport uploadTransport = new HttpUploadTransport(httpClient, JSON, provider);
-            ArtifactUuid uuid = uploadTransport.begin(
-                origin,
-                "Bearer dev-token",
-                new RequestKey("op-key-1234567890"),
-                new FileName("sample.bin"),
-                4L,
-                new Digest("a".repeat(64))
-            );
-            assertThat(uuid.text()).isEqualTo(artifactUuid);
-            assertThat(uploadSeenCfHeader.get()).isEqualTo("fresh-jwt");
+                HttpUploadTransport uploadTransport = new HttpUploadTransport(httpClient, JSON, provider);
+                ArtifactUuid uuid = uploadTransport.begin(
+                    origin,
+                    "Bearer dev-token",
+                    new RequestKey("op-key-1234567890"),
+                    new FileName("sample.bin"),
+                    4L,
+                    new Digest("a".repeat(64))
+                );
+                assertThat(uuid.text()).isEqualTo(artifactUuid);
+                assertThat(uploadSeenCfHeader.get()).isEqualTo("fresh-jwt");
+            }
         } finally {
             server.stop(0);
         }

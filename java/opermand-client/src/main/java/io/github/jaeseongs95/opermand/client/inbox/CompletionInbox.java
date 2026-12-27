@@ -77,7 +77,7 @@ public final class CompletionInbox {
     private final AtomicInteger compactionCount = new AtomicInteger(0);
 
     public CompletionInbox(Path inboxFile, JsonMapper jsonMapper, Clock clock) {
-        this(inboxFile, jsonMapper, clock, new SafeFilesystem(), System::nanoTime,
+        this(inboxFile, jsonMapper, clock, SHARED_FS, System::nanoTime,
             MAX_ENTRIES, COMPACT_RETAIN_ENTRIES, COMPACT_AFTER_APPENDS, COMPACT_RETAIN_BYTES, COMPACT_TRIGGER_BYTES, true);
     }
 
@@ -101,7 +101,9 @@ public final class CompletionInbox {
     ) {
         this.fs = Objects.requireNonNull(fs, "fs");
         this.inboxFile = this.fs.validateSafePath(Objects.requireNonNull(inboxFile, "inboxFile"));
-        this.jsonMapper = Objects.requireNonNull(jsonMapper, "jsonMapper");
+        this.jsonMapper = io.github.jaeseongs95.opermand.client.ClientHttpSupport.strictJsonMapper(
+            Objects.requireNonNull(jsonMapper, "jsonMapper")
+        );
         this.clock = Objects.requireNonNull(clock, "clock");
         this.nanoClock = Objects.requireNonNull(nanoClock, "nanoClock");
         this.maxEntries = maxEntries;
@@ -148,20 +150,25 @@ public final class CompletionInbox {
     }
 
     public List<CompletionNotice> listPending(String host, String sessionId) {
-        List<CompletionNotice> result = new ArrayList<>();
-        for (CompletionNotice entry : readAll()) {
-            if (!entry.isPending()) {
-                continue;
-            }
-            if (host != null && !host.isBlank() && !entry.host().equals(host)) {
-                continue;
-            }
-            if (sessionId != null && !sessionId.isBlank() && !entry.sessionId().equals(sessionId)) {
-                continue;
-            }
-            result.add(entry);
+        if (!Files.exists(inboxFile, LinkOption.NOFOLLOW_LINKS)) {
+            return List.of();
         }
-        return List.copyOf(result);
+        return withInboxLock(() -> {
+            List<CompletionNotice> result = new ArrayList<>();
+            for (CompletionNotice entry : readAll()) {
+                if (!entry.isPending()) {
+                    continue;
+                }
+                if (host != null && !host.isBlank() && !entry.host().equals(host)) {
+                    continue;
+                }
+                if (sessionId != null && !sessionId.isBlank() && !entry.sessionId().equals(sessionId)) {
+                    continue;
+                }
+                result.add(entry);
+            }
+            return List.copyOf(result);
+        });
     }
 
     public CompletionNotice ack(String host, String sessionId, String receipt, String claim) {
@@ -231,6 +238,9 @@ public final class CompletionInbox {
 
     public List<CompletionNotice> waitForPending(String host, String sessionId, long timeoutMs) {
         long clampedTimeoutMs = Math.max(0L, timeoutMs);
+        if (Thread.currentThread().isInterrupted()) {
+            return List.of();
+        }
         List<CompletionNotice> immediate = listPending(host, sessionId);
         if (!immediate.isEmpty() || clampedTimeoutMs == 0L) {
             return immediate;
@@ -276,7 +286,7 @@ public final class CompletionInbox {
             }
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
-            return listPending(host, sessionId);
+            return List.of();
         } catch (IOException ex) {
             throw new UncheckedIOException("Failed watching completion inbox: " + inboxFile, ex);
         }

@@ -115,9 +115,8 @@ public record WatchRouteConfig(List<Route> routes, String defaultCloudflared) {
         if (name == null || name.isBlank()) {
             return Optional.empty();
         }
-        String needle = name.trim();
         for (Route route : routes) {
-            if (route.name().equalsIgnoreCase(needle)) {
+            if (route.name().equalsIgnoreCase(name)) {
                 return Optional.of(route);
             }
         }
@@ -292,7 +291,9 @@ public record WatchRouteConfig(List<Route> routes, String defaultCloudflared) {
         List<String> out = new ArrayList<>();
         for (JsonNode item : node) {
             if (item.isString() && !item.stringValue().isBlank()) {
-                out.add(item.stringValue().trim());
+                String raw = item.stringValue();
+                ClientHttpSupport.rejectControlOrOuterWhitespace(raw, "route match entry");
+                out.add(raw);
             }
         }
         return List.copyOf(out);
@@ -310,7 +311,12 @@ public record WatchRouteConfig(List<Route> routes, String defaultCloudflared) {
 
     private static String textOrNull(JsonNode node, String field) {
         JsonNode child = node.get(field);
-        return child != null && child.isString() && !child.stringValue().isBlank() ? child.stringValue().trim() : null;
+        if (child == null || !child.isString() || child.stringValue().isBlank()) {
+            return null;
+        }
+        String raw = child.stringValue();
+        io.github.jaeseongs95.opermand.client.ClientHttpSupport.rejectControlOrOuterWhitespace(raw, field);
+        return raw;
     }
 
     public record Route(
@@ -325,7 +331,11 @@ public record WatchRouteConfig(List<Route> routes, String defaultCloudflared) {
         private static final ClientHttpSupport HTTP_SUPPORT = new ClientHttpSupport();
 
         public Route {
-            name = Objects.requireNonNull(name, "name").trim();
+            Objects.requireNonNull(name, "name");
+            if (name.isBlank()) {
+                throw new IllegalArgumentException("Watch route name must not be blank");
+            }
+            ClientHttpSupport.rejectControlOrOuterWhitespace(name, "route name");
             origin = Objects.requireNonNull(origin, "origin");
             HTTP_SUPPORT.parseHttpOrigin(origin);
             if (tokenEnv != null && !tokenEnv.isBlank()) {

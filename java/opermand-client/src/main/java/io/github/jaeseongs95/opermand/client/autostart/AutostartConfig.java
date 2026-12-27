@@ -28,6 +28,9 @@ public record AutostartConfig(
         if (!ENTRY_NAME_PATTERN.matcher(entryName).matches() || entryName.contains("..")) {
             throw new IllegalArgumentException("Invalid autostart entry name");
         }
+        requireNoControlChars(executablePath.toString(), "executablePath");
+        requireNoControlChars(userHomeDir.toString(), "userHomeDir");
+        requireNoControlChars(workingDirectory.toString(), "workingDirectory");
         SAFE_FS.validatePathSyntax(executablePath);
         SAFE_FS.rejectForbiddenScriptExtension(executablePath);
         SAFE_FS.validatePathSyntax(userHomeDir);
@@ -38,9 +41,6 @@ public record AutostartConfig(
         if (!userHomeDir.isAbsolute() || !workingDirectory.isAbsolute()) {
             throw new IllegalArgumentException("userHomeDir and workingDirectory must be absolute");
         }
-        requireNoControlChars(executablePath.toString(), "executablePath");
-        requireNoControlChars(userHomeDir.toString(), "userHomeDir");
-        requireNoControlChars(workingDirectory.toString(), "workingDirectory");
         arguments = List.copyOf(arguments);
         for (String arg : arguments) {
             requireNoControlChars(arg, "arguments");
@@ -48,15 +48,14 @@ public record AutostartConfig(
     }
 
     private static void requireNoControlChars(String value, String fieldName) {
-        for (int i = 0; i < value.length(); i++) {
-            char c = value.charAt(i);
-            int type = Character.getType(c);
-            if (Character.isISOControl(c)
+        value.codePoints().forEach(cp -> {
+            int type = Character.getType(cp);
+            if (Character.isISOControl(cp)
                 || type == Character.FORMAT
                 || type == Character.LINE_SEPARATOR
                 || type == Character.PARAGRAPH_SEPARATOR) {
                 throw new IllegalArgumentException("Autostart " + fieldName + " must not contain control characters");
             }
-        }
+        });
     }
 }

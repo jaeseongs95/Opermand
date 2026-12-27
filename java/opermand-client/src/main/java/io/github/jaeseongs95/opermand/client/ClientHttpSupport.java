@@ -18,6 +18,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.Flow;
 import java.util.function.Function;
+import java.util.regex.Pattern;
 import tools.jackson.core.StreamReadFeature;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.json.JsonMapper;
@@ -29,6 +30,11 @@ import tools.jackson.databind.json.JsonMapper;
 public final class ClientHttpSupport {
 
     public static final int DEFAULT_MAX_RESPONSE_BYTES = 1_048_576;
+    public static final Pattern HEX48_PATTERN = Pattern.compile("^[a-f0-9]{48}$");
+    public static final Pattern OPERATION_KEY_PATTERN = Pattern.compile("^[A-Za-z0-9_.:-]{16,128}$");
+    public static final Pattern UUID_PATTERN = Pattern.compile(
+        "^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[1-8][a-fA-F0-9]{3}-[89abAB][a-fA-F0-9]{3}-[a-fA-F0-9]{12}$"
+    );
 
     private static final Set<String> RESERVED_EXTRA_HEADERS = Set.of(
         "authorization",
@@ -54,24 +60,41 @@ public final class ClientHttpSupport {
             .build();
     }
 
+    /** Rejects leading/trailing whitespace (including NBSP/BOM) and control, format, or line/paragraph separator code points. */
+    public static void rejectControlOrOuterWhitespace(String value, String label) {
+        if (value.isEmpty()) {
+            return;
+        }
+        int first = value.codePointAt(0);
+        int last = Character.codePointBefore(value, value.length());
+        if (isSpaceLikeCodePoint(first) || isSpaceLikeCodePoint(last)) {
+            throw new IllegalArgumentException(label + " must not have leading or trailing whitespace");
+        }
+        value.codePoints().forEach(cp -> {
+            if (cp == 0) {
+                throw new IllegalArgumentException(label + " must not contain NUL byte");
+            }
+            int type = Character.getType(cp);
+            if (Character.isISOControl(cp)
+                || type == Character.FORMAT
+                || type == Character.LINE_SEPARATOR
+                || type == Character.PARAGRAPH_SEPARATOR) {
+                throw new IllegalArgumentException(label + " must not contain control or hidden characters");
+            }
+        });
+    }
+
+    private static boolean isSpaceLikeCodePoint(int cp) {
+        return Character.isWhitespace(cp) || Character.isSpaceChar(cp) || cp == '\ufeff';
+    }
+
     /** Parses and strictly validates an HTTP(S) origin string without echoing credentials on failure. */
     public URI parseHttpOrigin(String rawOrigin) {
         Objects.requireNonNull(rawOrigin, "origin");
         if (rawOrigin.isBlank()) {
             throw new IllegalArgumentException("Origin must not be blank");
         }
-        int first = rawOrigin.codePointAt(0);
-        int last = Character.codePointBefore(rawOrigin, rawOrigin.length());
-        if (Character.isWhitespace(first) || Character.isSpaceChar(first) || first == '\ufeff'
-            || Character.isWhitespace(last) || Character.isSpaceChar(last) || last == '\ufeff') {
-            throw new IllegalArgumentException("Origin must not have leading or trailing whitespace");
-        }
-        rawOrigin.codePoints().forEach(cp -> {
-            int type = Character.getType(cp);
-            if (Character.isISOControl(cp) || type == Character.FORMAT || type == Character.LINE_SEPARATOR || type == Character.PARAGRAPH_SEPARATOR) {
-                throw new IllegalArgumentException("Origin must not contain control or hidden characters");
-            }
-        });
+        rejectControlOrOuterWhitespace(rawOrigin, "Origin");
         URI uri;
         try {
             uri = URI.create(rawOrigin);
@@ -106,6 +129,10 @@ public final class ClientHttpSupport {
         String rawPath = origin.getRawPath();
         if (rawPath != null && !rawPath.isEmpty() && !"/".equals(rawPath)) {
             throw new IllegalArgumentException("Origin must not contain a path");
+        }
+        int port = origin.getPort();
+        if (port != -1 && (port < 1 || port > 65535)) {
+            throw new IllegalArgumentException("Origin port must be between 1 and 65535");
         }
         return origin;
     }

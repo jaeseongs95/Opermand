@@ -141,6 +141,26 @@ public final class ResidentDaemon implements Closeable {
         DaemonStateStore store,
         long asyncCloseDelayMs
     ) {
+        this(stateDir, routeConfig, observer, routeObserverResolver, waker, legacyInboxMirror, environment, clock, fs,
+            executor, jsonMapper, store, asyncCloseDelayMs, true);
+    }
+
+    private ResidentDaemon(
+        Path stateDir,
+        WatchRouteConfig routeConfig,
+        OperationObserver observer,
+        Function<WatchRouteConfig.Route, OperationObserver> routeObserverResolver,
+        CompletionWaker waker,
+        CompletionInbox legacyInboxMirror,
+        Environment environment,
+        Clock clock,
+        SafeFilesystem fs,
+        TaskExecutor executor,
+        JsonMapper jsonMapper,
+        DaemonStateStore store,
+        long asyncCloseDelayMs,
+        boolean startWatchLoop
+    ) {
         this.stateDir = stateDir;
         this.routeConfig = routeConfig;
         this.observer = observer;
@@ -155,11 +175,15 @@ public final class ResidentDaemon implements Closeable {
         this.store = store;
         this.asyncCloseDelayMs = Math.max(0L, asyncCloseDelayMs);
         this.ipcServer = new DaemonIpcServer(stateDir, jsonMapper, fs, executor, this::handleIpc);
-        try {
-            this.executor.execute(this::watchLoop);
-        } catch (RuntimeException | Error ex) {
-            DaemonStateStore.closeQuietly(this.ipcServer, ex);
-            throw ex;
+        if (startWatchLoop) {
+            try {
+                this.executor.execute(this::watchLoop);
+            } catch (RuntimeException | Error ex) {
+                DaemonStateStore.closeQuietly(this.ipcServer, ex);
+                throw ex;
+            }
+        } else {
+            this.watchLoopDone.countDown();
         }
     }
 
@@ -177,7 +201,7 @@ public final class ResidentDaemon implements Closeable {
     ) {
         return tryStart(
             stateDir, routeConfig, observer, ignored -> observer,
-            waker, legacyInboxMirror, environment, clock, fs, executor, jsonMapper
+            waker, legacyInboxMirror, environment, clock, fs, executor, jsonMapper, true
         );
     }
 
@@ -194,6 +218,26 @@ public final class ResidentDaemon implements Closeable {
         TaskExecutor executor,
         JsonMapper jsonMapper
     ) {
+        return tryStart(
+            stateDir, routeConfig, observer, routeObserverResolver,
+            waker, legacyInboxMirror, environment, clock, fs, executor, jsonMapper, true
+        );
+    }
+
+    static Optional<ResidentDaemon> tryStart(
+        Path stateDir,
+        WatchRouteConfig routeConfig,
+        OperationObserver observer,
+        Function<WatchRouteConfig.Route, OperationObserver> routeObserverResolver,
+        CompletionWaker waker,
+        CompletionInbox legacyInboxMirror,
+        Environment environment,
+        Clock clock,
+        SafeFilesystem fs,
+        TaskExecutor executor,
+        JsonMapper jsonMapper,
+        boolean startWatchLoop
+    ) {
         Optional<DaemonStateStore> opened = DaemonStateStore.tryOpen(stateDir, jsonMapper, clock, fs);
         if (opened.isEmpty()) {
             return Optional.empty();
@@ -202,7 +246,8 @@ public final class ResidentDaemon implements Closeable {
         try {
             return Optional.of(new ResidentDaemon(
                 stateDir, routeConfig, observer, routeObserverResolver, waker,
-                legacyInboxMirror, environment, clock, fs, executor, jsonMapper, store
+                legacyInboxMirror, environment, clock, fs, executor, jsonMapper, store,
+                DEFAULT_ASYNC_CLOSE_DELAY_MS, startWatchLoop
             ));
         } catch (RuntimeException | Error ex) {
             DaemonStateStore.closeQuietly(store, ex);
@@ -365,7 +410,7 @@ public final class ResidentDaemon implements Closeable {
         }
         OperationObserver routeObserver = resolveRouteObserver(route);
         String authHeader = BearerTokens.formatBearerHeader(token);
-        URI origin = URI.create(route.origin().trim());
+        URI origin = URI.create(route.origin());
         Instant now = clock.instant();
         Instant retryAfter = routeBatchRetryAfter.get(routeName);
         boolean useBatch = retryAfter == null || !now.isBefore(retryAfter);
@@ -609,7 +654,7 @@ public final class ResidentDaemon implements Closeable {
         }
     }
 
-    private void executeCodexWake(DaemonStateStore.NoticeEntry target) {
+    void executeCodexWake(DaemonStateStore.NoticeEntry target) {
         CompletionWaker.WakeResult res;
         try {
             res = waker.wake(HostKind.CODEX, target.sessionId(), target.receipt(), null);
@@ -799,7 +844,7 @@ public final class ResidentDaemon implements Closeable {
         boolean hasExplicitTokenSource = hasTokenFile || hasTokenEnv;
         if (hasTokenFile) {
             try {
-                Path p = fs.validateSafePath(route.tokenFile().trim());
+                Path p = fs.validateSafePath(route.tokenFile());
                 String raw = BearerTokens.stripTrailingLineEndings(fs.readBoundedUtf8File(p, SafeFilesystem.MAX_TOKEN_FILE_BYTES));
                 if (!raw.isBlank()) {
                     return validateRouteTokenOrWarn(route.name(), raw);
