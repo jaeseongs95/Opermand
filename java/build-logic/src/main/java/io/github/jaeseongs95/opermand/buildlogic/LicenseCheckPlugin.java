@@ -334,7 +334,7 @@ public final class LicenseCheckPlugin implements Plugin<Project> {
         if (pomFileOpt.isEmpty()) {
             return List.of();
         }
-        File pomFile = pomFileOpt.get();
+        File pomFile = pomFileOpt.orElseThrow();
         Document doc;
         try {
             doc = secureDocumentBuilder().parse(pomFile);
@@ -462,7 +462,7 @@ public final class LicenseCheckPlugin implements Plugin<Project> {
         if (parsed.isEmpty()) {
             return null;
         }
-        URI uri = parsed.get();
+        URI uri = parsed.orElseThrow();
         String scheme = uri.getScheme();
         String host = uri.getHost();
         String path = uri.getRawPath();

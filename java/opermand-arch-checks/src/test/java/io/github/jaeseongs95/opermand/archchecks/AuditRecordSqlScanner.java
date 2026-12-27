@@ -241,21 +241,15 @@ final class AuditRecordSqlScanner {
                     current.append(pendingChar);
                     pendingChar.setLength(0);
                 }
-                int litStart = current.length();
+                StringBuilder atom = new StringBuilder();
                 if (i + 2 < len && source.charAt(i + 1) == '"' && source.charAt(i + 2) == '"') {
-                    i = appendJavaTextBlock(source, i + 3, current);
+                    i = appendJavaTextBlock(source, i + 3, atom);
                 } else {
-                    i = appendJavaString(source, i + 1, current);
+                    i = appendJavaString(source, i + 1, atom);
                 }
-                String combined = current.toString();
-                ParsedJavaString post = consumePostfixChain(source, new ParsedJavaString(combined, i), vars, expressions);
-                if (post.nextPos > i) {
-                    current.setLength(0);
-                    current.append(post.value);
-                    i = post.nextPos;
-                } else if (litStart > 0 && current.length() > litStart) {
-                    // Nothing chained onto whole expression
-                }
+                ParsedJavaString post = consumePostfixChain(source, new ParsedJavaString(atom.toString(), i), vars, expressions);
+                current.append(post.value);
+                i = post.nextPos;
                 prevWasLiteral = true;
                 sawPlus = false;
                 pendingChar.setLength(0);
@@ -346,11 +340,33 @@ final class AuditRecordSqlScanner {
         current.append(value);
     }
 
+    private static final class JoinerState {
+        final String delimiter;
+        final String prefix;
+        final String suffix;
+        final List<String> parts = new ArrayList<>();
+
+        JoinerState(String delimiter, String prefix, String suffix) {
+            this.delimiter = delimiter;
+            this.prefix = prefix;
+            this.suffix = suffix;
+        }
+
+        String render() {
+            java.util.StringJoiner joiner = new java.util.StringJoiner(delimiter, prefix, suffix);
+            for (String p : parts) {
+                joiner.add(p);
+            }
+            return joiner.toString();
+        }
+    }
+
     private static Map<String, String> collectJavaStringBindings(String source) {
         Map<String, String> vars = new HashMap<>();
+        Map<String, JoinerState> joiners = new HashMap<>();
         List<String> scratch = new ArrayList<>();
         int len = source.length();
-        // Fixed-point pass (bounded) for String constants/locals and StringBuilder declarations
+        // Fixed-point pass (bounded) for String/var constants/locals, StringBuilder, and StringJoiner declarations
         for (int pass = 0; pass < 3; pass++) {
             boolean changed = false;
             for (int i = 0; i < len; ) {
@@ -364,8 +380,14 @@ final class AuditRecordSqlScanner {
                     continue;
                 }
                 if (Character.isJavaIdentifierStart(c) && JavaSourceText.isWordBoundaryBefore(source, i)) {
-                    if (source.startsWith("String", i) && (i + 6 >= len || !Character.isJavaIdentifierPart(source.charAt(i + 6)))) {
-                        int nameStart = JavaSourceText.skipJavaTrivia(source, i + 6);
+                    boolean isStringDecl = source.startsWith("String", i) && (i + 6 >= len || !Character.isJavaIdentifierPart(source.charAt(i + 6)));
+                    boolean isVarDecl = source.startsWith("var", i) && (i + 3 >= len || !Character.isJavaIdentifierPart(source.charAt(i + 3)));
+                    boolean isSbDecl = (source.startsWith("StringBuilder", i) && (i + 13 >= len || !Character.isJavaIdentifierPart(source.charAt(i + 13))))
+                        || (source.startsWith("StringBuffer", i) && (i + 12 >= len || !Character.isJavaIdentifierPart(source.charAt(i + 12))));
+                    boolean isSjDecl = source.startsWith("StringJoiner", i) && (i + 12 >= len || !Character.isJavaIdentifierPart(source.charAt(i + 12)));
+                    if (isStringDecl || isVarDecl) {
+                        int typeLen = isStringDecl ? 6 : 3;
+                        int nameStart = JavaSourceText.skipJavaTrivia(source, i + typeLen);
                         int nameEnd = nameStart;
                         while (nameEnd < len && Character.isJavaIdentifierPart(source.charAt(nameEnd))) {
                             nameEnd++;
@@ -373,22 +395,39 @@ final class AuditRecordSqlScanner {
                         if (nameEnd > nameStart) {
                             String name = source.substring(nameStart, nameEnd);
                             int eq = JavaSourceText.skipJavaTrivia(source, nameEnd);
-                            if (eq < len && source.charAt(eq) == '=') {
-                                if (eq + 1 >= len || source.charAt(eq + 1) != '=') {
-                                    ParsedJavaString val = parseJavaStringExpr(source, eq + 1, vars, scratch);
-                                    if (val != null && !val.value.isEmpty()) {
+                            if (eq < len && source.charAt(eq) == '=' && (eq + 1 >= len || source.charAt(eq + 1) != '=')) {
+                                int rhsStart = JavaSourceText.skipJavaTrivia(source, eq + 1);
+                                if (isVarDecl && pass == 0) {
+                                    JoinerInit sjInit = tryParseStringJoinerInit(source, rhsStart, vars, scratch);
+                                    if (sjInit != null) {
+                                        joiners.put(name, sjInit.state);
+                                        vars.put(name, sjInit.state.render());
+                                        changed = true;
+                                        i = sjInit.nextPos;
+                                        continue;
+                                    }
+                                    ParsedJavaString sbInit = tryParseStringBuilderExpr(source, rhsStart, vars, scratch);
+                                    if (sbInit != null) {
+                                        vars.put(name, sbInit.value);
+                                        changed = true;
+                                        i = sbInit.nextPos;
+                                        continue;
+                                    }
+                                }
+                                ParsedJavaString val = parseJavaStringExpr(source, rhsStart, vars, scratch);
+                                if (val != null && !val.value.isEmpty() && (!joiners.containsKey(name) || pass > 0)) {
+                                    if (!(isVarDecl && pass > 0 && vars.containsKey(name) && vars.get(name).startsWith(val.value) && vars.get(name).length() > val.value.length())) {
                                         String prev = vars.put(name, val.value);
                                         if (!val.value.equals(prev)) {
                                             changed = true;
                                         }
-                                        i = val.nextPos;
-                                        continue;
                                     }
+                                    i = val.nextPos;
+                                    continue;
                                 }
                             }
                         }
-                    } else if ((source.startsWith("StringBuilder", i) && (i + 13 >= len || !Character.isJavaIdentifierPart(source.charAt(i + 13))))
-                        || (source.startsWith("StringBuffer", i) && (i + 12 >= len || !Character.isJavaIdentifierPart(source.charAt(i + 12))))) {
+                    } else if (isSbDecl) {
                         int typeLen = source.startsWith("StringBuilder", i) ? 13 : 12;
                         int nameStart = JavaSourceText.skipJavaTrivia(source, i + typeLen);
                         int nameEnd = nameStart;
@@ -409,6 +448,27 @@ final class AuditRecordSqlScanner {
                                 }
                             }
                         }
+                    } else if (isSjDecl) {
+                        int nameStart = JavaSourceText.skipJavaTrivia(source, i + 12);
+                        int nameEnd = nameStart;
+                        while (nameEnd < len && Character.isJavaIdentifierPart(source.charAt(nameEnd))) {
+                            nameEnd++;
+                        }
+                        if (nameEnd > nameStart) {
+                            String name = source.substring(nameStart, nameEnd);
+                            int eq = JavaSourceText.skipJavaTrivia(source, nameEnd);
+                            if (eq < len && source.charAt(eq) == '=') {
+                                int newPos = JavaSourceText.skipJavaTrivia(source, eq + 1);
+                                JoinerInit init = tryParseStringJoinerInit(source, newPos, vars, scratch);
+                                if (init != null && pass == 0) {
+                                    joiners.put(name, init.state);
+                                    vars.put(name, init.state.render());
+                                    changed = true;
+                                    i = init.nextPos;
+                                    continue;
+                                }
+                            }
+                        }
                     } else if (pass == 0) {
                         int idEnd = i + 1;
                         while (idEnd < len && Character.isJavaIdentifierPart(source.charAt(idEnd))) {
@@ -416,23 +476,68 @@ final class AuditRecordSqlScanner {
                         }
                         String name = source.substring(i, idEnd);
                         if (vars.containsKey(name)) {
-                            int dot = JavaSourceText.skipJavaTrivia(source, idEnd);
-                            if (dot < len && source.charAt(dot) == '.') {
-                                int m = JavaSourceText.skipJavaTrivia(source, dot + 1);
-                                if (source.startsWith("append", m) && (m + 6 >= len || !Character.isJavaIdentifierPart(source.charAt(m + 6)))) {
-                                    int open = JavaSourceText.skipJavaTrivia(source, m + 6);
-                                    if (open < len && source.charAt(open) == '(') {
-                                        ParsedJavaString part = parseJavaStringExpr(source, open + 1, vars, scratch);
-                                        if (part != null) {
-                                            int close = JavaSourceText.skipJavaTrivia(source, part.nextPos);
+                            int nextTok = JavaSourceText.skipJavaTrivia(source, idEnd);
+                            if (nextTok + 1 < len && source.charAt(nextTok) == '+' && source.charAt(nextTok + 1) == '=') {
+                                ParsedJavaString part = parseJavaStringExpr(source, nextTok + 2, vars, scratch);
+                                if (part != null) {
+                                    vars.put(name, vars.get(name) + part.value);
+                                    changed = true;
+                                    i = part.nextPos;
+                                    continue;
+                                }
+                            } else if (nextTok < len && source.charAt(nextTok) == '.') {
+                                int cursor = nextTok;
+                                boolean updated = false;
+                                while (cursor < len && source.charAt(cursor) == '.') {
+                                    int m = JavaSourceText.skipJavaTrivia(source, cursor + 1);
+                                    if (source.startsWith("append", m) && (m + 6 >= len || !Character.isJavaIdentifierPart(source.charAt(m + 6)))) {
+                                        int open = JavaSourceText.skipJavaTrivia(source, m + 6);
+                                        if (open < len && source.charAt(open) == '(') {
+                                            ParsedJavaString part = parseJavaStringExpr(source, open + 1, vars, scratch);
+                                            if (part != null) {
+                                                int close = JavaSourceText.skipJavaTrivia(source, part.nextPos);
+                                                if (close < len && source.charAt(close) == ')') {
+                                                    vars.put(name, vars.get(name) + part.value);
+                                                    updated = true;
+                                                    cursor = JavaSourceText.skipJavaTrivia(source, close + 1);
+                                                    continue;
+                                                }
+                                            }
+                                        }
+                                    } else if (joiners.containsKey(name) && source.startsWith("add", m) && (m + 3 >= len || !Character.isJavaIdentifierPart(source.charAt(m + 3)))) {
+                                        int open = JavaSourceText.skipJavaTrivia(source, m + 3);
+                                        if (open < len && source.charAt(open) == '(') {
+                                            ParsedJavaString part = parseJavaStringExpr(source, open + 1, vars, scratch);
+                                            if (part != null) {
+                                                int close = JavaSourceText.skipJavaTrivia(source, part.nextPos);
+                                                if (close < len && source.charAt(close) == ')') {
+                                                    JoinerState st = joiners.get(name);
+                                                    st.parts.add(part.value);
+                                                    vars.put(name, st.render());
+                                                    updated = true;
+                                                    cursor = JavaSourceText.skipJavaTrivia(source, close + 1);
+                                                    continue;
+                                                }
+                                            }
+                                        }
+                                    } else if (source.startsWith("reverse", m) && (m + 7 >= len || !Character.isJavaIdentifierPart(source.charAt(m + 7)))) {
+                                        int open = JavaSourceText.skipJavaTrivia(source, m + 7);
+                                        if (open < len && source.charAt(open) == '(') {
+                                            int close = JavaSourceText.skipJavaTrivia(source, open + 1);
                                             if (close < len && source.charAt(close) == ')') {
-                                                vars.put(name, vars.get(name) + part.value);
-                                                changed = true;
-                                                i = close + 1;
+                                                vars.put(name, new StringBuilder(vars.get(name)).reverse().toString());
+                                                updated = true;
+                                                cursor = JavaSourceText.skipJavaTrivia(source, close + 1);
                                                 continue;
                                             }
                                         }
                                     }
+                                    break;
+                                }
+                                if (updated) {
+                                    changed = true;
+                                    i = cursor;
+                                    continue;
                                 }
                             }
                         }
@@ -449,6 +554,86 @@ final class AuditRecordSqlScanner {
         return vars;
     }
 
+    private record JoinerInit(JoinerState state, int nextPos) {
+    }
+
+    private static JoinerInit tryParseStringJoinerInit(
+        String source,
+        int start,
+        Map<String, String> vars,
+        List<String> extraBranches
+    ) {
+        int len = source.length();
+        if (!source.startsWith("new", start) || (start + 3 < len && Character.isJavaIdentifierPart(source.charAt(start + 3)))) {
+            return null;
+        }
+        int i = JavaSourceText.skipJavaTrivia(source, start + 3);
+        if (source.startsWith("java.util.", i)) {
+            i += "java.util.".length();
+        }
+        if (!source.startsWith("StringJoiner", i) || (i + 12 < len && Character.isJavaIdentifierPart(source.charAt(i + 12)))) {
+            return null;
+        }
+        i = JavaSourceText.skipJavaTrivia(source, i + 12);
+        if (i >= len || source.charAt(i) != '(') {
+            return null;
+        }
+        ParsedJavaString delim = parseJavaStringExpr(source, i + 1, vars, extraBranches);
+        if (delim == null) {
+            return null;
+        }
+        String prefix = "";
+        String suffix = "";
+        int cursor = JavaSourceText.skipJavaTrivia(source, delim.nextPos);
+        if (cursor < len && source.charAt(cursor) == ',') {
+            ParsedJavaString pfx = parseJavaStringExpr(source, cursor + 1, vars, extraBranches);
+            if (pfx == null) {
+                return null;
+            }
+            prefix = pfx.value;
+            cursor = JavaSourceText.skipJavaTrivia(source, pfx.nextPos);
+            if (cursor >= len || source.charAt(cursor) != ',') {
+                return null;
+            }
+            ParsedJavaString sfx = parseJavaStringExpr(source, cursor + 1, vars, extraBranches);
+            if (sfx == null) {
+                return null;
+            }
+            suffix = sfx.value;
+            cursor = JavaSourceText.skipJavaTrivia(source, sfx.nextPos);
+        }
+        if (cursor >= len || source.charAt(cursor) != ')') {
+            return null;
+        }
+        cursor++;
+        JoinerState state = new JoinerState(delim.value, prefix, suffix);
+        while (cursor < len) {
+            int dot = JavaSourceText.skipJavaTrivia(source, cursor);
+            if (dot >= len || source.charAt(dot) != '.') {
+                break;
+            }
+            int m = JavaSourceText.skipJavaTrivia(source, dot + 1);
+            if (!source.startsWith("add", m) || (m + 3 < len && Character.isJavaIdentifierPart(source.charAt(m + 3)))) {
+                break;
+            }
+            int open = JavaSourceText.skipJavaTrivia(source, m + 3);
+            if (open >= len || source.charAt(open) != '(') {
+                break;
+            }
+            ParsedJavaString part = parseJavaStringExpr(source, open + 1, vars, extraBranches);
+            if (part == null) {
+                break;
+            }
+            int close = JavaSourceText.skipJavaTrivia(source, part.nextPos);
+            if (close >= len || source.charAt(close) != ')') {
+                break;
+            }
+            state.parts.add(part.value);
+            cursor = close + 1;
+        }
+        return new JoinerInit(state, cursor);
+    }
+
     private record ParsedJavaString(String value, int nextPos) {
     }
 
@@ -458,6 +643,7 @@ final class AuditRecordSqlScanner {
         StringBuilder out = new StringBuilder();
         boolean sawValue = false;
         while (i < len) {
+            StringBuilder atom = new StringBuilder();
             char c = source.charAt(i);
             if (c == '(') {
                 ParsedJavaString inner = parseJavaStringExpr(source, i + 1, vars, extraBranches);
@@ -468,7 +654,7 @@ final class AuditRecordSqlScanner {
                 if (close >= len || source.charAt(close) != ')') {
                     return null;
                 }
-                out.append(inner.value);
+                atom.append(inner.value);
                 sawValue = true;
                 i = close + 1;
             } else if (c == 'S' && source.startsWith("String", i) && JavaSourceText.isWordBoundaryBefore(source, i)) {
@@ -476,7 +662,7 @@ final class AuditRecordSqlScanner {
                 if (call == null) {
                     break;
                 }
-                out.append(call.value);
+                atom.append(call.value);
                 sawValue = true;
                 i = call.nextPos;
             } else if (c == 'j' && source.startsWith("java.lang.String", i) && JavaSourceText.isWordBoundaryBefore(source, i)) {
@@ -484,7 +670,7 @@ final class AuditRecordSqlScanner {
                 if (call == null) {
                     break;
                 }
-                out.append(call.value);
+                atom.append(call.value);
                 sawValue = true;
                 i = call.nextPos;
             } else if ((c == 'M' && source.startsWith("MessageFormat", i) && JavaSourceText.isWordBoundaryBefore(source, i))
@@ -494,7 +680,7 @@ final class AuditRecordSqlScanner {
                 if (mf == null) {
                     break;
                 }
-                out.append(mf.value);
+                atom.append(mf.value);
                 sawValue = true;
                 i = mf.nextPos;
             } else if (c == 'n' && source.startsWith("new", i) && JavaSourceText.isWordBoundaryBefore(source, i)) {
@@ -502,20 +688,18 @@ final class AuditRecordSqlScanner {
                 if (ctor == null) {
                     break;
                 }
-                out.append(ctor.value);
+                atom.append(ctor.value);
                 sawValue = true;
                 i = ctor.nextPos;
             } else if (c == '"') {
                 if (i + 2 < len && source.charAt(i + 1) == '"' && source.charAt(i + 2) == '"') {
-                    i = appendJavaTextBlock(source, i + 3, out);
+                    i = appendJavaTextBlock(source, i + 3, atom);
                 } else {
-                    i = appendJavaString(source, i + 1, out);
+                    i = appendJavaString(source, i + 1, atom);
                 }
                 sawValue = true;
             } else if (c == '\'') {
-                StringBuilder ch = new StringBuilder();
-                i = appendJavaCharLiteral(source, i + 1, ch);
-                out.append(ch);
+                i = appendJavaCharLiteral(source, i + 1, atom);
                 sawValue = true;
             } else if (Character.isJavaIdentifierStart(c) && JavaSourceText.isWordBoundaryBefore(source, i)) {
                 int idEnd = i + 1;
@@ -527,18 +711,15 @@ final class AuditRecordSqlScanner {
                 if (bound == null) {
                     break;
                 }
-                out.append(bound);
+                atom.append(bound);
                 sawValue = true;
                 i = idEnd;
             } else {
                 break;
             }
-            ParsedJavaString post = consumePostfixChain(source, new ParsedJavaString(out.toString(), i), vars, extraBranches);
-            if (post.nextPos > i) {
-                out.setLength(0);
-                out.append(post.value);
-                i = post.nextPos;
-            }
+            ParsedJavaString post = consumePostfixChain(source, new ParsedJavaString(atom.toString(), i), vars, extraBranches);
+            out.append(post.value);
+            i = post.nextPos;
             int probe = JavaSourceText.skipJavaTrivia(source, i);
             if (probe < len && source.charAt(probe) == '+') {
                 i = JavaSourceText.skipJavaTrivia(source, probe + 1);
@@ -624,6 +805,25 @@ final class AuditRecordSqlScanner {
                 int close = JavaSourceText.findMatchingCloseParen(source, open + 1);
                 if (close > open) {
                     return new ParsedJavaString(upper ? base.toUpperCase(Locale.ROOT) : base.toLowerCase(Locale.ROOT), close);
+                }
+            }
+        } else if (source.startsWith("reverse", m) && (m + 7 >= len || !Character.isJavaIdentifierPart(source.charAt(m + 7)))) {
+            int open = JavaSourceText.skipJavaTrivia(source, m + 7);
+            if (open < len && source.charAt(open) == '(') {
+                int close = JavaSourceText.skipJavaTrivia(source, open + 1);
+                if (close < len && source.charAt(close) == ')') {
+                    return new ParsedJavaString(new StringBuilder(base).reverse().toString(), close + 1);
+                }
+            }
+        } else if (source.startsWith("substring", m) && (m + 9 >= len || !Character.isJavaIdentifierPart(source.charAt(m + 9)))) {
+            int open = JavaSourceText.skipJavaTrivia(source, m + 9);
+            if (open < len && source.charAt(open) == '(') {
+                int close = JavaSourceText.findMatchingCloseParen(source, open + 1);
+                if (close > open) {
+                    String sliced = JavaSourceText.applyStaticSubstring(base, source.substring(open + 1, close - 1));
+                    if (sliced != null) {
+                        return new ParsedJavaString(sliced, close);
+                    }
                 }
             }
         } else if (source.startsWith("replace", m) && (m + 7 >= len || !Character.isJavaIdentifierPart(source.charAt(m + 7)))) {
@@ -1607,8 +1807,11 @@ final class AuditRecordSqlScanner {
             return;
         }
         String value = evaluateSqlStringExpr(tokens, selectStart + 1, intoPos, stringVars, 0);
+        String targetVar = tokens.get(targetPos).text.toLowerCase(Locale.ROOT);
         if (value != null) {
-            stringVars.put(tokens.get(targetPos).text.toLowerCase(Locale.ROOT), value);
+            stringVars.put(targetVar, value);
+        } else {
+            stringVars.remove(targetVar);
         }
     }
 
@@ -1711,6 +1914,8 @@ final class AuditRecordSqlScanner {
             stringVars.put(varName, value);
             return stmtEnd;
         }
+        // Invalidate any prior safe binding when a reassignment cannot be statically resolved (fail closed).
+        stringVars.remove(varName);
         // Do not skip the RHS when it is not a simple string expression, so CTEs or nested DML are still scanned.
         return -1;
     }
@@ -1744,7 +1949,18 @@ final class AuditRecordSqlScanner {
         if (!plpgsql && (tokens.get(pos).isWord("function") || tokens.get(pos).isWord("procedure"))) {
             return false;
         }
-        String evaluated = evaluateSqlStringExpr(tokens, pos, stmtEnd, stringVars, 0);
+        int exprEnd = stmtEnd;
+        if (plpgsql) {
+            int intoIdx = findTopLevelWord(tokens, pos, stmtEnd, "into");
+            int usingIdx = findTopLevelWord(tokens, pos, stmtEnd, "using");
+            if (intoIdx >= 0) {
+                exprEnd = Math.min(exprEnd, intoIdx);
+            }
+            if (usingIdx >= 0) {
+                exprEnd = Math.min(exprEnd, usingIdx);
+            }
+        }
+        String evaluated = evaluateSqlStringExpr(tokens, pos, exprEnd, stringVars, 0);
         if (evaluated != null && !evaluated.isEmpty()) {
             pushWork(worklist, seen, evaluated, false);
             return false;
@@ -1777,38 +1993,55 @@ final class AuditRecordSqlScanner {
         }
         StringBuilder assembled = new StringBuilder();
         int cursor = start;
+        boolean expectOperand = true;
         boolean sawValue = false;
         while (cursor < end) {
             Token tok = tokens.get(cursor);
+            if (!expectOperand) {
+                if (tok.kind == TokenKind.OTHER && "|".equals(tok.text)
+                    && cursor + 1 < end && tokens.get(cursor + 1).kind == TokenKind.OTHER && "|".equals(tokens.get(cursor + 1).text)) {
+                    cursor += 2;
+                    expectOperand = true;
+                    continue;
+                }
+                return null;
+            }
             if (tok.kind == TokenKind.LPAREN) {
                 int close = findMatchingCloseParen(tokens, cursor + 1);
-                int innerEnd = close < 0 ? end : Math.min(close - 1, end);
-                String inner = evaluateSqlStringExpr(tokens, cursor + 1, innerEnd, stringVars, depth + 1);
-                if (inner != null) {
-                    assembled.append(inner);
-                    sawValue = true;
+                if (close < 0 || close > end) {
+                    return null;
                 }
-                cursor = close < 0 ? end : Math.min(close, end);
-                cursor = skipTypeCast(tokens, cursor, end);
+                String inner = evaluateSqlStringExpr(tokens, cursor + 1, close - 1, stringVars, depth + 1);
+                if (inner == null) {
+                    return null;
+                }
+                assembled.append(inner);
+                sawValue = true;
+                expectOperand = false;
+                cursor = skipTypeCast(tokens, close, end);
                 continue;
             }
             if (tok.kind == TokenKind.STRING) {
                 assembled.append(tok.text);
                 sawValue = true;
+                expectOperand = false;
                 cursor = skipTypeCast(tokens, cursor + 1, end);
                 continue;
             }
             if (tok.isIdent() && cursor + 1 < end && tokens.get(cursor + 1).kind == TokenKind.LPAREN) {
                 int close = findMatchingCloseParen(tokens, cursor + 2);
-                int callEnd = close < 0 ? end : Math.min(close - 1, end);
-                String fnValue = evaluateSqlStringFunction(tok.text, tokens, cursor + 2, callEnd, stringVars, depth + 1);
-                if (fnValue != null) {
-                    assembled.append(fnValue);
-                    sawValue = true;
-                    cursor = close < 0 ? end : Math.min(close, end);
-                    cursor = skipTypeCast(tokens, cursor, end);
-                    continue;
+                if (close < 0 || close > end) {
+                    return null;
                 }
+                String fnValue = evaluateSqlStringFunction(tok.text, tokens, cursor + 2, close - 1, stringVars, depth + 1);
+                if (fnValue == null) {
+                    return null;
+                }
+                assembled.append(fnValue);
+                sawValue = true;
+                expectOperand = false;
+                cursor = skipTypeCast(tokens, close, end);
+                continue;
             }
             if (tok.isIdent()
                 && "pg_catalog".equalsIgnoreCase(tok.text)
@@ -1817,31 +2050,29 @@ final class AuditRecordSqlScanner {
                 && tokens.get(cursor + 2).isIdent()
                 && tokens.get(cursor + 3).kind == TokenKind.LPAREN) {
                 int close = findMatchingCloseParen(tokens, cursor + 4);
-                int callEnd = close < 0 ? end : Math.min(close - 1, end);
-                String fnValue = evaluateSqlStringFunction(tokens.get(cursor + 2).text, tokens, cursor + 4, callEnd, stringVars, depth + 1);
-                if (fnValue != null) {
-                    assembled.append(fnValue);
-                    sawValue = true;
-                    cursor = close < 0 ? end : Math.min(close, end);
-                    cursor = skipTypeCast(tokens, cursor, end);
-                    continue;
+                if (close < 0 || close > end) {
+                    return null;
                 }
+                String fnValue = evaluateSqlStringFunction(tokens.get(cursor + 2).text, tokens, cursor + 4, close - 1, stringVars, depth + 1);
+                if (fnValue == null) {
+                    return null;
+                }
+                assembled.append(fnValue);
+                sawValue = true;
+                expectOperand = false;
+                cursor = skipTypeCast(tokens, close, end);
+                continue;
             }
             if (tok.isIdent() && stringVars.containsKey(tok.text.toLowerCase(Locale.ROOT))) {
                 assembled.append(stringVars.get(tok.text.toLowerCase(Locale.ROOT)));
                 sawValue = true;
+                expectOperand = false;
                 cursor = skipTypeCast(tokens, cursor + 1, end);
                 continue;
             }
-            if (sawValue
-                && tok.kind == TokenKind.OTHER && "|".equals(tok.text)
-                && cursor + 1 < end && tokens.get(cursor + 1).kind == TokenKind.OTHER && "|".equals(tokens.get(cursor + 1).text)) {
-                cursor += 2;
-                continue;
-            }
-            break;
+            return null;
         }
-        return sawValue ? assembled.toString() : null;
+        return (sawValue && !expectOperand) ? assembled.toString() : null;
     }
 
     private static int skipTypeCast(List<Token> tokens, int pos, int end) {
@@ -2119,9 +2350,10 @@ final class AuditRecordSqlScanner {
     private static String evaluateConcat(List<String> args) {
         StringBuilder out = new StringBuilder();
         for (String arg : args) {
-            if (arg != null) {
-                out.append(arg);
+            if (arg == null) {
+                return null;
             }
+            out.append(arg);
         }
         return out.toString();
     }
@@ -2129,19 +2361,20 @@ final class AuditRecordSqlScanner {
     private static String evaluateConcatWs(List<String> args) {
         String sep = args.getFirst();
         if (sep == null) {
-            return "";
+            return null;
         }
         StringBuilder out = new StringBuilder();
         boolean first = true;
         for (int i = 1; i < args.size(); i++) {
             String arg = args.get(i);
-            if (arg != null) {
-                if (!first) {
-                    out.append(sep);
-                }
-                out.append(arg);
-                first = false;
+            if (arg == null) {
+                return null;
             }
+            if (!first) {
+                out.append(sep);
+            }
+            out.append(arg);
+            first = false;
         }
         return out.toString();
     }
@@ -2183,7 +2416,7 @@ final class AuditRecordSqlScanner {
             int explicitIndex = -1;
             int afterPos = parseFormatPosition(template, p);
             if (afterPos > p) {
-                explicitIndex = parseBoundedPosition(template, p, afterPos - 1);
+                explicitIndex = JavaSourceText.parseBoundedPosition(template.substring(p, afterPos - 1));
                 if (explicitIndex < 0) {
                     out.append(c);
                     i++;
@@ -2212,12 +2445,13 @@ final class AuditRecordSqlScanner {
                 if (type == 'I' || type == 's' || type == 'L') {
                     int targetIdx = explicitIndex > 0 ? explicitIndex : sequentialArg++;
                     String replacement = targetIdx >= 1 && targetIdx < args.size() ? args.get(targetIdx) : null;
-                    if (replacement != null) {
-                        if (type == 'L') {
-                            out.append('\'').append(replacement.replace("'", "''")).append('\'');
-                        } else {
-                            out.append(replacement);
-                        }
+                    if (replacement == null) {
+                        return null;
+                    }
+                    if (type == 'L') {
+                        out.append('\'').append(replacement.replace("'", "''")).append('\'');
+                    } else {
+                        out.append(replacement);
                     }
                     i = p + 1;
                     continue;
@@ -2227,17 +2461,6 @@ final class AuditRecordSqlScanner {
             i++;
         }
         return out.toString();
-    }
-
-    private static int parseBoundedPosition(String template, int start, int end) {
-        if (end <= start || end - start > 9) {
-            return -1;
-        }
-        try {
-            return Integer.parseInt(template.substring(start, end));
-        } catch (NumberFormatException ignored) {
-            return -1;
-        }
     }
 
     private static int parseFormatPosition(String template, int start) {

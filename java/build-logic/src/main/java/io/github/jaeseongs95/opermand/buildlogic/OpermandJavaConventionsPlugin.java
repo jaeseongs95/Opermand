@@ -59,7 +59,7 @@ public final class OpermandJavaConventionsPlugin implements Plugin<Project> {
 
         project.setGroup("io.github.jaeseongs95.opermand");
 
-        OpermandBomVersions.Versions versions = OpermandBomVersions.load(project);
+        OpermandBomVersions versions = OpermandBomVersions.load(project);
         project.getExtensions().getExtraProperties().set("springBootVersion", versions.springBootVersion());
         project.getExtensions().getExtraProperties().set("springAiVersion", versions.springAiVersion());
 

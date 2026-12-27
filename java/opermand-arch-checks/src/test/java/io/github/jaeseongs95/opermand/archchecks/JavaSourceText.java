@@ -326,36 +326,54 @@ final class JavaSourceText {
         i = skipJavaTrivia(source, i + 1);
         java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
         while (i < len && source.charAt(i) != '}') {
-            int numStart = i;
-            if (source.charAt(i) == '-') {
-                i++;
+            i = skipOptionalByteCast(source, i);
+            if (i >= len) {
+                return -1;
             }
-            if (i + 1 < len && source.charAt(i) == '0' && (source.charAt(i + 1) == 'x' || source.charAt(i + 1) == 'X')) {
-                i += 2;
-                int hexStart = i;
-                while (i < len && asciiHexDigit(source.charAt(i)) >= 0) {
-                    i++;
-                }
-                if (i == hexStart) {
+            if (source.charAt(i) == '\'') {
+                StringBuilder chOut = new StringBuilder(1);
+                int nextPos = readJavaStringOrCharLiteral(source, i, chOut);
+                if (nextPos <= i || chOut.length() != 1) {
                     return -1;
                 }
-                int val = parseHex(source, hexStart, i - hexStart);
-                if (val < 0 || val > 255) {
-                    return -1;
-                }
-                bytes.write(val);
+                bytes.write(chOut.charAt(0) & 0xFF);
+                i = nextPos;
             } else {
-                int decStart = i;
-                while (i < len && Character.isDigit(source.charAt(i))) {
+                int numStart = i;
+                if (source.charAt(i) == '-') {
                     i++;
                 }
-                if (i == decStart) {
-                    return -1;
-                }
-                try {
-                    bytes.write(Integer.parseInt(source.substring(numStart, i)) & 0xFF);
-                } catch (NumberFormatException ignored) {
-                    return -1;
+                if (i + 1 < len && source.charAt(i) == '0' && (source.charAt(i + 1) == 'x' || source.charAt(i + 1) == 'X')) {
+                    i += 2;
+                    int hexStart = i;
+                    while (i < len && asciiHexDigit(source.charAt(i)) >= 0) {
+                        i++;
+                    }
+                    if (i == hexStart) {
+                        return -1;
+                    }
+                    int val = parseHex(source, hexStart, i - hexStart);
+                    if (val < 0 || val > 255) {
+                        return -1;
+                    }
+                    bytes.write(val);
+                } else {
+                    int decStart = i;
+                    while (i < len && Character.isDigit(source.charAt(i))) {
+                        i++;
+                    }
+                    if (i == decStart) {
+                        return -1;
+                    }
+                    try {
+                        String rawNum = source.substring(numStart, i);
+                        int parsed = (rawNum.length() > 1 && rawNum.charAt(0) == '0')
+                            ? Integer.parseInt(rawNum, 8)
+                            : Integer.parseInt(rawNum);
+                        bytes.write(parsed & 0xFF);
+                    } catch (NumberFormatException ignored) {
+                        return -1;
+                    }
                 }
             }
             i = skipJavaTrivia(source, i);
@@ -486,6 +504,159 @@ final class JavaSourceText {
             return -1;
         }
         return skipJavaTrivia(source, i);
+    }
+
+    private static int skipOptionalByteCast(String source, int start) {
+        int len = source.length();
+        int p = skipJavaTrivia(source, start);
+        if (p >= len || source.charAt(p) != '(') {
+            return p;
+        }
+        int inner = skipJavaTrivia(source, p + 1);
+        if (!source.startsWith("byte", inner) || (inner + 4 < len && Character.isJavaIdentifierPart(source.charAt(inner + 4)))) {
+            return p;
+        }
+        int close = skipJavaTrivia(source, inner + 4);
+        if (close < len && source.charAt(close) == ')') {
+            return skipJavaTrivia(source, close + 1);
+        }
+        return p;
+    }
+
+    /**
+     * Reads a Java string literal, text block, or character literal starting at {@code start}, decoding JLS escapes
+     * including octal escapes ({@code \0..\377}), text-block line continuations ({@code \<newline>}), and {@code \s}.
+     */
+    static int readJavaStringOrCharLiteral(String source, int start, StringBuilder out) {
+        int len = source.length();
+        if (start >= len) {
+            return -1;
+        }
+        char quote = source.charAt(start);
+        if (quote != '"' && quote != '\'') {
+            return -1;
+        }
+        if (quote == '"' && start + 2 < len && source.charAt(start + 1) == '"' && source.charAt(start + 2) == '"') {
+            int i = start + 3;
+            while (i < len && (source.charAt(i) == ' ' || source.charAt(i) == '\t' || source.charAt(i) == '\f')) {
+                i++;
+            }
+            if (i < len && source.charAt(i) == '\r') {
+                i++;
+            }
+            if (i < len && source.charAt(i) == '\n') {
+                i++;
+            }
+            while (i < len) {
+                char c = source.charAt(i);
+                if (c == '\\' && i + 1 < len) {
+                    char next = source.charAt(i + 1);
+                    if (next == '\n') {
+                        i += 2;
+                        continue;
+                    }
+                    if (next == '\r') {
+                        i += (i + 2 < len && source.charAt(i + 2) == '\n') ? 3 : 2;
+                        continue;
+                    }
+                    i = appendDecodedJavaEscape(source, i + 1, out);
+                } else if (c == '"' && i + 2 < len && source.charAt(i + 1) == '"' && source.charAt(i + 2) == '"') {
+                    return i + 3;
+                } else {
+                    out.append(c);
+                    i++;
+                }
+            }
+            return -1;
+        }
+        int i = start + 1;
+        while (i < len) {
+            char c = source.charAt(i);
+            if (c == '\\' && i + 1 < len) {
+                i = appendDecodedJavaEscape(source, i + 1, out);
+            } else if (c == quote) {
+                return i + 1;
+            } else {
+                out.append(c);
+                i++;
+            }
+        }
+        return -1;
+    }
+
+    static int appendDecodedJavaEscape(String source, int escPos, StringBuilder out) {
+        char esc = source.charAt(escPos);
+        switch (esc) {
+            case 'n' -> {
+                out.append('\n');
+                return escPos + 1;
+            }
+            case 'r' -> {
+                out.append('\r');
+                return escPos + 1;
+            }
+            case 't' -> {
+                out.append('\t');
+                return escPos + 1;
+            }
+            case 'b' -> {
+                out.append('\b');
+                return escPos + 1;
+            }
+            case 'f' -> {
+                out.append('\f');
+                return escPos + 1;
+            }
+            case 's' -> {
+                out.append(' ');
+                return escPos + 1;
+            }
+            case '\\', '"', '\'' -> {
+                out.append(esc);
+                return escPos + 1;
+            }
+            default -> {
+                if (esc >= '0' && esc <= '7') {
+                    int val = esc - '0';
+                    int p = escPos + 1;
+                    int maxDigits = esc <= '3' ? 3 : 2;
+                    int count = 1;
+                    while (count < maxDigits && p < source.length()) {
+                        char d = source.charAt(p);
+                        if (d < '0' || d > '7') {
+                            break;
+                        }
+                        val = (val << 3) | (d - '0');
+                        p++;
+                        count++;
+                    }
+                    out.append((char) val);
+                    return p;
+                }
+                out.append(esc);
+                return escPos + 1;
+            }
+        }
+    }
+
+    /** Evaluates static {@code .substring(begin)} or {@code .substring(begin, end)} on {@code base}. */
+    static String applyStaticSubstring(String base, String argsBody) {
+        String trimmed = argsBody.trim();
+        if (trimmed.isEmpty()) {
+            return null;
+        }
+        int comma = trimmed.indexOf(',');
+        try {
+            if (comma < 0) {
+                int begin = Integer.parseInt(trimmed);
+                return begin >= 0 && begin <= base.length() ? base.substring(begin) : null;
+            }
+            int begin = Integer.parseInt(trimmed.substring(0, comma).trim());
+            int end = Integer.parseInt(trimmed.substring(comma + 1).trim());
+            return begin >= 0 && end >= begin && end <= base.length() ? base.substring(begin, end) : null;
+        } catch (NumberFormatException ignored) {
+            return null;
+        }
     }
 
     /** Returns true if {@code source[start..end)} is a plain decimal integer literal (e.g. {@code StringBuilder(64)}). */

@@ -1179,9 +1179,16 @@ final class PortalRules {
         visited.add(candidate.getName());
         while (!queue.isEmpty()) {
             JavaClass current = queue.poll();
-            if (isServletWebConfigType(current)) {
+            if (isServletWebConfigType(current)
+                || hasAnnotationOrMeta(current, "org.springframework.web.servlet.config.annotation.EnableWebMvc")) {
                 return true;
             }
+            current.getSuperclass().ifPresent(rawSuper -> {
+                JavaClass superClass = rawSuper.toErasure();
+                if (isTraversableConfigClass(superClass, projectPackages) && visited.add(superClass.getName())) {
+                    queue.add(superClass);
+                }
+            });
             List<JavaClass> explicitImports = collectImportedClasses(current, true);
             List<JavaClass> metaImports = collectImportedClasses(current, false);
             boolean hasAutoConfig = hasAnnotationOrMeta(current, IMPORT_AUTO_CONFIG_ANNOTATION)
@@ -1225,6 +1232,22 @@ final class PortalRules {
             }
         }
         return false;
+    }
+
+    static List<ArchRule> dynamicExec() {
+        return List.of(
+            ArchRuleDefinition.noClasses()
+                .should().dependOnClassesThat().resideInAnyPackage(
+                    "javax.script..",
+                    "org.springframework.expression.spel..",
+                    "groovy.lang..",
+                    "ognl..",
+                    "org.apache.commons.jexl3..",
+                    "org.mvel2.."
+                )
+                .allowEmptyShould(true)
+                .as(RuleIds.DYNAMIC_EXEC + ": no class depends on dynamic script or expression evaluation APIs")
+        );
     }
 
     private static boolean isServletWebConfigType(JavaClass type) {

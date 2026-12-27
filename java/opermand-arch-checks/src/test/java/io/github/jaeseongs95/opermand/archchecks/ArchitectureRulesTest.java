@@ -303,12 +303,8 @@ class ArchitectureRulesTest {
     void a_dynamicExec_noDynamicCodeEvaluation() {
         assertThat(sourceViolations(RuleIds.DYNAMIC_EXEC)).isEmpty();
         assertThat(buildFileViolations(RuleIds.DYNAMIC_EXEC)).isEmpty();
-        ArchRule noScriptBytecode = com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses()
-            .should().dependOnClassesThat().resideInAPackage("javax.script..")
-            .allowEmptyShould(true)
-            .as(RuleIds.DYNAMIC_EXEC + ": no class depends on javax.script");
-        check(List.of(noScriptBytecode));
-        checkNonMain(List.of(noScriptBytecode));
+        check(PortalRules.dynamicExec());
+        checkNonMain(PortalRules.dynamicExec());
     }
 
     @VeridgerCase("SSH_PORTAL-TC-INT-0325")

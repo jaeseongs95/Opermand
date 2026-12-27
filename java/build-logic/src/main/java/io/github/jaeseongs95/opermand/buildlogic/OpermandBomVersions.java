@@ -10,15 +10,9 @@ import org.gradle.api.file.RegularFile;
 /**
  * Reads centralized BOM versions from {@code gradle/bom-versions.properties} at the root project.
  */
-final class OpermandBomVersions {
+record OpermandBomVersions(String springBootVersion, String springAiVersion) {
 
-    record Versions(String springBootVersion, String springAiVersion) {
-    }
-
-    private OpermandBomVersions() {
-    }
-
-    static Versions load(Project project) {
+    static OpermandBomVersions load(Project project) {
         RegularFile propsFile = project.getRootProject()
             .getLayout()
             .getProjectDirectory()
@@ -32,7 +26,7 @@ final class OpermandBomVersions {
         }
         String springBoot = requireProperty(properties, "springBootVersion");
         String springAi = requireProperty(properties, "springAiVersion");
-        return new Versions(springBoot, springAi);
+        return new OpermandBomVersions(springBoot, springAi);
     }
 
     private static String requireProperty(Properties properties, String key) {

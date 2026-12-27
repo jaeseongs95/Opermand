@@ -84,7 +84,12 @@ tasks.named<Test>("test") {
     }).withPathSensitivity(PathSensitivity.RELATIVE)
     systemProperty("portal.arch.root", rootDir.absolutePath)
     systemProperty("portal.arch.modules", productModules.joinToString(","))
-    systemProperty("portal.arch.classes", productModules.joinToString(",") { rootDir.resolve("$it/build/classes/java/main").absolutePath })
+    systemProperty(
+        "portal.arch.classes",
+        (productModules.map { rootDir.resolve("$it/build/classes/java/main").absolutePath }
+            + rootDir.resolve("build-logic/build/classes/java/main").absolutePath)
+            .joinToString(",")
+    )
     systemProperty(
         "portal.arch.nonMainClasses",
         productModules.flatMap { mod ->
