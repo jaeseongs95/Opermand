@@ -34,7 +34,7 @@ public final class CompletionWaker {
 
     private static final Logger LOG = LoggerFactory.getLogger(CompletionWaker.class);
     private static final Pattern UUID_PATTERN = io.github.jaeseongs95.opermand.client.ClientHttpSupport.UUID_PATTERN;
-    private static final SafeFilesystem SAFE_FS = new SafeFilesystem();
+    private static final SafeFilesystem SAFE_FS = SafeFilesystem.INSTANCE;
 
     private final Environment environment;
     private final CommandRunner commandRunner;

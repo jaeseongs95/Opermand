@@ -42,7 +42,7 @@ import io.github.jaeseongs95.opermand.client.fs.SafeFilesystem;
 public final class HookLauncher {
 
     private static final Logger LOG = LoggerFactory.getLogger(HookLauncher.class);
-    private static final SafeFilesystem SAFE_FS = new SafeFilesystem();
+    private static final SafeFilesystem SAFE_FS = SafeFilesystem.INSTANCE;
     private static final int MAX_PID_FILE_BYTES = 4_096;
     private static final PathLockTable IN_PROCESS_LOCKS = new PathLockTable();
 

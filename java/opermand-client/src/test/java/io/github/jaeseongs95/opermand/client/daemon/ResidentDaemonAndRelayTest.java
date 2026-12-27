@@ -1975,16 +1975,14 @@ class ResidentDaemonAndRelayTest {
             @Override public ObservedOperation observeById(URI o, String a, String id, long w) { throw new AssertionError(); }
             @Override public ObservedOperation observeByKey(URI o, String a, String k, long w) { throw new AssertionError(); }
         };
-        try (SimpleAsyncTaskExecutor delegateExec = new SimpleAsyncTaskExecutor("fail-2nd-")) {
-            AtomicInteger execCalls = new AtomicInteger();
-            org.springframework.core.task.TaskExecutor failOnWatchLoopExec = task -> {
-                if (execCalls.incrementAndGet() >= 2) {
-                    throw new java.util.concurrent.RejectedExecutionException("simulated watchLoop rejection");
-                }
-                delegateExec.execute(task);
+        try (SimpleAsyncTaskExecutor delegateExec = new SimpleAsyncTaskExecutor("fail-watch-")) {
+            delegateExec.setVirtualThreads(true);
+            org.springframework.core.task.TaskExecutor failWatchLoopExec = _ -> {
+                throw new java.util.concurrent.RejectedExecutionException("simulated watchLoop rejection");
             };
             assertThatThrownBy(() -> ResidentDaemon.tryStart(
-                initFailDir, cfg, noopObs, new CompletionWaker(env, JSON, noopRunner), null, env, clock, fs, failOnWatchLoopExec, JSON
+                initFailDir, cfg, noopObs, _ -> noopObs, new CompletionWaker(env, JSON, noopRunner),
+                null, env, clock, fs, delegateExec, failWatchLoopExec, JSON, true
             )).isInstanceOf(java.util.concurrent.RejectedExecutionException.class);
         }
 
@@ -2027,16 +2025,19 @@ class ResidentDaemonAndRelayTest {
 
         // 2. Transient RuntimeException in acceptLoop executor.execute(clientHandler) must close client socket, release permit idempotently, and keep acceptLoop alive.
         Path surviveDir = dir.resolve("survive-dispatch-reject");
-        try (java.util.concurrent.ExecutorService realPool = java.util.concurrent.Executors.newCachedThreadPool()) {
-            AtomicInteger callIndex = new AtomicInteger();
-            org.springframework.core.task.TaskExecutor rejectSecondTaskExec = task -> {
-                int n = callIndex.incrementAndGet();
-                if (n == 2) {
-                    throw new java.util.concurrent.RejectedExecutionException("simulated transient client handler rejection");
-                }
-                if (n == 3) {
-                    task.run();
-                    throw new IllegalStateException("simulated post-execution throw to verify idempotent permit release");
+        try (java.util.concurrent.ExecutorService realPool = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+            AtomicBoolean serverStarted = new AtomicBoolean(false);
+            AtomicInteger clientDispatchCount = new AtomicInteger();
+            org.springframework.core.task.TaskExecutor flakyClientDispatchExec = task -> {
+                if (serverStarted.get()) {
+                    int n = clientDispatchCount.incrementAndGet();
+                    if (n == 1) {
+                        throw new java.util.concurrent.RejectedExecutionException("simulated transient client handler rejection");
+                    }
+                    if (n == 2) {
+                        task.run();
+                        throw new IllegalStateException("simulated post-execution throw to verify idempotent permit release");
+                    }
                 }
                 realPool.execute(task);
             };
@@ -2044,21 +2045,22 @@ class ResidentDaemonAndRelayTest {
                 surviveDir,
                 JSON,
                 fs,
-                rejectSecondTaskExec,
+                flakyClientDispatchExec,
                 req -> Map.of("ok", true, "echo", req.path("command").asString(""))
             )) {
+                serverStarted.set(true);
                 assertThat(Files.isRegularFile(ipc.endpointFile())).isTrue();
                 DaemonIpcClient client = new DaemonIpcClient(surviveDir, JSON, fs);
-                // First client request triggers n==2 rejection -> returns empty without crashing acceptLoop or leaking permit.
+                // First client request triggers client dispatch #1 rejection -> returns empty without crashing acceptLoop or leaking permit.
                 assertThat(client.send("ping", Map.of())).isEmpty();
-                // Subsequent requests (including n==3 post-run throw) succeed cleanly without acceptLoop death or permit corruption.
+                // Subsequent requests (including dispatch #2 post-run throw) succeed cleanly without acceptLoop death or permit corruption.
                 for (int i = 0; i < 4; i++) {
                     Optional<JsonNode> reply = client.send("ping", Map.of());
                     assertThat(reply).isPresent();
                     assertThat(reply.orElseThrow().path("ok").asBoolean()).isTrue();
                     assertThat(reply.orElseThrow().path("echo").asString()).isEqualTo("ping");
                 }
-                assertThat(callIndex.get()).isGreaterThanOrEqualTo(6);
+                assertThat(clientDispatchCount.get()).isGreaterThanOrEqualTo(5);
             } finally {
                 realPool.shutdown();
                 assertThat(realPool.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
@@ -2068,7 +2070,7 @@ class ResidentDaemonAndRelayTest {
         // 3. Hostile directory occupying AF_UNIX d.sock path is never deleted and fails closed (no TCP loopback fallback).
         Path shortFallbackDir = Files.createTempDirectory("op-ipc-fb-");
         try {
-            try (java.util.concurrent.ExecutorService fbPool = java.util.concurrent.Executors.newCachedThreadPool()) {
+            try (java.util.concurrent.ExecutorService fbPool = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
                 try {
                     Path hostileSockDir = shortFallbackDir.resolve("d.sock");
                     Files.createDirectories(hostileSockDir);
@@ -2438,7 +2440,7 @@ class ResidentDaemonAndRelayTest {
         StandardEnvironment isolatedEnv = new StandardEnvironment();
         isolatedEnv.getPropertySources().remove(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME);
         isolatedEnv.getPropertySources().remove(StandardEnvironment.SYSTEM_PROPERTIES_PROPERTY_SOURCE_NAME);
-        try (java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newCachedThreadPool()) {
+        try (java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
             try (ResidentDaemon daemon = ResidentDaemon.tryStart(
                 stateDir, routeCfg, failIfCalled,
                 new CompletionWaker(isolatedEnv, JSON, new CommandRunner() {
@@ -2460,7 +2462,7 @@ class ResidentDaemonAndRelayTest {
         AtomicBoolean rejectWakes = new AtomicBoolean(false);
         AtomicInteger rejectedCount = new AtomicInteger(0);
         AtomicInteger executedCount = new AtomicInteger(0);
-        try (java.util.concurrent.ExecutorService backing = java.util.concurrent.Executors.newCachedThreadPool()) {
+        try (java.util.concurrent.ExecutorService backing = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
             org.springframework.core.task.TaskExecutor flakyExecutor = task -> {
                 if (rejectWakes.get()) {
                     rejectedCount.incrementAndGet();

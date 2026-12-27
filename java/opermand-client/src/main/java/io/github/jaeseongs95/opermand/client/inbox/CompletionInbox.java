@@ -59,7 +59,7 @@ public final class CompletionInbox {
     static final int MAX_READ_LINES = 4_096;
     static final Duration ACKED_RETENTION = Duration.ofDays(7);
 
-    private static final SafeFilesystem SHARED_FS = new SafeFilesystem();
+    private static final SafeFilesystem SHARED_FS = SafeFilesystem.INSTANCE;
     private static final PathLockTable JVM_LOCKS = new PathLockTable();
 
     private final Path inboxFile;

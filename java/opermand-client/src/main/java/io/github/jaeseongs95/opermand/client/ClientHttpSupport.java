@@ -60,6 +60,28 @@ public final class ClientHttpSupport {
             .build();
     }
 
+    /** Returns {@code true} if {@code value} has leading/trailing whitespace or control/format/separator characters. */
+    public static boolean hasControlOrOuterWhitespace(String value) {
+        if (value == null || value.isEmpty()) {
+            return false;
+        }
+        int first = value.codePointAt(0);
+        int last = Character.codePointBefore(value, value.length());
+        if (isSpaceLikeCodePoint(first) || isSpaceLikeCodePoint(last)) {
+            return true;
+        }
+        return value.codePoints().anyMatch(cp -> {
+            if (cp == 0) {
+                return true;
+            }
+            int type = Character.getType(cp);
+            return Character.isISOControl(cp)
+                || type == Character.FORMAT
+                || type == Character.LINE_SEPARATOR
+                || type == Character.PARAGRAPH_SEPARATOR;
+        });
+    }
+
     /** Rejects leading/trailing whitespace (including NBSP/BOM) and control, format, or line/paragraph separator code points. */
     public static void rejectControlOrOuterWhitespace(String value, String label) {
         if (value.isEmpty()) {
@@ -129,6 +151,10 @@ public final class ClientHttpSupport {
         String rawPath = origin.getRawPath();
         if (rawPath != null && !rawPath.isEmpty() && !"/".equals(rawPath)) {
             throw new IllegalArgumentException("Origin must not contain a path");
+        }
+        String rawAuthority = origin.getRawAuthority();
+        if (rawAuthority != null && rawAuthority.endsWith(":")) {
+            throw new IllegalArgumentException("Origin port must not be empty");
         }
         int port = origin.getPort();
         if (port != -1 && (port < 1 || port > 65535)) {

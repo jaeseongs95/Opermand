@@ -150,7 +150,7 @@ public final class CloudflareAccessHeaderProvider implements Function<URI, Map<S
         cache.put(key, token);
     }
 
-    private static final SafeFilesystem SAFE_FS = new SafeFilesystem();
+    private static final SafeFilesystem SAFE_FS = SafeFilesystem.INSTANCE;
 
     public static Path validateCloudflaredBinary(Path path) {
         return SAFE_FS.validateExecutableFile(Objects.requireNonNull(path, "cloudflaredPath"));

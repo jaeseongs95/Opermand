@@ -45,6 +45,8 @@ import org.slf4j.LoggerFactory;
 public final class SafeFilesystem {
 
     private static final Logger LOG = LoggerFactory.getLogger(SafeFilesystem.class);
+    /** Shared stateless filesystem helper instance. */
+    public static final SafeFilesystem INSTANCE = new SafeFilesystem();
     public static final int MAX_TOKEN_FILE_BYTES = 65_536;
     private static final int ATOMIC_MOVE_MAX_ATTEMPTS = 5;
     private static final long ATOMIC_MOVE_RETRY_BASE_MS = 25L;

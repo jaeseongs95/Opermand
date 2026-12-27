@@ -743,9 +743,7 @@ public final class DaemonStateStore implements Closeable {
                     throw new IllegalStateException("Daemon snapshot watch entry must be a JSON object");
                 }
                 WatchEntry entry = jsonMapper.treeToValue(n, WatchEntry.class);
-                if (entry == null || entry.watchId() == null || entry.watchId().isBlank()) {
-                    throw new IllegalStateException("Daemon snapshot watch entry is missing watchId");
-                }
+                validateDeserializedWatchEntry(entry, true);
                 watchesById.put(entry.watchId(), entry);
             }
         }
@@ -759,9 +757,7 @@ public final class DaemonStateStore implements Closeable {
                     throw new IllegalStateException("Daemon snapshot notice entry must be a JSON object");
                 }
                 NoticeEntry entry = jsonMapper.treeToValue(n, NoticeEntry.class);
-                if (entry == null || entry.receipt() == null || entry.receipt().isBlank()) {
-                    throw new IllegalStateException("Daemon snapshot notice entry is missing receipt");
-                }
+                validateDeserializedNoticeEntry(entry, true);
                 indexNotice(entry);
             }
         }
@@ -820,16 +816,12 @@ public final class DaemonStateStore implements Closeable {
         switch (op.orElseThrow()) {
             case UPSERT_WATCH -> {
                 WatchEntry entry = jsonMapper.treeToValue(payload, WatchEntry.class);
-                if (entry == null || entry.watchId() == null || entry.watchId().isBlank()) {
-                    throw new IllegalArgumentException("WAL watch payload is missing watchId");
-                }
+                validateDeserializedWatchEntry(entry, false);
                 watchesById.put(entry.watchId(), entry);
             }
             case UPSERT_NOTICE -> {
                 NoticeEntry entry = jsonMapper.treeToValue(payload, NoticeEntry.class);
-                if (entry == null || entry.receipt() == null || entry.receipt().isBlank()) {
-                    throw new IllegalArgumentException("WAL notice payload is missing receipt");
-                }
+                validateDeserializedNoticeEntry(entry, false);
                 indexNotice(entry);
             }
         }
@@ -1119,8 +1111,45 @@ public final class DaemonStateStore implements Closeable {
         }
     }
 
+    private static void validateDeserializedWatchEntry(WatchEntry entry, boolean snapshot) {
+        if (entry == null
+            || isBlankStr(entry.watchId())
+            || isBlankStr(entry.routeName())
+            || isBlankStr(entry.host())
+            || isBlankStr(entry.sessionId())
+            || isBlankStr(entry.status())) {
+            String msg = (snapshot ? "Daemon snapshot" : "WAL") + " watch entry is missing required fields";
+            if (snapshot) {
+                throw new IllegalStateException(msg);
+            }
+            throw new IllegalArgumentException(msg);
+        }
+    }
+
+    private static void validateDeserializedNoticeEntry(NoticeEntry entry, boolean snapshot) {
+        if (entry == null
+            || isBlankStr(entry.receipt())
+            || isBlankStr(entry.claim())
+            || isBlankStr(entry.routeName())
+            || isBlankStr(entry.host())
+            || isBlankStr(entry.sessionId())
+            || isBlankStr(entry.requestId())
+            || isBlankStr(entry.outcome())
+            || isBlankStr(entry.createdAt())) {
+            String msg = (snapshot ? "Daemon snapshot" : "WAL") + " notice entry is missing required fields";
+            if (snapshot) {
+                throw new IllegalStateException(msg);
+            }
+            throw new IllegalArgumentException(msg);
+        }
+    }
+
+    private static boolean isBlankStr(String value) {
+        return value == null || value.isBlank();
+    }
+
     private static String normalizeRouteName(String routeName) {
-        if (routeName == null || routeName.isBlank()) {
+        if (routeName == null || routeName.isEmpty()) {
             return "default";
         }
         io.github.jaeseongs95.opermand.client.ClientHttpSupport.rejectControlOrOuterWhitespace(routeName, "routeName");
@@ -1138,7 +1167,7 @@ public final class DaemonStateStore implements Closeable {
     }
 
     private static String normalizeOptionalHex48(String id) {
-        if (id == null || id.isBlank()) {
+        if (id == null || id.isEmpty()) {
             return null;
         }
         io.github.jaeseongs95.opermand.client.ClientHttpSupport.rejectControlOrOuterWhitespace(id, "requestId");
@@ -1146,7 +1175,7 @@ public final class DaemonStateStore implements Closeable {
     }
 
     private static String normalizeOptionalOperationKey(String key) {
-        if (key == null || key.isBlank()) {
+        if (key == null || key.isEmpty()) {
             return null;
         }
         io.github.jaeseongs95.opermand.client.ClientHttpSupport.rejectControlOrOuterWhitespace(key, "operationKey");
@@ -1157,7 +1186,7 @@ public final class DaemonStateStore implements Closeable {
     }
 
     private static String normalizeOptionalTarget(String target) {
-        if (target == null || target.isBlank()) {
+        if (target == null || target.isEmpty()) {
             return null;
         }
         io.github.jaeseongs95.opermand.client.ClientHttpSupport.rejectControlOrOuterWhitespace(target, "target");

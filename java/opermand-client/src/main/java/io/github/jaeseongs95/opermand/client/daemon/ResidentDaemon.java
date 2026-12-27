@@ -118,44 +118,8 @@ public final class ResidentDaemon implements Closeable {
         Environment environment,
         Clock clock,
         SafeFilesystem fs,
-        TaskExecutor executor,
-        JsonMapper jsonMapper,
-        DaemonStateStore store
-    ) {
-        this(stateDir, routeConfig, observer, routeObserverResolver, waker, legacyInboxMirror, environment, clock, fs, executor, jsonMapper, store,
-            DEFAULT_ASYNC_CLOSE_DELAY_MS);
-    }
-
-    private ResidentDaemon(
-        Path stateDir,
-        WatchRouteConfig routeConfig,
-        OperationObserver observer,
-        Function<WatchRouteConfig.Route, OperationObserver> routeObserverResolver,
-        CompletionWaker waker,
-        CompletionInbox legacyInboxMirror,
-        Environment environment,
-        Clock clock,
-        SafeFilesystem fs,
-        TaskExecutor executor,
-        JsonMapper jsonMapper,
-        DaemonStateStore store,
-        long asyncCloseDelayMs
-    ) {
-        this(stateDir, routeConfig, observer, routeObserverResolver, waker, legacyInboxMirror, environment, clock, fs,
-            executor, jsonMapper, store, asyncCloseDelayMs, true);
-    }
-
-    private ResidentDaemon(
-        Path stateDir,
-        WatchRouteConfig routeConfig,
-        OperationObserver observer,
-        Function<WatchRouteConfig.Route, OperationObserver> routeObserverResolver,
-        CompletionWaker waker,
-        CompletionInbox legacyInboxMirror,
-        Environment environment,
-        Clock clock,
-        SafeFilesystem fs,
-        TaskExecutor executor,
+        TaskExecutor ipcExecutor,
+        TaskExecutor watchExecutor,
         JsonMapper jsonMapper,
         DaemonStateStore store,
         long asyncCloseDelayMs,
@@ -170,11 +134,11 @@ public final class ResidentDaemon implements Closeable {
         this.environment = environment;
         this.clock = clock;
         this.fs = fs;
-        this.executor = executor;
+        this.executor = watchExecutor;
         this.jsonMapper = jsonMapper;
         this.store = store;
         this.asyncCloseDelayMs = Math.max(0L, asyncCloseDelayMs);
-        this.ipcServer = new DaemonIpcServer(stateDir, jsonMapper, fs, executor, this::handleIpc);
+        this.ipcServer = new DaemonIpcServer(stateDir, jsonMapper, fs, ipcExecutor, this::handleIpc);
         if (startWatchLoop) {
             try {
                 this.executor.execute(this::watchLoop);
@@ -238,6 +202,27 @@ public final class ResidentDaemon implements Closeable {
         JsonMapper jsonMapper,
         boolean startWatchLoop
     ) {
+        return tryStart(
+            stateDir, routeConfig, observer, routeObserverResolver, waker,
+            legacyInboxMirror, environment, clock, fs, executor, executor, jsonMapper, startWatchLoop
+        );
+    }
+
+    static Optional<ResidentDaemon> tryStart(
+        Path stateDir,
+        WatchRouteConfig routeConfig,
+        OperationObserver observer,
+        Function<WatchRouteConfig.Route, OperationObserver> routeObserverResolver,
+        CompletionWaker waker,
+        CompletionInbox legacyInboxMirror,
+        Environment environment,
+        Clock clock,
+        SafeFilesystem fs,
+        TaskExecutor ipcExecutor,
+        TaskExecutor watchExecutor,
+        JsonMapper jsonMapper,
+        boolean startWatchLoop
+    ) {
         Optional<DaemonStateStore> opened = DaemonStateStore.tryOpen(stateDir, jsonMapper, clock, fs);
         if (opened.isEmpty()) {
             return Optional.empty();
@@ -246,7 +231,7 @@ public final class ResidentDaemon implements Closeable {
         try {
             return Optional.of(new ResidentDaemon(
                 stateDir, routeConfig, observer, routeObserverResolver, waker,
-                legacyInboxMirror, environment, clock, fs, executor, jsonMapper, store,
+                legacyInboxMirror, environment, clock, fs, ipcExecutor, watchExecutor, jsonMapper, store,
                 DEFAULT_ASYNC_CLOSE_DELAY_MS, startWatchLoop
             ));
         } catch (RuntimeException | Error ex) {

@@ -708,8 +708,10 @@ class DaemonStateStoreAndIpcTest {
             .isInstanceOf(IllegalArgumentException.class);
 
         try (DaemonStateStore store = DaemonStateStore.tryOpen(stateDir, json, clock, fs).orElseThrow()) {
-            // Identical duplicate registerWatch returns existing entry unchanged; blank route defaults to "default"
-            DaemonStateStore.WatchEntry w1 = store.registerWatch("  ", "codex", SESSION_A, OP_ID, OP_KEY, "srv-1");
+            // Identical duplicate registerWatch returns existing entry unchanged; empty/null route defaults to "default", whitespace fails closed
+            assertThatThrownBy(() -> store.registerWatch("  ", "codex", SESSION_A, OP_ID, OP_KEY, "srv-1"))
+                .isInstanceOf(IllegalArgumentException.class);
+            DaemonStateStore.WatchEntry w1 = store.registerWatch("", "codex", SESSION_A, OP_ID, OP_KEY, "srv-1");
             assertThat(w1.routeName()).isEqualTo("default");
             DaemonStateStore.WatchEntry wDup = store.registerWatch(null, "codex", SESSION_A, OP_ID, OP_KEY, "srv-1");
             assertThat(wDup).isEqualTo(w1);

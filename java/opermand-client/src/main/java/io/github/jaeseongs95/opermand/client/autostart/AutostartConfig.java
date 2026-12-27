@@ -17,7 +17,7 @@ public record AutostartConfig(
 ) {
 
     private static final Pattern ENTRY_NAME_PATTERN = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]{0,63}");
-    private static final SafeFilesystem SAFE_FS = new SafeFilesystem();
+    private static final SafeFilesystem SAFE_FS = SafeFilesystem.INSTANCE;
 
     public AutostartConfig {
         Objects.requireNonNull(entryName, "entryName");

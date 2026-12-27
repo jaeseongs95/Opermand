@@ -32,6 +32,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import java.util.function.LongSupplier;
+import java.util.function.Supplier;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -163,8 +164,9 @@ public final class ClientCommand implements AutoCloseable {
     private final OperationWatcher.Sleeper watcherSleeper;
     private final long daemonWaitSliceMs;
     private final LongSupplier nanoClock;
+    private final Supplier<SimpleAsyncTaskExecutor> daemonExecutorFactory;
     private final TerminalOperationStates terminalStates = new TerminalOperationStates();
-    private static final SafeFilesystem SHARED_SAFE_FS = new SafeFilesystem();
+    private static final SafeFilesystem SHARED_SAFE_FS = SafeFilesystem.INSTANCE;
     private final SafeFilesystem safeFs = SHARED_SAFE_FS;
 
     public ClientCommand(Environment environment, JsonMapper jsonMapper, Clock clock, PrintStream out, PrintStream err, InputStream in) {
@@ -183,6 +185,7 @@ public final class ClientCommand implements AutoCloseable {
         this.watcherSleeper = Thread::sleep;
         this.daemonWaitSliceMs = DEFAULT_DAEMON_WAIT_SLICE_MS;
         this.nanoClock = System::nanoTime;
+        this.daemonExecutorFactory = ClientCommand::defaultDaemonExecutor;
     }
 
     public ClientCommand(
@@ -224,7 +227,8 @@ public final class ClientCommand implements AutoCloseable {
             commandRunner,
             Thread::sleep,
             DEFAULT_DAEMON_WAIT_SLICE_MS,
-            System::nanoTime
+            System::nanoTime,
+            ClientCommand::defaultDaemonExecutor
         );
     }
 
@@ -318,7 +322,40 @@ public final class ClientCommand implements AutoCloseable {
             commandRunner,
             watcherSleeper,
             daemonWaitSliceMs,
-            nanoClock
+            nanoClock,
+            ClientCommand::defaultDaemonExecutor
+        );
+    }
+
+    ClientCommand(
+        Environment environment,
+        JsonMapper jsonMapper,
+        Clock clock,
+        PrintStream out,
+        PrintStream err,
+        InputStream in,
+        UploadTransport uploadTransport,
+        Digester digester,
+        CommandRunner commandRunner,
+        Supplier<SimpleAsyncTaskExecutor> daemonExecutorFactory
+    ) {
+        this(
+            environment,
+            jsonMapper,
+            clock,
+            out,
+            err,
+            in,
+            Objects.requireNonNull(uploadTransport, "uploadTransport"),
+            null,
+            true,
+            false,
+            digester,
+            commandRunner,
+            Thread::sleep,
+            DEFAULT_DAEMON_WAIT_SLICE_MS,
+            System::nanoTime,
+            daemonExecutorFactory
         );
     }
 
@@ -337,7 +374,8 @@ public final class ClientCommand implements AutoCloseable {
         CommandRunner commandRunner,
         OperationWatcher.Sleeper watcherSleeper,
         long daemonWaitSliceMs,
-        LongSupplier nanoClock
+        LongSupplier nanoClock,
+        Supplier<SimpleAsyncTaskExecutor> daemonExecutorFactory
     ) {
         this.environment = Objects.requireNonNull(environment, "environment");
         this.jsonMapper = ClientHttpSupport.strictJsonMapper(Objects.requireNonNull(jsonMapper, "jsonMapper"));
@@ -354,6 +392,13 @@ public final class ClientCommand implements AutoCloseable {
         this.watcherSleeper = Objects.requireNonNull(watcherSleeper, "watcherSleeper");
         this.daemonWaitSliceMs = Math.clamp(daemonWaitSliceMs, 1L, 60_000L);
         this.nanoClock = Objects.requireNonNull(nanoClock, "nanoClock");
+        this.daemonExecutorFactory = Objects.requireNonNull(daemonExecutorFactory, "daemonExecutorFactory");
+    }
+
+    private static SimpleAsyncTaskExecutor defaultDaemonExecutor() {
+        SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("opermand-daemon-");
+        exec.setVirtualThreads(true);
+        return exec;
     }
 
     @Override
@@ -1234,9 +1279,7 @@ public final class ClientCommand implements AutoCloseable {
             createRouteObserverResolver(parsed, routeConfig, defaultObserver);
         CompletionWaker waker = new CompletionWaker(environment, jsonMapper, commandRunner);
         CompletionInbox inbox = new CompletionInbox(inboxPath, jsonMapper, clock);
-        SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("opermand-daemon-");
-        exec.setVirtualThreads(true);
-        try {
+        try (SimpleAsyncTaskExecutor exec = daemonExecutorFactory.get()) {
             Optional<ResidentDaemon> started = ResidentDaemon.tryStart(
                 stateDir, routeConfig, defaultObserver, routeObserverResolver, waker, inbox, environment, clock, safeFs, exec, jsonMapper
             );
@@ -1257,8 +1300,6 @@ public final class ClientCommand implements AutoCloseable {
                 writeError("DAEMON_IO_ERROR", ex.getMessage());
                 return 1;
             }
-        } finally {
-            exec.close();
         }
     }
 
@@ -2047,7 +2088,9 @@ public final class ClientCommand implements AutoCloseable {
     }
 
     private static boolean isCallMcpTool(String toolName, JsonNode toolInput) {
-        return toolName != null && "call_mcp_tool".equalsIgnoreCase(toolName.trim())
+        return toolName != null
+            && !ClientHttpSupport.hasControlOrOuterWhitespace(toolName)
+            && "call_mcp_tool".equalsIgnoreCase(toolName)
             && toolInput != null && toolInput.isObject();
     }
 
@@ -2088,10 +2131,10 @@ public final class ClientCommand implements AutoCloseable {
     }
 
     private static boolean isFilesToolName(String name) {
-        if (name == null || name.isBlank()) {
+        if (name == null || name.isEmpty() || ClientHttpSupport.hasControlOrOuterWhitespace(name)) {
             return false;
         }
-        String lower = name.trim().toLowerCase(Locale.ROOT);
+        String lower = name.toLowerCase(Locale.ROOT);
         return "files".equals(lower)
             || lower.endsWith("_files")
             || lower.endsWith("-files")
@@ -2101,10 +2144,10 @@ public final class ClientCommand implements AutoCloseable {
     }
 
     private static boolean isSubmitToolName(String name) {
-        if (name == null || name.isBlank()) {
+        if (name == null || name.isEmpty() || ClientHttpSupport.hasControlOrOuterWhitespace(name)) {
             return false;
         }
-        String lower = name.trim().toLowerCase(Locale.ROOT);
+        String lower = name.toLowerCase(Locale.ROOT);
         return "submit".equals(lower)
             || lower.endsWith("_submit")
             || lower.endsWith("-submit")

@@ -1,7 +1,5 @@
 package io.github.jaeseongs95.opermand.client.inbox;
 
-import java.util.Objects;
-
 /**
  * Metadata-only completion inbox entry stored locally for host hook pickup and explicit ACK.
  */
@@ -30,7 +28,11 @@ public record CompletionNotice(
         target = normalizeOptional(target, "target");
         outcome = requireNonBlank(outcome, "outcome");
         createdAt = requireNonBlank(createdAt, "createdAt");
-        ackedAt = ackedAt != null && ackedAt.isBlank() ? null : ackedAt;
+        if (ackedAt == null || ackedAt.isEmpty()) {
+            ackedAt = null;
+        } else {
+            io.github.jaeseongs95.opermand.client.ClientHttpSupport.rejectControlOrOuterWhitespace(ackedAt, "ackedAt");
+        }
     }
 
     public boolean isPending() {

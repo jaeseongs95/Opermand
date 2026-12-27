@@ -26,7 +26,7 @@ import io.github.jaeseongs95.opermand.client.inbox.CompletionInbox;
 public record WatchRouteConfig(List<Route> routes, String defaultCloudflared) {
 
     private static final int MAX_CONFIG_BYTES = 131_072;
-    private static final SafeFilesystem SAFE_FS = new SafeFilesystem();
+    private static final SafeFilesystem SAFE_FS = SafeFilesystem.INSTANCE;
 
     public WatchRouteConfig {
         routes = List.copyOf(Objects.requireNonNull(routes, "routes"));
@@ -112,7 +112,7 @@ public record WatchRouteConfig(List<Route> routes, String defaultCloudflared) {
     }
 
     public Optional<Route> findByName(String name) {
-        if (name == null || name.isBlank()) {
+        if (name == null || name.isEmpty() || ClientHttpSupport.hasControlOrOuterWhitespace(name)) {
             return Optional.empty();
         }
         for (Route route : routes) {
@@ -128,18 +128,24 @@ public record WatchRouteConfig(List<Route> routes, String defaultCloudflared) {
      * Codex ({@code mcp__<server>__<tool>}), and Antigravity ({@code call_mcp_tool} with {@code ServerName}/{@code ToolName}).
      *
      * <p>Evaluates explicit host {@code mcpServerName} before tool-name heuristics and fails closed
-     * ({@link Optional#empty()}) whenever multiple distinct routes match ambiguously.</p>
+     * ({@link Optional#empty()}) whenever multiple distinct routes match ambiguously or inputs contain
+     * control characters or leading/trailing whitespace.</p>
      */
     public Optional<Route> matchTool(String toolName, String mcpServerName, String mcpToolName) {
+        if (ClientHttpSupport.hasControlOrOuterWhitespace(toolName)
+            || ClientHttpSupport.hasControlOrOuterWhitespace(mcpServerName)
+            || ClientHttpSupport.hasControlOrOuterWhitespace(mcpToolName)) {
+            return Optional.empty();
+        }
         List<String> candidates = new ArrayList<>(2);
-        if (mcpToolName != null && !mcpToolName.isBlank()) {
-            candidates.add(mcpToolName.trim().toLowerCase(Locale.ROOT));
+        if (mcpToolName != null && !mcpToolName.isEmpty()) {
+            candidates.add(mcpToolName.toLowerCase(Locale.ROOT));
         }
-        if (toolName != null && !toolName.isBlank()) {
-            candidates.add(toolName.trim().toLowerCase(Locale.ROOT));
+        if (toolName != null && !toolName.isEmpty()) {
+            candidates.add(toolName.toLowerCase(Locale.ROOT));
         }
-        String serverLower = mcpServerName != null && !mcpServerName.isBlank()
-            ? mcpServerName.trim().toLowerCase(Locale.ROOT) : null;
+        String serverLower = mcpServerName != null && !mcpServerName.isEmpty()
+            ? mcpServerName.toLowerCase(Locale.ROOT) : null;
 
         // 1. Explicit host-reported mcpServerName (exact first, then hyphen/underscore-normalized, fail-closed on collision).
         if (serverLower != null) {

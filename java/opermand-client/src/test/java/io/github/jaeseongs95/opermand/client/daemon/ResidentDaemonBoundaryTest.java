@@ -486,11 +486,12 @@ class ResidentDaemonBoundaryTest {
             @Override public ObservedOperation observeByKey(URI o, String a, String k, long w) { throw new AssertionError(); }
         };
 
-        ExecutorService pool = Executors.newCachedThreadPool();
-        AtomicInteger execCount = new AtomicInteger();
+        ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor();
+        Thread callerThread = Thread.currentThread();
+        java.util.concurrent.atomic.AtomicBoolean rejectedOnce = new java.util.concurrent.atomic.AtomicBoolean(false);
         CountDownLatch rejectedLatch = new CountDownLatch(1);
-        TaskExecutor rejectThirdExec = task -> {
-            if (execCount.incrementAndGet() == 3) {
+        TaskExecutor rejectFirstBackgroundTaskExec = task -> {
+            if (Thread.currentThread() != callerThread && rejectedOnce.compareAndSet(false, true)) {
                 rejectedLatch.countDown();
                 throw new RejectedExecutionException("simulated-watchloop-backoff");
             }
@@ -500,7 +501,7 @@ class ResidentDaemonBoundaryTest {
         try {
             ResidentDaemon daemon = ResidentDaemon.tryStart(
                 stateDir, cfg, completeOneObs, new CompletionWaker(env, JSON, noopRunner()),
-                new CompletionInbox(dirInbox, JSON, FIXED_CLOCK), env, FIXED_CLOCK, fs, rejectThirdExec, JSON
+                new CompletionInbox(dirInbox, JSON, FIXED_CLOCK), env, FIXED_CLOCK, fs, rejectFirstBackgroundTaskExec, JSON
             ).orElseThrow();
             boolean closedInTest = false;
             try {

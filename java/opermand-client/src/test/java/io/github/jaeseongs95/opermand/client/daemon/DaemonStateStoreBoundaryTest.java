@@ -89,13 +89,19 @@ class DaemonStateStoreBoundaryTest {
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("Unsupported terminal outcome");
 
-            // Blank optional requestId, operationKey, and target normalize cleanly to null.
-            DaemonStateStore.WatchEntry byKey = store.registerWatch("prod", "codex", SESSION_A, "   ", OP_KEY_A, "   ");
+            // Empty optional requestId, operationKey, and target normalize cleanly to null; whitespace-only values fail closed.
+            assertThatThrownBy(() -> store.registerWatch("prod", "codex", SESSION_A, "   ", OP_KEY_A, null))
+                .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> store.registerWatch("prod", "codex", SESSION_A, OP_ID_B, "   ", null))
+                .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> store.registerWatch("prod", "codex", SESSION_A, OP_ID_B, null, "   "))
+                .isInstanceOf(IllegalArgumentException.class);
+            DaemonStateStore.WatchEntry byKey = store.registerWatch("prod", "codex", SESSION_A, "", OP_KEY_A, "");
             assertThat(byKey.requestId()).isNull();
             assertThat(byKey.operationKey()).isEqualTo(OP_KEY_A);
             assertThat(byKey.target()).isNull();
 
-            DaemonStateStore.WatchEntry byId = store.registerWatch("prod", "claude-code", SESSION_A, OP_ID_B, "   ", null);
+            DaemonStateStore.WatchEntry byId = store.registerWatch("prod", "claude-code", SESSION_A, OP_ID_B, "", null);
             assertThat(byId.requestId()).isEqualTo(OP_ID_B);
             assertThat(byId.operationKey()).isNull();
             assertThat(byId.target()).isNull();
@@ -357,7 +363,7 @@ class DaemonStateStoreBoundaryTest {
     @VeridgerCase("SSH_PORTAL-TC-UNIT-3912")
     @Test
     @DisplayName("DaemonStateStore.closeHandles preserves primary IOException and attaches secondary close failures via addSuppressed")
-    void closeHandlesAttachesAllSuppressedFailures() throws IOException {
+    void closeHandlesAttachesAllSuppressedFailures() {
         IOException walErr = new IOException("wal-close");
         IOException lockRelErr = new IOException("lock-release");
         IOException lockChErr = new IOException("lock-close");
@@ -480,6 +486,68 @@ class DaemonStateStoreBoundaryTest {
             assertThat(store.activeWatches()).hasSize(2);
             Files.delete(failRotateDir.resolve("state.2.wal"));
         }
+
+        // 4. Snapshot and WAL entries missing required WatchEntry/NoticeEntry fields fail closed (never NPE on subsequent queries)
+        Path missingWatchSnapDir = Files.createDirectories(dir.resolve("missing-watch-fields-snap"));
+        Files.writeString(missingWatchSnapDir.resolve("state.1.snap"),
+            "{\"schemaVersion\":1,\"generation\":1,\"nextSeq\":1,\"watches\":[{\"watchId\":\"w1\",\"status\":\"ACTIVE\"}],\"notices\":[]}",
+            StandardCharsets.UTF_8);
+        assertThatThrownBy(() -> DaemonStateStore.tryOpen(missingWatchSnapDir, json, fixedClock, fs))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("required fields");
+
+        Path missingNoticeSnapDir = Files.createDirectories(dir.resolve("missing-notice-fields-snap"));
+        Files.writeString(missingNoticeSnapDir.resolve("state.1.snap"),
+            "{\"schemaVersion\":1,\"generation\":1,\"nextSeq\":1,\"watches\":[],\"notices\":[{\"receipt\":\"r1\",\"seq\":1}]}",
+            StandardCharsets.UTF_8);
+        assertThatThrownBy(() -> DaemonStateStore.tryOpen(missingNoticeSnapDir, json, fixedClock, fs))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("required fields");
+
+        Path missingFieldWalDir = Files.createDirectories(dir.resolve("missing-fields-wal"));
+        try (DaemonStateStore store = DaemonStateStore.tryOpen(missingFieldWalDir, json, fixedClock, fs).orElseThrow()) {
+            store.registerWatch("prod", "codex", SESSION_A, "d".repeat(48), null, "srv-1");
+        }
+        Path walMissing = missingFieldWalDir.resolve("state.1.wal");
+        long validWalLen = Files.size(walMissing);
+        try (FileChannel ch = FileChannel.open(walMissing, StandardOpenOption.WRITE, StandardOpenOption.APPEND)) {
+            writeWalFrame(ch, "{\"op\":\"UPSERT_WATCH\",\"payload\":{\"watchId\":\"w-corrupt\",\"status\":\"ACTIVE\"}}".getBytes(StandardCharsets.UTF_8));
+        }
+        try (DaemonStateStore reopened = DaemonStateStore.tryOpen(missingFieldWalDir, json, fixedClock, fs).orElseThrow()) {
+            assertThat(reopened.hasActiveWatchesForSession("codex", SESSION_A)).isTrue();
+            assertThat(reopened.activeWatches()).hasSize(1);
+        }
+        assertThat(Files.size(walMissing)).isEqualTo(validWalLen);
+
+        try (FileChannel ch = FileChannel.open(walMissing, StandardOpenOption.WRITE, StandardOpenOption.APPEND)) {
+            writeWalFrame(ch, "{\"op\":\"UPSERT_NOTICE\",\"payload\":{\"receipt\":\"r-corrupt\",\"seq\":9}}".getBytes(StandardCharsets.UTF_8));
+        }
+        try (DaemonStateStore reopened = DaemonStateStore.tryOpen(missingFieldWalDir, json, fixedClock, fs).orElseThrow()) {
+            assertThat(reopened.listPending("codex", SESSION_A, 0L)).isEmpty();
+        }
+        assertThat(Files.size(walMissing)).isEqualTo(validWalLen);
+
+        // 5. Whitespace/CRLF strings in normalizeRouteName / normalizeOptional* and CompletionNotice.ackedAt fail closed
+        Path blankRejectDir = Files.createDirectories(dir.resolve("blank-crlf-reject"));
+        try (DaemonStateStore store = DaemonStateStore.tryOpen(blankRejectDir, json, fixedClock, fs).orElseThrow()) {
+            assertThatThrownBy(() -> store.registerWatch(" \r\n\t ", "codex", SESSION_A, "e".repeat(48), null, "srv"))
+                .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> store.registerWatch("prod", "codex", SESSION_A, " \r\n ", "op-key-1", "srv"))
+                .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> store.registerWatch("prod", "codex", SESSION_A, "e".repeat(48), " \r\n ", "srv"))
+                .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> store.registerWatch("prod", "codex", SESSION_A, "e".repeat(48), null, " \r\n\t "))
+                .isInstanceOf(IllegalArgumentException.class);
+        }
+        assertThatThrownBy(() -> new io.github.jaeseongs95.opermand.client.inbox.CompletionNotice(
+            "r-1", "c-1", "codex", SESSION_A, "a".repeat(48), null, "srv", "COMPLETED", 0, true, "2026-12-06T08:00:00Z", " \r\n\t "
+        )).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new io.github.jaeseongs95.opermand.client.inbox.CompletionNotice(
+            "r-1", "c-1", "codex", SESSION_A, "a".repeat(48), null, "srv", "COMPLETED", 0, true, "2026-12-06T08:00:00Z", "2026-12-06T08:00:00Z\u202E"
+        )).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new io.github.jaeseongs95.opermand.client.inbox.CompletionNotice(
+            "r-1", "c-1", "codex", SESSION_A, "a".repeat(48), null, "srv", "COMPLETED", 0, true, "2026-12-06T08:00:00Z", "2026-12-06T08:00:00Z "
+        )).isInstanceOf(IllegalArgumentException.class);
     }
 
     private static final class FaultInjectingFileChannel extends FileChannel {

@@ -1,6 +1,7 @@
 package io.github.jaeseongs95.opermand.client.cli;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -147,15 +148,14 @@ class ClientCommandBoundaryTest {
 
         ByteArrayOutputStream out1 = new ByteArrayOutputStream();
         ByteArrayOutputStream err1 = new ByteArrayOutputStream();
-        ClientCommand fgCmd1 = new ClientCommand(
+        try (ClientCommand fgCmd1 = new ClientCommand(
             envOf(Map.of("OPERMAND_PROD_DEVICE_TOKEN", "tok-1")),
             JSON,
             FIXED_CLOCK,
             new PrintStream(out1, true, StandardCharsets.UTF_8),
             new PrintStream(err1, true, StandardCharsets.UTF_8),
             InputStream.nullInputStream()
-        );
-        try (ExecutorService daemonExec = Executors.newVirtualThreadPerTaskExecutor()) {
+        ); ExecutorService daemonExec = Executors.newVirtualThreadPerTaskExecutor()) {
             CompletableFuture<Integer> exit1 = CompletableFuture.supplyAsync(() -> fgCmd1.run(new String[] {
                 "daemon", "--state-dir", stateDir1.toString(), "--inbox", inbox1.toString(), "--watch-config", watchCfg.toString()
             }), daemonExec);
@@ -269,15 +269,14 @@ class ClientCommandBoundaryTest {
             Path inbox1 = stateDir1.resolve("inbox.jsonl");
             ByteArrayOutputStream out1 = new ByteArrayOutputStream();
             ByteArrayOutputStream err1 = new ByteArrayOutputStream();
-            ClientCommand cmd1 = new ClientCommand(
+            try (ClientCommand cmd1 = new ClientCommand(
                 envOf(Map.of("OPERMAND_PROD_DEVICE_TOKEN", "tok-1")),
                 JSON,
                 FIXED_CLOCK,
                 new PrintStream(out1, true, StandardCharsets.UTF_8),
                 new PrintStream(err1, true, StandardCharsets.UTF_8),
                 InputStream.nullInputStream()
-            );
-            try (ExecutorService daemonExec = Executors.newVirtualThreadPerTaskExecutor()) {
+            ); ExecutorService daemonExec = Executors.newVirtualThreadPerTaskExecutor()) {
                 CompletableFuture<Integer> exit1 = CompletableFuture.supplyAsync(() -> cmd1.run(new String[] {
                     "daemon", "--state-dir", stateDir1.toString(), "--inbox", inbox1.toString(), "--watch-config", watchCfg.toString()
                 }), daemonExec);
@@ -353,15 +352,36 @@ class ClientCommandBoundaryTest {
     }
 
     private static JsonNode awaitPendingCount(DaemonIpcClient ipc, String sessionId, int expectedCount) throws InterruptedException {
-        for (int i = 0; i < 200; i++) {
-            Optional<JsonNode> reply = ipc.send("list_pending", Map.of("host", "codex", "sessionId", sessionId, "afterSeq", 0L));
-            if (reply.isPresent() && reply.orElseThrow().path("pending").size() >= expectedCount) {
-                return reply.orElseThrow();
+        return pollUntilDeadline(
+            TimeUnit.SECONDS.toNanos(5L),
+            25L,
+            () -> {
+                Optional<JsonNode> reply = ipc.send("list_pending", Map.of("host", "codex", "sessionId", sessionId, "afterSeq", 0L));
+                return reply.isPresent() && reply.orElseThrow().path("pending").size() >= expectedCount ? reply.orElseThrow() : null;
+            },
+            "Timed out waiting for " + expectedCount + " pending completion notice(s)"
+        );
+    }
+
+    private static <T> T pollUntilDeadline(
+        long timeoutNanos,
+        long pollIntervalMs,
+        java.util.function.Supplier<T> probe,
+        String timeoutMessage
+    ) throws InterruptedException {
+        long deadline = System.nanoTime() + timeoutNanos;
+        while (true) {
+            T result = probe.get();
+            if (result != null) {
+                return result;
             }
-            boolean signaled = new CountDownLatch(1).await(25L, TimeUnit.MILLISECONDS);
+            long remainingMs = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
+            if (remainingMs <= 0L) {
+                throw new AssertionError(timeoutMessage);
+            }
+            boolean signaled = new CountDownLatch(1).await(Math.min(pollIntervalMs, remainingMs), TimeUnit.MILLISECONDS);
             assertThat(signaled).isFalse();
         }
-        throw new AssertionError("Timed out waiting for " + expectedCount + " pending completion notice(s)");
     }
 
     @VeridgerCase("SSH_PORTAL-TC-CLI-0071")
@@ -1312,15 +1332,15 @@ class ClientCommandBoundaryTest {
     }
 
     private static JsonNode awaitDaemonStatus(DaemonIpcClient ipc) throws InterruptedException {
-        for (int i = 0; i < 150; i++) {
-            Optional<JsonNode> status = ipc.send("status", Map.of());
-            if (status.isPresent() && status.orElseThrow().path("ok").asBoolean(false)) {
-                return status.orElseThrow();
-            }
-            boolean signaled = new CountDownLatch(1).await(20L, TimeUnit.MILLISECONDS);
-            assertThat(signaled).isFalse();
-        }
-        throw new AssertionError("Timed out waiting for foreground daemon IPC status");
+        return pollUntilDeadline(
+            TimeUnit.SECONDS.toNanos(5L),
+            20L,
+            () -> {
+                Optional<JsonNode> status = ipc.send("status", Map.of());
+                return status.isPresent() && status.orElseThrow().path("ok").asBoolean(false) ? status.orElseThrow() : null;
+            },
+            "Timed out waiting for foreground daemon IPC status"
+        );
     }
 
     @VeridgerCase("SSH_PORTAL-TC-CLI-0080")
@@ -1493,7 +1513,7 @@ class ClientCommandBoundaryTest {
             exec.setVirtualThreads(true);
             try (DaemonIpcServer server = new DaemonIpcServer(
                      stateDir, JSON, new SafeFilesystem(), exec,
-                     req -> Map.of("ok", false, "error", "ACK_DENIED", "message", "daemon rejected ack"))) {
+                     _ -> Map.of("ok", false, "error", "ACK_DENIED", "message", "daemon rejected ack"))) {
                 assertThat(server.transport()).isNotBlank();
                 CliResult res = runWith(envOf(Map.of()), InputStream.nullInputStream(), noopObserver(), noopRunner(),
                     "ack", "--state-dir", stateDir.toString(), "--inbox", inboxFile.toString(),
@@ -1525,24 +1545,141 @@ class ClientCommandBoundaryTest {
 
     @VeridgerCase("SSH_PORTAL-TC-CLI-0121")
     @Test
-    @DisplayName("ClientCommand.runDaemon closes its SimpleAsyncTaskExecutor cleanly on already-running exit and ClientCommand implements AutoCloseable")
+    @DisplayName("ClientCommand.runDaemon closes its SimpleAsyncTaskExecutor on already-running, normal shutdown, and startup-failure exits")
     void runDaemonClosesExecutorAndClientCommandIsAutoCloseable(@TempDir Path tempDir) throws Exception {
-        Path stateDir = Files.createDirectories(tempDir.resolve("daemon-close-state"));
-        Path inboxFile = tempDir.resolve("inbox.jsonl");
+        // 1. alreadyRunning path -> closes executor cleanly
+        Path stateDir1 = Files.createDirectories(tempDir.resolve("daemon-close-already-running"));
+        Path inboxFile1 = tempDir.resolve("inbox1.jsonl");
+        AtomicInteger closeCount1 = new AtomicInteger();
         try (io.github.jaeseongs95.opermand.client.daemon.DaemonStateStore held =
                  io.github.jaeseongs95.opermand.client.daemon.DaemonStateStore.tryOpen(
-                     stateDir, JSON, FIXED_CLOCK, new SafeFilesystem()).orElseThrow()) {
+                     stateDir1, JSON, FIXED_CLOCK, SafeFilesystem.INSTANCE).orElseThrow()) {
             assertThat(held.activeWatches()).isEmpty();
             try (ClientCommand cmd = new ClientCommand(
                 envOf(Map.of()), JSON, FIXED_CLOCK,
                 new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8),
                 new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8),
                 new ByteArrayInputStream(new byte[0]),
-                stubUploadTransport(), new Sha256Digester(), noopRunner()
+                stubUploadTransport(), new Sha256Digester(), noopRunner(),
+                () -> trackingDaemonExecutor(closeCount1, false)
             )) {
-                int rc = cmd.run(new String[]{"daemon", "--state-dir", stateDir.toString(), "--inbox", inboxFile.toString()});
+                int rc = cmd.run(new String[]{"daemon", "--state-dir", stateDir1.toString(), "--inbox", inboxFile1.toString()});
                 assertThat(rc).isZero();
             }
         }
+        assertThat(closeCount1.get()).as("alreadyRunning exit must close daemon executor").isEqualTo(1);
+
+        // 2. Normal startup + IPC shutdown path -> finally closes executor (kills finally removal mutation)
+        Path stateDir2 = Files.createDirectories(tempDir.resolve("daemon-close-normal"));
+        Path inboxFile2 = tempDir.resolve("inbox2.jsonl");
+        AtomicInteger closeCount2 = new AtomicInteger();
+        try (ClientCommand cmd = new ClientCommand(
+            envOf(Map.of()), JSON, FIXED_CLOCK,
+            new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8),
+            new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8),
+            new ByteArrayInputStream(new byte[0]),
+            stubUploadTransport(), new Sha256Digester(), noopRunner(),
+            () -> trackingDaemonExecutor(closeCount2, false)
+        ); ExecutorService runner = Executors.newVirtualThreadPerTaskExecutor()) {
+            CompletableFuture<Integer> exit = CompletableFuture.supplyAsync(() -> cmd.run(new String[]{
+                "daemon", "--state-dir", stateDir2.toString(), "--inbox", inboxFile2.toString()
+            }), runner);
+            DaemonIpcClient ipc = new DaemonIpcClient(stateDir2, JSON, SafeFilesystem.INSTANCE);
+            try {
+                assertThat(awaitDaemonStatus(ipc).path("ok").asBoolean()).isTrue();
+            } finally {
+                ipc.send("shutdown", Map.of());
+            }
+            assertThat(exit.get(5, TimeUnit.SECONDS)).isZero();
+        }
+        assertThat(closeCount2.get()).as("normal shutdown exit must close daemon executor").isEqualTo(1);
+
+        // 3. Startup exception path -> finally still closes executor (kills finally removal mutation)
+        Path stateDir3 = Files.createDirectories(tempDir.resolve("daemon-close-throw"));
+        Path inboxFile3 = tempDir.resolve("inbox3.jsonl");
+        AtomicInteger closeCount3 = new AtomicInteger();
+        try (ClientCommand cmd = new ClientCommand(
+            envOf(Map.of()), JSON, FIXED_CLOCK,
+            new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8),
+            new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8),
+            new ByteArrayInputStream(new byte[0]),
+            stubUploadTransport(), new Sha256Digester(), noopRunner(),
+            () -> trackingDaemonExecutor(closeCount3, true)
+        )) {
+            assertThatThrownBy(() -> cmd.run(new String[]{
+                "daemon", "--state-dir", stateDir3.toString(), "--inbox", inboxFile3.toString()
+            })).isInstanceOf(java.util.concurrent.RejectedExecutionException.class);
+        }
+        assertThat(closeCount3.get()).as("exception exit must still close daemon executor").isEqualTo(1);
+
+        // 4. Control/whitespace-padded hook tool names fail closed and never spawn watcher
+        Path watchCfg = Files.writeString(tempDir.resolve("watch-padded.json"), """
+            {
+              "version": 1,
+              "routes": [
+                {
+                  "name": "prod",
+                  "origin": "https://prod.example.test",
+                  "tokenEnv": "OPERMAND_PROD_DEVICE_TOKEN",
+                  "servers": ["prod"],
+                  "tools": ["submit"]
+                }
+              ]
+            }
+            """, StandardCharsets.UTF_8);
+        AtomicInteger spawned = new AtomicInteger();
+        CommandRunner countingRunner = new CommandRunner() {
+            @Override public CommandResult run(List<String> command) { return new CommandResult(0, "", ""); }
+            @Override public long spawnDetached(List<String> command, Path workDir) {
+                spawned.incrementAndGet();
+                return 42L;
+            }
+        };
+        String paddedHook = """
+            {
+              "hook_event_name": "PostToolUse",
+              "session_id": "sess-1234",
+              "tool_name": "\\u0000call_mcp_tool\\r\\n ",
+              "tool_input": {
+                "ServerName": "\\u0000prod\\r\\n ",
+                "ToolName": "\\u0000submit\\r\\n ",
+                "Arguments": {"operationKey": "op-padded-123456"}
+              }
+            }
+            """;
+        CliResult paddedRes = runWith(
+            envOf(Map.of("OPERMAND_PROD_DEVICE_TOKEN", "tok-1")),
+            streamOf(paddedHook),
+            noopObserver(),
+            countingRunner,
+            "--host", "antigravity",
+            "--inbox", tempDir.resolve("padded-inbox.jsonl").toString(),
+            "--watch-config", watchCfg.toString()
+        );
+        assertThat(paddedRes.exitCode()).isZero();
+        assertThat(spawned.get()).as("control/whitespace-padded hook tool names must fail closed without spawning watcher").isZero();
+    }
+
+    private static org.springframework.core.task.SimpleAsyncTaskExecutor trackingDaemonExecutor(
+        AtomicInteger closeCount,
+        boolean rejectExecute
+    ) {
+        org.springframework.core.task.SimpleAsyncTaskExecutor exec = new org.springframework.core.task.SimpleAsyncTaskExecutor("track-daemon-") {
+            @Override
+            public void execute(@org.jspecify.annotations.NonNull Runnable task) {
+                if (rejectExecute) {
+                    throw new java.util.concurrent.RejectedExecutionException("simulated-daemon-start-failure");
+                }
+                super.execute(task);
+            }
+
+            @Override
+            public void close() {
+                closeCount.incrementAndGet();
+                super.close();
+            }
+        };
+        exec.setVirtualThreads(true);
+        return exec;
     }
 }

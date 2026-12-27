@@ -28,7 +28,7 @@ public final class ClientUploadService {
     private final UploadTransport transport;
     private final Digester digester;
     private final int chunkSize;
-    private final SafeFilesystem fs = new SafeFilesystem();
+    private final SafeFilesystem fs = SafeFilesystem.INSTANCE;
 
     public ClientUploadService(UploadTransport transport, Digester digester) {
         this(transport, digester, DEFAULT_CHUNK_BYTES);

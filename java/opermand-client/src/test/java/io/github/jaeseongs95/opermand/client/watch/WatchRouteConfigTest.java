@@ -93,6 +93,19 @@ class WatchRouteConfigTest {
         assertThat(cfg.matchTool("mcp:staging_mcp:ssh-test_submit", null, null).orElseThrow().name()).isEqualTo("test");
         assertThat(cfg.matchTool("mcp:primary_mcp:ssh-approval-bridge_submit", null, null).orElseThrow().name()).isEqualTo("prod");
         assertThat(cfg.matchTool("mcp__other__tool", "other", "read")).isEmpty();
+        // Control chars or outer whitespace on tool/server/name fail closed without trimming
+        assertThat(cfg.matchTool("\u0000mcp__ssh-test__submit\r\n ", null, null)).isEmpty();
+        assertThat(cfg.matchTool("call_mcp_tool", "\u0000staging_mcp\r\n ", "ssh-test_submit")).isEmpty();
+        assertThat(cfg.matchTool("call_mcp_tool", "staging_mcp", " ssh-test_submit ")).isEmpty();
+        assertThat(cfg.matchTool(" mcp__ssh-test__submit", null, null)).isEmpty();
+        assertThat(cfg.findByName(" test ")).isEmpty();
+        assertThat(cfg.findByName("test\r\n")).isEmpty();
+        // Empty trailing port colon is rejected by ClientHttpSupport.parseHttpOrigin
+        io.github.jaeseongs95.opermand.client.ClientHttpSupport httpSupport = new io.github.jaeseongs95.opermand.client.ClientHttpSupport();
+        assertThatThrownBy(() -> httpSupport.parseHttpOrigin("https://example.test:"))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> httpSupport.parseHttpOrigin("https://[::1]:"))
+            .isInstanceOf(IllegalArgumentException.class);
 
         // Rejects literal tokens in config
         Path badSecret = tempDir.resolve("bad-secret.json");

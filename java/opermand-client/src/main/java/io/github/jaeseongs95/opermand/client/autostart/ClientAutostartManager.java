@@ -21,7 +21,7 @@ public final class ClientAutostartManager {
     public static final String WINDOWS_RUN_KEY = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 
     private final CommandRunner runner;
-    private final SafeFilesystem fs = new SafeFilesystem();
+    private final SafeFilesystem fs = SafeFilesystem.INSTANCE;
     private final String systemRoot;
 
     public ClientAutostartManager(CommandRunner runner) {
