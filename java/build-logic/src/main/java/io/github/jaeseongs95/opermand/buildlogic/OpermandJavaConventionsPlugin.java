@@ -6,6 +6,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 import javax.inject.Inject;
 import org.gradle.api.GradleException;
@@ -63,9 +64,11 @@ public final class OpermandJavaConventionsPlugin implements Plugin<Project> {
         project.getExtensions().getExtraProperties().set("springBootVersion", versions.springBootVersion());
         project.getExtensions().getExtraProperties().set("springAiVersion", versions.springAiVersion());
 
-        project.getBuildscript().getConfigurations().configureEach(cfg ->
-            cfg.getResolutionStrategy().eachDependency(OpermandJavaConventionsPlugin::alignBuildscriptDependency)
-        );
+        project.getBuildscript().getConfigurations().configureEach(cfg -> {
+            cfg.getResolutionStrategy().cacheDynamicVersionsFor(30, TimeUnit.DAYS);
+            cfg.getResolutionStrategy().cacheChangingModulesFor(30, TimeUnit.DAYS);
+            cfg.getResolutionStrategy().eachDependency(OpermandJavaConventionsPlugin::alignBuildscriptDependency);
+        });
 
         project.getExtensions().configure(JavaPluginExtension.class, javaExt ->
             javaExt.getToolchain().getLanguageVersion().set(JavaLanguageVersion.of(25))
@@ -76,6 +79,8 @@ public final class OpermandJavaConventionsPlugin implements Plugin<Project> {
             exclusion.put("group", "com.vaadin.external.google");
             exclusion.put("module", "android-json");
             cfg.exclude(exclusion);
+            cfg.getResolutionStrategy().cacheDynamicVersionsFor(30, TimeUnit.DAYS);
+            cfg.getResolutionStrategy().cacheChangingModulesFor(30, TimeUnit.DAYS);
             cfg.getResolutionStrategy().eachDependency(OpermandJavaConventionsPlugin::alignRuntimeDependency);
         });
 
@@ -88,7 +93,7 @@ public final class OpermandJavaConventionsPlugin implements Plugin<Project> {
         }
         deps.add("testImplementation", "org.junit.jupiter:junit-jupiter");
         deps.add("testImplementation", "org.assertj:assertj-core");
-        deps.add("testImplementation", "org.veridger:ledger-test-adapter:18.1.1");
+        deps.add("testImplementation", "org.veridger:ledger-test-adapter:18.3.0");
         deps.add("testRuntimeOnly", "org.junit.platform:junit-platform-launcher");
 
         project.getTasks().withType(JavaCompile.class).configureEach(compile -> {

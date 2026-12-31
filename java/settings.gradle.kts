@@ -1,5 +1,15 @@
 pluginManagement {
     includeBuild("build-logic")
+    repositories {
+        gradlePluginPortal()
+        all {
+            if (this is org.gradle.api.artifacts.repositories.MavenArtifactRepository) {
+                mavenContent {
+                    releasesOnly()
+                }
+            }
+        }
+    }
     // The one place that states the BOM versions (gradle/bom-versions.properties); build files read the same properties for BOM imports.
     val bomVersions = java.util.Properties().apply {
         settings.settingsDir.resolve("gradle/bom-versions.properties").bufferedReader(Charsets.UTF_8).use { load(it) }
@@ -12,10 +22,37 @@ pluginManagement {
     }
 }
 
+buildCache {
+    local {
+        isEnabled = true
+    }
+}
+
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.PREFER_SETTINGS)
     repositories {
-        mavenCentral()
+        exclusiveContent {
+            forRepository {
+                ivy {
+                    name = "Veridger GitHub Releases"
+                    url = uri("https://github.com/jaeseongs95/veridger/releases/download")
+                    patternLayout {
+                        artifact("v[revision]/[artifact].[ext]")
+                    }
+                    metadataSources {
+                        artifact()
+                    }
+                }
+            }
+            filter {
+                includeModule("org.veridger", "ledger-test-adapter")
+            }
+        }
+        mavenCentral {
+            mavenContent {
+                releasesOnly()
+            }
+        }
     }
 }
 

@@ -15,6 +15,9 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 import javax.xml.XMLConstants;
 import javax.xml.parsers.DocumentBuilder;
@@ -60,6 +63,9 @@ public final class LicenseCheckPlugin implements Plugin<Project> {
     static final String LICENSE_REPORT_USAGE = "opermand-license-report";
 
     private static final int MAX_PARENT_DEPTH = 6;
+    // Process-scoped POM license cache to avoid repeating detachedConfiguration().resolve() for the same
+    // Maven coordinates and parent POMs across all 10 subprojects within a Gradle invocation.
+    private static final ConcurrentMap<String, List<PomLicense>> POM_LICENSE_CACHE = new ConcurrentHashMap<>();
     private static final Pattern WHITESPACE_RUN = Pattern.compile("\\s+");
     private static final Pattern APACHE_2_NAME_REGEX = Pattern.compile(
         "^(?:(?:the )?apache(?: software)? license(?:, ?| - | )(?:version |v\\.? ?)?2\\.0|apache[- ]2\\.0|apache 2|asl(?:, version 2(?:\\.0)?| 2\\.0|-2\\.0)|apache license,? v\\.? ?2)$"
@@ -311,6 +317,8 @@ public final class LicenseCheckPlugin implements Plugin<Project> {
         Dependency pomDep = deps.create(group + ":" + name + ":" + version + "@pom");
         Configuration cfg = configs.detachedConfiguration(pomDep);
         cfg.setTransitive(false);
+        cfg.getResolutionStrategy().cacheDynamicVersionsFor(30, TimeUnit.DAYS);
+        cfg.getResolutionStrategy().cacheChangingModulesFor(30, TimeUnit.DAYS);
         try {
             Set<File> files = cfg.resolve();
             return files.isEmpty() ? Optional.empty() : Optional.of(files.iterator().next());
@@ -329,6 +337,11 @@ public final class LicenseCheckPlugin implements Plugin<Project> {
     ) {
         if (depth > MAX_PARENT_DEPTH) {
             return List.of();
+        }
+        String cacheKey = group + ":" + name + ":" + version;
+        List<PomLicense> cached = POM_LICENSE_CACHE.get(cacheKey);
+        if (cached != null) {
+            return cached;
         }
         Optional<File> pomFileOpt = resolvePomFile(configs, deps, group, name, version);
         if (pomFileOpt.isEmpty()) {
@@ -353,20 +366,28 @@ public final class LicenseCheckPlugin implements Plugin<Project> {
                 }
             }
             if (!list.isEmpty()) {
-                return list;
+                List<PomLicense> resolved = List.copyOf(list);
+                POM_LICENSE_CACHE.putIfAbsent(cacheKey, resolved);
+                return resolved;
             }
         }
         Element parentEl = childElement(root, "parent");
         if (parentEl == null) {
+            POM_LICENSE_CACHE.putIfAbsent(cacheKey, List.of());
             return List.of();
         }
         String pGroup = childText(parentEl, "groupId");
         String pName = childText(parentEl, "artifactId");
         String pVersion = childText(parentEl, "version");
         if (pGroup.isEmpty() || pName.isEmpty() || pVersion.isEmpty()) {
+            POM_LICENSE_CACHE.putIfAbsent(cacheKey, List.of());
             return List.of();
         }
-        return extractLicenses(configs, deps, pGroup, pName, pVersion, depth + 1);
+        List<PomLicense> inherited = extractLicenses(configs, deps, pGroup, pName, pVersion, depth + 1);
+        if (!inherited.isEmpty()) {
+            POM_LICENSE_CACHE.putIfAbsent(cacheKey, inherited);
+        }
+        return inherited;
     }
 
     static String normalizeLicense(PomLicense raw) {

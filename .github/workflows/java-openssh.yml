@@ -11,13 +11,11 @@ on:
     branches: [main]
     paths:
       - 'java/**'
-      - '.github/scripts/**'
       - '.github/workflows/java-openssh.yml'
   pull_request:
     branches: [main, develop]
     paths:
       - 'java/**'
-      - '.github/scripts/**'
       - '.github/workflows/java-openssh.yml'
   workflow_dispatch:
 
@@ -43,37 +41,26 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: '.nvmrc'
+          cache: 'npm'
+          cache-dependency-path: 'package-lock.json'
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '25'
-          cache: 'gradle'
-          cache-dependency-path: |
-            java/**/*.gradle*
-            java/gradle/bom-versions.properties
-            java/gradle/verification-metadata.xml
-            java/gradle/wrapper/gradle-wrapper.properties
-      - name: Configure Gradle Nexus mirror
-        shell: bash
-        env:
-          NEXUS_MIRROR_URL: ${{ secrets.NEXUS_MIRROR_URL }}
-          NEXUS_MIRROR_USER: ${{ secrets.NEXUS_MIRROR_USER }}
-          NEXUS_MIRROR_PASSWORD: ${{ secrets.NEXUS_MIRROR_PASSWORD }}
-        run: bash .github/scripts/configure-nexus-gradle-mirror.sh
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          validate-wrappers: false
+          cache-cleanup: 'on-success'
       - name: Warm up Gradle dependencies
         shell: bash
         working-directory: java
-        env:
-          NEXUS_MIRROR_URL: ${{ secrets.NEXUS_MIRROR_URL }}
-          NEXUS_MIRROR_USER: ${{ secrets.NEXUS_MIRROR_USER }}
-          NEXUS_MIRROR_PASSWORD: ${{ secrets.NEXUS_MIRROR_PASSWORD }}
         run: |
           set -euo pipefail
           chmod +x ./gradlew
           LOG_FILE="$(mktemp)"
           trap 'rm -f "$LOG_FILE"' EXIT
-          backoff=(15 30 60 90)
-          for attempt in 1 2 3 4 5; do
+          backoff=(15 30)
+          for attempt in 1 2 3; do
             extra=()
             if [ "$attempt" -gt 1 ]; then extra=(--max-workers=2); fi
             set +e
@@ -83,7 +70,10 @@ jobs:
             if [ "$status" -eq 0 ]; then
               exit 0
             fi
-            if [ "$attempt" -lt 5 ] && grep -Eiq 'HTTP/?[0-9.]*[[:space:]]+(429|502|503|504)|status code (429|502|503|504)|Too Many Requests|Could not resolve|Could not download|Read timed out|Connection reset|Temporary failure' "$LOG_FILE"; then
+            if grep -Eiq 'HTTP/?[0-9.]*[[:space:]]+(401|403|404|429)|status code (401|403|404|429)|Too Many Requests|Dependency verification failed' "$LOG_FILE"; then
+              exit "$status"
+            fi
+            if [ "$attempt" -lt 3 ] && grep -Eiq 'HTTP/?[0-9.]*[[:space:]]+(502|503|504)|status code (502|503|504)|Read timed out|Connection reset|Temporary failure' "$LOG_FILE"; then
               delay="${backoff[$((attempt - 1))]}"
               echo "Transient dependency resolution error on attempt $attempt; retrying in ${delay}s..." >&2
               sleep "$delay"
@@ -91,14 +81,9 @@ jobs:
               exit "$status"
             fi
           done
-      - name: Configure npm Nexus mirror and install JS test dependencies
+      - name: Install JS test dependencies
         shell: bash
-        env:
-          NEXUS_MIRROR_URL: ${{ secrets.NEXUS_MIRROR_URL }}
-          NEXUS_NPM_TOKEN: ${{ secrets.NEXUS_NPM_TOKEN }}
-        run: |
-          bash .github/scripts/configure-nexus-npm-mirror.sh
-          npm ci --ignore-scripts --no-audit --no-fund
+        run: npm ci --prefer-offline --ignore-scripts --no-audit --no-fund
       - name: Run Admin UI JavaScript unit tests
         run: |
           node -v
@@ -107,10 +92,6 @@ jobs:
         run: sh java/ci/openssh-linux.sh
       - name: realOpenSshTest on Linux
         working-directory: java
-        env:
-          NEXUS_MIRROR_URL: ${{ secrets.NEXUS_MIRROR_URL }}
-          NEXUS_MIRROR_USER: ${{ secrets.NEXUS_MIRROR_USER }}
-          NEXUS_MIRROR_PASSWORD: ${{ secrets.NEXUS_MIRROR_PASSWORD }}
         run: |
           chmod +x ./gradlew
           ./gradlew --no-daemon --console=plain :opermand-ssh:realOpenSshTest \
@@ -125,18 +106,10 @@ jobs:
       # No -P is given here on purpose.
       - name: Test JVM sizes without -P properties
         working-directory: java
-        env:
-          NEXUS_MIRROR_URL: ${{ secrets.NEXUS_MIRROR_URL }}
-          NEXUS_MIRROR_USER: ${{ secrets.NEXUS_MIRROR_USER }}
-          NEXUS_MIRROR_PASSWORD: ${{ secrets.NEXUS_MIRROR_PASSWORD }}
         run: ./gradlew --no-daemon --console=plain :opermand-arch-checks:test
       # Runs unit tests across all modules requiring POSIX permission bits and symbolic links (unsupported tags excluded by Gradle probe, never silently skipped).
       - name: Unit tests of all modules, with permission bits and symbolic links required
         working-directory: java
-        env:
-          NEXUS_MIRROR_URL: ${{ secrets.NEXUS_MIRROR_URL }}
-          NEXUS_MIRROR_USER: ${{ secrets.NEXUS_MIRROR_USER }}
-          NEXUS_MIRROR_PASSWORD: ${{ secrets.NEXUS_MIRROR_PASSWORD }}
         run: >-
           ./gradlew --no-daemon --console=plain --continue --parallel --max-workers=2
           :opermand-domain:test :opermand-app:test :opermand-store:test :opermand-store:zoneTest :opermand-server:test :opermand-web:test
@@ -176,54 +149,41 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: '.nvmrc'
+          cache: 'npm'
+          cache-dependency-path: 'package-lock.json'
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '25'
-          cache: 'gradle'
-          cache-dependency-path: |
-            java/**/*.gradle*
-            java/gradle/bom-versions.properties
-            java/gradle/verification-metadata.xml
-            java/gradle/wrapper/gradle-wrapper.properties
-      - name: Configure Gradle Nexus mirror
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          validate-wrappers: false
+          cache-cleanup: 'on-success'
+      - name: Install JS test dependencies
         shell: bash
-        env:
-          NEXUS_MIRROR_URL: ${{ secrets.NEXUS_MIRROR_URL }}
-          NEXUS_MIRROR_USER: ${{ secrets.NEXUS_MIRROR_USER }}
-          NEXUS_MIRROR_PASSWORD: ${{ secrets.NEXUS_MIRROR_PASSWORD }}
-        run: bash .github/scripts/configure-nexus-gradle-mirror.sh
-      - name: Configure npm Nexus mirror and install JS test dependencies
-        shell: bash
-        env:
-          NEXUS_MIRROR_URL: ${{ secrets.NEXUS_MIRROR_URL }}
-          NEXUS_NPM_TOKEN: ${{ secrets.NEXUS_NPM_TOKEN }}
-        run: |
-          bash .github/scripts/configure-nexus-npm-mirror.sh
-          npm ci --ignore-scripts --no-audit --no-fund
+        run: npm ci --prefer-offline --ignore-scripts --no-audit --no-fund
       - name: Warm up Gradle dependencies
         shell: bash
         working-directory: java
-        env:
-          NEXUS_MIRROR_URL: ${{ secrets.NEXUS_MIRROR_URL }}
-          NEXUS_MIRROR_USER: ${{ secrets.NEXUS_MIRROR_USER }}
-          NEXUS_MIRROR_PASSWORD: ${{ secrets.NEXUS_MIRROR_PASSWORD }}
         run: |
           set -euo pipefail
           LOG_FILE="$(mktemp)"
           trap 'rm -f "$LOG_FILE"' EXIT
-          backoff=(15 30 60 90)
-          for attempt in 1 2 3 4 5; do
+          backoff=(15 30)
+          for attempt in 1 2 3; do
             extra=()
             if [ "$attempt" -gt 1 ]; then extra=(--max-workers=2); fi
             set +e
-            ./gradlew --no-daemon --console=plain "${extra[@]}" testClasses :opermand-ssh:compileRealOpenSshJava 2>&1 | tee "$LOG_FILE"
+            ./gradlew --no-daemon --console=plain "${extra[@]}" testClasses :opermand-ssh:compileRealOpenSshJava checkDependencyLicenses 2>&1 | tee "$LOG_FILE"
             status=${PIPESTATUS[0]}
             set -e
             if [ "$status" -eq 0 ]; then
               exit 0
             fi
-            if [ "$attempt" -lt 5 ] && grep -Eiq 'HTTP/?[0-9.]*[[:space:]]+(429|502|503|504)|status code (429|502|503|504)|Too Many Requests|Could not resolve|Could not download|Read timed out|Connection reset|Temporary failure' "$LOG_FILE"; then
+            if grep -Eiq 'HTTP/?[0-9.]*[[:space:]]+(401|403|404|429)|status code (401|403|404|429)|Too Many Requests|Dependency verification failed' "$LOG_FILE"; then
+              exit "$status"
+            fi
+            if [ "$attempt" -lt 3 ] && grep -Eiq 'HTTP/?[0-9.]*[[:space:]]+(502|503|504)|status code (502|503|504)|Read timed out|Connection reset|Temporary failure' "$LOG_FILE"; then
               delay="${backoff[$((attempt - 1))]}"
               echo "Transient dependency resolution error on attempt $attempt; retrying in ${delay}s..." >&2
               sleep "$delay"
@@ -238,10 +198,6 @@ jobs:
       - name: realOpenSshTest on Windows
         shell: bash
         working-directory: java
-        env:
-          NEXUS_MIRROR_URL: ${{ secrets.NEXUS_MIRROR_URL }}
-          NEXUS_MIRROR_USER: ${{ secrets.NEXUS_MIRROR_USER }}
-          NEXUS_MIRROR_PASSWORD: ${{ secrets.NEXUS_MIRROR_PASSWORD }}
         run: |
           ./gradlew --no-daemon --console=plain :opermand-ssh:realOpenSshTest \
             -Pportal.test.openssh.host=127.0.0.1 \
@@ -257,10 +213,6 @@ jobs:
       - name: Full Gradle check across all modules with access control lists required
         shell: bash
         working-directory: java
-        env:
-          NEXUS_MIRROR_URL: ${{ secrets.NEXUS_MIRROR_URL }}
-          NEXUS_MIRROR_USER: ${{ secrets.NEXUS_MIRROR_USER }}
-          NEXUS_MIRROR_PASSWORD: ${{ secrets.NEXUS_MIRROR_PASSWORD }}
         run: >-
           ./gradlew --no-daemon --console=plain --continue --parallel --max-workers=2 check
           -Pportal.test.require=acl,links -Pportal.test.forks=2 -Pportal.test.cpus=1

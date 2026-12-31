@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
@@ -12,7 +12,6 @@ const REPO_ROOT = path.resolve(THIS_DIR, '..', '..');
 
 veridgerKind('SEC');
 const VALIDATE_SEMVER_REL = 'packaging/release/validate-semver.sh';
-const MIRROR_REL = '.github/scripts/configure-nexus-gradle-mirror.sh';
 const ASSEMBLE_MJS = path.join(REPO_ROOT, 'packaging', 'release', 'assemble-release-notes.mjs');
 const RELEASE_YML = path.join(REPO_ROOT, '.github', 'workflows', 'release.yml');
 const BUILD_DEB_SH = path.join(REPO_ROOT, 'packaging', 'debian', 'build-deb.sh');
@@ -161,83 +160,4 @@ test('Debian and RPM pre-release mappings avoid collisions and preserve SemVer o
             assert.equal(res.status, 0, `expected dpkg ${toDebVersion(a)} ${op} ${toDebVersion(b)}`);
         }
     }
-}));
-
-test('configure-nexus-gradle-mirror.sh rejects query, fragment, NBSP, traversal, invalid IPv6, and invalid ports', veridgerCase('SSH_PORTAL-TC-SEC-1006', () => {
-    if (!hasCommand('bash', ['-c', 'exit 0'])) {
-        return;
-    }
-    const rejected = [
-        ['http://mirror.example.org', /must use https:\/\//],
-        ['https://mirror.example.org?foo=bar', /query, fragment, or backslash/],
-        ['https://mirror.example.org#frag', /query, fragment, or backslash/],
-        ['https://mirror.example.org\u00a0', /printable ASCII/],
-        ['https://mirror.example.org/a/../b', /empty or parent traversal/],
-        ['https://mirror.example.org/a//b', /empty or parent traversal/],
-        ['https://user:pass@mirror.example.org', /userinfo/],
-        ['https://[::1', /invalid bracketed IPv6/],
-        ['https://[bad]', /invalid bracketed IPv6|valid IPv6/],
-        ['https://mirror.example.org:', /invalid host or port/],
-        ['https://mirror.example.org:0', /invalid host or port|between 1 and 65535/],
-        ['https://mirror.example.org:080', /invalid host or port/],
-        ['https://mirror.example.org:abc', /invalid host or port/],
-        ['https://mirror.example.org:65536', /between 1 and 65535/],
-        ['https://mirror.example.org\\path', /query, fragment, or backslash/],
-        ['https://mirror.example.org\t', /printable ASCII/],
-        ['https://mirror.example.org ', /printable ASCII/]
-    ];
-    const accepted = [
-        'https://mirror.example.org',
-        'https://mirror.example.org:8443/nexus',
-        'https://[2001:db8::1]:8443',
-        'https://[2001:db8::1]/mirror'
-    ];
-    // Run all cases inside one bash -s session using base64 payloads so no CreateProcess/WSL layer alters bytes or backslashes.
-    const lines = [
-        'set -euo pipefail',
-        'tmp_home="$(mktemp -d)"',
-        'trap \'rm -rf "$tmp_home"\' EXIT',
-        'run_case() {',
-        '  local idx="$1" b64="$2"',
-        '  local err_file="$tmp_home/err.$idx"',
-        '  local url',
-        '  url="$(printf \'%s\' "$b64" | base64 -d)"',
-        `  if GRADLE_USER_HOME="$tmp_home" NEXUS_MIRROR_URL="$url" NEXUS_MIRROR_USER=u NEXUS_MIRROR_PASSWORD=p bash "${MIRROR_REL}" >"$tmp_home/out.$idx" 2>"$err_file"; then`,
-        '    printf "CASE|%s|0|%s\\n" "$idx" "$(tr \'\\r\\n\' \'  \' < "$tmp_home/out.$idx")"',
-        '  else',
-        '    local rc=$?',
-        '    printf "CASE|%s|%s|%s\\n" "$idx" "$rc" "$(tr \'\\r\\n\' \'  \' < "$err_file")"',
-        '  fi',
-        '}'
-    ];
-    rejected.forEach(([url], idx) => {
-        lines.push(`run_case r${idx} ${Buffer.from(url, 'utf8').toString('base64')}`);
-    });
-    accepted.forEach((url, idx) => {
-        lines.push(`run_case a${idx} ${Buffer.from(url, 'utf8').toString('base64')}`);
-    });
-    const out = execFileSync('bash', ['-s'], {
-        cwd: REPO_ROOT,
-        input: `${lines.join('\n')}\n`,
-        encoding: 'utf8'
-    });
-    const results = new Map();
-    for (const line of out.split(/\r?\n/)) {
-        const m = /^CASE\|([^|]+)\|(\d+)\|(.*)$/.exec(line);
-        if (m) {
-            results.set(m[1], { status: Number(m[2]), message: m[3] });
-        }
-    }
-    rejected.forEach(([url, expectedError], idx) => {
-        const res = results.get(`r${idx}`);
-        assert.ok(res, `missing result for rejected URL ${JSON.stringify(url)}`);
-        assert.notEqual(res.status, 0, `expected rejection for URL ${JSON.stringify(url)}`);
-        assert.match(res.message, expectedError, `unexpected stderr for ${JSON.stringify(url)}: ${res.message}`);
-    });
-    accepted.forEach((url, idx) => {
-        const res = results.get(`a${idx}`);
-        assert.ok(res, `missing result for accepted URL ${JSON.stringify(url)}`);
-        assert.equal(res.status, 0, `expected acceptance for URL ${JSON.stringify(url)}, got: ${res.message}`);
-        assert.match(res.message, /Configured Gradle Nexus mirror init script/);
-    });
 }));

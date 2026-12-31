@@ -3,7 +3,9 @@
 FROM eclipse-temurin:25-jdk-jammy@sha256:43d6f1775a0660b561c1c42edfdf8538a89672a040961acb3730c3ccc53c53de AS build
 WORKDIR /src
 COPY java /src/java
-RUN cd /src/java && chmod +x ./gradlew && ./gradlew --no-daemon --console=plain :opermand-server:bootJar
+RUN --mount=type=cache,target=/root/.gradle/caches \
+    --mount=type=cache,target=/root/.gradle/wrapper \
+    cd /src/java && chmod +x ./gradlew && ./gradlew --no-daemon --console=plain :opermand-server:bootJar
 
 FROM eclipse-temurin:25-jre-jammy@sha256:1c6798886da1ae157e6c751cedb80eacf15d883e651ffe9acdcc534c19f482de
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends curl ca-certificates && rm -rf /var/lib/apt/lists/* \

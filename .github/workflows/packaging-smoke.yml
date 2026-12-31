@@ -6,7 +6,6 @@ on:
     paths:
       - 'packaging/**'
       - 'java/**'
-      - '.github/scripts/**'
       - '.github/workflows/packaging-smoke.yml'
       - '.github/workflows/release.yml'
   pull_request:
@@ -14,7 +13,6 @@ on:
     paths:
       - 'packaging/**'
       - 'java/**'
-      - '.github/scripts/**'
       - '.github/workflows/packaging-smoke.yml'
       - '.github/workflows/release.yml'
   workflow_dispatch:
@@ -39,14 +37,11 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: '.nvmrc'
-      - name: Configure npm Nexus mirror and install JS test dependencies
+          cache: 'npm'
+          cache-dependency-path: 'package-lock.json'
+      - name: Install JS test dependencies
         shell: bash
-        env:
-          NEXUS_MIRROR_URL: ${{ secrets.NEXUS_MIRROR_URL }}
-          NEXUS_NPM_TOKEN: ${{ secrets.NEXUS_NPM_TOKEN }}
-        run: |
-          bash .github/scripts/configure-nexus-npm-mirror.sh
-          npm ci --ignore-scripts --no-audit --no-fund
+        run: npm ci --prefer-offline --ignore-scripts --no-audit --no-fund
       - name: Run release tooling and workflow hardening tests
         run: |
           node --check packaging/release/assemble-release-notes.mjs
@@ -67,33 +62,20 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
-          cache: 'gradle'
-          cache-dependency-path: |
-            java/**/*.gradle*
-            java/gradle/bom-versions.properties
-            java/gradle/verification-metadata.xml
-            java/gradle/wrapper/gradle-wrapper.properties
-      - name: Configure Gradle Nexus mirror
-        shell: bash
-        env:
-          NEXUS_MIRROR_URL: ${{ secrets.NEXUS_MIRROR_URL }}
-          NEXUS_MIRROR_USER: ${{ secrets.NEXUS_MIRROR_USER }}
-          NEXUS_MIRROR_PASSWORD: ${{ secrets.NEXUS_MIRROR_PASSWORD }}
-        run: bash .github/scripts/configure-nexus-gradle-mirror.sh
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          validate-wrappers: false
+          cache-cleanup: 'on-success'
       - name: Build server and client boot JARs
         shell: bash
         working-directory: java
-        env:
-          NEXUS_MIRROR_URL: ${{ secrets.NEXUS_MIRROR_URL }}
-          NEXUS_MIRROR_USER: ${{ secrets.NEXUS_MIRROR_USER }}
-          NEXUS_MIRROR_PASSWORD: ${{ secrets.NEXUS_MIRROR_PASSWORD }}
         run: |
           set -euo pipefail
           chmod +x ./gradlew
           LOG_FILE="$(mktemp)"
           trap 'rm -f "$LOG_FILE"' EXIT
-          backoff=(15 30 60 90)
-          for attempt in 1 2 3 4 5; do
+          backoff=(15 30)
+          for attempt in 1 2 3; do
             extra=()
             if [ "$attempt" -gt 1 ]; then extra=(--max-workers=2); fi
             set +e
@@ -103,7 +85,10 @@ jobs:
             if [ "$status" -eq 0 ]; then
               exit 0
             fi
-            if [ "$attempt" -lt 5 ] && grep -Eiq 'HTTP/?[0-9.]*[[:space:]]+(429|502|503|504)|status code (429|502|503|504)|Too Many Requests|Could not resolve|Could not download|Read timed out|Connection reset|Temporary failure' "$LOG_FILE"; then
+            if grep -Eiq 'HTTP/?[0-9.]*[[:space:]]+(401|403|404|429)|status code (401|403|404|429)|Too Many Requests|Dependency verification failed' "$LOG_FILE"; then
+              exit "$status"
+            fi
+            if [ "$attempt" -lt 3 ] && grep -Eiq 'HTTP/?[0-9.]*[[:space:]]+(502|503|504)|status code (502|503|504)|Read timed out|Connection reset|Temporary failure' "$LOG_FILE"; then
               delay="${backoff[$((attempt - 1))]}"
               echo "Transient dependency resolution error on attempt $attempt; retrying in ${delay}s..." >&2
               sleep "$delay"
@@ -158,33 +143,20 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
-          cache: 'gradle'
-          cache-dependency-path: |
-            java/**/*.gradle*
-            java/gradle/bom-versions.properties
-            java/gradle/verification-metadata.xml
-            java/gradle/wrapper/gradle-wrapper.properties
-      - name: Configure Gradle Nexus mirror
-        shell: bash
-        env:
-          NEXUS_MIRROR_URL: ${{ secrets.NEXUS_MIRROR_URL }}
-          NEXUS_MIRROR_USER: ${{ secrets.NEXUS_MIRROR_USER }}
-          NEXUS_MIRROR_PASSWORD: ${{ secrets.NEXUS_MIRROR_PASSWORD }}
-        run: bash .github/scripts/configure-nexus-gradle-mirror.sh
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          validate-wrappers: false
+          cache-cleanup: 'on-success'
       - name: Build server boot JAR
         shell: bash
         working-directory: java
-        env:
-          NEXUS_MIRROR_URL: ${{ secrets.NEXUS_MIRROR_URL }}
-          NEXUS_MIRROR_USER: ${{ secrets.NEXUS_MIRROR_USER }}
-          NEXUS_MIRROR_PASSWORD: ${{ secrets.NEXUS_MIRROR_PASSWORD }}
         run: |
           set -euo pipefail
           chmod +x ./gradlew
           LOG_FILE="$(mktemp)"
           trap 'rm -f "$LOG_FILE"' EXIT
-          backoff=(15 30 60 90)
-          for attempt in 1 2 3 4 5; do
+          backoff=(15 30)
+          for attempt in 1 2 3; do
             extra=()
             if [ "$attempt" -gt 1 ]; then extra=(--max-workers=2); fi
             set +e
@@ -194,7 +166,10 @@ jobs:
             if [ "$status" -eq 0 ]; then
               exit 0
             fi
-            if [ "$attempt" -lt 5 ] && grep -Eiq 'HTTP/?[0-9.]*[[:space:]]+(429|502|503|504)|status code (429|502|503|504)|Too Many Requests|Could not resolve|Could not download|Read timed out|Connection reset|Temporary failure' "$LOG_FILE"; then
+            if grep -Eiq 'HTTP/?[0-9.]*[[:space:]]+(401|403|404|429)|status code (401|403|404|429)|Too Many Requests|Dependency verification failed' "$LOG_FILE"; then
+              exit "$status"
+            fi
+            if [ "$attempt" -lt 3 ] && grep -Eiq 'HTTP/?[0-9.]*[[:space:]]+(502|503|504)|status code (502|503|504)|Read timed out|Connection reset|Temporary failure' "$LOG_FILE"; then
               delay="${backoff[$((attempt - 1))]}"
               echo "Transient dependency resolution error on attempt $attempt; retrying in ${delay}s..." >&2
               sleep "$delay"
@@ -244,33 +219,20 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
-          cache: 'gradle'
-          cache-dependency-path: |
-            java/**/*.gradle*
-            java/gradle/bom-versions.properties
-            java/gradle/verification-metadata.xml
-            java/gradle/wrapper/gradle-wrapper.properties
-      - name: Configure Gradle Nexus mirror
-        shell: bash
-        env:
-          NEXUS_MIRROR_URL: ${{ secrets.NEXUS_MIRROR_URL }}
-          NEXUS_MIRROR_USER: ${{ secrets.NEXUS_MIRROR_USER }}
-          NEXUS_MIRROR_PASSWORD: ${{ secrets.NEXUS_MIRROR_PASSWORD }}
-        run: bash .github/scripts/configure-nexus-gradle-mirror.sh
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          validate-wrappers: false
+          cache-cleanup: 'on-success'
       - name: Warm up Gradle dependencies
         shell: bash
         working-directory: java
-        env:
-          NEXUS_MIRROR_URL: ${{ secrets.NEXUS_MIRROR_URL }}
-          NEXUS_MIRROR_USER: ${{ secrets.NEXUS_MIRROR_USER }}
-          NEXUS_MIRROR_PASSWORD: ${{ secrets.NEXUS_MIRROR_PASSWORD }}
         run: |
           set -euo pipefail
           chmod +x ./gradlew
           LOG_FILE="$(mktemp)"
           trap 'rm -f "$LOG_FILE"' EXIT
-          backoff=(15 30 60 90)
-          for attempt in 1 2 3 4 5; do
+          backoff=(15 30)
+          for attempt in 1 2 3; do
             extra=()
             if [ "$attempt" -gt 1 ]; then extra=(--max-workers=2); fi
             set +e
@@ -280,7 +242,10 @@ jobs:
             if [ "$status" -eq 0 ]; then
               exit 0
             fi
-            if [ "$attempt" -lt 5 ] && grep -Eiq 'HTTP/?[0-9.]*[[:space:]]+(429|502|503|504)|status code (429|502|503|504)|Too Many Requests|Could not resolve|Could not download|Read timed out|Connection reset|Temporary failure' "$LOG_FILE"; then
+            if grep -Eiq 'HTTP/?[0-9.]*[[:space:]]+(401|403|404|429)|status code (401|403|404|429)|Too Many Requests|Dependency verification failed' "$LOG_FILE"; then
+              exit "$status"
+            fi
+            if [ "$attempt" -lt 3 ] && grep -Eiq 'HTTP/?[0-9.]*[[:space:]]+(502|503|504)|status code (502|503|504)|Read timed out|Connection reset|Temporary failure' "$LOG_FILE"; then
               delay="${backoff[$((attempt - 1))]}"
               echo "Transient dependency resolution error on attempt $attempt; retrying in ${delay}s..." >&2
               sleep "$delay"
@@ -290,10 +255,6 @@ jobs:
           done
       - name: Verify architecture, unit tests, and package assembly on ARM64
         working-directory: java
-        env:
-          NEXUS_MIRROR_URL: ${{ secrets.NEXUS_MIRROR_URL }}
-          NEXUS_MIRROR_USER: ${{ secrets.NEXUS_MIRROR_USER }}
-          NEXUS_MIRROR_PASSWORD: ${{ secrets.NEXUS_MIRROR_PASSWORD }}
         run: |
           uname -m
           chmod +x ./gradlew
@@ -316,32 +277,19 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
-          cache: 'gradle'
-          cache-dependency-path: |
-            java/**/*.gradle*
-            java/gradle/bom-versions.properties
-            java/gradle/verification-metadata.xml
-            java/gradle/wrapper/gradle-wrapper.properties
-      - name: Configure Gradle Nexus mirror
-        shell: bash
-        env:
-          NEXUS_MIRROR_URL: ${{ secrets.NEXUS_MIRROR_URL }}
-          NEXUS_MIRROR_USER: ${{ secrets.NEXUS_MIRROR_USER }}
-          NEXUS_MIRROR_PASSWORD: ${{ secrets.NEXUS_MIRROR_PASSWORD }}
-        run: bash .github/scripts/configure-nexus-gradle-mirror.sh
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          validate-wrappers: false
+          cache-cleanup: 'on-success'
       - name: Warm up Gradle dependencies
         shell: bash
         working-directory: java
-        env:
-          NEXUS_MIRROR_URL: ${{ secrets.NEXUS_MIRROR_URL }}
-          NEXUS_MIRROR_USER: ${{ secrets.NEXUS_MIRROR_USER }}
-          NEXUS_MIRROR_PASSWORD: ${{ secrets.NEXUS_MIRROR_PASSWORD }}
         run: |
           set -euo pipefail
           LOG_FILE="$(mktemp)"
           trap 'rm -f "$LOG_FILE"' EXIT
-          backoff=(15 30 60 90)
-          for attempt in 1 2 3 4 5; do
+          backoff=(15 30)
+          for attempt in 1 2 3; do
             extra=()
             if [ "$attempt" -gt 1 ]; then extra=(--max-workers=2); fi
             set +e
@@ -351,7 +299,10 @@ jobs:
             if [ "$status" -eq 0 ]; then
               exit 0
             fi
-            if [ "$attempt" -lt 5 ] && grep -Eiq 'HTTP/?[0-9.]*[[:space:]]+(429|502|503|504)|status code (429|502|503|504)|Too Many Requests|Could not resolve|Could not download|Read timed out|Connection reset|Temporary failure' "$LOG_FILE"; then
+            if grep -Eiq 'HTTP/?[0-9.]*[[:space:]]+(401|403|404|429)|status code (401|403|404|429)|Too Many Requests|Dependency verification failed' "$LOG_FILE"; then
+              exit "$status"
+            fi
+            if [ "$attempt" -lt 3 ] && grep -Eiq 'HTTP/?[0-9.]*[[:space:]]+(502|503|504)|status code (502|503|504)|Read timed out|Connection reset|Temporary failure' "$LOG_FILE"; then
               delay="${backoff[$((attempt - 1))]}"
               echo "Transient dependency resolution error on attempt $attempt; retrying in ${delay}s..." >&2
               sleep "$delay"
@@ -361,8 +312,4 @@ jobs:
           done
       - name: Run Windows packaging & dangling-junction checks
         working-directory: java
-        env:
-          NEXUS_MIRROR_URL: ${{ secrets.NEXUS_MIRROR_URL }}
-          NEXUS_MIRROR_USER: ${{ secrets.NEXUS_MIRROR_USER }}
-          NEXUS_MIRROR_PASSWORD: ${{ secrets.NEXUS_MIRROR_PASSWORD }}
         run: ./gradlew.bat --no-daemon --console=plain :opermand-server:test --tests "*PackagingDeliverables*"

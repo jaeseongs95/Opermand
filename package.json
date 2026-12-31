@@ -1,6 +1,6 @@
 {
   "private": true,
   "devDependencies": {
-    "@jaeseongs95/veridger-test-adapter": "18.1.1"
+    "@jaeseongs95/veridger-test-adapter": "https://github.com/jaeseongs95/veridger/releases/download/v18.3.0/jaeseongs95-veridger-test-adapter-18.3.0.tgz"
   }
 }
