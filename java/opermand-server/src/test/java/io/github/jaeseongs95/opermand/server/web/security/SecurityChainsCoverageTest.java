@@ -609,6 +609,81 @@ class SecurityChainsCoverageTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-1027")
+    @Test
+    @DisplayName("BearerAuthFilter does not extend lockout on 1-minute device daemon polls and recovers once original lockout expires")
+    void bearerAuthFilterRecoversAfterMaxLockoutDespiteMinutePolls() throws Exception {
+        MutableClock clock = new MutableClock(Instant.parse("2027-01-01T00:00:00Z"));
+        try (AnnotationConfigWebApplicationContext ctx = new AnnotationConfigWebApplicationContext()) {
+            ctx.setServletContext(new MockServletContext());
+            ctx.addBeanFactoryPostProcessor(bf -> bf.registerSingleton("testClock", clock));
+            ctx.register(TokenAdminIntegrationConfig.class);
+            ctx.refresh();
+
+            LoginThrottle throttle = ctx.getBean(LoginThrottle.class);
+            DeviceTokenService deviceTokens = ctx.getBean(DeviceTokenService.class);
+            MockMvc mvc = MockMvcBuilders.webAppContextSetup(ctx)
+                .addFilters(ctx.getBean("springSecurityFilterChain", Filter.class))
+                .build();
+
+            IssuedDeviceToken revoked = deviceTokens.issue("old-daemon", "owner");
+            deviceTokens.revoke(revoked.id(), "owner");
+            IssuedDeviceToken replacement = deviceTokens.issue("new-daemon", "owner");
+
+            String daemonIp = "203.0.113.42";
+            // Escalate through real post-expiry failures with the revoked token until max 15-minute lockout is reached
+            long lockoutSeconds = 0L;
+            for (int i = 1; i <= LoginThrottle.FAILURE_THRESHOLD; i++) {
+                MvcResult res = mvc.perform(get("/api/targets").servletPath("/api/targets")
+                        .with(req -> { req.setRemoteAddr(daemonIp); return req; })
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + revoked.token()))
+                    .andExpect(status().is(i < LoginThrottle.FAILURE_THRESHOLD ? 401 : 429))
+                    .andReturn();
+                if (i == LoginThrottle.FAILURE_THRESHOLD) {
+                    lockoutSeconds = Long.parseLong(res.getResponse().getHeader(HttpHeaders.RETRY_AFTER));
+                }
+            }
+            while (lockoutSeconds < LoginThrottle.MAX_BACKOFF.toSeconds()) {
+                clock.advance(Duration.ofSeconds(lockoutSeconds));
+                MvcResult res = mvc.perform(get("/api/targets").servletPath("/api/targets")
+                        .with(req -> { req.setRemoteAddr(daemonIp); return req; })
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + revoked.token()))
+                    .andExpect(status().isTooManyRequests())
+                    .andExpect(jsonPath("$.code").value("LOGIN_THROTTLED"))
+                    .andReturn();
+                lockoutSeconds = Long.parseLong(res.getResponse().getHeader(HttpHeaders.RETRY_AFTER));
+            }
+            assertThat(lockoutSeconds).isEqualTo(LoginThrottle.MAX_BACKOFF.toSeconds());
+
+            // Simulate the PC notification daemon polling every 1 minute with the replacement token during the 15-minute lockout.
+            // None of these blocked polls may extend blockedUntil; Retry-After must strictly decrease each minute.
+            long previousRetryAfter = Long.MAX_VALUE;
+            for (int minute = 1; minute <= 14; minute++) {
+                clock.advance(Duration.ofMinutes(1));
+                MvcResult blocked = mvc.perform(get("/api/targets").servletPath("/api/targets")
+                        .with(req -> { req.setRemoteAddr(daemonIp); return req; })
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + replacement.token()))
+                    .andExpect(status().isTooManyRequests())
+                    .andExpect(jsonPath("$.code").value("LOGIN_THROTTLED"))
+                    .andReturn();
+                long retryAfter = Long.parseLong(blocked.getResponse().getHeader(HttpHeaders.RETRY_AFTER));
+                assertThat(retryAfter)
+                    .as("Minute %d Retry-After must decrease instead of resetting to 900s", minute)
+                    .isLessThan(previousRetryAfter)
+                    .isLessThanOrEqualTo(LoginThrottle.MAX_BACKOFF.toSeconds() - (minute * 60L) + 1L);
+                previousRetryAfter = retryAfter;
+            }
+
+            // At minute 15 (original lockout expiry), the replacement valid device token must immediately recover without server restart
+            clock.advance(Duration.ofMinutes(1));
+            mvc.perform(get("/api/targets").servletPath("/api/targets")
+                    .with(req -> { req.setRemoteAddr(daemonIp); return req; })
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + replacement.token()))
+                .andExpect(status().isOk());
+            assertThat(throttle.checkRetryAfterSeconds(SourceAddressKey.fromRemoteAddr(daemonIp).scoped("bearer"))).isZero();
+        }
+    }
+
     @Configuration(proxyBeanMethods = false)
     @ImportAutoConfiguration({
         DispatcherServletAutoConfiguration.class,

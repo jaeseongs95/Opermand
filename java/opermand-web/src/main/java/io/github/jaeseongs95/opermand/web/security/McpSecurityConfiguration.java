@@ -573,8 +573,7 @@ public final class McpSecurityConfiguration {
             if (throttledSeconds <= 0) {
                 return false;
             }
-            long updatedDelay = throttle.recordFailure(throttleKey);
-            sendBareThrottled(response, Math.max(throttledSeconds, updatedDelay));
+            sendBareThrottled(response, throttledSeconds);
             return true;
         }
 

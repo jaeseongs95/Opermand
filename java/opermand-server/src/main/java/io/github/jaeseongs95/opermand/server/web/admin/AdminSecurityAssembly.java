@@ -437,8 +437,7 @@ public class AdminSecurityAssembly {
             SourceAddressKey throttleKey = clientSource.scoped("bearer");
             long throttledSeconds = loginThrottle.checkRetryAfterSeconds(throttleKey);
             if (throttledSeconds > 0) {
-                long updatedDelay = loginThrottle.recordFailure(throttleKey);
-                securityRefusal.write(response, WebLayerErrorCode.LOGIN_THROTTLED, Math.max(throttledSeconds, updatedDelay));
+                securityRefusal.write(response, WebLayerErrorCode.LOGIN_THROTTLED, throttledSeconds);
                 return;
             }
             String rawToken = AdminRequestPolicy.extractBearerToken(request);

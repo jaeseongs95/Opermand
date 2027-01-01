@@ -93,8 +93,7 @@ public class TokenLoginFilter extends OncePerRequestFilter {
         long throttledSeconds = loginThrottle.checkRetryAfterSeconds(throttleKey);
         if (throttledSeconds > 0) {
             refusalRecorder.recordTokenMismatch(source);
-            long updatedDelay = loginThrottle.recordFailure(throttleKey);
-            securityRefusal.write(response, WebLayerErrorCode.LOGIN_THROTTLED, Math.max(throttledSeconds, updatedDelay));
+            securityRefusal.write(response, WebLayerErrorCode.LOGIN_THROTTLED, throttledSeconds);
             return;
         }
         String query = request.getQueryString();

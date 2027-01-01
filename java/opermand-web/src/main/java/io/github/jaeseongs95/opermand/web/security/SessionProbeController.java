@@ -312,8 +312,7 @@ public class SessionProbeController {
             return null;
         }
         recordTokenMismatch(source);
-        long updatedDelay = loginThrottle.recordFailure(throttleKey);
-        return throttledRefusal(Math.max(retryAfter, updatedDelay));
+        return throttledRefusal(retryAfter);
     }
 
     private ResponseEntity<Object> recordReauthMismatch(SourceAddressKey source, SourceAddressKey throttleKey) {

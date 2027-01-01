@@ -55,8 +55,11 @@ public class LoginThrottle {
     }
 
     /**
-     * Records a failed login attempt from {@code source} and returns the resulting {@code Retry-After} seconds if
-     * the failure threshold has been reached (or {@code 0} when still below the threshold).
+     * Records a failed credential verification attempt from {@code source} and returns the resulting
+     * {@code Retry-After} seconds if the failure threshold has been reached (or {@code 0} when still below
+     * the threshold). Callers must not invoke this method for requests already rejected by
+     * {@link #checkRetryAfterSeconds(SourceAddressKey)} before credential verification, otherwise periodic retries
+     * would renew the active lockout indefinitely.
      */
     public long recordFailure(SourceAddressKey source) {
         Objects.requireNonNull(source, "source");

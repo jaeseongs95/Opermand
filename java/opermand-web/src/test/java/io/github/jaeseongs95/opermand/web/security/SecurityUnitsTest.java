@@ -5,6 +5,7 @@ import io.github.jaeseongs95.opermand.domain.auth.AdminAuthMode;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -16,7 +17,9 @@ import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpHeaders;
+import org.springframework.mock.web.MockFilterChain;
 import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.mock.web.MockHttpSession;
 
 import io.github.jaeseongs95.opermand.app.remote.SecretValue;
@@ -915,5 +918,179 @@ class SecurityUnitsTest {
         assertThat(matchers.viewerAllowed().matches(sourceReq)).isFalse();
         assertThat(matchers.operatorAllowed().matches(sourceReq)).isFalse();
         assertThat(matchers.ownerOrDevice().matches(sourceReq)).isFalse();
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-SEC-1026")
+    @Test
+    @DisplayName("TokenLoginFilter, McpBearerFilter, and SessionProbeController do not extend lockout on blocked retries and recover after expiry")
+    void blockedRetriesDoNotExtendThrottleLockoutAcrossWebAuthEndpoints() throws Exception {
+        MutableClock clock = new MutableClock(Instant.parse("2027-01-01T00:00:00Z"));
+        String adminToken = "admin-secret-token-1234";
+        String mcpToken = "mcp-secret-token-123456";
+        String origin = "https://admin.opermand.test";
+        WebSecuritySettings settings = new WebSecuritySettings(
+            AdminAuthMode.TOKEN, SecretValue.of(mcpToken), SecretValue.of(adminToken),
+            origin, "", "", null, "", null, "", "", false
+        );
+        LoginThrottle throttle = new LoginThrottle(clock);
+        LoginRefusalRecorder recorder = recordingRefusalRecorder(new ArrayList<>(), clock);
+        BrowserSessionAdapter sessionAdapter = new BrowserSessionAdapter(clock);
+        SecurityRefusal securityRefusal = new SecurityRefusal(tools.jackson.databind.json.JsonMapper.builder().build());
+
+        // 1. TokenLoginFilter: 5 failures -> 15s lockout; blocked retries at +5s and +10s decrease Retry-After without extending lockout
+        TokenLoginFilter loginFilter = new TokenLoginFilter(
+            settings,
+            new AdminRequestPolicy(settings),
+            throttle,
+            recorder,
+            new PreAuthSessionGuard(),
+            sessionAdapter,
+            securityRefusal
+        );
+        String loginIp = "198.51.100.201";
+        for (int i = 1; i <= LoginThrottle.FAILURE_THRESHOLD; i++) {
+            MockHttpServletResponse resp = new MockHttpServletResponse();
+            loginFilter.doFilter(rawFormLoginRequest(loginIp, "application/x-www-form-urlencoded", "", "token=wrong".getBytes(StandardCharsets.UTF_8)), resp, new MockFilterChain());
+            assertThat(resp.getStatus()).isEqualTo(i < LoginThrottle.FAILURE_THRESHOLD ? 401 : 429);
+            if (i == LoginThrottle.FAILURE_THRESHOLD) {
+                assertThat(Long.parseLong(resp.getHeader("Retry-After"))).isEqualTo(15L);
+            }
+        }
+        clock.advance(Duration.ofSeconds(5));
+        MockHttpServletResponse loginBlocked1 = new MockHttpServletResponse();
+        loginFilter.doFilter(rawFormLoginRequest(loginIp, "application/x-www-form-urlencoded", "", ("token=" + adminToken).getBytes(StandardCharsets.UTF_8)), loginBlocked1, new MockFilterChain());
+        assertThat(loginBlocked1.getStatus()).isEqualTo(429);
+        long loginRetry1 = Long.parseLong(loginBlocked1.getHeader("Retry-After"));
+        assertThat(loginRetry1).isLessThanOrEqualTo(11L);
+
+        clock.advance(Duration.ofSeconds(5));
+        MockHttpServletResponse loginBlocked2 = new MockHttpServletResponse();
+        loginFilter.doFilter(rawFormLoginRequest(loginIp, "application/x-www-form-urlencoded", "", ("token=" + adminToken).getBytes(StandardCharsets.UTF_8)), loginBlocked2, new MockFilterChain());
+        assertThat(loginBlocked2.getStatus()).isEqualTo(429);
+        long loginRetry2 = Long.parseLong(loginBlocked2.getHeader("Retry-After"));
+        assertThat(loginRetry2).isLessThan(loginRetry1);
+
+        clock.advance(Duration.ofSeconds(5));
+        MockHttpServletResponse loginRecovered = new MockHttpServletResponse();
+        loginFilter.doFilter(rawFormLoginRequest(loginIp, "application/x-www-form-urlencoded", "", ("token=" + adminToken).getBytes(StandardCharsets.UTF_8)), loginRecovered, new MockFilterChain());
+        assertThat(loginRecovered.getStatus()).isEqualTo(302);
+        assertThat(throttle.checkRetryAfterSeconds(SourceAddressKey.fromRemoteAddr(loginIp).scoped("login"))).isZero();
+
+        // Post-expiry real failure still escalates exponential backoff (15s -> 30s)
+        String escalateIp = "198.51.100.202";
+        for (int i = 1; i <= LoginThrottle.FAILURE_THRESHOLD; i++) {
+            MockHttpServletResponse resp = new MockHttpServletResponse();
+            loginFilter.doFilter(rawFormLoginRequest(escalateIp, "application/x-www-form-urlencoded", "", "token=wrong".getBytes(StandardCharsets.UTF_8)), resp, new MockFilterChain());
+            assertThat(resp.getStatus()).isEqualTo(i < LoginThrottle.FAILURE_THRESHOLD ? 401 : 429);
+        }
+        clock.advance(Duration.ofSeconds(15));
+        MockHttpServletResponse loginEscalated = new MockHttpServletResponse();
+        loginFilter.doFilter(rawFormLoginRequest(escalateIp, "application/x-www-form-urlencoded", "", "token=still-wrong".getBytes(StandardCharsets.UTF_8)), loginEscalated, new MockFilterChain());
+        assertThat(loginEscalated.getStatus()).isEqualTo(429);
+        assertThat(Long.parseLong(loginEscalated.getHeader("Retry-After"))).isEqualTo(30L);
+
+        // 2. McpBearerFilter: blocked retries do not extend lockout; valid MCP token recovers immediately after 15s
+        McpSecurityConfiguration mcpConfig = new McpSecurityConfiguration();
+        org.springframework.beans.factory.ObjectProvider<Clock> clockProvider = new org.springframework.beans.factory.ObjectProvider<>() {
+            @Override public Clock getIfAvailable() { return clock; }
+        };
+        org.springframework.beans.factory.ObjectProvider<LoginThrottle> throttleProvider = new org.springframework.beans.factory.ObjectProvider<>() {
+            @Override public LoginThrottle getIfAvailable() { return throttle; }
+        };
+        jakarta.servlet.Filter mcpFilter = mcpConfig.mcpSecurityFilterChain(settings, clockProvider, null, null, throttleProvider).getFilters().getFirst();
+        String mcpIp = "198.51.100.203";
+        for (int i = 1; i <= LoginThrottle.FAILURE_THRESHOLD; i++) {
+            MockHttpServletRequest req = new MockHttpServletRequest("POST", "/mcp");
+            req.setServletPath("/mcp");
+            req.setRemoteAddr(mcpIp);
+            req.addHeader("Authorization", "Bearer wrong-mcp-token");
+            MockHttpServletResponse resp = new MockHttpServletResponse();
+            mcpFilter.doFilter(req, resp, new MockFilterChain());
+            assertThat(resp.getStatus()).isEqualTo(i < LoginThrottle.FAILURE_THRESHOLD ? 401 : 429);
+        }
+        clock.advance(Duration.ofSeconds(5));
+        MockHttpServletRequest mcpBlockedReq1 = new MockHttpServletRequest("POST", "/mcp");
+        mcpBlockedReq1.setServletPath("/mcp");
+        mcpBlockedReq1.setRemoteAddr(mcpIp);
+        mcpBlockedReq1.addHeader("Authorization", "Bearer " + mcpToken);
+        MockHttpServletResponse mcpBlockedResp1 = new MockHttpServletResponse();
+        mcpFilter.doFilter(mcpBlockedReq1, mcpBlockedResp1, new MockFilterChain());
+        assertThat(mcpBlockedResp1.getStatus()).isEqualTo(429);
+        long mcpRetry1 = Long.parseLong(mcpBlockedResp1.getHeader("Retry-After"));
+        assertThat(mcpRetry1).isLessThanOrEqualTo(11L);
+
+        clock.advance(Duration.ofSeconds(5));
+        MockHttpServletRequest mcpBlockedReq2 = new MockHttpServletRequest("POST", "/mcp");
+        mcpBlockedReq2.setServletPath("/mcp");
+        mcpBlockedReq2.setRemoteAddr(mcpIp);
+        mcpBlockedReq2.addHeader("Authorization", "Bearer " + mcpToken);
+        MockHttpServletResponse mcpBlockedResp2 = new MockHttpServletResponse();
+        mcpFilter.doFilter(mcpBlockedReq2, mcpBlockedResp2, new MockFilterChain());
+        assertThat(mcpBlockedResp2.getStatus()).isEqualTo(429);
+        assertThat(Long.parseLong(mcpBlockedResp2.getHeader("Retry-After"))).isLessThan(mcpRetry1);
+
+        clock.advance(Duration.ofSeconds(5));
+        MockHttpServletRequest mcpOkReq = new MockHttpServletRequest("POST", "/mcp");
+        mcpOkReq.setServletPath("/mcp");
+        mcpOkReq.setRemoteAddr(mcpIp);
+        mcpOkReq.addHeader("Authorization", "Bearer " + mcpToken);
+        MockHttpServletResponse mcpOkResp = new MockHttpServletResponse();
+        MockFilterChain mcpOkChain = new MockFilterChain();
+        mcpFilter.doFilter(mcpOkReq, mcpOkResp, mcpOkChain);
+        assertThat(mcpOkChain.getRequest()).isNotNull();
+        assertThat(throttle.checkRetryAfterSeconds(SourceAddressKey.fromRemoteAddr(mcpIp).scoped("mcp"))).isZero();
+
+        // 3. SessionProbeController.reauth: blocked retries do not extend lockout; valid admin token recovers after 15s
+        org.springframework.beans.factory.ObjectProvider<LoginRefusalRecorder> recorderProvider = new org.springframework.beans.factory.ObjectProvider<>() {
+            @Override public LoginRefusalRecorder getIfAvailable() { return recorder; }
+        };
+        SessionProbeController probeController = new SessionProbeController(settings, sessionAdapter, null, throttleProvider, recorderProvider);
+        MockHttpSession authedSession = new MockHttpSession();
+        sessionAdapter.markAuthenticated(authedSession);
+        var ownerAuth = org.springframework.security.authentication.UsernamePasswordAuthenticationToken.authenticated(
+            new AdminPrincipal.OwnerSession("token-owner"),
+            null,
+            List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority(BearerTokenAuthenticationProvider.ROLE_OWNER))
+        );
+        String reauthIp = "198.51.100.204";
+        for (int i = 1; i <= LoginThrottle.FAILURE_THRESHOLD; i++) {
+            MockHttpServletRequest req = new MockHttpServletRequest("POST", "/api/session/reauth");
+            req.setRemoteAddr(reauthIp);
+            req.setSession(authedSession);
+            req.setContentType("application/json");
+            req.setContent("{\"token\":\"wrong\"}".getBytes(StandardCharsets.UTF_8));
+            var resp = probeController.reauth(req, new MockHttpServletResponse(), ownerAuth);
+            assertThat(resp.getStatusCode().value()).isEqualTo(i < LoginThrottle.FAILURE_THRESHOLD ? 401 : 429);
+        }
+        clock.advance(Duration.ofSeconds(5));
+        MockHttpServletRequest reauthBlocked1 = new MockHttpServletRequest("POST", "/api/session/reauth");
+        reauthBlocked1.setRemoteAddr(reauthIp);
+        reauthBlocked1.setSession(authedSession);
+        reauthBlocked1.setContentType("application/json");
+        reauthBlocked1.setContent(("{\"token\":\"" + adminToken + "\"}").getBytes(StandardCharsets.UTF_8));
+        var reauthBlockedResp1 = probeController.reauth(reauthBlocked1, new MockHttpServletResponse(), ownerAuth);
+        assertThat(reauthBlockedResp1.getStatusCode().value()).isEqualTo(429);
+        long reauthRetry1 = Long.parseLong(reauthBlockedResp1.getHeaders().getFirst("Retry-After"));
+        assertThat(reauthRetry1).isLessThanOrEqualTo(11L);
+
+        clock.advance(Duration.ofSeconds(5));
+        MockHttpServletRequest reauthBlocked2 = new MockHttpServletRequest("POST", "/api/session/reauth");
+        reauthBlocked2.setRemoteAddr(reauthIp);
+        reauthBlocked2.setSession(authedSession);
+        reauthBlocked2.setContentType("application/json");
+        reauthBlocked2.setContent(("{\"token\":\"" + adminToken + "\"}").getBytes(StandardCharsets.UTF_8));
+        var reauthBlockedResp2 = probeController.reauth(reauthBlocked2, new MockHttpServletResponse(), ownerAuth);
+        assertThat(reauthBlockedResp2.getStatusCode().value()).isEqualTo(429);
+        assertThat(Long.parseLong(reauthBlockedResp2.getHeaders().getFirst("Retry-After"))).isLessThan(reauthRetry1);
+
+        clock.advance(Duration.ofSeconds(5));
+        MockHttpServletRequest reauthOkReq = new MockHttpServletRequest("POST", "/api/session/reauth");
+        reauthOkReq.setRemoteAddr(reauthIp);
+        reauthOkReq.setSession(authedSession);
+        reauthOkReq.setContentType("application/json");
+        reauthOkReq.setContent(("{\"token\":\"" + adminToken + "\"}").getBytes(StandardCharsets.UTF_8));
+        var reauthOkResp = probeController.reauth(reauthOkReq, new MockHttpServletResponse(), ownerAuth);
+        assertThat(reauthOkResp.getStatusCode().value()).isEqualTo(200);
+        assertThat(throttle.checkRetryAfterSeconds(SourceAddressKey.fromRemoteAddr(reauthIp).scoped("reauth"))).isZero();
     }
 }
